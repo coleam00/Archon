@@ -2,11 +2,11 @@ import { expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { detailFixture } from '../primitives/run.test-fixtures';
-import { toRun } from '../primitives/run';
+import { toDetailRun } from '../primitives/run';
 import { RunFinishedLine } from './RunLifecycle';
 
 test('a completed execution with a failed authored outcome shows its explanation', () => {
-  const html = renderToStaticMarkup(<RunFinishedLine run={toRun(detailFixture.run)} />);
+  const html = renderToStaticMarkup(<RunFinishedLine run={toDetailRun(detailFixture.run)} />);
   expect(html).toContain('Completed');
   expect(html).toContain('Outcome: failed');
   expect(html).toContain('An open PR already implements this fix.');
@@ -14,10 +14,12 @@ test('a completed execution with a failed authored outcome shows its explanation
 
 test('a run that failed at launch shows the reason; a failed node leaves it to the node row', () => {
   const failed = (first_failed_node: string | null) =>
-    toRun({
+    toDetailRun({
       ...detailFixture.run,
       status: 'failed',
       outcome: null,
+      completed_outcome: null,
+      displayed_outcome: null,
       terminal_record: {
         ...detailFixture.run.terminal_record!,
         status: 'failed',
@@ -25,20 +27,34 @@ test('a run that failed at launch shows the reason; a failed node leaves it to t
         first_failed_node,
       },
     });
-  expect(renderToStaticMarkup(<RunFinishedLine run={failed(null)} />)).toContain(
-    'Cannot determine git remote'
-  );
+  const atLaunch = renderToStaticMarkup(<RunFinishedLine run={failed(null)} />);
+  expect(atLaunch).toContain('>Failed<');
+  expect(atLaunch).toContain('Why it failed');
+  expect(atLaunch).toContain('Cannot determine git remote');
   expect(renderToStaticMarkup(<RunFinishedLine run={failed('boom')} />)).not.toContain(
     'Cannot determine git remote'
   );
 });
 
-test('a run ended by its own cancel node says so and shows its whole reason, not as a failure', () => {
-  const run = toRun({
+test('a run an operator cancelled says Cancelled', () => {
+  const run = toDetailRun({
     ...detailFixture.run,
     status: 'cancelled',
     outcome: null,
     completed_outcome: null,
+    displayed_outcome: null,
+    terminal_record: null,
+  });
+  expect(renderToStaticMarkup(<RunFinishedLine run={run} />)).toContain('>Cancelled<');
+});
+
+test('a run ended by its own cancel node says so and shows its whole reason, not as a failure', () => {
+  const run = toDetailRun({
+    ...detailFixture.run,
+    status: 'cancelled',
+    outcome: null,
+    completed_outcome: null,
+    displayed_outcome: null,
     terminal_record: null,
     metadata: {
       cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship\nthe plan is empty' },

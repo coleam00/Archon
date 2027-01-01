@@ -13,7 +13,7 @@ import {
   type ForgePluginConfig,
 } from './plugin-config';
 import { runPluginProcess, type PluginArgv } from './plugin-process';
-import { httpsDefaultPortRemoteHost, parseRemoteUrl } from './remote-url';
+import { httpsDefaultPortRemoteHost, remoteHost } from './remote-url';
 
 /**
  * What launches a plugin, which decides how the operator replaces it: `scanned` is an
@@ -44,20 +44,6 @@ export interface PluginDiscovery {
   remoteAliases: ReadonlyMap<string, string>;
   hostConfig: ReadonlyMap<string, Exclude<ForgeHostPlugin, string>>;
   pluginTokenEnv: ReadonlyMap<string, string>;
-}
-
-/** The forge authority a remote names, or undefined for a local path or a remote no forge serves. */
-export function remoteHost(remote: string | null): string | undefined {
-  if (!remote || /^[./~]|^[A-Za-z]:[\\/]/.test(remote)) return undefined;
-  try {
-    const scp = /^(?:[^@\s]+@)?([^:/\s]+):.+$/.exec(remote);
-    if (scp && !remote.includes('://')) return normalizeHost(scp[1]);
-    const { url, host } = parseRemoteUrl(remote.trim());
-    if (!['http:', 'https:', 'ssh:', 'git:'].includes(url.protocol)) return undefined;
-    return normalizeHost(host);
-  } catch {
-    return undefined;
-  }
 }
 
 /** The hosts one dispatch reads: the identity a plugin's answer names, and the claim that selected it. */
@@ -183,9 +169,7 @@ function inspectionFailure(
  * installs, an `archon-forge-` entry skipped and why, or any other file, which is not one.
  */
 export type ScannedEntry =
-  | { kind: 'plugin'; name: string }
-  | { kind: 'skipped'; reason: string }
-  | { kind: 'other' };
+  { kind: 'plugin'; name: string } | { kind: 'skipped'; reason: string } | { kind: 'other' };
 
 export function executableName(
   entry: string,

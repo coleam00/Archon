@@ -50,8 +50,7 @@ export interface ProviderEventCursor {
  * attempts belong to one node, so a cursor needs the node too.
  */
 export type ProviderEventQuery =
-  | { stepName?: string; after?: undefined }
-  | { stepName: string; after: ProviderEventCursor };
+  { stepName?: string; after?: undefined } | { stepName: string; after: ProviderEventCursor };
 
 /**
  * Order records within one node the way they were emitted: attempts in the order they

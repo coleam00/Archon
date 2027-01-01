@@ -40,8 +40,6 @@ const helperInstaller = await import('@archon/core/github-auth/credential-helper
 const { closeDatabase } = await import('@archon/core/db/connection');
 const codebases = await import('@archon/core/db/codebases');
 const { cloneRepository: projectAdd } = await import('@archon/core/handlers/clone');
-const { handleCommand } = await import('@archon/core/handlers');
-const { getOrCreateConversation } = await import('@archon/core/db/conversations');
 const { setPlatformPolicies } = await import('@archon/core/platforms/registry');
 const { getOrCreateCodebaseForRepo } = await import('./registration');
 const { ensureRepoReady } = await import('./repository-readiness');
@@ -153,18 +151,6 @@ test.each(['event', 'project add'] as const)(
     expectCompleteCheckout();
   }
 );
-
-test('/commands lists a project whose first webhook clone failed, once a later one cloned it', async () => {
-  clone.mockResolvedValueOnce({ ok: false, error: { code: 'unknown', message: 'offline' } });
-  await expect(webhook()).rejects.toThrow('offline');
-
-  const conversation = await getOrCreateConversation('github', `acme/${repo}#1`, await webhook());
-  const reply = await handleCommand(conversation, '/commands', { kind: 'operator' });
-  expect(reply).toMatchObject({
-    success: true,
-    message: expect.stringContaining(`review - ${join('.archon/commands', 'review.md')}`),
-  });
-});
 
 test('a webhook and a project add at once end with one project and one complete checkout', async () => {
   const [webhookId, added] = await Promise.all([

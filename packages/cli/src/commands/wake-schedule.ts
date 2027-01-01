@@ -28,10 +28,15 @@ import {
 } from '@archon/workflows/wake-schedule-commands';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { installationOf, scheduledCliProgramArguments } from '../utils/cli-program-arguments';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
-import { describeScheduleHealth } from './schedule-command';
+import {
+  describeScheduleHealth,
+  errorMessage,
+  type ScheduleOutcome,
+  scheduleRefusal,
+} from './schedule-command';
 import {
   inspectInstalledSchedule,
   installNativeSchedule,
@@ -126,16 +131,6 @@ const USAGE =
   'Usage: archon workflow wake schedule <install|remove|status> [--interval <seconds>] [--json]';
 const NOT_INSTALLED = 'No wake watcher job is installed.';
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-/** What a `wake schedule` operation reports: its JSON result and its text. */
-export interface Outcome {
-  result: Record<string, unknown>;
-  text: string;
-}
-
 /** A job's command line without the `--sources <file>` an earlier version recorded in it. */
 export function withoutSources(programArguments: readonly string[]): string[] {
   const at = programArguments.indexOf('--sources');
@@ -153,7 +148,7 @@ export function withoutSources(programArguments: readonly string[]): string[] {
 export async function installWakeJob(
   config: NativeScheduleConfig,
   scheduler: NativeScheduleOptions = {}
-): Promise<Outcome> {
+): Promise<ScheduleOutcome> {
   const installed = await inspectInstalledSchedule(config, scheduler);
   const legacy = installed?.job;
   if (
@@ -219,7 +214,7 @@ export async function dropWakeJobSources(
   return true;
 }
 
-async function remove(config: NativeScheduleConfig): Promise<Outcome> {
+async function remove(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const removed = await removeNativeSchedule(config);
   await unlink(wakeLastPassPath(config)).catch(() => undefined);
   return {
@@ -350,7 +345,7 @@ export function describeWakeJobHealth(
   );
 }
 
-async function status(config: NativeScheduleConfig): Promise<Outcome> {
+async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const read = await readWakeJob(config);
   const installation = installationOf(archonCliInvocation());
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
@@ -376,11 +371,11 @@ async function status(config: NativeScheduleConfig): Promise<Outcome> {
   };
 }
 
-const install = (config: NativeScheduleConfig): Promise<Outcome> => installWakeJob(config);
+const install = (config: NativeScheduleConfig): Promise<ScheduleOutcome> => installWakeJob(config);
 
 const OPERATIONS = { install, remove, status } satisfies Record<
   Operation,
-  (config: NativeScheduleConfig) => Promise<Outcome>
+  (config: NativeScheduleConfig) => Promise<ScheduleOutcome>
 >;
 
 function parseOperation(args: string[]): Operation {
@@ -412,6 +407,8 @@ export async function workflowWakeScheduleCommand(
     );
     return 0;
   } catch (error) {
+    const refusal = scheduleRefusal('workflow wake', 'wake', error);
+    if (refusal !== undefined) throw refusal;
     if (json)
       await writeStdout(
         `${JSON.stringify({ ok: false, action: 'wake', signaled: false, error: errorMessage(error) })}\n`

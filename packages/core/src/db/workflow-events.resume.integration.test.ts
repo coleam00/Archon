@@ -18,12 +18,13 @@ import {
   type TerminalRecordEvent,
 } from '@archon/workflows/terminal-record';
 import { executeTestDagWorkflow, makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 
 const query = createMockQuery();
 mock.module('./connection', () => ({
   pool: { query },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql',
   getDatabase: () => {
     throw new Error('Unexpected transaction in event replay test');

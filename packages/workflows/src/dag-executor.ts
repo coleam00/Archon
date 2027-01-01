@@ -13,7 +13,11 @@ import { createProviderLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -59,6 +63,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
+import { configCredentialValues } from './config-credentials';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -122,11 +128,14 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Execute a complete DAG workflow.
  * Called from executeWorkflow() in executor.ts.
  */
-export async function executeDagWorkflow(
-  options: ExecuteDagWorkflowOptions
-): Promise<
-  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean }
-> {
+export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
+}
+
+type DagPassResult =
+  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean };
+
+async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
   const {
     deps,
     platform,
@@ -134,7 +143,6 @@ export async function executeDagWorkflow(
     workflow,
     workflowRun,
     logDir,
-    issueContext,
     priorCompletedNodes,
     execContext = { kind: 'host' },
     containerCtx,
@@ -162,8 +170,6 @@ export async function executeDagWorkflow(
       workflowName: workflow.name,
       nodeCount: workflow.nodes.length,
       layerCount: workflow.plan.layers.length,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'dag_workflow_starting'
   );
@@ -601,8 +607,6 @@ async function createRunContext(
     baseBranch,
     docsDir,
     config,
-    configuredCommandFolder,
-    issueContext,
     priorCompletedNodes,
     replayedFailures,
     aiProfile,
@@ -650,7 +654,8 @@ async function createRunContext(
       workflow.pack === undefined
         ? undefined
         : { source: workflow.pack.source, key: workflow.pack.key },
-    workflowSourceRoots: workflowSourceRoots ?? liveSourceRoots(cwd),
+    workflowSourceRoots:
+      workflowSourceRoots ?? liveSourceRoots(cwd, workflowSourceConfigFrom(config)),
     config,
     workflowProvider,
     workflowModel,
@@ -663,8 +668,6 @@ async function createRunContext(
     logDir,
     baseBranch,
     docsDir,
-    configuredCommandFolder,
-    issueContext,
     persistScope,
     itemScope,
     workflowPersistSessions: workflow.persist_sessions === true,

@@ -1,10 +1,28 @@
 import type { paths } from '@/lib/api.generated';
-import type { ListRunsOptions, RunsAttention } from '../primitives/run';
+import type {
+  ListRunsOptions,
+  RunList,
+  RunsAttention,
+  RunsTab,
+  RunsTabQuery,
+} from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
-import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
+import {
+  ACTIVE_STATUSES,
+  isItemAsk,
+  storedStatuses,
+  toAttentionEntries,
+  toAttentionRun,
+  toDetailRun,
+  toListedRun,
+  toStuckRuns,
+  type Run,
+} from '../primitives/run';
 import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { KnownPath } from '../lib/run-paths';
+import type { ArtifactContent } from '../primitives/artifact';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
@@ -13,36 +31,66 @@ export type EndTurnStalls = NonNullable<
   paths['/api/run/end-turn']['post']['requestBody']['content']['application/json']['stalls']
 >;
 
-function normalizeCounts(c: Partial<RunCounts>): RunCounts {
-  return {
-    all: c.all ?? 0,
-    running: c.running ?? 0,
-    paused: c.paused ?? 0,
-    failed: c.failed ?? 0,
-    completed: c.completed ?? 0,
-    cancelled: c.cancelled ?? 0,
-    pending: c.pending ?? 0,
-  };
-}
-
-export async function listRuns(
-  opts: ListRunsOptions = {}
-): Promise<{ askedAt: number; runs: Run[]; counts: RunCounts; total: number }> {
+export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
   const askedAt = performance.now();
   const res = await requestJson('/api/dashboard/runs', 'get', {
     query: {
       codebaseId: opts.codebaseId,
-      status: opts.status,
+      status: opts.status?.flatMap(storedStatuses).join(','),
+      search: opts.search,
+      endedAfter:
+        opts.endedAfter === undefined ? undefined : new Date(opts.endedAfter).toISOString(),
       limit: opts.limit,
       offset: opts.offset,
     },
   });
   return {
     askedAt,
-    runs: res.runs.map(toRun),
-    counts: normalizeCounts(res.counts),
+    runs: res.runs.map(toListedRun),
+    counts: res.counts,
     total: res.total,
   };
+}
+
+/** How many runs a page of a runs tab holds. */
+export const RUNS_PAGE = 50;
+
+/**
+ * One page of a runs tab. The Running tab also reads the runs that finished since the page
+ * opened, because a short run can finish before the first read: without them, starting one
+ * leaves the tab empty and the only sign of it is a counter on another tab.
+ */
+export async function listRunsTab(
+  codebaseId: string | undefined,
+  { filter, search, offset, finishedOffset, watchingSince }: RunsTabQuery
+): Promise<RunsTab> {
+  const matching = { codebaseId, search: search === '' ? undefined : search, limit: RUNS_PAGE };
+  const [tab, finished] = await Promise.all([
+    listRuns({ ...matching, status: filter === 'all' ? undefined : [filter], offset }),
+    filter === 'running'
+      ? listRuns({ ...matching, endedAfter: watchingSince, offset: finishedOffset })
+      : null,
+  ]);
+  if (finished === null) return { ...tab, finished };
+  // A run that ended between the two reads is in both.
+  const ended = new Set(finished.runs.map(run => run.id));
+  return { ...tab, runs: tab.runs.filter(run => !ended.has(run.id)), finished };
+}
+
+/** Every run of a project, or of the install, that has not ended. */
+export async function listActiveRuns(
+  codebaseId?: string
+): Promise<Pick<RunList, 'askedAt' | 'runs'>> {
+  const askedAt = performance.now();
+  const runs = new Map<string, Run>();
+  let offset = 0;
+  let page: RunList;
+  do {
+    page = await listRuns({ codebaseId, status: ACTIVE_STATUSES, offset });
+    for (const run of page.runs) runs.set(run.id, run);
+    offset += page.runs.length;
+  } while (page.runs.length > 0 && offset < page.total);
+  return { askedAt, runs: [...runs.values()] };
 }
 
 /**
@@ -67,7 +115,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
       .map(raw => {
-        const run = toRun(raw);
+        const run = toAttentionRun(raw);
         return { ...run, itemKey: itemKeys.get(run.id) ?? run.itemKey };
       }),
     stuck,
@@ -85,11 +133,21 @@ export async function getRun(
 ): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
-    run: toRun(res.run),
+    run: toDetailRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
     knownPaths: res.run.known_paths,
   };
+}
+
+/** The top-level nodes of the workflow the run ran, from the source it recorded. */
+export async function getRunGraph(runId: string): Promise<WorkflowGraphNode[]> {
+  const { nodes } = await requestJson('/api/workflows/runs/{runId}/graph', 'get', {
+    params: { runId },
+  });
+  return nodes
+    .filter(node => node.loopGroup === null)
+    .map(({ id, dependsOn, kind }) => ({ id, dependsOn, kind }));
 }
 
 /** The fields in which a cancel or an abandon answers what it left behind. */
@@ -204,17 +262,23 @@ export async function abandonRun(id: string): Promise<string | null> {
  */
 export type ArtifactFile = components['schemas']['ArtifactFile'];
 
-export async function listRunArtifacts(runId: string): Promise<ArtifactFile[]> {
-  const res = await requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
-  return res.files;
+/** A run's artifact files, and the paths the server could not read. */
+export type RunArtifacts = components['schemas']['ListArtifactsResponse'];
+
+export function listRunArtifacts(runId: string): Promise<RunArtifacts> {
+  return requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
 }
 
-/** Fetch a single artifact file as text (markdown or plain). */
-export async function fetchArtifact(runId: string, path: string): Promise<string> {
+/** Reads one artifact file. The server says which are not text; their bytes are not read here. */
+export async function fetchArtifact(runId: string, path: string): Promise<ArtifactContent> {
   const url = buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
     params: { runId, filename: path },
   });
   const res = await fetch(url);
   if (!res.ok) throw await failedResponse(res, url);
-  return res.text();
+  if (res.headers.get('content-type') === 'application/octet-stream') {
+    await res.body?.cancel();
+    return { kind: 'binary' };
+  }
+  return { kind: 'text', text: await res.text() };
 }

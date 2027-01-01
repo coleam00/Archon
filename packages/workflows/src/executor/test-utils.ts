@@ -108,6 +108,7 @@ mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeSafeDirectory: mock(async () => undefined),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   getDefaultBranch: mockGetDefaultBranch,
@@ -396,7 +397,7 @@ export function captureAdoptedRunDir(): () => string {
       '/artifacts',
       'main',
       'docs'
-    ).prompt;
+    );
     return undefined;
   });
   return () => substituted;

@@ -31,8 +31,8 @@ A workflow names its resource with `resource:`, and a rule can name one too. A n
 ## See what holds it
 
 ```bash
-archon capacity list          # each resource: its limit, who holds it, which paused runs go next, the queue
-archon ai capacity            # who holds a provider slot
+archon capacity list          # each resource: its limit, who holds it, which paused runs go next, the queue;
+                              # then who holds a provider slot
 archon workflow status --all  # live runs, and nodes that wait for a slot
 ```
 
@@ -68,8 +68,10 @@ Machines that share a PostgreSQL database share every limit. Each needs its own 
 A provider slot is freed when its process on the same machine is gone. Archon cannot check another machine. Make sure that process is gone, then:
 
 ```bash
-archon ai capacity                                  # shows the attempt id
+archon capacity list                                # shows the attempt id and its owner
 archon capacity release --attempt <attempt-id>
 ```
+
+Over HTTP, call `GET /api/capacity/list`, then `POST /api/capacity/release` with `{"attempt": "<attempt-id>"}`. A chat agent has both as tools. Anyone can list; releasing needs an admin. "This host" in the list is the host of the process that answers: over HTTP and chat, the server.
 
 `runs` and `providers` need `store: database`. With `store: files` they stop Archon at startup.

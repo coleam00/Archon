@@ -30,6 +30,7 @@ import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
+import { answered } from '../test-support/answered';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
 import { type QueuedStart, queuedStartLines } from './queued-start-text';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
@@ -591,11 +592,65 @@ describe('workflowStatusCommand', () => {
     });
     expect(printed).toContain('run-orphan');
     expect(printed).toContain('Owner:  unreachable');
-    expect(printed).toContain('resume: archon workflow resume --run run-orphan');
-    expect(printed).toContain('abandon: archon workflow abandon --run run-orphan');
+    expect(printed).toContain('continue it: archon workflow resume --run run-orphan');
+    expect(printed).toContain('end it: archon workflow abandon --run run-orphan');
     expect(printed).not.toContain('run-live');
     // The read moved nothing: the row is exactly as the store gave it.
     expect((await host.deps.store.getWorkflowRun('run-orphan'))?.status).toBe('running');
+  });
+
+  it('names only abandon for a lost run asked to stop, and for the lost sub-run of a paused parent', async () => {
+    const gone = { host: hostname(), pid: 424242 };
+    const at = '2026-12-01T10:00:00.000Z';
+    const lostRun = (id: string, metadata: Record<string, unknown> = {}) => {
+      const run = recordedOwnerRun(id, gone);
+      return { ...run, metadata: { ...run.metadata, ...metadata } };
+    };
+    const stopped = lostRun('run-stopped', { stop_requested: { at, by: null } });
+    const parentOf = (childId: string) => ({
+      ...lostRun(`parent-of-${childId}`, {
+        wait: {
+          owner: 'node',
+          nodeId: 'sub',
+          kind: 'children',
+          pauseId: 'sub-1',
+          waitingSince: at,
+          childRunIds: [childId],
+        },
+      }),
+      status: 'paused' as const,
+    });
+    const listed = [stopped, parentOf('child-stopped'), parentOf('child-pending')];
+    const rows = [
+      ...listed,
+      {
+        ...lostRun('child-stopped', { stop_requested: { at, by: null } }),
+        parent_run_id: 'parent-of-child-stopped',
+      },
+      {
+        ...lostRun('child-pending'),
+        status: 'pending' as const,
+        parent_run_id: 'parent-of-child-pending',
+      },
+    ];
+    const host = createTestWorkflowHost();
+    host.deps.store.getWorkflowRun = async id => {
+      const row = rows.find(run => run.id === id);
+      return row === undefined ? null : { ...mockWorkflowRun, ...row };
+    };
+    mockListDashboardRuns.mockResolvedValueOnce(statusRuns(listed));
+
+    await workflowStatusCommand(host, '/test/path', { all: true });
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain(`Status: running, stopping since ${at}`);
+    expect(printed).toContain('archon workflow abandon --run run-stopped');
+    expect(printed).toContain(
+      'Owner:  unreachable — waits on its sub-run child-stopped, which is running; end it'
+    );
+    expect(printed).toContain('archon workflow abandon --run child-stopped');
+    expect(printed).toContain('archon workflow abandon --run child-pending');
+    expect(printed).not.toContain('archon workflow resume');
+    expect(printed).not.toContain('abandon --run parent-of');
   });
 
   it('shows no outcome for an active run, even one an older binary wrote early', async () => {
@@ -1455,19 +1510,20 @@ describe('workflowGetCommand', () => {
     }
   );
 
-  it('exits 1 for a missing run, with {ok:false, error:not_found} under --json', async () => {
+  it('refuses a missing run, on stdout, with nothing beside the refusal under --json', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     (workflowDb.getWorkflowRun as ReturnType<typeof mock>)
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null);
 
-    // Exit 1 so `get <id> && ...` and CI checks react to a missing run.
-    expect(await workflowGetCommand(createTestWorkflowHost(), 'nope')).toBe(1);
-    expect(await workflowGetCommand(createTestWorkflowHost(), 'nope', true)).toBe(1);
+    const get = (json: boolean) =>
+      answered(workflowGetCommand(createTestWorkflowHost(), 'nope', json), json);
+    expect(await get(false)).toBe(2);
+    expect(consoleSpy.mock.calls).toEqual([['Workflow run not found: nope']]);
+    expect(await get(true)).toBe(2);
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
-      runId: 'nope',
-      error: 'not_found',
+      refusal: { code: 'unknown_run', message: 'Workflow run not found: nope' },
     });
   });
 
@@ -1514,15 +1570,16 @@ describe('workflowGetCommand', () => {
       });
     });
 
-    it('stays not_found for a withdrawn start, and says it was withdrawn', async () => {
+    it('refuses a withdrawn start as an unknown run, and says it was withdrawn', async () => {
       const { host } = startHost({ status: 'withdrawn' });
-      expect(await workflowGetCommand(host, id, true)).toBe(1);
+      expect(await answered(workflowGetCommand(host, id, true))).toBe(2);
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
         ok: false,
-        runId: id,
-        error: 'not_found',
-        message: 'The start was withdrawn before it ran.',
-        start: { status: 'withdrawn', receiptId: null },
+        refusal: {
+          code: 'unknown_run',
+          message: `Workflow run not found: ${id}\nThe start was withdrawn before it ran.`,
+          start: { status: 'withdrawn', receiptId: null },
+        },
       });
     });
   });
@@ -2774,8 +2831,7 @@ describe('workflowGetCommand', () => {
     expect(JSON.parse(firstJsonPayload(stdoutSpy))).toEqual({
       ok: false,
       runId: 'run-v',
-      error: 'workflow_events_unavailable',
-      message: `Failed to list workflow events: ${lost}`,
+      error: `Workflow run events unavailable: Failed to list workflow events: ${lost}`,
     });
   });
 });

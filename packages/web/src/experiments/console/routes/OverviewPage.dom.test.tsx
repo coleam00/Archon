@@ -24,7 +24,7 @@ afterEach(async () => {
   await unmount?.();
   unmount = undefined;
   // Once nothing subscribes, invalidating also clears the failed read's error.
-  for (const prefix of ['projects', 'board', 'pack-graph', 'runs']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'pack-graph', 'runs', 'attention']) invalidate(prefix);
 });
 
 /** An item merged today, so the pack has something on its board. */

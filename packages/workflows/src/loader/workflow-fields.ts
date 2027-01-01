@@ -26,7 +26,9 @@ import type {
   WorkflowInputSpec,
   WorkflowResultContract,
 } from '../schemas/workflow';
+import type { PackSettingSpec } from '../schemas/pack-settings';
 import { messageInput } from '../workflow-inputs';
+import type { numbersAsWritten } from './yaml';
 import { getLog } from './log';
 
 /**
@@ -201,8 +203,8 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 
 /**
  * Parse optional requires — the external-capability enum list (today only
- * `github`) that hard-blocks invocation when the originating user hasn't connected
- * that identity (see assertWorkflowRequirementsMet). Same warn-and-drop policy as
+ * `github`) that refuses a start or a resume when the run's user hasn't connected
+ * that identity (see unmetRequirement). Same warn-and-drop policy as
  * `tags`: invalid entries are dropped with a warning; an absent/empty list leaves
  * `requires` undefined. Without this parser the field is silently discarded at load and
  * the capability gate can never fire for a discovered workflow.
@@ -224,6 +226,16 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
   return deduped.length > 0 ? deduped : undefined;
 }
 
+/** What reading the default of an input that is also a setting of the workflow's pack needs. */
+interface PackSettingInputs {
+  /** Undefined without a pack, or when the pack declares none. */
+  readonly settings: Readonly<Record<string, PackSettingSpec>> | undefined;
+  /** Of the workflow file. */
+  readonly asWritten: ReturnType<typeof numbersAsWritten>;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun: boolean | undefined;
+}
+
 /**
  * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
  * an invalid spec, a non-identifier name (env mangling needs identifier names), or
@@ -232,13 +244,16 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
  * `default`, `from` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
  * is a load error: either reading would silently pick one meaning. An input that declares
  * `from` is never dropped: every mistake in it is a load error, since dropping it would let
- * the workflow start without the message it needs. The
+ * the workflow start without the message it needs. A number default of an input that is also a
+ * setting of the workflow's pack becomes its text as written, as in the pack's declaration and
+ * the project's file; where that text is not certain it is a load error. The
  * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
   raw: unknown,
-  filename: string
+  filename: string,
+  packSettings: PackSettingInputs
 ): ParsedField<Record<string, WorkflowInputSpec>> {
   if (raw === undefined) return { value: undefined };
   if (
@@ -250,11 +265,33 @@ export function parseInputs(
     getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
     return { value: undefined };
   }
-  const valid = validInputSpecs(raw as Record<string, unknown>, filename);
+  const authored = settingDefaultsAsWritten(raw as Record<string, unknown>, packSettings);
+  if ('error' in authored) return authored;
+  const valid = validInputSpecs(authored.inputs, filename);
   if (typeof valid === 'string') return { error: valid };
   const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
+}
+
+/** The authored inputs, with a number default of each pack setting as its written text. */
+function settingDefaultsAsWritten(
+  rawInputs: Record<string, unknown>,
+  { settings = {}, asWritten, admittedRun }: PackSettingInputs
+): { inputs: Record<string, unknown> } | { error: string } {
+  const inputs = { ...rawInputs };
+  for (const name of Object.keys(settings)) {
+    const spec = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
+    if (spec === null || typeof spec !== 'object' || !('default' in spec)) continue;
+    const written = asWritten(spec.default, 'inputs', name, 'default');
+    // A run already admitted keeps the parsed number: a refusal now would strand it.
+    if (typeof written === 'number' && admittedRun !== true)
+      return {
+        error: `Input '${name}' is a setting of this workflow's pack, and its number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes`,
+      };
+    inputs[name] = { ...spec, default: written };
+  }
+  return { inputs };
 }
 
 function validInputSpecs(

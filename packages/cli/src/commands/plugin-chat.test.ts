@@ -1,8 +1,12 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -24,7 +28,6 @@ import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface'
 import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
-import { installPinnedPlugin } from './plugin-install';
 
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());
@@ -42,7 +45,6 @@ const descriptor = {
   capabilities: { resultFooter: true, runEvents: true },
   policy: { workspaceRetention: 'age-based' },
   allowlist: { envVar: 'FIXTURE_ALLOWED' },
-  workflowCommand: { prefix: '/fixture ' },
 };
 const sentinel = 'SECRET-TOKEN-AND-USER-MESSAGE';
 let root: string;
@@ -214,7 +216,7 @@ async function command(
 
 async function snapshot(dir: string): Promise<Record<string, string>> {
   const result: Record<string, string> = {};
-  for (const entry of await readdir(dir, { recursive: true })) {
+  for (const entry of await pluginFolderEntries(dir)) {
     const file = Bun.file(join(dir, entry));
     if (await file.exists())
       result[entry] = createHash('sha256')
@@ -441,23 +443,4 @@ test('reserved identities conform to bundled adapters', () => {
     'github',
     'web',
   ]);
-});
-
-integration('image preparation checks the release commit before executing any bytes', async () => {
-  const env = await environment();
-  await configure();
-  await writeFile(marker, 'not executed');
-  await expect(installPinnedPlugin('owner/repo@v1', 'f'.repeat(40), env)).rejects.toThrow(
-    'expected ' + 'f'.repeat(40)
-  );
-  expect(await Bun.file(marker).text()).toBe('not executed');
-  expect(await readReceipts(env.pluginsDir)).toEqual([]);
-  await expect(installPinnedPlugin('owner/repo', commits.get('v1')!, env)).rejects.toThrow(
-    'explicit release tag'
-  );
-  await installPinnedPlugin('owner/repo@v1', commits.get('v1')!, env);
-  expect((await readReceipts(env.pluginsDir))[0]).toMatchObject({
-    tag: 'v1',
-    commit: commits.get('v1'),
-  });
 });

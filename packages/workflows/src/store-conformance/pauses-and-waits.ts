@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, test } from 'bun:test';
 import {
   executionClaim,
   WorkflowNotResumableError,
+  WorkflowRunPauseConflictError,
   continuablePauseCursor,
   deadlineWaitCursor,
   type IWorkflowStore,
@@ -17,6 +18,10 @@ import {
 } from '../schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from '../schemas/pause-cause';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '../schemas/continuation-give-up';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  continuationRefusal,
+} from '../schemas/continuation-refusal';
 import { heldRunOf, listAttentionQueue } from '../attention-queue';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import {
@@ -116,6 +121,21 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       const resumed = await store.resumeWorkflowRun(run.id);
       expect(resumed.metadata.wait).toBeUndefined();
       expect((await store.getWorkflowRun(run.id))?.metadata.wait).toBeUndefined();
+    });
+
+    test('refuses to pause a run that is no longer running, changing nothing', async () => {
+      const run = await running(store);
+      await store.cancelWorkflowRun(run.id);
+      const before = await store.getWorkflowRun(run.id);
+      const events = await store.listWorkflowEvents(run.id);
+      const refusal = await rejection(pauseAtAttention(store, run.id));
+      expect(refusal).toBeInstanceOf(WorkflowRunPauseConflictError);
+      expect(refusal).toMatchObject({
+        runId: run.id,
+        message: `Workflow run not found or not in running state (id: ${run.id})`,
+      });
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+      expect(await store.listWorkflowEvents(run.id)).toEqual(events);
     });
 
     test('refuses unknown wait fields without changing the run or events', async () => {
@@ -259,13 +279,14 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
         'wait_continued',
       ]);
       await store.resumeWorkflowRun(run.id);
-      expect(
-        await store.clearWorkflowWaitContext(
-          run.id,
-          { ...wait, resumeAt: schedule.deadlineAt },
-          completion
-        )
-      ).toEqual({ cleared: false });
+      for (const older of [
+        { ...wait, resumeAt: schedule.deadlineAt },
+        { ...wait, pauseId: 'older' },
+      ]) {
+        expect(await store.clearWorkflowWaitContext(run.id, older, completion)).toEqual({
+          cleared: false,
+        });
+      }
       const results = await eight(() => store.clearWorkflowWaitContext(run.id, wait, completion));
       expect(results.filter(result => result.cleared)).toHaveLength(1);
       const winner = results.find(result => result.cleared);
@@ -491,6 +512,29 @@ export function describePausesAndWaitsConformance(getHarness: () => WorkflowStor
       expect(await rejection(store.resumeWorkflowRun(run.id, cursor))).toBeInstanceOf(
         WorkflowNotResumableError
       );
+    });
+    test('a deferral records why the run was refused, and the next one or a resume clears it', async () => {
+      const run = await running(store);
+      await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
+      const paused = await store.getWorkflowRun(run.id);
+      const cursor = { kind: 'wait' as const, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
+      const refusal = continuationRefusal(paused?.metadata ?? {}, { message: 'not connected' });
+      const recorded = async () => {
+        const row = await store.getWorkflowRun(run.id);
+        return row === null ? undefined : row.metadata[CONTINUATION_REFUSED_METADATA_KEY];
+      };
+      const defer = (at: typeof cursor, refused?: typeof refusal) =>
+        store.deferWorkflowContinuation(run.id, schedule.deadlineAt, at, refused);
+
+      await defer({ ...cursor, nodeId: 'other' }, refusal);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      expect(await recorded()).toEqual(refusal);
+      await defer(cursor);
+      expect(await recorded()).toBeUndefined();
+      await defer(cursor, refusal);
+      await store.resumeWorkflowRun(run.id, cursor);
+      expect(await recorded()).toBeUndefined();
     });
     test('a question with a deadline is due from then on, among the timed rows until it is answered', async () => {
       const due = async (now: Date): Promise<string[]> =>

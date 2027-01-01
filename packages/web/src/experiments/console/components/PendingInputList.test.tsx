@@ -93,10 +93,19 @@ test('a paused run nothing can read or continue says why, and is not shown as wa
       reason: 'continuation_given_up',
       detail: 'the worktree it runs in was removed',
     },
+    {
+      ...base('unconnected'),
+      kind: 'unreadable',
+      reason: 'requirement_unmet',
+      detail: 'its user has no GitHub connection',
+    },
   ]);
   expect(shown[0]?.text).toContain('Repair needed');
   expect(shown[0]?.text).toContain('no gate recorded');
   expect(shown[1]?.text).toContain('Cannot continue');
   expect(shown[1]?.text).toContain('the worktree it runs in was removed');
-  for (const card of shown) expect(card.buttons).toEqual(['Abandon']);
+  expect(shown[2]?.text).toContain('GitHub not connected');
+  expect(shown[2]?.text).toContain('its user has no GitHub connection');
+  // Only the last can go on as it is, once its user connected.
+  expect(shown.map(card => card.buttons.includes('Resume'))).toEqual([false, false, true]);
 });

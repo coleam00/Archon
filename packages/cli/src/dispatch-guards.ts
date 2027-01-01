@@ -6,59 +6,24 @@
  * loading, provider registration, `main()` invocation) — so tests can pin
  * their messages in-process instead of paying a full interpreter startup per
  * case. Each guard returns the error message to print before exiting 1, or
- * undefined when the invocation is allowed.
+ * undefined when the invocation is allowed; `rejectInDryRun`, which refuses by
+ * who calls, returns a refusal instead.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
   DID_YOU_MEAN,
-  DRY_RUN_COMMANDS,
   NO_JSON_REASONS,
   UNADVERTISED_PATHS,
   declaredCommand,
   hasOwnDocument,
   modeOf,
+  openToDryRun,
 } from './accepted-flags';
 import type { CliFlag } from './args';
+import type { CallerRefusal } from './help-table/command-refusals';
 import { type Declarations, operationFlags, operationUsage } from './routes/operator-operations';
-
-/**
- * `workflow signal` continues an existing run in this process: the run it recorded on
- * (`continueSignaledWait`). A continuation keeps its model bindings and needs an
- * execution-capable host. `workflow resume` continues its run in a detached
- * `workflow run --internal-resume-run` owner, so it is not one.
- */
-export function isContinueSubcommand(subcommand: string | undefined): boolean {
-  return subcommand === 'signal';
-}
-
-/** What a continuation keeps from the start of the run, for each `workflow run` flag it refuses. */
-const KEPT_ON_CONTINUE = {
-  model: 'the model bindings',
-  input: 'the inputs',
-  'input-file': 'the inputs',
-  base: 'the base branch',
-} as const;
-
-/**
- * Rejects `workflow run` flags that a subcommand continuing an existing run would otherwise
- * ignore: the run keeps what it started with, so a silently dropped value would mislead.
- */
-export function rejectRunFlagsOnContinue(
-  subcommand: string | undefined,
-  values: Partial<Record<keyof typeof KEPT_ON_CONTINUE, unknown>>
-): string | undefined {
-  if (!isContinueSubcommand(subcommand)) return undefined;
-  for (const [flag, kept] of Object.entries(KEPT_ON_CONTINUE)) {
-    if (values[flag as keyof typeof KEPT_ON_CONTINUE] !== undefined)
-      return (
-        `Error: --${flag} cannot be used when continuing an existing workflow run. ` +
-        `The run keeps ${kept} it started with.`
-      );
-  }
-  return undefined;
-}
 
 /**
  * Refuses the first flag, in argv order, that the mode argv selects does not read (`modeOf`).
@@ -159,40 +124,34 @@ export function rejectWords(
   return wordRefusal(path, word, declarations);
 }
 
-/**
- * The refusal of words that name no command, or of a flag the command does not read. A
- * continuation's run flags are refused before other flags, with what the run keeps instead.
- */
+/** The refusal of words that name no command, or of a flag the command does not read. */
 export function rejectFlags(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
   declarations?: Declarations
 ): string | undefined {
-  const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
     rejectWords(positionals, values, declarations) ??
-    rejectRunFlagsOnContinue(continuation, values) ??
     rejectUndeclaredFlag(positionals, values, declarations)
   );
 }
 
 /**
  * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
- * change the install: an operation not declared `readOnly`, or a command `DRY_RUN_COMMANDS`
- * does not list.
+ * change the install (`openToDryRun`).
  */
 export function rejectInDryRun(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
   declarations?: Declarations
-): string | undefined {
+): CallerRefusal | undefined {
   const mode = modeOf(positionals, values, declarations);
-  const allowed =
-    mode?.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode?.path ?? '');
-  if (allowed) return undefined;
-  return (
-    `Error: archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
-    'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
-    'To test the steps after it, stub the node that calls it.'
-  );
+  if (mode !== undefined && openToDryRun(mode)) return undefined;
+  return {
+    code: 'dry_run',
+    message:
+      `archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
+      'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
+      'To test the steps after it, stub the node that calls it.',
+  };
 }

@@ -6,10 +6,7 @@ export type LoopChannels = Pick<LoopNode['loop'], LoopCompletionChannel>;
 
 /** What the dry run can conclude about one simulated iteration. */
 export type SimulatedCompletion =
-  | { kind: 'field' }
-  | { kind: 'assumed' }
-  | { kind: 'bash' }
-  | { kind: 'incomplete' };
+  { kind: 'field' } | { kind: 'assumed' } | { kind: 'bash' } | { kind: 'incomplete' };
 
 export function loopIterationCompletes(
   control: LoopChannels,

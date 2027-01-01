@@ -24,7 +24,8 @@ import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { WebAdapter } from './web';
 import { SSETransport, type SSEWriter } from './web/transport';
 import { MessagePersistence } from './web/persistence';
-import type { WorkflowEventBridge } from './web/workflow-bridge';
+import { WorkflowEventBridge } from './web/workflow-bridge';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import type { Conversation } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
 
@@ -322,6 +323,72 @@ test('background preparation bridges the worker and releases the bridge before a
   release();
   await finished;
   expect(calls).toEqual(['unsubscribe', 'lock']);
+});
+
+test('the end of a turn says the reply is stored before it releases the lock', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const transport = new SSETransport();
+  const { bridge } = makeAdapter();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    bridge
+  );
+  const received: { type: string; stored: number }[] = [];
+  adapter.registerStream('conv-1', {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      received.push({ type: JSON.parse(data).type, stored: mockAddMessage.mock.calls.length });
+    },
+  });
+
+  await adapter.sendMessage('conv-1', 'the reply');
+  await adapter.emitLockEvent('conv-1', false);
+
+  expect(received).toEqual([
+    { type: 'text', stored: 0 },
+    { type: 'messages_stored', stored: 1 },
+    { type: 'conversation_lock', stored: 1 },
+  ]);
+});
+
+test("the end of a run's node saves the worker's messages and says so", async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const transport = new SSETransport();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    new WorkflowEventBridge(transport)
+  );
+  const saved = Promise.withResolvers<unknown[][]>();
+  adapter.registerStream('worker', {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      if (JSON.parse(data).type === 'messages_stored') saved.resolve(mockAddMessage.mock.calls);
+    },
+  });
+  const emitter = getWorkflowEventEmitter();
+  await adapter.start();
+  emitter.registerRun('run-1', 'worker');
+  try {
+    await adapter.prepareBackgroundConversation({
+      workerConversationId: 'worker',
+      parentConversationId: 'parent',
+    });
+    await adapter.sendMessage('worker', 'node output');
+    emitter.emit({ type: 'node_completed', runId: 'run-1', nodeId: 'build', nodeName: 'build' });
+
+    expect(await saved.promise).toEqual([['db-1', 'assistant', 'node output', {}]]);
+  } finally {
+    emitter.unregisterRun('run-1');
+    await adapter.stop();
+  }
 });
 
 describe('WebAdapter.removeStream — tool tracking', () => {

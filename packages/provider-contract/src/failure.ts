@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoTime } from './iso-time';
 
 /**
  * Why a provider turn failed, as the provider classified it from its SDK's structured
@@ -35,7 +36,7 @@ export const providerFailureSchema = z.object({
   /** Vendor-advised wait before the next attempt, in milliseconds. */
   retryAfterMs: z.number().int().nonnegative().optional(),
   /** When an exhausted quota window reopens, or when a rate limit clears. */
-  resetAt: z.iso.datetime({ offset: true }).optional(),
+  resetAt: isoTime({ offset: true }).optional(),
   /**
    * The vendor's own words or code, kept for the operator and the logs. Diagnostic only:
    * nothing may branch on it, because a vendor rewording must never change behaviour.

@@ -54,12 +54,12 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
 | `run_failed` | A failed run that no `stopped` entry covers, such as [one on no item](#when-a-failure-on-no-item-closes). The failures of one timer or clock rule are one entry | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
-| `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon |
+| `owner_lost` | The process of a run is gone | Check that it is, then resume or abandon. After a cancel, or when the run never began, only abandon. A start that nothing runs: execute or abandon |
 | `owner_elsewhere` | A paused run waits for a child whose process ran on [another machine](/guides/stop-and-resume/#the-child-ran-on-another-machine) and was not seen for a while | Resume the child on the machine that the entry names |
 | `stalled` | A tool call makes no progress | Wait, stop that one process, or end the turn |
 | `unmet_hold` | An item is held [until something has landed](/guides/starts/#hold-an-item-until-something-has-landed), and that cannot happen as things stand | Do what the entry says for its cause. Withdrawing the hold starts the held work |
 | `overdue_wait` | An awaited event is late | Find out why, or withdraw the wait |
-| `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon |
+| `unreadable` | A paused run that Archon cannot continue | Read the reason, then resume or abandon. If its user has no GitHub connection, that user connects; a waker or a resume then continues the run. A run that was waiting on its child runs needs the resume |
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |

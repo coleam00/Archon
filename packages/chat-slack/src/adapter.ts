@@ -8,7 +8,6 @@ import {
 } from '@archon/chat-contract';
 import { formatCostFooter } from './blocks';
 import { logFailure, platformErrorOf } from './log';
-import { descriptor } from './descriptor';
 
 const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
 
@@ -22,6 +21,14 @@ function isBlockRejection(err: unknown): boolean {
   const answered = platformErrorOf(err);
   return answered !== undefined && BLOCK_REJECTIONS.has(answered);
 }
+
+// An app installed before the command went still shows it until its owner deletes it there, and
+// Slack reports an error for a command nobody handles.
+const REMOVED_COMMAND = '/archon-workflow';
+const REMOVED_COMMAND_REPLY =
+  `\`${REMOVED_COMMAND}\` does nothing any more. ` +
+  'Tell Archon what you want with `/archon <message>`, such as `/archon which workflows are there?`, ' +
+  'or use the CLI: `archon workflow list`, `archon workflow run`, and `archon workflow --help` for the rest.';
 
 export interface SlackMessageRef {
   channel: string;
@@ -180,15 +187,14 @@ export class SlackAdapter {
         thread_ts: 'thread_ts' in event ? event.thread_ts : undefined,
       });
     });
-    for (const [kind, name] of [
-      ['archon', '/archon'],
-      ['workflow', descriptor.workflowCommand.prefix.trimEnd()],
-    ] as const) {
-      this.app.command(name, async ({ command, ack, respond }) => {
-        await ack();
-        await this.slashCommand(command, respond, kind);
-      });
-    }
+    this.app.command('/archon', async ({ command, ack, respond }) => {
+      await ack();
+      await this.slashCommand(command, respond);
+    });
+    this.app.command(REMOVED_COMMAND, async ({ ack, respond }) => {
+      await ack();
+      await respond({ response_type: 'ephemeral', text: REMOVED_COMMAND_REPLY });
+    });
     this.app.error(async err => {
       logFailure('handler', err);
     });
@@ -199,22 +205,18 @@ export class SlackAdapter {
 
   private async slashCommand(
     command: SlashCommand,
-    respond: (message: { response_type: 'ephemeral'; text: string }) => Promise<unknown>,
-    kind: 'archon' | 'workflow'
+    respond: (message: { response_type: 'ephemeral'; text: string }) => Promise<unknown>
   ): Promise<void> {
     const raw = command.text.trim();
     if (!raw) {
       await respond({
         response_type: 'ephemeral',
-        text:
-          kind === 'archon'
-            ? 'Usage: `/archon <message>` — talk to Archon in this channel.'
-            : `Usage: \`${descriptor.workflowCommand.prefix}<subcommand>\` — \`list\`, \`reload\` or \`run <name> <args>\`. Run control (status, get, cancel, resume, abandon) and resetting saved sessions are \`archon workflow <verb>\` in the CLI, or the run's controls in the Web UI; a pause is answered with \`archon workflow answer --ref <ref>\`.`,
+        text: 'Usage: `/archon <message>` — talk to Archon in this channel.',
       });
       return;
     }
     // This is Slack's explicit command syntax, not an interpretation of chat prose.
-    if (kind === 'archon' && /^connect\s+github\b/i.test(raw)) {
+    if (/^connect\s+github\b/i.test(raw)) {
       await respond({
         response_type: 'ephemeral',
         text: 'Connect GitHub through the Archon Web UI or run `archon auth github`.',
@@ -225,10 +227,7 @@ export class SlackAdapter {
     try {
       const seed = await this.getApp().client.chat.postMessage({
         channel: command.channel_id,
-        text:
-          kind === 'archon'
-            ? `<@${command.user_id}> via /archon: ${raw}`
-            : `<@${command.user_id}> ran \`${descriptor.workflowCommand.prefix}${raw}\``,
+        text: `<@${command.user_id}> via /archon: ${raw}`,
       });
       seedTs = seed.ts;
     } catch (err) {
@@ -243,13 +242,13 @@ export class SlackAdapter {
     }
     await respond({
       response_type: 'ephemeral',
-      text: `Running \`${kind === 'archon' ? raw : `${descriptor.workflowCommand.prefix}${raw}`}\` — see thread for output.`,
+      text: `Running \`${raw}\` — see thread for output.`,
     });
     await this.receive({
       channel: command.channel_id,
       ts: seedTs,
       user: command.user_id,
-      text: kind === 'archon' ? raw : `/workflow ${raw}`,
+      text: raw,
     });
   }
 

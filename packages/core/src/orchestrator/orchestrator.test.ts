@@ -1,12 +1,10 @@
 // @archon-test-isolated
 import { unusedOperatorDeps } from '../test/operator-deps';
-import { startOperatorDeps, type StartAnswer } from '../test/start-operator-deps';
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { MockPlatformAdapter } from '../test/mocks/platform';
 import { createMockLogger } from '../test/mocks/logger';
-import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { Conversation, Codebase, Session } from '../types';
 import { ConversationNotFoundError } from '../types';
 import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/types';
@@ -103,56 +101,20 @@ const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebaseClaims: mockListCodebaseClaims,
-  listCodebaseRegistrations: async () =>
-    (await mockListCodebaseClaims()).map(row => ({
-      id: row.id,
-      name: row.name,
-      kind: row.kind,
-      stored_default_cwd: row.default_cwd,
-    })),
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
 }));
 
 const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() => Promise.resolve(null));
-const mockCreateSession = mock<typeof SessionDb.createSession>(() =>
-  Promise.resolve({
-    id: 'session-abc',
-    conversation_id: 'conv-123',
-    codebase_id: null,
-    ai_assistant_type: 'claude',
-    assistant_session_id: null,
-    active: true,
-    metadata: {},
-    started_at: new Date(),
-    ended_at: null,
-    parent_session_id: null,
-    transition_reason: null,
-    ended_reason: null,
-  })
-);
 const mockUpdateSession = mock<typeof SessionDb.updateSession>(() => Promise.resolve());
 const mockDeactivateSession = mock<typeof SessionDb.deactivateSession>(() => Promise.resolve());
-const mockTransitionSession = mock<typeof SessionDb.transitionSession>(
-  async (conversationId, reason, data) => {
-    const current = await mockGetActiveSession(conversationId);
-    if (current) {
-      await mockDeactivateSession(current.id, reason);
-    }
-    return mockCreateSession({
-      conversation_id: conversationId,
-      codebase_id: data.codebase_id,
-      ai_assistant_type: data.ai_assistant_type,
-      parent_session_id: current?.id,
-      transition_reason: reason,
-    });
-  }
+const mockTransitionSession = mock<typeof SessionDb.transitionSession>(() =>
+  Promise.resolve(mockSession)
 );
 
 mock.module('../db/sessions', () => ({
   getActiveSession: mockGetActiveSession,
-  createSession: mockCreateSession,
   updateSession: mockUpdateSession,
   deactivateSession: mockDeactivateSession,
   transitionSession: mockTransitionSession,
@@ -408,9 +370,7 @@ mock.module('../credentials/selection', () => ({
   selectCredential: mock(async (vendor: string) => ({ state: 'native' as const, vendor })),
 }));
 
-// Workflow DB mock — dispatchOrchestratorWorkflow now consults listResumableRunsByParentConversation
-// for all platforms (not just web), so this module must be stubbed even when these tests don't
-// exercise the resume path. The default null return keeps execution on the "fresh run" branch.
+// Workflow DB mock: the chat turn reads the conversation's paused run.
 mock.module('../db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
   requestRunStop: mock(async () => undefined),
@@ -419,9 +379,6 @@ mock.module('../db/workflows', () => ({
   getRunIdsByIsolationEnvId: mock(async (): Promise<string[]> => []),
   getWorkflowRunsByIds: mock(async () => []),
   getWorkflowRunForAttention: mock(async () => null),
-  listResumableRunsByParentConversation: mock<
-    typeof WorkflowDb.listResumableRunsByParentConversation
-  >(() => Promise.resolve([])),
   getPausedWorkflowRun: mock<typeof WorkflowDb.getPausedWorkflowRun>(() => Promise.resolve(null)),
   updateWorkflowRun: mock<typeof WorkflowDb.updateWorkflowRun>(() => Promise.resolve()),
 }));
@@ -513,7 +470,6 @@ function clearAllMocks(): void {
   mockListCodebaseClaims.mockClear();
   mockCreateCodebase.mockClear();
   mockGetActiveSession.mockClear();
-  mockCreateSession.mockClear();
   mockUpdateSession.mockClear();
   mockDeactivateSession.mockClear();
   mockTransitionSession.mockClear();
@@ -529,6 +485,7 @@ function clearAllMocks(): void {
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
   mockLoadConfig.mockClear();
+  mockLoadConfig.mockImplementation(() => Promise.resolve(baseConfig));
   mockExistsSync.mockClear();
   mockUpdateCodebase.mockClear();
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
@@ -552,7 +509,6 @@ describe('orchestrator-agent handleMessage', () => {
     mockGetOrCreateConversation.mockResolvedValue(mockConversation);
     mockListCodebaseClaims.mockResolvedValue([]);
     mockGetActiveSession.mockResolvedValue(null);
-    mockCreateSession.mockResolvedValue(mockSession);
     mockTransitionSession.mockResolvedValue(mockSession);
     mockGetAgentProvider.mockReturnValue(mockClient);
     mockGetProviderCapabilities.mockReturnValue(providerCapabilities);
@@ -579,76 +535,9 @@ describe('orchestrator-agent handleMessage', () => {
       expect(mockGetAgentProvider).not.toHaveBeenCalled();
     });
 
-    test('uses CommandResult workflow definition without rediscovery for /workflow run', async () => {
-      const workflowDefinition = makeTestResolvedWorkflow({
-        name: 'test-workflow',
-        description: 'A test workflow',
-      });
-      mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
-      mockGetCodebase.mockResolvedValue(mockCodebase);
-      mockHandleCommand.mockResolvedValue({
-        workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
-      });
-
-      const start = startOperatorDeps(mockCodebase, mockConversationWithProject);
-      await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
-        operatorDeps: start.deps,
-        actor: operator,
-      });
-
-      expect(mockDiscoverWorkflows).not.toHaveBeenCalled();
-      expect(start.written[0]?.bindings[0]?.launch.workflowName).toBe('test-workflow');
-    });
-
-    // #7908: the table's answer is the first and only status line a chat start gets.
-    describe('/workflow run says only what the table answered', () => {
-      async function runInChat(answer?: StartAnswer): Promise<{
-        onRunStarted: ReturnType<typeof mock>;
-        runId: string;
-      }> {
-        mockGetOrCreateConversation.mockResolvedValue(mockConversationWithProject);
-        mockGetCodebase.mockResolvedValue(mockCodebase);
-        mockHandleCommand.mockResolvedValue({
-          workflow: {
-            kind: 'start',
-            definition: makeTestResolvedWorkflow({ name: 'test-workflow' }),
-            args: '',
-          },
-        });
-        const start = startOperatorDeps(mockCodebase, mockConversationWithProject, answer);
-        const onRunStarted = mock(() => undefined);
-        await handleMessage(platform, 'chat-456', '/workflow run test-workflow', {
-          operatorDeps: start.deps,
-          actor: operator,
-          onRunStarted,
-        });
-        return { onRunStarted, runId: start.runId };
-      }
-
-      test('a refused start shows only the refusal', async () => {
-        const { onRunStarted } = await runInChat({
-          status: 'refused',
-          refusal: { reason: 'checkout_busy' },
-        });
-
-        expect(platform.sendMessage).toHaveBeenCalledTimes(1);
-        const text = String(platform.sendMessage.mock.calls[0]?.[1]);
-        expect(text.startsWith('The start of **test-workflow** was refused')).toBe(true);
-        expect(onRunStarted).not.toHaveBeenCalled();
-      });
-
-      test('an admitted start sends nothing itself and hands the run to the host to announce', async () => {
-        const { onRunStarted, runId } = await runInChat();
-
-        expect(platform.sendMessage).not.toHaveBeenCalled();
-        expect(onRunStarted).toHaveBeenCalledTimes(1);
-        expect(onRunStarted.mock.calls[0]?.[0]).toMatchObject({ runId });
-      });
-    });
-
     test('routes every in-conversation chat command to the command handler, not the agent', async () => {
       const commands = realCommandHandler.CHAT_COMMANDS.filter(c => c.phase === 'conversation');
-      expect(commands.map(c => c.name)).toContain('commands');
+      expect(commands.map(c => c.name)).toContain('status');
       mockHandleCommand.mockResolvedValue({ success: true, message: 'handled' });
 
       for (const { name } of commands) {
@@ -661,6 +550,7 @@ describe('orchestrator-agent handleMessage', () => {
           expect.anything(),
           `/${name}`,
           operator,
+          unusedOperatorDeps,
           platform
         );
       }
@@ -1004,9 +894,14 @@ describe('orchestrator-agent handleMessage', () => {
         Promise.resolve('/workspace/canonical')
       );
 
-      const seenRoots: (string | undefined)[] = [];
+      mockLoadConfig.mockImplementation(async cwd => ({
+        ...baseConfig,
+        commands: cwd === '/workspace/canonical' ? { folder: 'source-commands' } : {},
+      }));
+
+      const seenRoots: unknown[] = [];
       mockDiscoverWorkflows.mockImplementation(async (cwd, _loadConfig, roots) => {
-        if (cwd === '/workspace/project') seenRoots.push(roots?.project ?? undefined);
+        if (cwd === '/workspace/project') seenRoots.push(roots);
         return { workflows: [], errors: [] };
       });
 
@@ -1016,8 +911,13 @@ describe('orchestrator-agent handleMessage', () => {
       });
 
       expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith('/workspace/project');
-      // Discovery is pointed at the canonical repo's source, not the worktree's.
-      expect(seenRoots).toEqual(['/workspace/canonical']);
+      // Discovery is pointed at the canonical repo's source, under that repo's own settings.
+      expect(seenRoots).toEqual([
+        expect.objectContaining({
+          project: '/workspace/canonical',
+          config: expect.objectContaining({ command_folder: 'source-commands' }),
+        }),
+      ]);
     });
 
     test('handles workflow discovery failure gracefully', async () => {

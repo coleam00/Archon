@@ -44,7 +44,8 @@ import {
 } from './event-registration';
 import { provenanceOf } from './pack-apply-plan';
 import { parseLabellers } from './pack-target';
-import type { PlainExit } from '../utils/exit-codes';
+import type { PlainExit, RefusingPath } from '../utils/exit-codes';
+import { type CommandRefused, refused } from '../utils/print-refusal';
 
 /** The flags of the event commands, as the parser gives them. */
 export interface EventOptions {
@@ -91,38 +92,61 @@ async function readDocument(file: string): Promise<Document> {
   return value;
 }
 
-/** The one source or binding file among `matches`, or why there is not one. */
-function only<File extends { file: string }>(matches: readonly File[], none: string): File {
+/** The one source or binding file among `matches`; refuses, through its kind, none and several. */
+function only<File extends { file: string }>(
+  matches: readonly File[],
+  none: string,
+  refuse: { unknown(message: string): CommandRefused; several(message: string): CommandRefused }
+): File {
   const [match, ...others] = matches;
-  if (match === undefined) throw new Error(none);
+  if (match === undefined) throw refuse.unknown(none);
   if (others.length > 0)
-    throw new Error(
+    throw refuse.several(
       `${matches.map(({ file }) => file).join(' and ')} both match. Name the source with --source, or delete the file you do not mean.`
     );
   return match;
 }
 
-function sourceFile({ sources }: EventFiles, id: string): EventSourceFile {
+function sourceFile(
+  path: 'event source set' | 'event source remove',
+  { sources }: EventFiles,
+  id: string
+): EventSourceFile {
   return only(
     sources.filter(({ value }) => eventFileIds(value).sourceInstanceId === id),
-    `No event source '${id}' is configured. Configured: ${sourceIds(sources)}.`
+    `No event source '${id}' is configured. Configured: ${sourceIds(sources)}.`,
+    {
+      unknown: message => refused(path, { code: 'unknown_source', message }),
+      several: message => refused(path, { code: 'source_ambiguous', message }),
+    }
   );
 }
 
-function bindingFile(files: EventFiles, id: string, source?: string): EventBindingFile {
+function bindingFile(
+  path: 'event set' | 'event remove',
+  files: EventFiles,
+  id: string,
+  source?: string
+): EventBindingFile {
   return only(
     bindingFiles(files, id, source),
-    `No event binding '${id}'${source === undefined ? '' : ` of source '${source}'`} is registered. \`archon event list\` shows them.`
+    `No event binding '${id}'${source === undefined ? '' : ` of source '${source}'`} is registered. \`archon event list\` shows them.`,
+    {
+      unknown: message => refused(path, { code: 'unknown_binding', message }),
+      several: message => refused(path, { code: 'binding_ambiguous', message }),
+    }
   );
 }
 
 /** Refuses when `source`, or one of `bindings` with it, does not load. */
 async function assertLoads(
+  path: Extract<RefusingPath, `event ${string}add` | `event ${string}set`>,
   source: EventSourceEntry,
   bindings: readonly ConfiguredBinding[]
 ): Promise<void> {
   const problem = await loadProblem(source, bindings);
-  if (problem !== undefined) throw new Error(`Nothing was changed: ${problem}`);
+  if (problem !== undefined)
+    throw refused(path, { code: 'source_refused', message: `Nothing was changed: ${problem}` });
 }
 
 /** The document as its schema reads it, refusing one that does not. */
@@ -168,11 +192,21 @@ function settingsOf(held: unknown, options: EventOptions): Document | undefined 
  * added with it when it is named and the install does not have it, as `pack bindings --apply`
  * adds it; returns whether it was.
  */
-async function writeBinding(files: EventFiles, file: string, document: Document): Promise<boolean> {
+async function writeBinding(
+  path: 'event add' | 'event set',
+  files: EventFiles,
+  file: string,
+  document: Document
+): Promise<boolean> {
   const { sourceInstanceId, binding, settings } = parsed(eventBindingFileSchema, document, file);
   const source = plannedSource(files, sourceInstanceId, defaultGithubSource);
-  if ('refused' in source) throw new Error(`Nothing was changed: ${source.refused}`);
-  await assertLoads(source.entry, [{ binding, ...(settings && { settings }) }]);
+  if ('refused' in source) {
+    const message = `Nothing was changed: ${source.refused}`;
+    throw source.why === 'unreadable'
+      ? new Error(message)
+      : refused(path, { code: source.why, message });
+  }
+  await assertLoads(path, source.entry, [{ binding, ...(settings && { settings }) }]);
   if (source.created) await placeEventFile(files.directory, source.file, source.entry);
   await placeEventFile(files.directory, file, document);
   return source.created;
@@ -196,10 +230,18 @@ function sourceFor(files: EventFiles, given: Document, id: string, named?: strin
   const [source, ...more] = files.sources;
   const only = source && eventFileIds(source.value).sourceInstanceId;
   if (only !== undefined && more.length === 0) return only;
-  throw new Error(
+  throw refused(
+    'event add',
     files.sources.length === 0
-      ? 'No event source is configured, so the binding has nowhere to go. Add one first: archon event source add <file>'
-      : `Several event sources are configured. Name one with --source: ${sourceIds(files.sources)}.`
+      ? {
+          code: 'no_source',
+          message:
+            'No event source is configured, so the binding has nowhere to go. Add one first: archon event source add <file>',
+        }
+      : {
+          code: 'source_ambiguous',
+          message: `Several event sources are configured. Name one with --source: ${sourceIds(files.sources)}.`,
+        }
   );
 }
 
@@ -214,9 +256,10 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
     throw new Error(`${path} names no binding.bindingId, so it is not an event binding file.`);
   const unmoved = await unmovedFiles({});
   if (unmoved.length > 0)
-    throw new Error(
-      `Nothing was changed: this install still names ${unmoved.join(', ')}, which Archon no longer reads and which may hold this binding. Move it in first, so one event does not start work twice: ${EVENT_MOVE_COMMAND}. Then see what it brought before you add: archon event list`
-    );
+    throw refused('event add', {
+      code: 'not_moved',
+      message: `Nothing was changed: this install still names ${unmoved.join(', ')}, which Archon no longer reads and which may hold this binding. Move it in first, so one event does not start work twice: ${EVENT_MOVE_COMMAND}. Then see what it brought before you add: archon event list`,
+    });
   const files = await editableFiles();
   const sourceInstanceId = sourceFor(files, given, bindingId, options.source ?? owner);
   const [held] = bindingFiles(files, bindingId, sourceInstanceId);
@@ -230,6 +273,7 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
   );
   const file = held?.file ?? newEventFilePath(files, 'binding', { sourceInstanceId, bindingId });
   const sourceAdded = await writeBinding(
+    'event add',
     files,
     file,
     registeredDocument(held?.value, given, sourceInstanceId, settings)
@@ -249,7 +293,7 @@ async function addBinding(path: string, options: EventOptions): Promise<EventOut
 
 async function setBinding(id: string, options: EventOptions): Promise<EventOutcome> {
   const files = await editableFiles();
-  const held = bindingFile(files, id, options.source);
+  const held = bindingFile('event set', files, id, options.source);
   const { labels, labellers, noLabel, noLabellers } = options;
   if (labels === undefined && labellers === undefined && !noLabel && !noLabellers)
     throw new Error(
@@ -257,7 +301,7 @@ async function setBinding(id: string, options: EventOptions): Promise<EventOutco
     );
   const { settings: before, ...document } = isRecord(held.value) ? held.value : {};
   const settings = settingsOf(before, options);
-  await writeBinding(files, held.file, { ...document, ...(settings && { settings }) });
+  await writeBinding('event set', files, held.file, { ...document, ...(settings && { settings }) });
   return {
     result: { bindingId: id, file: held.file, settings: settings ?? {} },
     text: `Set event binding ${id}: ${held.file}. ${NEXT_PASS}`,
@@ -265,7 +309,7 @@ async function setBinding(id: string, options: EventOptions): Promise<EventOutco
 }
 
 async function removeBinding(id: string, options: EventOptions): Promise<EventOutcome> {
-  const { file } = bindingFile(await editableFiles(), id, options.source);
+  const { file } = bindingFile('event remove', await editableFiles(), id, options.source);
   await removeEventFile(file);
   return {
     result: { bindingId: id, file },
@@ -279,10 +323,11 @@ async function addSource(path: string): Promise<EventOutcome> {
   const files = await editableFiles();
   const { sourceInstanceId } = source;
   if (files.sources.some(({ value }) => eventFileIds(value).sourceInstanceId === sourceInstanceId))
-    throw new Error(
-      `Event source '${sourceInstanceId}' is already configured. Change it with archon event source set ${sourceInstanceId}, or edit its file.`
-    );
-  await assertLoads(source, []);
+    throw refused('event source add', {
+      code: 'source_exists',
+      message: `Event source '${sourceInstanceId}' is already configured. Change it with archon event source set ${sourceInstanceId}, or edit its file.`,
+    });
+  await assertLoads('event source add', source, []);
   const file = newEventFilePath(files, 'source', { sourceInstanceId });
   await placeEventFile(files.directory, file, document);
   return {
@@ -297,7 +342,7 @@ async function setSource(id: string, options: EventOptions): Promise<EventOutcom
     throw new Error(`Pass what to set: --every, --no-observe or --config.\n${USAGE}`);
   if (every !== undefined && noObserve) throw new Error('Pass --every or --no-observe, not both.');
   const files = await editableFiles();
-  const held = sourceFile(files, id);
+  const held = sourceFile('event source set', files, id);
   const { observe: before, ...document } = isRecord(held.value) ? held.value : {};
   const observe = noObserve
     ? undefined
@@ -316,6 +361,7 @@ async function setSource(id: string, options: EventOptions): Promise<EventOutcom
     ({ sourceInstanceId }) => sourceInstanceId === id
   )?.bindings;
   await assertLoads(
+    'event source set',
     source,
     (bindings ?? []).map(({ entry: { binding, settings } }) => ({
       binding,
@@ -337,12 +383,13 @@ async function loadedSet() {
 
 async function removeSource(id: string): Promise<EventOutcome> {
   const files = await editableFiles();
-  const { file } = sourceFile(files, id);
+  const { file } = sourceFile('event source remove', files, id);
   const named = files.bindings.filter(({ value }) => eventFileIds(value).sourceInstanceId === id);
   if (named.length > 0)
-    throw new Error(
-      `Event source '${id}' still has ${String(named.length)} binding(s): ${named.map(({ file, value }) => eventFileIds(value).bindingId ?? file).join(', ')}. Remove each first: archon event remove <binding-id> --source ${id}`
-    );
+    throw refused('event source remove', {
+      code: 'source_in_use',
+      message: `Event source '${id}' still has ${String(named.length)} binding(s): ${named.map(({ file, value }) => eventFileIds(value).bindingId ?? file).join(', ')}. Remove each first: archon event remove <binding-id> --source ${id}`,
+    });
   await removeEventFile(file);
   return {
     result: { source: id, file },

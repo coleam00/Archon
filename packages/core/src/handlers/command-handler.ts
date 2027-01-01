@@ -6,23 +6,14 @@
  */
 import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
-import type { WorkflowOperations } from '../operations/workflow-operations';
+import type { OperatorDeps } from '../operations/operator-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandReply, CommandResult, IPlatformAdapter } from '../types';
-import {
-  handleDetachProject,
-  handleRemoveProject,
-  handleSetProject,
-} from '../orchestrator/project-commands';
-import { createSqlWorkflowOperations } from '../workflows/sql-host';
-import { helpCommand, listProjectCommands, type ChatCommandHelp } from './commands/help';
+import type { Conversation, CommandReply, IPlatformAdapter } from '../types';
+import { handleDetachProject, handleSetProject } from '../orchestrator/project-commands';
+import { helpCommand, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
 import { handleResetCommand } from './commands/reset';
-import { REMOVED_CHAT_COMMANDS, findRemoved, removedCommandReply } from './commands/removed';
-import { WORKFLOW_COMMAND, handleWorkflowCommand } from './commands/workflow';
-import { handleInitCommand } from './commands/init';
-
-export { startWorkflow } from './commands/workflow';
+import { removedCommandFor, removedCommandReply } from './commands/removed';
 
 /** One chat command sent in a conversation that exists. */
 interface ChatCommandInput {
@@ -32,8 +23,8 @@ interface ChatCommandInput {
   /** The words after the command. */
   args: string[];
   actor: RunActor;
+  operatorDeps: OperatorDeps;
   surface: WorkflowCommandSurface;
-  operations: WorkflowOperations;
 }
 
 /** One chat command sent before its conversation row is created or inherits context. */
@@ -54,7 +45,7 @@ interface PreConversationCommandInput {
 export type ChatCommandRoute = { readonly name: string } & (
   | {
       readonly phase: 'conversation';
-      readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
+      readonly handler: (input: ChatCommandInput) => Promise<CommandReply> | CommandReply;
     }
   | {
       readonly phase: 'before-conversation';
@@ -78,26 +69,9 @@ async function projectReply(reply: Promise<string>): Promise<CommandReply> {
  */
 export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
-    name: WORKFLOW_COMMAND,
-    args: '<subcommand>',
-    summary: 'Run and drive workflows; the subcommands follow',
-    group: 'workflows',
-    phase: 'conversation',
-    handler: ({ conversation, args, surface }) =>
-      handleWorkflowCommand(conversation, args, surface),
-  },
-  {
-    name: 'remove-project',
-    args: '<id|name>',
-    summary: 'Remove a registered project',
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ message, actor }) => projectReply(handleRemoveProject(message, actor)),
-  },
-  {
     name: 'setproject',
-    args: '<id|name>',
-    summary: 'Bind this conversation to a registered project',
+    args: '<id|name|key>',
+    summary: 'Bind this conversation to a registered project, by id, name or key',
     group: 'projects',
     choosesProject: true,
     phase: 'conversation',
@@ -109,29 +83,15 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
   },
   {
     name: 'detach-project',
-    args: '"<current-project-name>"',
+    args: '<id|name|key>',
     summary:
-      'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
+      'Make this conversation neutral, naming its project by id, name or key, after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
     phase: 'before-conversation',
     handler: async ({ platform, conversationId, args, parentConversationId }) => ({
       success: true,
       message: await handleDetachProject(platform, conversationId, args, parentConversationId),
     }),
-  },
-  {
-    name: 'commands',
-    summary: "List this project's command files and the shared ones in ~/.archon/commands",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ conversation, surface }) => listProjectCommands(conversation, surface),
-  },
-  {
-    name: 'init',
-    summary: "Create the .archon folder in this conversation's project",
-    group: 'projects',
-    phase: 'conversation',
-    handler: ({ conversation, surface }) => handleInitCommand(conversation, surface),
   },
   {
     name: 'status',
@@ -145,8 +105,8 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
     summary: 'Clear conversation and start fresh',
     group: 'session',
     phase: 'conversation',
-    handler: ({ conversation, actor, operations }) =>
-      handleResetCommand(conversation, actor, operations),
+    handler: ({ conversation, actor, operatorDeps }) =>
+      handleResetCommand(conversation, actor, operatorDeps.operations),
   },
   {
     name: 'help',
@@ -158,20 +118,23 @@ export const CHAT_COMMANDS: readonly ChatCommand[] = [
 ];
 
 /**
- * The route for a typed command name. A removed command routes too, so it is answered
- * with its CLI replacement instead of reaching the AI turn; it is kept out of
- * `CHAT_COMMANDS`, so `/help` never lists it as a command.
+ * The route for a typed command. A removed command routes too, so it is answered with what
+ * replaces it instead of reaching the AI turn; it is kept out of `CHAT_COMMANDS`, so `/help`
+ * never lists it as a command.
  */
-export function findChatCommand(command: string): ChatCommandRoute | undefined {
+export function findChatCommand(
+  command: string,
+  args: readonly string[]
+): ChatCommandRoute | undefined {
   const entry = CHAT_COMMANDS.find(c => c.name === command);
   if (entry) return entry;
-  const removed = findRemoved(REMOVED_CHAT_COMMANDS, command);
+  const found = removedCommandFor(command, args);
   return (
-    removed && {
-      name: removed.name,
+    found && {
+      name: command,
       phase: 'conversation',
       handler: ({ conversation }) =>
-        removedCommandReply(`/${removed.name}`, removed, conversation.id),
+        removedCommandReply(found.typed, found.removed, conversation.id),
     }
   );
 }
@@ -185,16 +148,16 @@ export async function handleCommand(
   conversation: Conversation,
   message: string,
   actor: RunActor,
-  surface: WorkflowCommandSurface = {},
-  operations: WorkflowOperations = createSqlWorkflowOperations()
-): Promise<CommandResult> {
+  operatorDeps: OperatorDeps,
+  surface: WorkflowCommandSurface = {}
+): Promise<CommandReply> {
   const { command, args } = parseSlashCommand(message);
-  const entry = findChatCommand(command);
+  const entry = findChatCommand(command, args);
   if (entry?.phase !== 'conversation') {
     return {
       success: false,
       message: `Unknown command: /${command}\n\nType /help to see available commands.`,
     };
   }
-  return entry.handler({ conversation, message, args, actor, surface, operations });
+  return entry.handler({ conversation, message, args, actor, operatorDeps, surface });
 }

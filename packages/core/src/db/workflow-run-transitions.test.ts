@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import { mockWorkflowRun } from '../test/mocks/workflow-run';
 
 const mockQuery = createMockQuery();
@@ -18,7 +19,7 @@ mock.module('./connection', () => ({
     query: () => Promise.resolve(createQueryResult([])),
     withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
   }),
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql' as const,
 }));
 
@@ -34,7 +35,7 @@ describe('workflow run transitions', () => {
   });
 
   describe('metadata serialization', () => {
-    test.each(['github_context', 'ai_configuration', 'parent_node_id'])(
+    test.each(['ai_configuration', 'parent_node_id'])(
       'throws when critical %s metadata fails to serialize',
       async key => {
         const circularObj: Record<string, unknown> = { [key]: 'required' };
@@ -90,6 +91,7 @@ describe('workflow run transitions', () => {
 
   test('a conversation reset rolls back instead of reporting a stale snapshot count', async () => {
     mockQuery
+      .mockResolvedValueOnce(createQueryResult([])) // the items whose turns it takes
       .mockResolvedValueOnce(createQueryResult([{ ...mockWorkflowRun, status: 'paused' as const }]))
       .mockResolvedValueOnce(createQueryResult([], 0));
 

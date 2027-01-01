@@ -57,8 +57,7 @@ export type Restart = { kind: 'serve'; pid: number; port: number } | { kind: 'ha
  * none. `unavailable` when they could not be looked up, which does not stop the update.
  */
 export type CrossedPages =
-  | { status: 'read'; pages: UpgradingPage[] }
-  | { status: 'unavailable'; reason: string };
+  { status: 'read'; pages: UpgradingPage[] } | { status: 'unavailable'; reason: string };
 
 interface ReportBase {
   ok: boolean;

@@ -6,7 +6,8 @@ import { ProjectRow } from './ProjectRow';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import { waitingCount } from '../lib/pending-input';
+import { readPreference, writePreference } from '../lib/browser-preference';
+import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
@@ -65,20 +66,8 @@ const RAIL_MAX = 440;
 const RAIL_DEFAULT = 280;
 
 function readRailWidth(): number {
-  try {
-    const v = parseInt(localStorage.getItem(RAIL_WIDTH_KEY) ?? '', 10);
-    return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
-  } catch {
-    return RAIL_DEFAULT;
-  }
-}
-
-function writeRailWidth(w: number): void {
-  try {
-    localStorage.setItem(RAIL_WIDTH_KEY, String(w));
-  } catch {
-    /* ignore */
-  }
+  const v = parseInt(readPreference(RAIL_WIDTH_KEY) ?? '', 10);
+  return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
 }
 
 const RAIL_NAV_LINK_CLASS =
@@ -149,15 +138,10 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
 
 /**
  * The Needs you link with how many things wait: what the Needs you page lists, counted from
- * the same read by the same `waitingCount`. It is its own cache entry, outside the
- * `runs` keys every node event refetches: the attention stream and a run's status changes
- * refresh it. So the count costs one attention list request when the Console opens and one each
- * time a run changes status or something starts or stops waiting, whatever page is open.
+ * the same read by the same `waitingCount`.
  */
 export function NeedsYouLink(): ReactElement {
-  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data } = useInstallAttention();
   const count = data === undefined ? 0 : waitingCount(data);
   return (
     <RailNavLink
@@ -257,7 +241,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       setResizing(false);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      writeRailWidth(latest);
+      writePreference(RAIL_WIDTH_KEY, String(latest));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);

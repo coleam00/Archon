@@ -42,13 +42,10 @@ export async function announceRunStart(
   dispatch: RunDispatch,
   paths: { logDir: string; outputRoot: string }
 ): Promise<void> {
-  const { issueContext } = opts;
   getLog().info(
     {
       workflowName: workflow.name,
       workflowRunId: workflowRun.id,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'workflow_starting'
   );
@@ -176,13 +173,12 @@ function recordStartEvents(
       );
     });
 
-  // Keys the engine dropped from this run's YAML (#2213). Recorded here rather
-  // than at the chat/console dispatch site for two reasons: every run reaches
-  // this line whatever surface started it (CLI and REST included, which have no
-  // conversation to post into), and the record is therefore written by a path
-  // that a failed `platform.sendMessage` cannot touch. That notification stays
-  // best-effort; this is the durable trace behind it, readable via
-  // `archon workflow get <id> --verbose` and the events API.
+  // Keys the engine dropped from this run's YAML (#2213). Every fresh run, a
+  // `workflow:` child included, brings the warnings of the definition it froze,
+  // whatever surface started it; a resume brings none, so they are recorded once.
+  // The chat message and the lines `workflow run` prints are best-effort; this is
+  // the durable trace, readable via `archon workflow get <id> --verbose` and the
+  // events API.
   const { parseWarnings } = opts;
   if (parseWarnings && parseWarnings.length > 0) {
     deps.store

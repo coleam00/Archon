@@ -21,6 +21,7 @@ import {
   skipCauseSchema,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { failuresNoJoinTook } from './fan-out-failures';
 import { shortError } from './short-error';
 import { observeArtifactManifest } from './terminal-artifact-manifest';
 import {
@@ -637,6 +638,20 @@ export function terminalArtifactsFor(
   };
 }
 
+/** The earliest node still failed whose failure no composed fan-out's join took, or null. */
+function firstFailedNode(
+  { failureOrder }: NodeEventFold,
+  reads: readonly NodeRowRead[]
+): string | null {
+  const failures = [...failureOrder]
+    .sort((left, right) => left[1] - right[1])
+    .map(([path, index]) => {
+      const read = reads[index];
+      return (read?.readable ? read.record : undefined) ?? { path };
+    });
+  return failuresNoJoinTook(failures)[0]?.path ?? null;
+}
+
 /** Fold ordered durable events; never reconstruct producer values from artifact contents. */
 export function buildTerminalRecord(input: {
   run: Pick<WorkflowRun, 'id' | 'status' | 'outcome' | 'completed_outcome' | 'metadata'>;
@@ -644,8 +659,8 @@ export function buildTerminalRecord(input: {
   artifacts: ArtifactManifest;
 }): TerminalRecord {
   const { run, events, artifacts } = input;
-  const folded = foldNodeEvents(run, events);
-  const { nodes, failureOrder } = folded;
+  const reads = events.map(event => readNodeRow(run.id, event));
+  const folded = foldNodeRows(run, reads);
   const worktreeDisposition = readWorktreeDisposition(run);
   const resultCommit = readResultCommit(run);
   return terminalRecordSchema.parse({
@@ -654,8 +669,8 @@ export function buildTerminalRecord(input: {
     outcome: run.outcome,
     completed_outcome: run.completed_outcome,
     error: typeof run.metadata?.error === 'string' ? run.metadata.error : null,
-    first_failed_node: [...failureOrder].sort((left, right) => left[1] - right[1])[0]?.[0] ?? null,
-    nodes: [...nodes.values()],
+    first_failed_node: firstFailedNode(folded, reads),
+    nodes: [...folded.nodes.values()],
     returns: selectRecordedReturn(folded),
     artifacts,
     ...(worktreeDisposition ? { worktree_disposition: worktreeDisposition } : {}),

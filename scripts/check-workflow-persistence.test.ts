@@ -1,9 +1,9 @@
-import { expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { findPersistenceImports } from './check-workflow-persistence';
+import { findPersistenceImports, persistenceConsumerFiles } from './check-workflow-persistence';
 
 const track = trackTempRoots();
 
@@ -86,9 +86,48 @@ test('the persistence boundary follows resolved modules and symbols', () => {
   }
 });
 
-test('a missing consumer fails the check instead of dropping out of it', () => {
-  const root = track(mkdtempSync(join(tmpdir(), 'workflow-persistence-')));
-  expect(() => findPersistenceImports(root, ['gone.ts'])).toThrow(
-    'Workflow persistence consumer does not exist: gone.ts'
-  );
+describe('persistenceConsumerFiles', () => {
+  const db = 'packages/core/src/db/connection.ts';
+  const command = 'packages/cli/src/commands/workflow-new.ts';
+  const consumers = ['packages/cli/src/commands/workflow'];
+  const fixture = (): string => {
+    const root = track(mkdtempSync(join(tmpdir(), 'workflow-persistence-')));
+    const write = (path: string, content: string): void => {
+      mkdirSync(join(root, path, '..'), { recursive: true });
+      writeFileSync(join(root, path), content);
+    };
+    write('tsconfig.json', JSON.stringify({ compilerOptions: { module: 'Preserve' } }));
+    write(db, 'export const getDatabase = 1;');
+    const source = "import { getDatabase } from '../../../core/src/db/connection';";
+    for (const file of [command, 'packages/cli/src/commands/workflow-new.test.ts']) {
+      write(file, source);
+    }
+    write('packages/cli/src/commands/forge.ts', source);
+    return root;
+  };
+
+  test('a new file under a prefix is checked without being named; its test is not', () => {
+    const root = fixture();
+    const files = persistenceConsumerFiles(root, { consumers, exceptions: [] });
+    expect(files).toEqual([command]);
+    const violations = findPersistenceImports(root, files);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toStartWith(`${command}:1:`);
+  });
+
+  test('a named exception is left out, and one whose file is gone fails', () => {
+    const root = fixture();
+    const except = (file: string) =>
+      persistenceConsumerFiles(root, { consumers, exceptions: [{ file, reason: 'fixture' }] });
+    expect(except(command)).toEqual([]);
+    const gone = 'packages/cli/src/commands/workflow-gone.ts';
+    expect(() => except(gone)).toThrow(gone);
+  });
+
+  test('a prefix that matches no file fails instead of dropping out', () => {
+    const gone = 'packages/cli/src/commands/gone.ts';
+    expect(() =>
+      persistenceConsumerFiles(fixture(), { consumers: [...consumers, gone], exceptions: [] })
+    ).toThrow(gone);
+  });
 });

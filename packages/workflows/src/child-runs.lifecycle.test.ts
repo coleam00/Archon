@@ -1259,8 +1259,8 @@ nodes:
     const store = new InMemoryStore();
     const platform = {
       ...makePlatform(),
-      // Mirrors the Slack adapter: its registered slash command is `/archon-workflow`.
-      formatWorkflowCommand: (command: string) => `/archon-workflow ${command}`,
+      // A surface with a spelling of its own.
+      formatWorkflowCommand: (command: string) => `/runs ${command}`,
     };
     await executeWorkflow(
       makeDeps(store),
@@ -1280,7 +1280,7 @@ nodes:
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
     // Spelled for the run's own surface; the child's attention read names its ref.
-    expect(notice).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
+    expect(notice).toContain(`See how to answer it: \`/runs attention ${child!.id}\``);
     expect(notice).not.toMatch(/approve|reject|respond/);
     expect(parentRun?.metadata.approval).toBeUndefined();
     expect(parentRun?.metadata.pause_cause).toBe('child');
@@ -1689,6 +1689,44 @@ nodes:
     expect([...store.runs.values()].every(r => r.status === 'failed')).toBe(true);
   });
 
+  it('re-drives a failed child whose workflow a newer rule refuses, and starts no new one', async () => {
+    const child = (body: string): string =>
+      `\nname: child-context\ndescription: fails once\nnodes:\n  - id: attempt\n    bash: "test -f context-marker || { touch context-marker; exit 3; }"\n${body}`;
+    await writeWorkflow('child-context', child(''));
+    await writeWorkflow(
+      'parent-context',
+      '\nname: parent-context\ndescription: parent\nnodes:\n  - id: sub\n    workflow: child-context\n'
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-context');
+    const drive = (options = {}): ReturnType<typeof executeWorkflow> =>
+      executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        options
+      );
+    await drive();
+    const [parentRun] = [...store.runs.values()].filter(r => r.workflow_name === 'parent-context');
+    // The child started before its workflow became one the loader refuses (#8977).
+    await writeWorkflow(
+      'child-context',
+      child('  - id: fix\n    prompt: "Fix this: $CONTEXT"\n    depends_on: [attempt]\n')
+    );
+    const resumed = await drive({ preCreatedRun: await store.resumeWorkflowRun(parentRun.id) });
+    expect(resumed.success).toBe(true);
+
+    const fresh = await drive();
+    expect(fresh.success).toBe(false);
+    const childRuns = [...store.runs.values()].filter(r => r.workflow_name === 'child-context');
+    expect(childRuns.map(r => r.status)).toEqual(['completed']);
+  });
+
   it('resume-through-parent re-drives a failed child once; a cancelled child fails the node', async () => {
     // Child fails on the first pass, succeeds on the second (marker file).
     await writeWorkflow(
@@ -1699,6 +1737,7 @@ description: fails once then succeeds
 nodes:
   - id: attempt
     bash: "test -f flaky-marker && echo recovered || { touch flaky-marker; exit 3; }"
+    env: { IGNORED: dropped }
 `
     );
     await writeWorkflow(
@@ -1759,6 +1798,10 @@ nodes:
       e => e.event_type === 'node_completed' && e.step_name === 'sub'
     );
     expect(String(subCompleted?.data?.node_output)).toContain('recovered');
+    // The child's ignored key is on the child's record alone, and the re-drive did not repeat it.
+    const ignored = store.events.filter(e => e.event_type === 'workflow_parse_warnings');
+    expect(ignored.map(e => e.workflow_run_id)).toEqual([flakyRuns[0].id]);
+    expect(String(ignored[0]?.data?.warnings)).toContain("unknown key 'env'");
 
     // Separately: a child cancelled out-of-band fails the node on re-entry.
     await writeWorkflow(

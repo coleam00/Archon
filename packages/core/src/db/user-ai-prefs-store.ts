@@ -367,9 +367,3 @@ export async function setUserDefault(
   }
   getLog().debug({ userId, column: 'default' }, 'db.user_ai_prefs_set_completed');
 }
-
-/** Delete the user's prefs row entirely. Idempotent. */
-export async function clearUserAiPrefs(userId: string): Promise<void> {
-  await pool.query('DELETE FROM remote_agent_user_ai_prefs WHERE user_id = $1', [userId]);
-  getLog().debug({ userId }, 'db.user_ai_prefs_clear_completed');
-}

@@ -25,9 +25,6 @@ features:
     - command: /archon
       description: Talk to Archon in a new thread
       usage_hint: "<message>"
-    - command: /archon-workflow
-      description: List or run workflows
-      usage_hint: "list | run <name> <message>"
 oauth_config:
   scopes:
     bot:
@@ -82,7 +79,7 @@ Restart `archon serve`. Then invite the bot to a channel: `/invite @archon`.
 
 - In a channel, mention the bot: `@archon /setproject my-app`, then ask or tell it what to do. The project counts for that thread. In a direct message you need no mention.
 - `/archon <message>` always opens a new thread. To go on in a thread, mention the bot in it.
-- `/archon-workflow run <name> <message>` starts a workflow.
+- To start a workflow, say so: `@archon run the review workflow on this branch`.
 - Runs started in one thread share one worktree. The thread stays free while a run works.
 
 A run posts its progress in the thread, asks its questions with buttons, and ends with its result. The message that started it gets a mark for running, done or failed. **Only the person who started a run, or an admin, can answer or cancel it.** People who write to the bot start as members; see [security](/reference/security/) to make someone an admin.

@@ -6,8 +6,8 @@ import { MemoryRouter } from 'react-router';
 import { RunActionBar } from './RunActionBar';
 import { PendingInputList } from './PendingInputList';
 import { NO_ITEM_ASKS } from './ItemAsksSection';
-import { toRun } from '../primitives/run';
-import { detailFixture } from '../primitives/run.test-fixtures';
+import { toAttentionRun, toDetailRun } from '../primitives/run';
+import { detailFixture, attentionRun, detailRun } from '../primitives/run.test-fixtures';
 
 function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
   let click: (() => void) | undefined;
@@ -34,19 +34,21 @@ function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
 }
 
 test('the Resume action on a provider-limit card dispatches one resume request', async () => {
-  const run = toRun({
-    id: 'needs-resume',
-    workflow_name: 'rotate',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-10-12T00:00:00.000Z',
-    attention: {
-      kind: 'usage_limit',
-      runId: 'needs-resume',
-      nodeId: 'hold',
-      resumeAt: '2026-10-12T05:00:00.000Z',
-    },
-  });
+  const run = toAttentionRun(
+    attentionRun({
+      id: 'needs-resume',
+      workflow_name: 'rotate',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-10-12T00:00:00.000Z',
+      attention: {
+        kind: 'usage_limit',
+        runId: 'needs-resume',
+        nodeId: 'hold',
+        resumeAt: '2026-10-12T05:00:00.000Z',
+      },
+    })
+  );
   let click: (() => void) | undefined;
   function Probe(): ReactElement | null {
     const element = RunActionBar({ run });
@@ -91,14 +93,16 @@ test('the Resume action on a provider-limit card dispatches one resume request',
 
 test('a provider-limit wait in the list shows its reset, Resume and Abandon, and no gate controls', () => {
   const resumeAt = '2026-10-12T05:00:00.000Z';
-  const run = toRun({
-    id: 'limited',
-    workflow_name: 'rotate',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-10-12T00:00:00.000Z',
-    attention: { kind: 'usage_limit', runId: 'limited', nodeId: 'implement', resumeAt },
-  });
+  const run = toAttentionRun(
+    attentionRun({
+      id: 'limited',
+      workflow_name: 'rotate',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-10-12T00:00:00.000Z',
+      attention: { kind: 'usage_limit', runId: 'limited', nodeId: 'implement', resumeAt },
+    })
+  );
   const html = renderToStaticMarkup(
     <MemoryRouter>
       <PendingInputList
@@ -121,14 +125,16 @@ test.each([
   ['unknown', false],
   ['reachable', false],
 ] as const)('a running run whose owner is %s offers Abandon: %s', (observation, offered) => {
-  const run = toRun({
-    id: 'orphan',
-    workflow_name: 'implement',
-    codebase_id: null,
-    status: 'running',
-    started_at: '2026-10-12T00:00:00.000Z',
-    owner_observation: observation,
-  });
+  const run = toDetailRun(
+    detailRun({
+      id: 'orphan',
+      workflow_name: 'implement',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-10-12T00:00:00.000Z',
+      owner_observation: observation,
+    })
+  );
   const html = renderToStaticMarkup(
     <MemoryRouter>
       <RunActionBar run={run} />
@@ -146,24 +152,26 @@ test.each([
 ] as const)(
   'Abandon on a %s run sends one abandon request only when confirmed (%s)',
   async (status, confirmed) => {
-    const run = toRun({
-      id: 'abandon-run',
-      workflow_name: 'implement',
-      codebase_id: null,
-      status,
-      started_at: '2026-10-12T00:00:00.000Z',
-      owner_observation: 'unreachable',
-      ...(status === 'paused'
-        ? {
-            attention: {
-              kind: 'usage_limit',
-              runId: 'abandon-run',
-              nodeId: 'implement',
-              resumeAt: '2026-10-12T05:00:00.000Z',
-            },
-          }
-        : {}),
-    });
+    const run = toDetailRun(
+      detailRun({
+        id: 'abandon-run',
+        workflow_name: 'implement',
+        codebase_id: null,
+        status,
+        started_at: '2026-10-12T00:00:00.000Z',
+        owner_observation: 'unreachable',
+        ...(status === 'paused'
+          ? {
+              attention: {
+                kind: 'usage_limit',
+                runId: 'abandon-run',
+                nodeId: 'implement',
+                resumeAt: '2026-10-12T05:00:00.000Z',
+              },
+            }
+          : {}),
+      })
+    );
     let click: (() => void) | undefined;
     function Probe(): ReactElement | null {
       const element = RunActionBar({ run });
@@ -212,14 +220,16 @@ test.each([
 ] as const)(
   'a failed run whose record %s (%s) offers Re-run, and Resume only when allowed',
   (_, refusal, resume) => {
-    const run = toRun({
-      id: 'failed-run',
-      workflow_name: 'implement',
-      codebase_id: 'project-1',
-      status: 'failed',
-      started_at: '2026-10-12T00:00:00.000Z',
-      resume_refusal: refusal,
-    });
+    const run = toDetailRun(
+      detailRun({
+        id: 'failed-run',
+        workflow_name: 'implement',
+        codebase_id: 'project-1',
+        status: 'failed',
+        started_at: '2026-10-12T00:00:00.000Z',
+        resume_refusal: refusal,
+      })
+    );
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <RunActionBar run={run} />
@@ -230,22 +240,22 @@ test.each([
   }
 );
 
-test('a run ended by its own cancel node, with no project to re-run in, says the workflow ended it', () => {
-  const run = toRun({
-    id: 'ended-by-node',
-    workflow_name: 'implement',
-    codebase_id: null,
-    status: 'cancelled',
-    started_at: '2026-10-12T00:00:00.000Z',
-    metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
-  });
+test('an ended run with no project to re-run in asks for one, and leaves its state to the header', () => {
+  const run = toDetailRun(
+    detailRun({
+      id: 'ended-by-node',
+      workflow_name: 'implement',
+      codebase_id: null,
+      status: 'cancelled',
+      started_at: '2026-10-12T00:00:00.000Z',
+      metadata: { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } },
+    })
+  );
   const document = new Window().document;
   document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
       <RunActionBar run={run} />
     </MemoryRouter>
   );
-  expect(document.body.textContent).toContain(
-    'This run was ended by the workflow. Choose a project to start a new run.'
-  );
+  expect(document.body.textContent).toBe('Choose a project to start a new run.');
 });

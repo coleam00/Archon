@@ -17,6 +17,7 @@ import {
   type AdmissionConfig,
 } from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
+import type { HostQueueDrain } from '@archon/workflows/host-start-decision';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
@@ -82,7 +83,7 @@ import {
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
-import { recordRefusalRunsSeen } from './refused-starts';
+import { recordRefusalFacts } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { heldIntent } from './install-hold';
@@ -323,10 +324,9 @@ export async function admitPendingRun(input: {
  * promised to another start while it waited goes back to preparation, whose own admission
  * refuses it on its receipt (`promisedBranch`).
  */
-export async function drainResourceStarts(options: {
-  resource: string;
-  hostId: string;
-}): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
+export async function drainResourceStarts(
+  options: HostQueueDrain
+): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
     nameTransaction(query, 'admission.drain');
@@ -335,7 +335,7 @@ export async function drainResourceStarts(options: {
     const { capacity } = await lockResourceSlotForAdmission(query, facts.config, options.resource);
     const slot = await resourceStartOccupancy(query, facts, options.resource, capacity);
     const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
-    for (const start of await drainAdmits(query, facts, options.hostId, options.resource, slot)) {
+    for (const start of await drainAdmits(query, facts, options, slot)) {
       if (await promisedBranch(query, start.launch)) {
         const origin = readResourceStartOrigin(start.launch.run.metadata);
         const launch =
@@ -653,7 +653,7 @@ export async function completeStartBindingPreparation(
           storedBindingRefusal('start_limit', { limit: counted.limit }),
         ]
       );
-      await recordRefusalRunsSeen(query, input);
+      await recordRefusalFacts(query, input);
       return { status: 'refused', reason: counted.refused };
     }
     // Prepared again after a drain sent it back: its earlier request, withdrawn and detached, has

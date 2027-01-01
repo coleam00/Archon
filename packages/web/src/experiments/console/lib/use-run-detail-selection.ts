@@ -1,25 +1,10 @@
 import { useCallback, useLayoutEffect } from 'react';
 import { useSearchParams } from 'react-router';
 import { DETAIL_VIEWS, type DetailView, type NodeFilterOption } from '../components/StreamToolbar';
+import { readPreference, writePreference } from './browser-preference';
 
 const VIEW_KEY = 'archon.console.detailView';
 const NODE_KEY = 'archon.console.runNodeSelection';
-
-function readPreference(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writePreference(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Browser storage is optional; the URL still owns the selection.
-  }
-}
 
 function parseView(value: string | null): DetailView {
   return DETAIL_VIEWS.find(view => view === value) ?? 'log';
@@ -51,6 +36,7 @@ export function useRunDetailSelection(nodeOptions: NodeFilterOption[], loaded: b
       if (explicitNode !== null || loaded) next.set('node', node ?? '');
       setParams(next, { replace: true });
     }
+    // The URL owns the selection; these are only where the next run page starts.
     writePreference(VIEW_KEY, view);
     if (loaded) {
       writePreference(NODE_KEY, node ?? '');

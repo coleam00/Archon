@@ -9,6 +9,7 @@ import {
   bunTestCommand,
   bunTestEnv,
 } from './bun-test-command';
+import { TEST_RESULTS_ENV } from './test-results';
 
 describe('bunTestCommand', () => {
   it('sets the default per-test budget to 20 seconds', () => {
@@ -51,6 +52,10 @@ describe('bunTestEnv', () => {
     expect(
       bunTestEnv({ GIT_CONFIG_PARAMETERS: "'credential.helper=!x'" }).GIT_CONFIG_PARAMETERS
     ).toBe(NO_AUTO_MAINTENANCE);
+  });
+
+  it("blanks the run's results directory, so a runner a test starts keeps its own list", () => {
+    expect(bunTestEnv({ [TEST_RESULTS_ENV]: '/real/run' })[TEST_RESULTS_ENV]).toBe('');
   });
 
   it('pins the transpiler cache so a child given its own home starts warm', async () => {

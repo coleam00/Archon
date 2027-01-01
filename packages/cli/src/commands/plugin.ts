@@ -105,7 +105,6 @@ export async function pluginCommand(
     }
     return 0;
   } catch (error) {
-    console.error(`Error: ${(error as Error).message}`);
-    return 1;
+    return await fail(options.json, `Error: ${(error as Error).message}`);
   }
 }

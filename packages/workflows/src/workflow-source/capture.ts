@@ -87,7 +87,6 @@ type UnavailablePackFile = NonNullable<WorkflowSourceManifest['unavailable_pack_
 export async function captureWorkflowSource(opts: {
   sourceRoot: string;
   captureRoot: string;
-  commandFolder?: string;
   sourceConfig?: WorkflowSourceConfig;
   /**
    * Where installed packs are copied from. Omitted, the live installs. A `workflow:`
@@ -109,20 +108,19 @@ export async function captureWorkflowSource(opts: {
    */
   packSettingsRoot?: string;
 }): Promise<WorkflowSourceCapture> {
-  const {
-    sourceRoot,
-    captureRoot,
-    commandFolder,
-    sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG,
-  } = opts;
+  const { sourceRoot, captureRoot, sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG } = opts;
   const origin = opts.origin ?? sourceRoot;
 
   // The bundled scope is not among the jobs: it is this build's own, read once into a
   // {@link BundledScope} and written from there.
-  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot).installed;
+  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot, sourceConfig).installed;
   // Decided before any job lists a file, so no walk reads what the pack lookup refuses.
   const gaps = await packGaps(sourceRoot, installedFrom);
-  const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
+  const jobs = await mutableScopeJobs(
+    sourceRoot,
+    sourceConfig.command_folder,
+    new Set(gaps.keys())
+  );
   const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
   if (opts.packSettingsRoot !== undefined) {

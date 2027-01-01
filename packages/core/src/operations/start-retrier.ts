@@ -1,8 +1,8 @@
 /**
- * Who tries again a start that waits because its preparation failed (`start_not_prepared`): one
- * host fact (does this process drain the start's host by itself) and the records the install's
- * wakers and servers keep. Unlike a paused run (`answerContinuation`), a server tries a start
- * again under `--no-wake` too.
+ * Who tries again a start that waits because its preparation failed (`start_not_prepared`): whether
+ * this process drains the start's host by itself and has not left the start for the installed
+ * version (`leftByThisProcess`), and the records the install's wakers and servers keep. Unlike a
+ * paused run (`answerContinuation`), a server tries a start again under `--no-wake` too.
  */
 import { createLogger } from '@archon/paths';
 import { drainCommand } from '@archon/workflows/trigger-commands';
@@ -14,6 +14,7 @@ import {
   serverDrainedHosts,
   type RecordedHostsStore,
 } from '../workflows/trigger-host';
+import { leftByThisProcess } from '../workflows/unprepared-start';
 import { wakerStanding } from '../workflows/wake-last-pass';
 import type { HostWakingDeps } from './answer-continuation';
 import { installWakerCommands } from './attention-queue';
@@ -29,25 +30,37 @@ export interface StartRetrierDeps extends HostWakingDeps {
 /**
  * Who tries the start again, and the command that tries it now.
  * - `this_server`: the server that answered, on its next tick.
+ * - `installed_version`: not the server that answered, whose engine an update replaced: a process
+ *   on the installed version, such as this server once restarted.
  * - `running_process`: a wake watch or another server that runs now and drains the start's host.
  * - `nothing`: nothing that runs drains its host.
  * - `unknown`: the records do not say, as for a wake job, whose schedule is not known here.
  * `wakeWith` lists the commands that start a waker, when one would try it.
  */
 export const startRetrierSchema = z.object({
-  by: z.enum(['this_server', 'running_process', 'nothing', 'unknown']),
+  by: z.enum(['this_server', 'installed_version', 'running_process', 'nothing', 'unknown']),
   command: z.string(),
   wakeWith: z.array(z.string()).min(1).optional(),
 });
 export type StartRetrier = z.infer<typeof startRetrierSchema>;
 
+/** A start that was not prepared, with the reason it stores. */
+export interface UnpreparedStart {
+  receiptId: string;
+  bindingId: string;
+  hostId: string;
+  error: string;
+}
+
 export async function startRetrier(
   deps: StartRetrierDeps,
   store: RecordedHostsStore,
-  hostId: string
+  start: UnpreparedStart
 ): Promise<StartRetrier> {
+  const { hostId } = start;
   const command = drainCommand(hostId);
-  if (deps.drainsHost(hostId)) return { by: 'this_server', command };
+  if (deps.drainsHost(hostId))
+    return { by: leftByThisProcess(start) ? 'installed_version' : 'this_server', command };
   try {
     // No waker of this install would try it, so none is offered.
     if (!(await drainsHere(store, hostId))) return { by: 'nothing', command };
@@ -80,6 +93,8 @@ async function watcherDrains(store: RecordedHostsStore, hostId: string): Promise
 export function startRetrierText({ by, command, wakeWith }: StartRetrier): string {
   const who = {
     this_server: 'This server tries it again on its next pass',
+    installed_version:
+      'This server runs an older version and does not try it again; a process on the installed version does',
     running_process: 'A wake watch or server that runs on this install tries it again',
     nothing: 'Nothing that runs on this install tries it again',
     unknown: 'Whether anything tries it again is not known',

@@ -12,6 +12,15 @@ import { parse as parseDotenv } from 'dotenv';
 /** How the @mention question opens; the current mention follows. */
 export const BOT_MENTION_QUESTION = 'The GitHub bot answers to @';
 
+/** Runs a prompt's own validator, as clack does when the operator submits `value`. */
+async function validate(
+  options: Pick<prompts.TextOptions, 'validate'>,
+  value: string
+): Promise<string | Error | undefined> {
+  if (typeof options.validate === 'object') throw new Error('Setup validates with functions');
+  return options.validate?.(value);
+}
+
 export class GitHubSetupFixture {
   privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
     .privateKey.export({ type: 'pkcs8', format: 'pem' })
@@ -28,19 +37,19 @@ export class GitHubSetupFixture {
   root!: string;
   target!: string;
   keyPath!: string;
-  allowedUsers!: string | symbol;
+  allowedUsers!: string | typeof prompts.CANCEL_SYMBOL;
   savedHome!: string | undefined;
   authMode!: 'app' | 'pat';
   keySource!: 'path' | 'inline';
-  switchAnswer!: boolean | symbol;
+  switchAnswer!: boolean | typeof prompts.CANCEL_SYMBOL;
   setupMode!: 'update' | 'add';
-  setupModeOptions!: { value: unknown; hint?: string }[];
+  setupModeOptions!: readonly { value: unknown; hint?: string }[];
   /** What the operator picks at the platform question. */
   platforms!: string[];
-  /** Answers the operator leaves out of the replace question, or a symbol to cancel it. */
-  keepSaved!: string[] | symbol;
+  /** Answers the operator leaves out of the replace question, or clack's symbol to cancel it. */
+  keepSaved!: string[] | typeof prompts.CANCEL_SYMBOL;
   /** The replace question's options, or undefined when setup did not ask it. */
-  replaceOptions!: { label?: string; hint?: string }[] | undefined;
+  replaceOptions!: readonly { label?: string; hint?: string }[] | undefined;
   scope!: 'home' | 'project';
   output!: string[];
   /** Every `gh` call setup makes. It succeeds unless a test says otherwise. */
@@ -48,8 +57,6 @@ export class GitHubSetupFixture {
   restore!: (() => void)[];
   initialAuthMode!: unknown;
   passwordMessages!: string[];
-  cancelled = Symbol('cancelled');
-  nativeIsCancel = prompts.isCancel;
   /**
    * The startup environment the wizard reads. Empty, so a token in the operator's shell or
    * a checkout `.env` cannot turn a test about App setup into a conflict refusal. A test
@@ -97,9 +104,6 @@ export class GitHubSetupFixture {
       this.output = [];
       this.initialAuthMode = undefined;
       this.passwordMessages = [];
-      const cancellation = spyOn(prompts, 'isCancel').mockImplementation(
-        (value): value is symbol => value === this.cancelled || this.nativeIsCancel(value)
-      );
       const selection = spyOn(prompts, 'select').mockImplementation(async options => {
         if (options.message === 'GitHub authentication mode?')
           this.initialAuthMode = options.initialValue;
@@ -121,17 +125,17 @@ export class GitHubSetupFixture {
         this.output.push(options.message);
         if (options.message.startsWith('Enter allowed Slack user IDs')) return 'U222';
         if (options.message === 'Enter the @mention name (without @):')
-          return this.botMention ?? this.cancelled;
+          return this.botMention ?? prompts.CANCEL_SYMBOL;
         if (options.message === 'GitHub App ID:') {
-          const error = await options.validate?.(this.appId);
+          const error = await validate(options, this.appId);
           this.inputValidation.push(error);
-          return error ? this.cancelled : this.appId;
+          return error ? prompts.CANCEL_SYMBOL : this.appId;
         }
         if (options.message.startsWith('Enter allowed GitHub usernames')) return this.allowedUsers;
         if (options.message === 'GitHub App private key path:') {
-          const error = await options.validate?.(this.keyPath);
+          const error = await validate(options, this.keyPath);
           this.keyValidation.push(error);
-          return error ? this.cancelled : this.keyPath;
+          return error ? prompts.CANCEL_SYMBOL : this.keyPath;
         }
         if (options.message.startsWith('GitHub App slug (optional')) return this.appSlug;
         return '';
@@ -142,14 +146,14 @@ export class GitHubSetupFixture {
         if (options.message === 'Enter your Slack App Token (xapp-...):') return 'xapp-new-slack';
         if (options.message === 'GitHub App private key (PEM):') {
           const value = this.keyPem.replace(/\n/g, '\\n');
-          const error = await options.validate?.(value);
+          const error = await validate(options, value);
           this.keyValidation.push(error);
-          return error ? this.cancelled : value;
+          return error ? prompts.CANCEL_SYMBOL : value;
         }
         if (options.message === 'GitHub webhook secret:') {
-          const error = await options.validate?.(this.webhookSecret);
+          const error = await validate(options, this.webhookSecret);
           this.inputValidation.push(error);
-          return error ? this.cancelled : this.webhookSecret;
+          return error ? prompts.CANCEL_SYMBOL : this.webhookSecret;
         }
         if (options.message === 'Enter your GitHub Personal Access Token:') return this.pat;
         throw new Error(`Unexpected password: ${options.message}`);
@@ -202,7 +206,6 @@ export class GitHubSetupFixture {
       });
       this.gh = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
       this.restore = [
-        cancellation,
         cancellationOutput,
         selection,
         input,

@@ -25,6 +25,7 @@ import {
 } from '@archon/core/plugins/pack-source';
 import type { PluginRef, resolveSource } from '@archon/core/plugins/source';
 import { assertCompatible, stagingName, type PluginEnvironment } from '@archon/core/plugins/common';
+import { mutationWorkPath } from './publish-plugin';
 
 /** Where an installed pack came from, as its receipt records it. */
 type PackOrigin = { commit: string; tag?: string } | { folder: PackFolder };
@@ -47,24 +48,22 @@ interface StagedPack {
   origin: PackOrigin;
 }
 
-/** `install` with a staging folder in the plugins directory, so its tree can be renamed into place. */
+/**
+ * `install` with a staging folder on the plugins directory's filesystem, so its tree can be renamed
+ * into place. The plugin mutation lock removes it.
+ */
 export async function withPackStaging(
   env: PluginEnvironment,
   install: (staging: string) => Promise<void>
 ): Promise<void> {
-  const staging = join(env.pluginsDir, stagingName('pack'));
-  await mkdir(staging, { recursive: true });
-  try {
-    await install(staging);
-  } finally {
-    await rm(staging, { recursive: true, force: true });
-  }
+  const staging = join(mutationWorkPath(env.pluginsDir), stagingName('pack'));
+  await mkdir(staging);
+  await install(staging);
 }
 
 /**
  * `owner/plugin:entrypoint` is the public identity, so one owner cannot have two installed
- * packs with the same name. GitHub owners are case-insensitive. Two ids that differ only in
- * case would share one receipt file on macOS and Windows, whatever the plugins are.
+ * packs with the same name. GitHub owners are case-insensitive.
  */
 function assertNoClash(
   id: string,
@@ -81,10 +80,6 @@ function assertNoClash(
     )
       throw new Error(
         `${id} and ${other.id} are both workflow packs named ${owner}/${name}. Remove one first: archon plugin remove ${other.id}`
-      );
-    if (other.id.toLowerCase() === id.toLowerCase())
-      throw new Error(
-        `${id} and ${other.id} differ only in case. Remove one first: archon plugin remove ${other.id}`
       );
   }
 }

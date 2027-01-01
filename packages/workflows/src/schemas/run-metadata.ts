@@ -521,8 +521,7 @@ function readOwnerRecord(raw: unknown): ExecutionOwnerRecord | undefined {
 export const START_EXECUTOR_METADATA_KEY = 'start_executor';
 
 export type StartExecutorRecord =
-  | ({ kind: 'handed_off' } & ExecutionOwnerRecord)
-  | { kind: 'hand_off_failed' };
+  ({ kind: 'handed_off' } & ExecutionOwnerRecord) | { kind: 'hand_off_failed' };
 
 /** Typed view of the start-executor record; undefined when none was written or it does not read. */
 export function readStartExecutor(

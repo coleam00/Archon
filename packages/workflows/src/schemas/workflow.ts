@@ -141,7 +141,8 @@ export const workflowInputSpecSchema = z.object({
   session: z.boolean().optional(),
   required: z.boolean().optional(),
   // Any JSON-compatible value (#2637): a boolean/number/array default keeps its
-  // logical type through the input contract instead of arriving as text.
+  // logical type through the input contract instead of arriving as text. Except a number
+  // default of an input that is also a pack setting: `parseInputs` makes it its written text.
   default: jsonValueSchema.optional(),
   description: z.string().optional(),
   /**
@@ -243,9 +244,9 @@ export const workflowBaseSchema = z.object({
   persist_sessions: z.boolean().optional(),
   tags: z.array(z.string().min(1)).optional(),
   /**
-   * External capabilities this workflow needs. When it includes `github`, the
-   * run is hard-blocked at invocation (before any worktree/clone/AI cost) if
-   * the originating user has not connected their GitHub identity. Only enforced
+   * External capabilities this workflow needs. When it includes `github`, a start or
+   * a resume is refused (before any worktree/clone/AI cost) if the user the run runs as
+   * has not connected their GitHub identity (`unmetRequirement`). Only enforced
    * when per-user GitHub is enabled; a no-op for solo PAT installs.
    */
   requires: z.array(workflowRequirementSchema).optional(),

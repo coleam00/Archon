@@ -30,7 +30,7 @@ import { execFileAsync } from '@archon/git';
  * pending run exactly as the executor does, so the claim fence stays the real one.
  */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdir, mkdtemp, realpath, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -51,6 +51,10 @@ import {
   drainResourceStartHost,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { drainFailedItems } from '@archon/workflows/drain-failed-items';
+import { startNamed } from '@archon/core/workflows/start-state';
+import * as runSource from '@archon/workflows/run-source';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { captureLogLines, removeTempTree } from '@archon/paths/test-utils';
 import type { IWorkflowEngine, WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
@@ -295,6 +299,7 @@ async function receiptIdOf(delivery: string): Promise<string> {
 
 async function bindingOf(delivery: string): Promise<{
   status: string;
+  error: string | null;
   disposition: { status: string; requestId: string } | null;
 }> {
   const receipt = await getStartReceipt(await receiptIdOf(delivery));
@@ -377,6 +382,158 @@ describe('server resource-start host', () => {
       refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
       failures: [],
     });
+  });
+
+  test('a replaced server starts what it can, leaves the rest once for the installed version, and says once that it is older', async () => {
+    const { deliver, engine } = await fixture(false);
+    const sqlHost = createSqlWorkflowHost();
+    let reasonsWritten = 0;
+    const host = createServerResourceStartHost(
+      [HOST_ID],
+      {
+        ...sqlHost,
+        engine,
+        deps: {
+          ...sqlHost.deps,
+          store: {
+            ...sqlHost.deps.store,
+            resetStartBindingPreparation: input => {
+              reasonsWritten += 1;
+              return sqlHost.deps.store.resetStartBindingPreparation(input);
+            },
+          },
+        },
+      },
+      new Map()
+    );
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'from-the-new-version',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    await deliver('unknown-here', 'queue', { launch, resource: 'repo:new' });
+    await deliver('known-here', 'queue');
+    const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+    const logged = captureLogLines();
+    try {
+      await host.requestDrain();
+      expect((await host.requestDrain()).failures).toEqual([]);
+      await until(() => engine.claimed[0]);
+      expect(engine.claimed).toHaveLength(1);
+      expect(await bindingOf('unknown-here')).toMatchObject({
+        status: 'pending',
+        error: expect.stringContaining('Left pending for a process on the installed engine'),
+      });
+      expect(reasonsWritten).toBe(1);
+      expect(
+        logged.lines.filter(line => line.msg === 'resource_start.server_older_than_installed')
+      ).toHaveLength(1);
+
+      // The installed version, as a restarted server or a wake pass, knows the workflow.
+      changed.mockReturnValue(false);
+      await writeFile(
+        join(root, 'project', '.archon', 'workflows', 'new.yaml'),
+        'name: from-the-new-version\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n'
+      );
+      await getDatabase().query(
+        "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+        [engine.claimed[0]]
+      );
+      const started: string[] = [];
+      await drainResourceStartHost({
+        ...sqlHost,
+        hostId: HOST_ID,
+        startAdmitted: async id => {
+          started.push(id);
+          return null;
+        },
+      });
+      expect(started).toHaveLength(1);
+      expect(await bindingOf('unknown-here')).toMatchObject({
+        error: null,
+        disposition: { status: 'admitted', requestId: started[0] },
+      });
+    } finally {
+      logged.restore();
+      changed.mockRestore();
+    }
+  });
+
+  test('a queued start a replaced server cannot load waits for the installed version, listed with the reason once it has room', async () => {
+    const { deliver, engine, host } = await fixture(false);
+    const workflows = join(root, 'project', '.archon', 'workflows');
+    const newerFile = join(workflows, 'newer.yaml');
+    const newerYaml = 'name: newer\ndescription: New.\nnodes:\n  - id: one\n    bash: echo one\n';
+    await writeFile(newerFile, newerYaml);
+    await deliver('blocker', 'queue');
+    const blockerId = await admitWithoutStarting();
+    const launch = {
+      cwd: join(root, 'project'),
+      workflowName: 'newer',
+      inputs: {},
+      isolation: { kind: 'in-place' },
+    };
+    // Prepared by a process on the installed version, both behind the blocker.
+    await deliver('newer', 'queue', { launch });
+    await deliver('known', 'queue');
+    await host.requestDrain();
+    const newer = (await bindingOf('newer')).disposition?.requestId ?? '';
+    const known = (await bindingOf('known')).disposition?.requestId ?? '';
+    const { store } = createSqlWorkflowHost().deps;
+    const statusOf = async (id: string) => (await store.getResourceStartRequest(id))?.status;
+    expect([await statusOf(newer), await statusOf(known)]).toEqual(['queued', 'queued']);
+    const end = async (id: string): Promise<void> => {
+      await store.claimPendingWorkflowRun(id);
+      await store.completeWorkflowRun(id, { duration_ms: 1 });
+    };
+    await end(blockerId);
+
+    // This process's code reads the workflow neither as the installed version froze it nor anew.
+    await rm(newerFile);
+    const realLoad = runSource.resolveContinuationWorkflow;
+    const load = spyOn(runSource, 'resolveContinuationWorkflow').mockImplementation(
+      async (deps, run, cwd) => {
+        if (run.workflow_name === 'newer') throw new Error('unknown field');
+        return realLoad(deps, run, cwd);
+      }
+    );
+    const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+    try {
+      await host.requestDrain();
+      await until(() => engine.claimed[0]);
+      // The start behind it took the room, so it waits for its resource, as any queued start.
+      await host.requestDrain();
+      expect(await statusOf(newer)).toBe('queued');
+      expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toEqual([]);
+
+      await end(known);
+      await host.requestDrain();
+      const reason = expect.stringMatching(
+        /Restart `archon serve`.* What failed: workflow 'newer' is not in this project$/
+      );
+      expect((await startNamed(store, newer))?.start).toMatchObject({
+        status: 'pending',
+        problem: reason,
+      });
+      // Later passes neither fail nor try it again.
+      expect((await host.requestDrain()).failures).toEqual([]);
+      expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toMatchObject([
+        { starts: [{ startId: newer, reason }] },
+      ]);
+      expect(load.mock.calls.filter(([, run]) => run.id === newer)).toHaveLength(1);
+      expect(engine.claimed).toEqual([known]);
+      expect(await getWorkflowRun(newer)).toBeNull();
+    } finally {
+      load.mockRestore();
+      changed.mockRestore();
+    }
+    // The installed version, as a restarted server or a wake pass.
+    await writeFile(newerFile, newerYaml);
+    await host.requestDrain();
+    await until(() => engine.claimed[1]);
+    expect(engine.claimed).toEqual([known, newer]);
+    expect(await drainFailedItems(store, await store.listFailedHostDrains(), [])).toEqual([]);
   });
 
   test('a version-1 queued launch delivers output and metadata to its real conversation', async () => {

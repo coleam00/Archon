@@ -156,7 +156,6 @@ mock.module('@archon/core/db/user-ai-prefs-store', () => ({
   setUserAliases: mockSetAliases,
   setUserDefault: mockSetDefault,
   requireUserAiPrefs: mock(async () => ({})),
-  clearUserAiPrefs: mock(async () => {}),
 }));
 
 const realCanonicalPath = await import('@archon/paths/canonical-path');
@@ -178,6 +177,7 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   removeSafeDirectory: mock(async () => undefined),
@@ -239,11 +239,19 @@ mock.module('@archon/core/db/messages', () => ({
 
 import { registerApiRoutes } from './api';
 import { isArchonOwnedAuthPath } from '../auth/config';
-import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { getRegistration } from '@archon/providers';
+import { registerBuiltinProviders, registerProvider } from '@archon/providers/in-process';
 
 // The route validates tier/alias providers against the real registry, which is
 // empty until the server bootstrap registers built-ins — do it here (idempotent).
 registerBuiltinProviders();
+// A provider with no reasoning control, as a community plugin may declare.
+const claude = getRegistration('claude');
+registerProvider({
+  ...claude,
+  id: 'no-effort',
+  capabilities: { ...claude.capabilities, effortControl: false },
+});
 
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
@@ -351,28 +359,6 @@ describe('PATCH /api/auth/me/ai-prefs/tiers', () => {
     expect(await res.json()).toEqual({ tiers: { small: { provider: 'claude', model: 'haiku' } } });
   });
 
-  test('unknown provider → 400, nothing stored', async () => {
-    const res = await makeApp().request('/api/auth/me/ai-prefs/tiers', {
-      method: 'PATCH',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({ tiers: { large: { provider: 'bogus', model: 'x' } } }),
-    });
-    expect(res.status).toBe(400);
-    expect(mockSetTiers).not.toHaveBeenCalled();
-  });
-
-  test('invalid effort for provider → 400', async () => {
-    const res = await makeApp().request('/api/auth/me/ai-prefs/tiers', {
-      method: 'PATCH',
-      headers: JSON_HEADERS,
-      body: JSON.stringify({
-        tiers: { large: { provider: 'claude', model: 'opus', effort: 'extreme' } },
-      }),
-    });
-    expect(res.status).toBe(400);
-    expect(mockSetTiers).not.toHaveBeenCalled();
-  });
-
   test('retired thinking config → 400 naming effort', async () => {
     const res = await makeApp().request('/api/auth/me/ai-prefs/tiers', {
       method: 'PATCH',
@@ -474,6 +460,37 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({});
+  });
+});
+
+describe.each([
+  ['tiers', 'large', "tier 'large'"],
+  ['aliases', '@fast', "alias '@fast'"],
+])('a refused entry in a %s write', (column, name, label) => {
+  test.each([
+    [
+      { provider: 'bogus', model: 'x' },
+      `${label}: Unknown provider: 'bogus'. Available: claude, codex, no-effort`,
+    ],
+    // The effort schema's sentence, which `archon ai tier|alias set` refuses a wrong effort with too.
+    [
+      { provider: 'claude', model: 'opus', effort: 'extreme' },
+      'effort: Invalid option: expected one of "minimal"|"low"|',
+    ],
+    [
+      { provider: 'no-effort', model: 'x', effort: 'high' },
+      `Provider 'no-effort' does not support effort (${label}).`,
+    ],
+  ])('%j → 400 with the shared text, nothing stored', async (entry, refusal) => {
+    const res = await makeApp().request(`/api/auth/me/ai-prefs/${column}`, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ [column]: { [name]: entry } }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toContain(refusal);
+    expect(mockSetTiers).not.toHaveBeenCalled();
+    expect(mockSetAliases).not.toHaveBeenCalled();
   });
 });
 

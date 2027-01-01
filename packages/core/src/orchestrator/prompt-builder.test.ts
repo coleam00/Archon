@@ -59,7 +59,7 @@ describe('buildRoutingRulesWithProject', () => {
       buildRoutingRulesWithProject('tools', OPERATOR),
       buildRoutingRulesWithProject('tools', OPERATOR, 'p'),
     ]) {
-      expect(rules).toContain('invoke_workflow');
+      expect(rules).toContain('runStart');
       expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
       expect(rules).not.toContain('archon project add');
@@ -67,8 +67,8 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test.each([
-    ['tools', undefined, 'but do NOT call `invoke_workflow`'],
-    ['tools', 'p', 'but do NOT call `invoke_workflow`'],
+    ['tools', undefined, 'but do NOT call `runStart`'],
+    ['tools', 'p', 'but do NOT call `runStart`'],
   ] as const)(
     '%s examples (project %s) invoke only the placeholder and answer questions directly',
     (channel, project, noInvoke) => {
@@ -271,8 +271,11 @@ describe('buildOrchestratorSystemAppend', () => {
 
   test('teaches a project operation only to whom its declared permission admits', async () => {
     const adminOnly = Object.values(operatorDeclarations).filter(d => d.permission === 'admin');
-    // The project-remove operation is taught as the chat's own `/remove-project` command.
-    const taught = [operatorDeclarations.projectAdd, operatorDeclarations.projectMove];
+    const taught = [
+      operatorDeclarations.projectAdd,
+      operatorDeclarations.projectMove,
+      operatorDeclarations.projectRemove,
+    ];
     const admin: PromptAudience = { member: true, mayAdmin: true };
     for (const channel of ['cli', 'tools'] as const)
       for (const codebaseId of [null, 'cb-1']) {
@@ -291,13 +294,11 @@ describe('buildOrchestratorSystemAppend', () => {
           expect(member).not.toContain(`archon ${d.cli.command.join(' ')}`);
           expect(member).not.toContain(`\`${d.name}\``);
         }
-        expect(member).not.toContain('/remove-project');
         expect(member).toContain('To register, move or remove a project, the user needs an admin.');
         expect(await prompt(MEMBER, [])).toContain('Registering one needs an admin.');
         for (const audience of [admin, OPERATOR]) {
           const allowed = await prompt(audience);
           for (const d of taught) expect(allowed).toContain(spelled(d));
-          expect(allowed).toContain('/remove-project');
           expect(allowed).not.toContain('the user needs an admin.');
         }
       }
@@ -316,17 +317,17 @@ describe('buildOrchestratorSystemAppend', () => {
         );
       // The tools run as the sender, whom the table refuses.
       const tools = await prompt('tools');
-      for (const refused of ['`projectAdd`', '`projectMove`', '/remove-project'])
+      for (const refused of ['`projectAdd`', '`projectMove`', '`projectRemove`'])
         expect(tools).not.toContain(refused);
       expect(tools).toContain('To register, move or remove a project, the user needs an admin.');
       expect(await prompt('tools', [])).toContain('Registering one needs an admin.');
 
-      // The commands run as the operator; the chat's own `/remove-project` checks the sender.
+      // The commands run as the operator.
       const cli = await prompt('cli');
       expect(cli).toContain('archon project add');
       expect(cli).toContain('archon project move');
-      expect(cli).not.toContain('/remove-project');
-      expect(cli).toContain('To remove a project, the user needs an admin.');
+      expect(cli).toContain('archon project remove');
+      expect(cli).not.toContain('the user needs an admin.');
       expect(await prompt('cli', [])).not.toContain('Registering one needs an admin.');
     }
   });
@@ -616,13 +617,13 @@ describe('formatPausedGateSection', () => {
   test('gives the agent the surface spelling of the explicit commands', () => {
     const section = formatPausedGateSection({
       ...pausedRun(attentionWait()),
-      surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
+      surface: { formatWorkflowCommand: command => `/runs ${command}` },
     });
 
     expect(section).toContain(
-      '`/archon-workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+      '`/runs answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
     );
-    expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+    expect(section.replaceAll('/runs ', '')).not.toContain('/workflow ');
   });
 
   test('returns nothing for an answered wait awaiting its continuation', () => {

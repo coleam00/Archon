@@ -1,7 +1,7 @@
 import type { AgentNode } from '../../../schemas';
 import type { InvocationListings } from '../../../invocation-listings';
 import { readComposedBindings, resolveIncludeOutputAliases } from '../../../compiled-command';
-import { buildPromptWithContext } from '../../../workflow-variables';
+import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { getLog } from '../../log';
 import type { loadNodeCommandPrompt } from '../../node-source';
 import type { RunLayersContext } from '../../run-context';
@@ -14,8 +14,7 @@ type CommandPrompt = Awaited<ReturnType<typeof loadNodeCommandPrompt>>;
  * provider is called; `notify` says whether the user is told directly.
  */
 export type AgentPrompt =
-  | { ok: true; prompt: string }
-  | { ok: false; error: string; notify: boolean };
+  { ok: true; prompt: string } | { ok: false; error: string; notify: boolean };
 
 /**
  * Builds the prompt the provider receives from the inline prompt or the command file loaded
@@ -60,15 +59,14 @@ export function loadAgentPrompt(
       nodeBindings !== undefined ? { ...(runInputs ?? {}), ...nodeBindings } : runInputs;
     // An inline prompt and a command file loaded only now resolve alike: variables,
     // enclosing loop_group scopes and upstream outputs in one pass.
-    const prompt = buildPromptWithContext(
+    const prompt = substituteWorkflowVariables(
       rawPrompt,
       workflowRun.id,
       workflowRun.user_message,
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      ctx.issueContext,
-      `dag node '${node.id}' prompt`,
+      undefined,
       {
         stateDir: ctx.stateDir,
         inputs: promptInputs,

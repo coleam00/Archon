@@ -227,6 +227,21 @@ describe('run limit', () => {
     expect(await store.claimPendingWorkflowRun(unrelated.id)).toMatchObject({ status: 'running' });
   });
 
+  test('a start the limit holds names the root of each counted tree', async () => {
+    await setRunLimit(2);
+    const parent = await running();
+    const child = await running(parent.id);
+    await setStatus(parent.id, 'paused');
+    const other = await running();
+    const queued = await bound();
+    const held = await store.listRunHeldStarts();
+    expect(held).toMatchObject([{ requestId: queued.id, resource: 'pool', holds: 'run-limit' }]);
+    // Both can start in the same second, which leaves their order to their ids.
+    expect([...(held[0]?.runs ?? [])].sort()).toEqual([parent.id, other.id].sort());
+    // The follow of a start made in the sub-run finds that root among its caller's ancestors.
+    expect((await store.getRunAncestry(child.id)).map(run => run.id)).toContain(parent.id);
+  });
+
   test('a failed tree resumes only with room, and keeps its state when refused', async () => {
     await setRunLimit(1);
     const failed = await running();
@@ -320,6 +335,23 @@ describe('run limit', () => {
     for (const { id } of live.slice(0, room)) await end(id);
     return { b1, a1, a2 };
   };
+
+  test('a request a drain may not admit holds back no other start of its host', async () => {
+    await setRunLimit(1);
+    const holder = await bound();
+    const older = await bound('narrow');
+    const newer = await bound('wide');
+    await end(holder.id);
+    expect(
+      await store.drainResourceStarts({
+        resource: 'wide',
+        hostId: 'host',
+        only: new Set([newer.id]),
+      })
+    ).toMatchObject([{ status: 'admitted', requestId: newer.id }]);
+    await end(newer.id);
+    expect(await drainHost()).toEqual([older.id]);
+  });
 
   test('a start held by a checkout an earlier admit takes is not waiting for the limit', async () => {
     const { b1, a1, a2 } = await sharedCheckoutQueue(3, 2);

@@ -9,7 +9,7 @@ import { afterAll, beforeAll, expect, it, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getProjectStoragePaths } from '@archon/paths';
@@ -130,7 +130,6 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
   'plugin list': () => [{ argv: ['plugin', 'list'] }],
   'ai tier': () => [{ argv: ['ai', 'tier', 'list'] }],
   'ai alias': () => [{ argv: ['ai', 'alias', 'list'] }],
-  'ai capacity': () => [{ argv: ['ai', 'capacity'] }],
   'validate workflows': () => [{ argv: ['validate', 'workflows'] }],
   'validate commands': () => [{ argv: ['validate', 'commands'] }],
   'state put': () => [{ argv: ['state', 'put', 'doc', '--if-revision', '0'], stdin: { a: 1 } }],
@@ -293,6 +292,60 @@ it('has a case, or the test that proves it, for every command that accepts --jso
     [...new Set(accepting)].sort()
   );
 });
+
+it('a failure is reported on stdout with --json', async () => {
+  const argv = ['plugin', 'check', 'nonsense', '--json', '--cwd', project];
+  const { status, stdout, stderr } = await captureCli(argv);
+  expect([status, stderr]).toEqual([1, '']);
+  const error = expect.stringContaining('Invalid plugin "nonsense"');
+  expect(JSON.parse(stdout)).toEqual({ ok: false, error });
+});
+
+for (const [argv, code, reason] of [
+  [['metrics', '--project', 'nope'], 'unknown_project', 'No project matches'],
+  [['workflow', 'test', 'nope'], 'no_fixtures', "No fixtures found for 'nope'"],
+  [['workflow', 'types', 'nope'], 'unknown_workflow', "No pack or workflow 'nope'"],
+  [['workflow', 'types', './nope'], 'unknown_workflow', "No file or directory at './nope'"],
+  [['workflow', 'dry-run', 'nope'], 'unknown_workflow', "Workflow 'nope' not found"],
+  [['start', 'inspect', 'nope'], 'unknown_start', 'No start and no start receipt'],
+  [['trigger', 'remove', 'nope'], 'unknown_binding', 'No trigger file in'],
+  [['pack', 'graph', 'nope'], 'unknown_pack', "No workflow pack 'nope'"],
+] as const) {
+  it(`${argv.join(' ')} is refused with exit 2, with and without --json`, async () => {
+    const asJson = await captureCli([...argv, '--json', '--cwd', project]);
+    expect([asJson.status, asJson.stderr]).toEqual([2, '']);
+    const refusal = { code, message: expect.stringMatching(new RegExp(`^${reason}`)) };
+    expect(JSON.parse(asJson.stdout)).toEqual({ ok: false, refusal });
+
+    const asText = await captureCli([...argv, '--cwd', project]);
+    expect(asText.status).toBe(2);
+    expect(asText.stderr).toStartWith(`Error: ${reason}`);
+  });
+}
+
+for (const [setting, config] of [
+  ['tiers.small', 'tiers:\n  small: 5\n'],
+  ['aliases', 'aliases: 5\n'],
+  ['defaultAssistant', 'defaultAssistant: not-installed\n'],
+] as const) {
+  for (const list of ['tier', 'alias']) {
+    it(`ai ${list} list names an unusable ${setting} in the format it was asked for`, async () => {
+      const path = file(`broken-${setting}/config.yaml`, config);
+      const argv = ['ai', list, 'list', '--cwd', project];
+      const env = { ARCHON_HOME: dirname(path) };
+
+      const asJson = await captureCli([...argv, '--json'], env);
+      expect(asJson).toMatchObject({ status: 1, stderr: '' });
+      const { ok, error } = JSON.parse(asJson.stdout) as { ok: boolean; error: string };
+      expect(ok).toBe(false);
+      expect(error).toContain(path);
+      expect(error).toContain(`${setting}: `);
+
+      const asText = await captureCli(argv, env);
+      expect(asText).toMatchObject({ status: 1, stdout: '', stderr: `Error: ${error}\n` });
+    });
+  }
+}
 
 for (const [path, cases] of Object.entries(CASES))
   it(`${path} prints JSON`, async () => {

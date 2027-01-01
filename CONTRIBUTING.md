@@ -37,15 +37,17 @@ Packages using the shared test runner discover tests under `src` automatically
 A package's legacy `testGroups` pin the files their selectors name into fixed processes;
 discovery groups every other test, so a new test needs no manifest edit. A test that uses `mock.module()`, directly
 or through a helper, must start with the exact line `// @archon-test-isolated`;
-discovery fails on a direct call without it. The line isolates only a discovered test: a file a
+discovery fails without it on a direct call and on a call that a module the test imports makes
+while loading, and names that module. It does not see a call inside a helper's function, so a
+test that runs such a function must add the line itself. The line isolates only a discovered test: a file a
 directory selector such as `src/` covers stays in that selector's group until the selector is
 narrowed to leave it out.
 Use the same directive for any other test requiring a fresh process. Unmarked tests
 share one process. Run package test scripts to preserve isolation; requested selectors
 retain Bun's substring-filter meaning and run only matching files, preserving the same
-isolation groups. Every requested group runs, and any failed group makes the command
-fail. Discovery errors stop the request before any group starts. Test flags apply to each selected group; JUnit output
-is combined across groups and, from the repository root, across every started owner.
+isolation groups. Every selected group runs, in a full run too, and any failed group makes
+the command fail. Discovery errors stop the request before any group starts. Test flags apply to each selected group; JUnit output
+is combined across groups and, from the repository root, across every owner.
 Name filters (`-t` or `--test-name-pattern`) are supported only when the request selects
 one isolation group, preserving Bun's native exit result. Requests selecting multiple
 groups with a name filter fail before tests load, with a diagnostic naming the groups.
@@ -54,23 +56,26 @@ groups could omit selected files. Root requests with name filters or `--shard` m
 also select one test owner; multi-owner requests fail before any tests start and name
 the owners. Select files from one group or run each group separately. Load and hook
 failures remain failures. An unreadable or invalid private report fails its group and
-contributes a runner error; later requested groups still run. Bun can omit JUnit output on successful
+contributes a runner error; later groups still run. Bun can omit JUnit output on successful
 zero-file runs. An absent report after exit 0 emits a diagnostic and contributes no
 results, preserving Bun's exit code; absence after a nonzero exit remains a runner error.
 The wrapper cannot distinguish successful zero-file execution from report loss after exit 0.
 Every package group writes a private JUnit report, and when a group fails the runner prints
-a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying the
-report names no failing test or was never written. A root-owned request with
-`--reporter=junit` prints the same lines for its run. On Windows the end of Bun's console
-output can be missing from the CI log; the runner's own lines arrive. A request that names
-a console reporter (`--reporter=dots`) runs without the private report, because Bun keeps
-only the last `--reporter`.
+a `✖` line per failing test from it after the group's `◀` line, or one `✖` line saying why
+no test is named. Runs of root-owned tests print the same lines. On Windows the end of Bun's
+console output can be missing from the CI log; the runner's own lines arrive.
+A failed test stops no other group, package or root run. A failed run ends with
+`=== Failing tests ===`: the `✖` lines of every package and root run, and one for each package
+whose runner ended before it finished. A request that names a console reporter
+(`--reporter=dots`) runs without the private report, because Bun keeps only the last
+`--reporter`.
 
 CI is the full validation gate. While working and before you push, run
 `bun run check:changed`. It finds the packages your change touches against the merge base
 with `origin/dev` (`--base <ref>` for another), adds every package that depends on them
 through the manifests, type-checks those packages and the root script and pack projects the
 change reaches in one `tsc -b` build, runs their `test` scripts, then lint and the ratchet.
+Only a failed type-check stops it; any other failure is listed at the end, with every failing test.
 Lint runs the `bun run lint` checks scoped to that set: the `mock.module()` check reads only
 the packages in scope (and `scripts/` when root scripts are), the workflow persistence check
 runs only when core, cli or server is in scope, and the other checks run whole. A change to a
@@ -80,12 +85,13 @@ the root manifest, the lockfile, CI, shared config or a file it cannot place run
 local set and says why. It leaves to CI the generated files, package boundaries, format, the
 installer, Windows and macOS, and couplings the manifests do not declare. For one test file,
 `bun run test <path>` is enough. Keep package tests isolated through their runners.
-The isolation PR lookup conformance test requires `jq` on PATH to execute the production `gh --jq` projection.
 
 Optional `bun run validate` runs `cli-import-boundary`, `package-edges`,
 `generated-files`, `type-check`, `lint`, `ratchet`,
-`format`, `installer` (POSIX only), `auth-service-tests`, `package-tests`, `cli-tests`,
+`format`, `installer` (POSIX only), `package-tests`, `cli-tests`,
 `core-tests`, `script-tests`, and `workflow-fixtures`.
+A failed check stops no other check, only the later commands of its own; the end names every
+failed check and every failing test.
 The generated group checks the Pi vendor map, the capability matrix,
 provider and chat contract schemas, and API types. Tests default to 20 seconds on every
 platform. Lint runs Biome (`biome.jsonc`) after TypeScript-API checks for test-cleanup
@@ -224,7 +230,7 @@ Local validation has no fixed duration: tests and typed analysis dominate, and m
 load matters. The audit for [#3985](https://github.com/coleam00/Archon/issues/3985)
 estimated the previous total at about 25 minutes under load, including fixtures and
 formatting.
-Each validate run prints its actual elapsed time per check. A local success does not predict service, build,
+Each validate run prints the result and elapsed time of every check. A local success does not predict service, build,
 or other-platform CI results.
 
 #### Mocking modules
@@ -294,6 +300,16 @@ request or a push to `dev`) skips the marked files and prints how many it skippe
 `main`, on a pull request whose change runs every job, and on a dispatch; a failure there reaches the scheduled failure issue. Run the set
 with `bun run test --scheduled`; it runs one file at a time. A marked file you name, `bun run test <path>`, runs as usual.
 
+#### How a test joins the PostgreSQL set
+
+A test file that reads `ARCHON_TEST_PG_URL` carries `// @archon-test-postgres`, placed like the
+Windows marker, and CI's `postgres-parity` job runs it against a real server. Read the variable
+in the test file itself, not in a helper: `scripts/test-inventory.test.ts` looks for it there and
+names a file that lacks the marker. A normal run still includes the marked files; without a server
+their PostgreSQL cases skip or they use SQLite. Run the set with the command in the
+`postgres-parity` row [below](#what-bun-run-validate-deliberately-leaves-out). It runs one group at
+a time, and one run at a time per server.
+
 **Important:** Use `bun run test` (not `bun test` from the repo root) to avoid mock pollution across packages.
 
 **macOS:** tests that compile a fresh binary with `bun build --compile` skip on macOS and print a line saying so. Running them locally has preceded a stuck `syspolicyd` that stalls every new process on the machine until a reboot. CI runs them on Linux and Windows. Do not compile binaries locally on macOS. A new test that compiles a binary gates itself on `skipCompiledBinaryTests()` from `@archon/paths/test-utils`. The root test runner (`scripts/repo-tests.ts`) uses the same gate: elsewhere pack tests run a CLI compiled once per run by `scripts/compile-archon.ts`, the release recipe, and on macOS they run the source CLI. One exception: the file-store lock tests compile their probe only under GitHub Actions, on every OS, and skip it everywhere else whatever `ARCHON_TEST_COMPILED_BINARIES` says. The `file-store-primitives-macos` job runs POSIX plugin cleanup, provider and chat inspection diagnostics, process-provider and Codex cleanup, the file-store group, and database-free CLI lifecycle on a disposable Mac so these behaviors and the compiled probe are also proved on macOS.
@@ -307,7 +323,7 @@ drop; never run destructive verification against a configured live database.
 | CI job | Needs | Run it yourself |
 | --- | --- | --- |
 | `schema-upgrade` | a scratch PostgreSQL you start; the SQLite half also reads every release tag | `PGHOST=<scratch host or socket dir> PGUSER=<user> bun run check:schema-upgrades` (or a `DATABASE_URL` with a host); with no server named it refuses. Then `bun run check:sqlite-vintages` |
-| `postgres-parity` | a PostgreSQL service; conformance creates and drops scratch databases and requires `CREATE DATABASE` permission | `ARCHON_TEST_PG_URL=postgres://… bun test packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts`, then the same for `packages/core/src/db/resource-slots.postgres.integration.test.ts`, `packages/core/src/db/provider-attempts.postgres.integration.test.ts`, `packages/core/src/db/workflows.postgres.integration.test.ts`, `packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts`, `packages/core/src/db/workflow-store.conformance.postgres.integration.test.ts`, `packages/core/src/db/state-documents.postgres.integration.test.ts`, `packages/core/src/db/codebase-rename.postgres.integration.test.ts`, and `packages/core/src/db/schema-convergence.postgres.integration.test.ts`; then `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/users.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/codebase-delete.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/core test src/db/user-provider-key-store.postgres.integration.test.ts`, `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/cli test src/commands/state-update-race.postgres.integration.spec.ts`, and `ARCHON_TEST_PG_URL=postgres://… bun run --cwd packages/server test src/auth/mcp-oauth-grants.postgres.integration.test.ts` |
+| `postgres-parity` | a scratch PostgreSQL server you start, with a user that has `CREATE DATABASE` permission; the tests create and drop their own databases | `ARCHON_TEST_PG_URL=postgres://<user>@<scratch host>:<port>/postgres bun run test --postgres`; with no server named it refuses |
 | `docker-build` | a Docker daemon, and ~14GB of free disk for the image | `docker build .` |
 | Linux `test` Slack conformance and smoke | compiled Slack plugin with a stubbed client for conformance, and a plain compile of the plugin for the initialization and missing-token smoke on every pull request (`serve-binary` runs the same smoke on the release build) | CI only; source conformance runs in `cd packages/chat-slack && bun run test` |
 | `serve-binary` | the compiled release binaries; CI runs the build and every release smoke on Linux and Windows | CI only; no local compilation on macOS. The smoke script also deletes a file from `node_modules` |
@@ -348,9 +364,10 @@ isolation) are reached only through the operator table, `operatorOperations` in
 
 `scripts/check-operator-surface.ts`, in `bun run lint`, fails when:
 
-- a CLI command, server route, the chat host or a chat tool (`packages/cli/src`,
-  `packages/server/src`, `packages/core/src/orchestrator`) imports at runtime a module the
-  table takes its entries from. The protected modules are the table's own imports, so a new
+- a CLI command, server route, the chat host, a chat command or a chat tool (`packages/cli/src`,
+  `packages/server/src`, `packages/core/src/orchestrator`, and `commands/` and
+  `command-handler.ts` in `packages/core/src/handlers`) imports at runtime a module the table
+  takes its entries from. The protected modules are the table's own imports, so a new
   entry module is protected the moment the table imports it. Type-only imports are allowed. A
   helper a surface needs from such a module (deps it builds, text it shows) moves to a sibling
   module the table does not import, as `trigger-retry.ts` and `home-backup-install.ts` did;
@@ -366,9 +383,12 @@ isolation) are reached only through the operator table, `operatorOperations` in
     composition, the file store's host (`workflows/file-host.ts`) nor the CLI's host builder
     (`utils/workflow-host.ts`); their writes are `cliWriters` (`utils/cli-writers.ts`) and
     `cliHostWriters` (`utils/cli-host-writers.ts`);
-  - chat: the orchestrator (`packages/core/src/orchestrator`) may not import the SQL
-    composition or the file store's host; its writes are `chatWriters`
-    (`orchestrator/chat-writers.ts`);
+  - chat: the orchestrator (`packages/core/src/orchestrator`) and the chat commands
+    (`handlers/commands/`, `handlers/command-handler.ts`) may not import the SQL composition or
+    the file store's host; their writes are `chatWriters` (`orchestrator/chat-writers.ts`);
+- a reader module reaches a function an operation runs through its deps, such as
+  `deleteProject`. These are the functions a module on the table types a member of its deps as
+  (`deleteProject: typeof deleteProject`), for the host to fill in;
 - the Web client calls a non-GET route, through `requestJson` or `buildApiUrl`, that no
   operator declaration generates, or spells its route or method as anything but a literal.
 
@@ -393,7 +413,7 @@ command host. The CLI also runs the engine in-process, and the engine needs the 
 the modules that run it (run start and execution, run ownership, detached runs, continuations,
 waits, triggers, wake passes) and the table's own CLI path (`commands/operator-operations.ts`)
 are the CLI surface's engine host in `READER_SURFACES`. They keep the full `WorkflowHost`, are
-exempt from the store and writer rules, and never hand a `WorkflowHost`, a store or
+exempt from every rule but the first, and never hand a `WorkflowHost`, a store or
 `WorkflowDeps` to a command module. A route whose command runs on the engine calls an
 engine-host function that builds its own host (`cliTriggerCommand`, `cliOperatorOperation`)
 rather than build one itself. A module joins the engine host only when it holds the full host
@@ -402,8 +422,8 @@ schedule the operator set up once: the scheduled home backup (`commands/home-bac
 holds no host and reaches the backup operation's code directly. That is a change to the check,
 read in review. An engine-host entry whose file is gone fails the check.
 
-The chat host holds no workflow host: it reads the database modules and writes through
-`chatWriters`.
+The chat host and commands hold no workflow host: they read the database modules and write
+through `chatWriters`. A chat command that runs an operation takes the host's `OperatorDeps`.
 
 What stays around the table is on one closed list, `scripts/operator-surface-paths.ts`: each
 import, writer and Web route with its reason. A writer's entry names its surface and key
@@ -418,7 +438,9 @@ a site with no entry.
 
 ### Publishing the container image
 
-The `Publish` workflow checks provenance and SBOM attestations on the pushed image
+For a tag, `release.yml` calls the `Publish` workflow once the release has its binaries: the image
+carries the Slack plugin of its own release. To publish a release's image again, dispatch
+`Publish` on its tag. The workflow checks provenance and SBOM attestations on the pushed image
 digest. Keep `provenance: mode=max` and `sbom: true` enabled.
 Build arguments are published in the attestation; secrets must use `secrets:`, whose values are excluded.
 To inspect them, resolve the tag to a digest first, so the image cannot change in between:
@@ -431,7 +453,7 @@ docker buildx imagetools inspect "$image" --format '{{ json .SBOM }}'
 ```
 
 Both results must be non-empty for each platform, and the provenance names the release commit and
-`.github/workflows/publish.yml`. The attestations are unsigned, so they do not prove the publisher.
+`.github/workflows/release.yml` (`publish.yml` for an image published again). The attestations are unsigned, so they do not prove the publisher.
 
 ### Commit messages
 

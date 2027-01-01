@@ -16,7 +16,7 @@ import { receiptBindingsSql } from '../start-receipt-reads';
 import { heldStartsQuery, preparingBindingsSql } from '../install-hold';
 import { withdrawnBindingsSql } from '../withdrawn-starts';
 import { refusedStartBindingsSql } from '../refused-starts';
-import { dashboardRunsCountsSql, dashboardRunsListSql, endedRunsSql } from '../workflow-run-lists';
+import { dashboardRunsSql, endedRunsSql } from '../workflow-run-lists';
 import { liveAdmissionRunsSql } from '../live-admission-runs';
 import { countedTrees, liveItemRuns } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
@@ -341,23 +341,53 @@ describe('dashboard run list indexes', () => {
         .sort((a, b) => a.seqno - b.seqno)
         .map(column => column.name);
     expect(columns('idx_workflow_runs_codebase_started')).toEqual(['codebase_id', 'started_at']);
-    expect(columns('idx_workflow_runs_codebase_status')).toEqual(['codebase_id', 'status']);
+    expect(columns('idx_workflow_runs_codebase_status_started')).toEqual([
+      'codebase_id',
+      'status',
+      'started_at',
+    ]);
+    expect(raw_indexes(path)).not.toContain('idx_workflow_runs_codebase_status');
 
     type PlanRow = { parent: number; detail: string };
     const plan = (sql: string): PlanRow[] =>
       raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as PlanRow[];
-    const where = "WHERE r.codebase_id = 'dee2076d8cac70882e057ae684791224'";
-    const listPlan = plan(dashboardRunsListSql(where, '50', '0'));
-    expect(listPlan.map(row => row.detail)).toContain(
-      'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
-    );
-    // The page itself must not be sorted.
-    expect(
-      listPlan.filter(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE'))
-    ).toEqual([]);
-    expect(plan(dashboardRunsCountsSql(where)).map(row => row.detail)).toContain(
-      'SEARCH r USING COVERING INDEX idx_workflow_runs_codebase_status (codebase_id=?)'
-    );
+    const reads = (options: Parameters<typeof dashboardRunsSql>[0]) => {
+      const { list, counts } = dashboardRunsSql(options);
+      const listPlan = plan(list.sql);
+      return {
+        list: listPlan.map(row => row.detail).find(detail => detail.includes(' r ')),
+        sorts: listPlan.some(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE')),
+        counts: plan(counts.sql)
+          .map(row => row.detail)
+          .find(detail => detail.includes(' r ')),
+      };
+    };
+    const codebaseId = 'dee2076d8cac70882e057ae684791224';
+    const counts =
+      'SEARCH r USING COVERING INDEX idx_workflow_runs_codebase_status_started (codebase_id=?)';
+    expect(reads({ codebaseId })).toEqual({
+      list: 'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)',
+      sorts: false,
+      counts,
+    });
+    const byStatus =
+      'SEARCH r USING INDEX idx_workflow_runs_codebase_status_started (codebase_id=? AND status=?)';
+    expect(reads({ codebaseId, status: 'failed' })).toEqual({
+      list: byStatus,
+      sorts: false,
+      counts,
+    });
+    // Two statuses are two ranges of the index, so only the runs in them are read and sorted.
+    expect(reads({ codebaseId, status: ['running', 'pending'] })).toEqual({
+      list: byStatus,
+      sorts: true,
+      counts,
+    });
+    for (const scope of [{}, { codebaseId }]) {
+      const ended = reads({ ...scope, endedAfter: new Date() });
+      for (const read of [ended.list, ended.counts])
+        expect(read).toMatch(/^SEARCH r USING INDEX idx_workflow_runs_ended \(<expr>>/);
+    }
   });
 });
 
@@ -374,8 +404,9 @@ describe('ended-run list indexes', () => {
       // An older database has no attention triggers, and the update trigger names every column.
       for (const event of ['insert', 'delete', 'update'])
         older.run(`DROP TRIGGER archon_attention_remote_agent_workflow_runs_${event}`);
-      for (const index of ['failed', 'named'])
-        older.run(`DROP INDEX idx_workflow_runs_ended_${index}`);
+      // It has none of the indexes on when a run ended either.
+      for (const index of ['ended', 'ended_failed', 'ended_named'])
+        older.run(`DROP INDEX idx_workflow_runs_${index}`);
       older.run('ALTER TABLE remote_agent_workflow_runs DROP COLUMN completed_outcome');
     } finally {
       older.close();

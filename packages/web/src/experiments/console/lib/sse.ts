@@ -3,7 +3,7 @@
  *
  * Three streams are exposed by the server:
  *   /api/stream/__dashboard__       — multiplexed workflow events for every run
- *   /api/stream/<conversationId>    — per-conversation events (text/tool_call/tool_result + workflow_*)
+ *   /api/stream/<conversationId>    — per-conversation events (messages_stored, conversation_lock, workflow_*, …)
  *   /api/runs/attention/stream      — the attention queue's opens and closes, asks on items included
  *
  * The console treats most of them as cache-invalidation triggers: an event lands,
@@ -20,10 +20,16 @@ import { useEffect } from 'react';
 import { get, invalidate } from '../store/cache';
 import type { RunsAttention } from '../primitives/run';
 import { K } from './../store/keys';
+import type { components } from '@/lib/api.generated';
 import { withBasePath } from '@/lib/base-path';
 import { ATTENTION_SSE_PATH, DASHBOARD_SSE_PATH } from './sse-endpoints';
+import { attentionChanged, runChanged, runProgressed } from './changes';
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
+
+/** The server's own names for the events, so a rename there fails the type-check here. */
+const MESSAGES_STORED: components['schemas']['MessagesStoredSseEvent']['type'] = 'messages_stored';
+const WORKFLOW_STEP: components['schemas']['WorkflowStepSseEvent']['type'] = 'workflow_step';
 
 interface ParsedEvent {
   type?: string;
@@ -35,6 +41,8 @@ interface ParsedEvent {
   locked?: boolean;
   /** On a `conversation_lock` that a starting reply emits: the turn a Stop names. */
   turnId?: string;
+  /** On a `warning`: the text to show. */
+  message?: string;
   nodeId?: string;
   status?: string;
 }
@@ -48,8 +56,8 @@ function parse(raw: string): ParsedEvent | null {
 }
 
 /**
- * Subscribe to the dashboard SSE stream, invalidate the runs feed and metrics reports on any
- * lifecycle change, and report the changed run to `onRunChanged` (keep it
+ * Subscribe to the dashboard SSE stream, refresh what each lifecycle change makes stale
+ * (`lib/changes.ts`), and report the changed run to `onRunChanged` (keep it
  * stable: a new callback reconnects). Mounted once, at the console root, so
  * every route stays live across navigation.
  *
@@ -57,6 +65,7 @@ function parse(raw: string): ParsedEvent | null {
  *   workflow_status   — run created / status changed / completed / failed
  *   dag_node          — active-node lifecycle changes, rendered together on
  *                       each ActiveRunCard
+ *   workflow_step     — one iteration of a loop started / completed / failed
  */
 export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   useEffect(() => {
@@ -81,23 +90,13 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
     es.onmessage = (e: MessageEvent<string>): void => {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
-      if (ev.type === 'workflow_status' || ev.type === 'dag_node') {
-        // Refetch every runs:* key (runs:all, runs:project:<id>).
-        throttled.invalidate('runs');
-        // A run that starts, pauses or ends may move its item on an open board, and may stop
-        // waiting for an owner, which the attention stream sends no line for; a node does neither.
-        if (ev.type === 'workflow_status') {
-          throttled.invalidate('board');
-          throttled.invalidate(K.railAttention);
-        }
-        // Node outputs record metrics, so every metrics:* report may have changed.
-        throttled.invalidate('metrics');
-        // Also refresh any open run-detail cache so the detail page picks
-        // up status / node-transition changes without its own SSE round-trip.
-        if (typeof ev.runId === 'string') {
-          throttled.invalidate(K.run(ev.runId));
-          onRunChanged(ev.runId);
-        }
+      if (ev.type === 'workflow_status' || ev.type === 'dag_node' || ev.type === WORKFLOW_STEP) {
+        if (typeof ev.runId !== 'string') return;
+        // A status change refreshes the attention lists too: a run can stop waiting for an
+        // owner, which the attention stream sends no line for.
+        const changed = ev.type === 'workflow_status' ? runChanged : runProgressed;
+        changed(ev.runId, throttled.invalidate);
+        onRunChanged(ev.runId);
       }
     };
 
@@ -119,10 +118,9 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   }, [onRunChanged]);
 }
 
-/** The install's list as a page loaded it, else as the rail did, which every page has. */
+/** What the install's attention list holds, undefined until its first read is in. */
 function listedRefs(): RunsAttention['refs'] | undefined {
-  const listed = (get(K.runsAttention) ?? get(K.railAttention)) as RunsAttention | undefined;
-  return listed?.refs;
+  return (get(K.attention) as RunsAttention | undefined)?.refs;
 }
 
 /**
@@ -156,10 +154,7 @@ export function useAttentionStreamSSE(): void {
       if (flushTimer !== null) return;
       flushTimer = setTimeout(() => {
         flushTimer = null;
-        invalidate(K.runsAttention);
-        invalidate(K.railAttention);
-        // An ask that opens or closes changes where its item stands, and no run changed.
-        invalidate('board');
+        attentionChanged();
       }, 100);
     };
     const open = (): void => {
@@ -220,7 +215,7 @@ function conversationStreamUrl(conversationPlatformId: string): string {
  * conversation id is known.
  *
  * Events we care about:
- *   text / tool_call / tool_result — chat-message activity → messages changed
+ *   messages_stored                — the server stored messages → messages changed
  *   workflow_provider_event        — appended to the provider-event store, no refetch
  *   workflow_status / dag_node     — run status or node lifecycle changed
  *
@@ -244,9 +239,8 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
       opened = true;
     };
 
-    // Coalesce bursts. Streamed text can arrive at >10Hz; we don't want a
-    // refetch per chunk. 100ms is fast enough to feel live and slow enough
-    // to dedupe.
+    // Coalesce bursts: a node's end sends several events at once. 100ms is fast
+    // enough to feel live and slow enough to dedupe.
     const scheduleFlush = (): void => {
       if (flushTimer !== null) return;
       flushTimer = setTimeout(() => {
@@ -280,9 +274,7 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
           });
           return;
         }
-        case 'text':
-        case 'tool_call':
-        case 'tool_result':
+        case MESSAGES_STORED:
           messagesDirty = true;
           break;
         case 'dag_node':
@@ -295,12 +287,12 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
           runDirty = true;
           break;
         case 'workflow_status':
-        case 'workflow_step':
+        case WORKFLOW_STEP:
         case 'workflow_artifact':
         case 'workflow_dispatch':
           runDirty = true;
           break;
-        // Other event types (system_status, retract, etc.) don't change
+        // Other event types (text, tool_call, system_status, etc.) don't change
         // persisted state we render — ignore.
         default:
           return;
@@ -323,53 +315,50 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
 
 /**
  * Subscribe to a conversation stream for a pure chat view (no associated run).
- * Identical to {@link useRunStreamSSE} minus the run-detail branches: it only
- * invalidates the message cache on text/tool events and lock release, and surfaces the
- * conversation lock so the composer can disable while the agent is responding.
+ * It invalidates the message cache when the server stored messages and on lock release,
+ * and surfaces the conversation lock, so the composer can disable while the agent is
+ * responding, and the server's warnings. Keep the callbacks stable: a new one reconnects.
  *
- *   text / tool_call / tool_result → messages changed (debounced refetch)
- *   conversation_lock              → refetch on unlock + onLockChange(locked, turnId)
- *   stream closed for good         → onStreamClosed(): no further lock event will arrive
+ *   messages_stored        → messages changed (debounced refetch)
+ *   conversation_lock      → refetch on unlock + onLockChange(locked, turnId)
+ *   warning                → onWarning(message), for example a reply that could not be saved
+ *   stream closed for good → onStreamClosed(): no further lock event will arrive
  */
 export function useConversationSSE(
   conversationPlatformId: string | null,
   onLockChange?: (locked: boolean, turnId: string | undefined) => void,
-  onStreamClosed?: () => void
+  onStreamClosed?: () => void,
+  onWarning?: (message: string) => void
 ): void {
   useEffect(() => {
     if (conversationPlatformId === null) return;
 
     const es = new EventSource(conversationStreamUrl(conversationPlatformId));
 
-    let messagesDirty = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const scheduleFlush = (): void => {
-      if (flushTimer !== null) return;
-      flushTimer = setTimeout(() => {
-        flushTimer = null;
-        if (messagesDirty) {
-          invalidate(K.messages(conversationPlatformId));
-          messagesDirty = false;
-        }
-      }, 100);
-    };
 
     es.onmessage = (e: MessageEvent<string>): void => {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
 
       switch (ev.type) {
-        case 'text':
-        case 'tool_call':
-        case 'tool_result':
-          messagesDirty = true;
-          scheduleFlush();
+        case MESSAGES_STORED:
+          flushTimer ??= setTimeout(() => {
+            flushTimer = null;
+            invalidate(K.messages(conversationPlatformId));
+          }, 100);
+          break;
+        case 'warning':
+          if (typeof ev.message === 'string') onWarning?.(ev.message);
           break;
         case 'conversation_lock':
-          // The server awaits its unlock flush; earlier text/tool events can
-          // trigger refetches before the buffered reply is persisted.
-          if (ev.locked === false) invalidate(K.messages(conversationPlatformId));
+          // The turn's last save is done before the unlock, so this read covers a
+          // `messages_stored` still waiting here, and one a dropped stream missed.
+          if (ev.locked === false) {
+            if (flushTimer !== null) clearTimeout(flushTimer);
+            flushTimer = null;
+            invalidate(K.messages(conversationPlatformId));
+          }
           if (typeof ev.locked === 'boolean') onLockChange?.(ev.locked, ev.turnId);
           break;
         // No run-detail cache here; ignore workflow_* and everything else.
@@ -389,5 +378,5 @@ export function useConversationSSE(
       if (flushTimer !== null) clearTimeout(flushTimer);
       es.close();
     };
-  }, [conversationPlatformId, onLockChange, onStreamClosed]);
+  }, [conversationPlatformId, onLockChange, onStreamClosed, onWarning]);
 }

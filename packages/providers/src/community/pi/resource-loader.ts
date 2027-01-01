@@ -1,12 +1,5 @@
 import { DefaultResourceLoader, getAgentDir } from '@earendil-works/pi-coding-agent';
-import type { ProviderConfig } from '@earendil-works/pi-coding-agent';
-import { createLogger } from '@archon/paths';
-
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('provider.pi.resource-loader');
-  return cachedLog;
-}
+import { abortRace } from '../../shared/abort-race';
 
 /**
  * In pi-coding-agent <= 0.67.x, DefaultResourceLoader and PackageManager
@@ -56,8 +49,8 @@ export interface PiResourceLoaderOptions {
    * gate on `ctx.hasUI` additionally need `interactive: true` — see
    * `PiProviderDefaults.interactive`.
    *
-   * Trust boundary: enabling this loads arbitrary JS code with the Archon
-   * server's OS permissions. Only flip this on when the operator trusts both
+   * Trust boundary: enabling this loads arbitrary JS code with the OS
+   * permissions of the user Archon runs as. Only flip this on when the operator trusts both
    * globally-installed extensions AND whatever `.pi/` the workflow's target
    * repo happens to contain.
    *
@@ -106,180 +99,46 @@ export function createPiResourceLoader(
 }
 
 /**
- * Process-level cache of reloaded, extension-bearing ResourceLoaders (issue #1877).
- *
- * Pi's `DefaultResourceLoader.reload()` re-runs the entire extension-discovery
- * pipeline — `packageManager.resolve()` + `loadExtensions()` — and
- * `loadExtensions()` re-invokes every installed extension's factory from scratch
- * (jiti is created with `moduleCache: false`). Those factories can construct
- * process-scoped singletons (ports, file handles, nested SDK clients) in their
- * setup or `session_start` handler. That state is never torn down between Archon
- * `sendQuery()` calls: Archon disposes sessions via `session.dispose()`, which —
- * unlike `session.reload()` — does NOT emit `session_shutdown`. So the SECOND
- * `reload()` in a process deadlocks colliding with the first call's still-live
- * state, and every Pi workflow node after the first idle-times-out.
- *
- * Fix: reload the extension-bearing loader ONCE per process per loader-affecting
- * input set and reuse it. `createAgentSession({ resourceLoader })` skips its own
- * internal `reload()` when a loader is supplied, and reads the already-loaded
- * extensions via `resourceLoader.getExtensions()` — so reuse is safe. Each
- * session still builds its own ExtensionRunner and fires `session_start` via
- * `bindExtensions()`, preserving per-node behavior.
- *
- * Growth & eviction: entries are keyed by `(cwd, systemPrompt, skillPaths)`, so
- * the cache grows by at most one small loader per distinct worktree/prompt combo
- * the process ever runs with extensions on — bounded in practice by the number of
- * worktrees touched, not by request volume. Eviction is deliberately limited to
- * the failure path (below): size-capped/LRU eviction is NOT safe here because
- * dropping a loader that a long-running workflow is still using would make that
- * workflow's next node cache-miss and `reload()` a second copy of the same
- * extensions while the first is still live — re-introducing the very deadlock
- * this cache prevents. Time/idle-based reclamation belongs with isolation
- * cleanup (a future cross-package hook), not a blind cap here.
- *
- * A reload that never settles is not evicted either, for the same reason, and an
- * abort cannot tell a wedged reload from a slow one (issue #3769). A retry waits
- * on the same reload again: it succeeds once a slow reload settles, and times out
- * again on a wedged one, which only a fresh process clears. Source and Docker
- * hosts already run each Pi query in its own process, so a wedge persists only
- * where Pi runs in-process (release binaries).
+ * Load the extensions Pi configures, once, for this process's turn. `reload()` fills
+ * `getExtensions()`, which `createAgentSession` reads to build its extension runner. An
+ * extension that cannot load fails the turn; an abort ends the wait with the signal's reason.
  */
-const reloadedExtensionLoaderCache = new Map<string, Promise<ReloadedExtensionLoader>>();
-
-/**
- * One extension provider registration captured at load time — the payload an
- * extension factory passed to `pi.registerProvider()` while `reload()` ran.
- * Mirrors the SDK's `ExtensionRuntimeState['pendingProviderRegistrations']`
- * element shape.
- */
-export interface ExtensionProviderRegistration {
-  name: string;
-  config: ProviderConfig;
-  extensionPath: string;
-}
-
-/**
- * A cached, already-reloaded extension loader plus the provider registrations
- * its extensions queued at load time (issue #2064).
- *
- * Why the snapshot exists: extension factories run only during the single
- * cached `reload()` (see the deadlock note above), and a load-time
- * `pi.registerProvider()` call is QUEUED on the loader's shared extension
- * runtime (`runtime.pendingProviderRegistrations`), not applied. The first
- * session built on this loader drains that queue into ITS ModelRegistry via
- * `bindCore()` and clears it — so the second and later sendQuery calls, which
- * each build a fresh per-call ModelRegistry, would never see extension models
- * (e.g. pi-cursor's `cursor/*`) and fail LOOKUP-2 with "Pi model not found".
- *
- * The snapshot is taken right after `reload()` completes, BEFORE any session
- * can drain the queue (`bindCore()` reassigns the array rather than mutating
- * it, so the copy is stable). The provider re-applies it to every per-call
- * registry — `ModelRegistry.registerProvider()` is a documented upsert, so
- * the first session receiving the same configs twice (our re-apply + its own
- * `bindCore()` flush) is harmless.
- */
-export interface ReloadedExtensionLoader {
-  loader: DefaultResourceLoader;
-  providerRegistrations: readonly ExtensionProviderRegistration[];
-}
-
-/**
- * Cache key over every input baked into the loader. `systemPrompt` and
- * `additionalSkillPaths` are included so a per-node override never silently
- * reuses a loader carrying a different prompt — a distinct prompt yields a
- * distinct loader (which is reloaded once on its own). In the common case
- * (uniform/absent prompt across nodes) all nodes share one cached loader.
- */
-function extensionLoaderCacheKey(
+export async function loadPiExtensions(
   cwd: string,
-  systemPrompt: string | undefined,
-  additionalSkillPaths: readonly string[]
-): string {
-  return JSON.stringify([cwd, systemPrompt ?? null, [...additionalSkillPaths].sort()]);
-}
-
-/**
- * Return a process-cached, already-reloaded extension-bearing ResourceLoader
- * plus the load-time provider registrations its extensions queued (see
- * `ReloadedExtensionLoader`), constructing + `reload()`ing it on first use for
- * a given input set. Always loads with `enableExtensions: true` — this is the
- * only path that runs the non-re-entrant `reload()`, so it is the only path
- * that needs the cache.
- *
- * Concurrency: the cache stores the in-flight Promise (not the resolved entry)
- * so concurrent same-layer nodes await a single shared `reload()` instead of
- * racing into two. A failed reload is evicted so the next call retries cleanly.
- * `abortSignal` ends only this caller's wait, never the shared reload.
- */
-export async function getOrCreateReloadedExtensionLoader(
-  cwd: string,
-  options: Pick<PiResourceLoaderOptions, 'systemPrompt' | 'additionalSkillPaths'> = {},
-  abortSignal?: AbortSignal
-): Promise<ReloadedExtensionLoader> {
-  // An abort before waiting says nothing about the reload, so it leaves the cache alone.
-  if (abortSignal?.aborted) throw new Error('Query aborted');
-  const key = extensionLoaderCacheKey(
-    cwd,
-    options.systemPrompt,
-    options.additionalSkillPaths ?? []
-  );
-  let pending = reloadedExtensionLoaderCache.get(key);
-  if (!pending) {
-    pending = (async (): Promise<ReloadedExtensionLoader> => {
-      const loader = createPiResourceLoader(cwd, { ...options, enableExtensions: true });
-      // reload() loads the extensions into the loader so createAgentSession can
-      // build session.extensionRunner. Without it the runner is undefined and the
-      // provider's `if (runner)` flag pass-through is skipped — extensionFlags
-      // would silently never apply.
-      try {
-        await loader.reload();
-        // Snapshot NOW, before any session's bindCore() drains the queue into
-        // its own ModelRegistry and clears it. Defensive copy: bindCore()
-        // reassigns the array, so the copy stays stable, but a copy also
-        // guards against future in-place mutation upstream.
-        const providerRegistrations: ExtensionProviderRegistration[] = [
-          ...loader.getExtensions().runtime.pendingProviderRegistrations,
-        ];
-        return { loader, providerRegistrations };
-      } catch (error) {
-        // Extensions execute arbitrary JS from ~/.pi/agent/extensions/ (and the
-        // repo's .pi/); a broken one fails here. Rethrow with an actionable
-        // pointer, preserving the original error as `cause`, so the operator
-        // isn't left with a bare Pi SDK message. The failed promise is evicted
-        // below, so the next call retries cleanly.
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(
-          `Pi extension load failed: ${message}. Check the extensions in ~/.pi/agent/extensions/ ` +
-            "(and the repo's .pi/), or set `assistants.pi.enableExtensions: false` to run without them.",
-          { cause: error }
-        );
-      }
-    })();
-    reloadedExtensionLoaderCache.set(key, pending);
-    // Evict on failure so a transient reload error doesn't poison the cache.
-    pending.catch(() => reloadedExtensionLoaderCache.delete(key));
-  }
-  if (!abortSignal) return pending;
-  const shared = pending;
-  const waitStartedAt = Date.now();
-  return new Promise((resolve, reject) => {
-    const onAbort = (): void => {
-      getLog().warn(
-        { cwd, waitedMs: Date.now() - waitStartedAt },
-        'pi.extension_reload_wait_aborted'
-      );
-      reject(new Error('Query aborted'));
-    };
-    abortSignal.addEventListener('abort', onAbort, { once: true });
-    shared.then(resolve, reject).finally(() => abortSignal.removeEventListener('abort', onAbort));
+  options: Pick<PiResourceLoaderOptions, 'systemPrompt' | 'additionalSkillPaths'>,
+  signal: AbortSignal | undefined
+): Promise<DefaultResourceLoader> {
+  signal?.throwIfAborted();
+  const loader = createPiResourceLoader(cwd, { ...options, enableExtensions: true });
+  const loading = loader.reload().catch((error: unknown) => {
+    throw extensionLoadError(error instanceof Error ? error.message : String(error), error);
   });
+  const race = signal && abortRace(signal);
+  try {
+    await (race ? Promise.race([race.aborted, loading]) : loading);
+  } finally {
+    race?.release();
+  }
+  // Pi also lists tool and flag name clashes in `errors` and keeps both extensions loaded,
+  // so an extension failed only when its path is not among the loaded ones.
+  const { extensions, errors } = loader.getExtensions();
+  const loaded = new Set(extensions.map(extension => extension.path));
+  const failed = errors.filter(({ path }) => !loaded.has(path));
+  if (failed.length > 0) {
+    throw extensionLoadError(failed.map(({ path, error }) => `${path}: ${error}`).join('; '));
+  }
+  return loader;
 }
 
 /**
- * Test-only: clear the process-level loader cache so each test starts empty.
- * The cache is module-level and would otherwise leak loaders (and their mocked
- * reload/construct call counts) across tests in the same file.
+ * What to do comes before the cause, because chat shows only the start of a long text.
+ * Unclassified: Archon cannot tell a broken file from one whose own network call failed.
  */
-export function resetReloadedExtensionLoaderCache(): void {
-  reloadedExtensionLoaderCache.clear();
+function extensionLoadError(detail: string, cause?: unknown): Error {
+  return new Error(
+    'Pi extension load failed. Check the extensions in ~/.pi/agent/extensions/ ' +
+      "(and the repo's .pi/), or set `assistants.pi.enableExtensions: false` to run without them. " +
+      `Cause: ${detail}`,
+    { cause }
+  );
 }

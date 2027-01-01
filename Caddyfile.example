@@ -2,10 +2,10 @@
 # Set DOMAIN=archon.example.com in .env — Caddy handles TLS via Let's Encrypt.
 # For local testing, replace {$DOMAIN} with :80 or localhost.
 #
-# Authentication: choose one method (or none):
-#   Option A — Form auth (HTML login page): requires --profile auth — uncomment block A below
-#   Option B — Basic auth (browser popup): set CADDY_BASIC_AUTH in .env
-#   None (default) — no authentication required
+# This file adds no login by itself. Set one before you open the server, in .env:
+#   Archon's own accounts (recommended, with PostgreSQL): BETTER_AUTH_SECRET
+#   Basic auth (browser popup): CADDY_BASIC_AUTH
+# See https://archon.diy/deployment/docker/#add-a-login
 
 {$DOMAIN} {
 	# ── Public paths — always bypass auth ─────────────────────────────────────
@@ -24,31 +24,7 @@
 		reverse_proxy app:{$PORT:3000}
 	}
 
-	# ── Option A: Form-based auth (HTML login page) ────────────────────────────
-	# Requires: docker compose --profile cloud --profile auth up -d
-	# Setup:    Set AUTH_USERNAME, AUTH_PASSWORD_HASH, COOKIE_SECRET in .env
-	#           See https://archon.diy/deployment/docker/#form-login-sidecar
-	# To enable: uncomment this block AND comment out the "No auth" handle block below.
-	#
-	# handle /login {
-	# 	reverse_proxy auth-service:{$AUTH_SERVICE_PORT:9000}
-	# }
-	# handle /logout {
-	# 	reverse_proxy auth-service:{$AUTH_SERVICE_PORT:9000}
-	# }
-	# handle {
-	# 	forward_auth auth-service:{$AUTH_SERVICE_PORT:9000} {
-	# 		uri /verify
-	# 		copy_headers X-Auth-User
-	# 	}
-	# 	@sse path /api/stream/*
-	# 	reverse_proxy @sse app:{$PORT:3000} {
-	# 		flush_interval -1
-	# 	}
-	# 	reverse_proxy app:{$PORT:3000}
-	# }
-
-	# ── Option B: Basic auth (browser popup, no extra container) ─────────────
+	# ── Basic auth (browser popup) ────────────────────────────────────────────
 	# In the Compose .env, use a single-quoted multiline value (do not source it).
 	# Uncomment the whole assignment, replace admin, and paste the complete hash unchanged.
 	# Generate hash: docker run --rm caddy caddy hash-password --plaintext 'YOUR_PASSWORD'
@@ -58,8 +34,7 @@
 	@protected not path /webhooks/* /api/health /mcp /mcp/* /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server/api/auth /api/auth/oauth2/*
 	{$CADDY_BASIC_AUTH:}
 
-	# ── No auth (default) ─────────────────────────────────────────────────────
-	# Comment out this handle block when using Option A above.
+	# ── Everything else ───────────────────────────────────────────────────────
 	handle {
 		@sse path /api/stream/*
 		reverse_proxy @sse app:{$PORT:3000} {

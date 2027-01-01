@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { SaxesParser } from 'saxes';
-import { parseTestArguments } from './package-test-requests';
+import { namesConsoleReporter, parseTestArguments } from './package-test-requests';
 
 const countFields = ['tests', 'assertions', 'failures', 'skipped', 'errors', 'time'] as const;
 type Counts = Record<(typeof countFields)[number], number>;
@@ -33,7 +33,9 @@ export type GroupOutcome =
   /** Bun exited non-zero, but its report names no failing test. */
   | { kind: 'unnamed'; exitCode: number }
   /** Bun did not write a report, or wrote one the runner cannot read. */
-  | { kind: 'no-report'; exitCode: number; unreadable?: string };
+  | { kind: 'no-report'; exitCode: number; unreadable?: string }
+  /** The request named a console reporter, so the failed run had no report to read. */
+  | { kind: 'unreported'; exitCode: number };
 
 function parseReport(xml: string): TestReport & { failures: ReportedFailure[] } {
   let attrs: Record<string, string> | undefined;
@@ -188,7 +190,25 @@ export async function runReportedGroup(
 }
 
 /**
- * The lines that say how a reported group ended, for the runner's own stdout: the channel
+ * Runs one group with its private report, or without one when its arguments name a console
+ * reporter. Either way the outcome says how it ended.
+ */
+export async function runTestGroup(
+  args: string[],
+  run: (args: string[]) => Promise<number>
+): Promise<{ code: number; outcome: GroupOutcome; report?: TestReport }> {
+  if (!namesConsoleReporter(parseTestArguments(args).optionTokens)) {
+    return await runReportedGroup(args, run);
+  }
+  const code = await run(args);
+  return {
+    code,
+    outcome: code === 0 ? { kind: 'passed' } : { kind: 'unreported', exitCode: code },
+  };
+}
+
+/**
+ * The lines that say how a group ended, for the runner's own stdout: the channel
  * that reaches the CI log when the end of Bun's console output does not. `owner` names the
  * package or test directory, `group` the group's first selector. A passed group has none.
  */
@@ -213,6 +233,10 @@ export function describeGroupOutcome(
         outcome.unreadable === undefined
           ? `✖ ${owner} ${group}: Bun exited ${outcome.exitCode} without writing its JUnit report, so the run did not reach its end: code called process.exit, a file failed to load, or another process ended it.`
           : `✖ ${owner} ${group}: Bun exited ${outcome.exitCode} and its JUnit report is unreadable: ${outcome.unreadable}`,
+      ];
+    case 'unreported':
+      return [
+        `✖ ${owner} ${group}: Bun exited ${outcome.exitCode}. The request named a console reporter, so only Bun's console output above names the failing tests.`,
       ];
   }
 }

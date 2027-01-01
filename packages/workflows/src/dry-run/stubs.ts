@@ -2,7 +2,7 @@ import { z } from 'zod';
 import Ajv from 'ajv';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { validateStructuredOutput } from '../structured-output';
+import { validateNodeOutput } from '../structured-output';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
   isHaltNode,
@@ -280,7 +280,7 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
   }
 
   let compileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, message => {
+  const validation = validateNodeOutput(node, value, message => {
     compileError = message;
   });
   if (compileError !== undefined) {
@@ -322,7 +322,8 @@ function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
  * `completedOutput` unexamined. Without it a fixture keeps passing while the schema it
  * stands in for moves, and the suite's green stops meaning the real run would certify.
  * Throwing here is what the surrounding catch turns into a failed node, so the fixture
- * reports the schema errors rather than a downstream symptom.
+ * names the node whose stub is wrong rather than a downstream symptom. The message leaves
+ * the errors out: they can quote the stub, whose contents stay out of a fixture report.
  *
  * `stubFor` runs this check for every authored stub except those of time and event waits,
  * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone. The check sat at the two
@@ -347,7 +348,7 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
     }
   }
   let compileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, message => {
+  const validation = validateNodeOutput(node, value, message => {
     compileError = message;
   });
   if (compileError !== undefined) {

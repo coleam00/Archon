@@ -22,12 +22,11 @@ import {
   ranGitOn,
   REPO,
   readWorktreeLockSpy,
-  readWorktreeRegistrationSpy,
   realGit,
   refreshWorktreeIndexSpy,
   resetWorktreeMocks,
   START_COMMIT,
-  syncResult,
+  fetchBaseBranchSpy,
   syncWorkspaceSpy,
   unlockWorktreeSpy,
   verifyWorktreeOwnershipSpy,
@@ -139,26 +138,6 @@ describe('a new checkout', () => {
     expect(env.resolvedBaseBranch).toBeUndefined();
     expect(gitCalls().some(args => args.includes('branch') && args.includes('-f'))).toBe(false);
     expect(gitCalls()).toContainEqual([...LOCKED_ADD, 'archon/issue-42']);
-  });
-
-  test("refuses to add an existing branch's checkout when Git's worktree list cannot be read", async () => {
-    // The adoption lookup reads a list; the registration check before the add reads it
-    // through the real reader, which waits out a concurrent writer and then gives up.
-    readWorktreeRegistrationSpy.mockImplementation(realGit.readWorktreeRegistration);
-    const gitMessage = 'fatal: bad config line 1 in file /test/.gitconfig';
-    execSpy.mockImplementation(async (_cmd, args) => {
-      if (args.includes('list')) {
-        throw new git.GitFailure(
-          'unclassified',
-          gitMessage,
-          Object.assign(new Error(gitMessage), { code: 128 })
-        );
-      }
-      return { stdout: args.includes('rev-parse') ? 'existing-branch-sha\n' : '', stderr: '' };
-    });
-
-    await expect(provider.create(issueRequest)).rejects.toThrow(gitMessage);
-    expect(worktreeAdds()).toEqual([]);
   });
 
   test.each<IsolationRequest>([
@@ -344,7 +323,7 @@ describe('task branches', () => {
     // Adoption continues an existing branch; it never claims a cut-from commit.
     expect(Object.hasOwn(env.metadata, 'cutFromCommit')).toBe(false);
     expect(env.resolvedBaseBranch).toBeUndefined();
-    expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+    expect(fetchBaseBranchSpy).not.toHaveBeenCalled();
     expect(execSpy).toHaveBeenCalledWith(
       'git',
       [...LOCKED_ADD, 'feature/live-pr'],
@@ -404,7 +383,7 @@ describe('task branches', () => {
     expect(env.workingPath).toBe(resolve('/external/worktrees/feature-live-pr'));
     expect(env.resolvedBaseBranch).toBeUndefined();
     expect(env.metadata).toMatchObject({ adopted: true, adoptedFrom: 'branch' });
-    expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+    expect(fetchBaseBranchSpy).not.toHaveBeenCalled();
   });
 
   test('refuses an expected-path worktree on a different branch', async () => {
@@ -436,7 +415,7 @@ describe('adopting an existing checkout', () => {
       expect(env.metadata).toHaveProperty('adopted', true);
       expect(env.workingPath).toContain('issue-42');
       expect(ranGit('add')).toBe(false);
-      expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+      expect(fetchBaseBranchSpy).not.toHaveBeenCalled();
       expect(copy).not.toHaveBeenCalled();
       expect(refreshWorktreeIndexSpy).not.toHaveBeenCalled();
     } finally {
@@ -544,10 +523,10 @@ describe('same-repo PRs', () => {
 
     expect(environment.branchName).toBe(git.toBranchName('feature/auth'));
     expect(environment.metadata).toHaveProperty('branchCreated', true);
-    expect(syncWorkspaceSpy).toHaveBeenCalledWith(
+    expect(fetchBaseBranchSpy).toHaveBeenCalledWith(
       '/workspace/repo',
       git.toBranchName('feature/auth'),
-      { mode: 'fetch-only', remote }
+      { remote }
     );
     expectNewBranch('feature/auth', `refs/remotes/${remote}/feature/auth`);
     expect(execSpy).toHaveBeenCalledWith(
@@ -585,12 +564,12 @@ describe('same-repo PRs', () => {
   });
 
   test('wraps a PR branch fetch failure and creates nothing', async () => {
-    // syncWorkspace owns fetch retries; the provider only reports what it returns.
+    // fetchBaseBranch owns fetch retries; the provider only reports what it returns.
     const fetchError =
       "Sync fetch from origin/feature/auth failed: error: cannot lock ref 'refs/remotes/origin/feature/auth': is at de581e24 but expected 8eaa8d42";
-    syncWorkspaceSpy.mockImplementation(async (_repo, branch) => {
+    fetchBaseBranchSpy.mockImplementation(async (_repo, branch) => {
       if (branch === git.toBranchName('feature/auth')) throw new Error(fetchError);
-      return syncResult();
+      return git.toBranchName('main');
     });
 
     await expect(provider.create(prRequest(false))).rejects.toThrow(fetchError);
@@ -872,37 +851,37 @@ describe('fork PRs', () => {
 });
 
 describe('base branch and remote', () => {
-  const baseSynced = (branch: string | undefined, mode = 'fetch-only', remote = 'origin') =>
-    expect(syncWorkspaceSpy).toHaveBeenCalledWith('/workspace/repo', branch, { mode, remote });
+  const baseFetched = (branch: string | undefined, remote = 'origin') =>
+    expect(fetchBaseBranchSpy).toHaveBeenCalledWith('/workspace/repo', branch, { remote });
   const cutFrom = (startPoint: string, branch = 'archon/issue-42', commit = START_COMMIT) =>
     expectNewBranch(branch, startPoint, commit);
 
-  test('cuts from <remote>/<configured base> after syncing it', async () => {
-    syncWorkspaceSpy.mockResolvedValue(syncResult('develop'));
+  test('cuts from <remote>/<configured base> after fetching it', async () => {
+    fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('develop'));
 
     await withConfig({ baseBranch: git.toBranchName('develop') }).create(issueRequest);
 
-    baseSynced('develop');
+    baseFetched('develop');
     cutFrom('refs/remotes/origin/develop');
   });
 
-  test('lets the sync auto-detect the base when nothing names one', async () => {
+  test('lets the fetch auto-detect the base when nothing names one', async () => {
     await withConfig({}).create(issueRequest);
 
-    baseSynced(undefined);
+    baseFetched(undefined);
   });
 
   test('uses request baseBranch when no config baseBranch is set', async () => {
-    syncWorkspaceSpy.mockResolvedValue(syncResult('develop'));
+    fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('develop'));
 
     await withConfig({}).create({ ...issueRequest, baseBranch: git.toBranchName('develop') });
 
-    baseSynced('develop');
+    baseFetched('develop');
     cutFrom('refs/remotes/origin/develop');
   });
 
-  test('returns the base selected by sync rather than the request hint', async () => {
-    syncWorkspaceSpy.mockResolvedValueOnce(syncResult('detected-release'));
+  test('returns the base selected by the fetch rather than the request hint', async () => {
+    fetchBaseBranchSpy.mockResolvedValueOnce(git.toBranchName('detected-release'));
 
     const env = await withConfig({}).create(issueRequest);
 
@@ -915,7 +894,7 @@ describe('base branch and remote', () => {
 
     expect(env.resolvedBaseBranch).toBe('main');
 
-    baseSynced('main');
+    baseFetched('main');
   });
 
   test('uses request baseOverride over configured baseBranch and request baseBranch', async () => {
@@ -927,24 +906,26 @@ describe('base branch and remote', () => {
 
     expect(env.resolvedBaseBranch).toBe('main');
     // --base (baseOverride) is the top precedence level.
-    baseSynced('epic/foo');
+    baseFetched('epic/foo');
   });
 
-  test.each([
-    ['fast-forwards a managed clone', '/test/.archon/workspaces/owner/repo/source', 'fast-forward'],
-    [
-      'only fetches a checkout that only shares the workspaces prefix',
-      '/test/.archon/workspaces-old/owner/repo/source',
-      'fetch-only',
-    ],
-  ])('%s before cutting', async (_label, repoPath, mode) => {
+  test('fast-forwards a managed clone before cutting', async () => {
+    const repoPath = '/test/.archon/workspaces/owner/repo/source';
     await withConfig({}).create({ ...issueRequest, canonicalRepoPath: git.toRepoPath(repoPath) });
 
-    expect(syncWorkspaceSpy).toHaveBeenCalledWith(repoPath, undefined, { mode, remote: 'origin' });
+    expect(syncWorkspaceSpy).toHaveBeenCalledWith(repoPath, undefined, { remote: 'origin' });
   });
 
-  test('a sync failure fails creation and keeps its evidence', async () => {
-    syncWorkspaceSpy.mockRejectedValue(new Error('Network timeout'));
+  test('only fetches a checkout that only shares the workspaces prefix', async () => {
+    const repoPath = '/test/.archon/workspaces-old/owner/repo/source';
+    await withConfig({}).create({ ...issueRequest, canonicalRepoPath: git.toRepoPath(repoPath) });
+
+    expect(fetchBaseBranchSpy).toHaveBeenCalledWith(repoPath, undefined, { remote: 'origin' });
+    expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+  });
+
+  test('a fetch failure fails creation and keeps its evidence', async () => {
+    fetchBaseBranchSpy.mockRejectedValue(new Error('Network timeout'));
 
     await expect(provider.create(issueRequest)).rejects.toThrow('Network timeout');
     expect(worktreeAdds()).toEqual([]);
@@ -968,7 +949,7 @@ describe('base branch and remote', () => {
     'a base branch the remote lacks, named by %s, fails with the fix for that setting',
     async (_label, config, request, fix) => {
       const missing = new git.ConfiguredBaseBranchNotFoundError('gone', 'origin');
-      syncWorkspaceSpy.mockRejectedValue(missing);
+      fetchBaseBranchSpy.mockRejectedValue(missing);
 
       const failure = await withConfig(config)
         .create({ ...issueRequest, ...request })
@@ -993,7 +974,7 @@ describe('base branch and remote', () => {
   test('uses the configured remote without auto-detecting one', async () => {
     await withConfig({ baseBranch: git.toBranchName('main'), remote: 'mar' }).create(issueRequest);
 
-    baseSynced('main', 'fetch-only', 'mar');
+    baseFetched('main', 'mar');
     cutFrom('refs/remotes/mar/main');
   });
 
@@ -1002,7 +983,7 @@ describe('base branch and remote', () => {
 
     await provider.create(issueRequest);
 
-    baseSynced('main', 'fetch-only', 'upstream');
+    baseFetched('main', 'upstream');
   });
 
   test('a start commit is cut from as is, with no fetch', async () => {
@@ -1017,16 +998,16 @@ describe('base branch and remote', () => {
       startCommit: { commit: 'abc123', branch: git.toBranchName('dev') },
     });
 
-    expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+    expect(fetchBaseBranchSpy).not.toHaveBeenCalled();
     expect(env.resolvedBaseBranch).toBe('dev');
     cutFrom('abc123', 'archon/task-layered', 'abc123');
   });
 
   test('a start commit read in another clone is fetched here before the cut', async () => {
     let fetched = false;
-    syncWorkspaceSpy.mockImplementation(async () => {
+    fetchBaseBranchSpy.mockImplementation(async () => {
       fetched = true;
-      return syncResult('dev');
+      return git.toBranchName('dev');
     });
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       // `rev-parse --verify --quiet` prints nothing for a commit this repository lacks.
@@ -1041,7 +1022,7 @@ describe('base branch and remote', () => {
     };
 
     await withConfig({}).create(request);
-    baseSynced('dev');
+    baseFetched('dev');
     cutFrom('abc123', 'archon/task-layered', 'abc123');
   });
 
@@ -1059,7 +1040,7 @@ describe('base branch and remote', () => {
     ).rejects.toThrow('Commit abc123');
   });
 
-  test("a task's fromBranch is its start point, not remote-prefixed and never the synced base", async () => {
+  test("a task's fromBranch is its start point, not remote-prefixed and never the fetched base", async () => {
     const env = await withConfig({
       baseBranch: git.toBranchName('main'),
       remote: 'upstream',
@@ -1071,7 +1052,7 @@ describe('base branch and remote', () => {
     });
 
     expect(env.resolvedBaseBranch).toBe('main');
-    baseSynced('main', 'fetch-only', 'upstream');
+    baseFetched('main', 'upstream');
     cutFrom('develop', 'archon/task-my-feature');
   });
 
@@ -1080,7 +1061,7 @@ describe('base branch and remote', () => {
 
     await expect(provider.create(issueRequest)).rejects.toThrow('Cannot determine git remote');
     // No sync attempted from an unknown remote
-    expect(syncWorkspaceSpy).not.toHaveBeenCalled();
+    expect(fetchBaseBranchSpy).not.toHaveBeenCalled();
   });
 });
 
@@ -1515,7 +1496,10 @@ describe('infrastructure failures during creation', () => {
           return { stdout: '', stderr: '' };
         });
       }
-      const error = await rejection(failing.create(issueRequest));
+      // Only a clone Archon manages is compared with its remote branch.
+      const canonicalRepoPath =
+        path === 'ancestry' ? git.toRepoPath('/test/.archon/workspaces/owner/repo/source') : REPO;
+      const error = await rejection(failing.create({ ...issueRequest, canonicalRepoPath }));
       if (path === 'ancestry') {
         expect(error.cause).toMatchObject({ cause });
         expect(error.message).toContain('original git evidence');

@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 
 const mockQuery = createMockQuery();
 
@@ -15,7 +16,7 @@ mock.module('./connection', () => ({
   getDatabase: () => ({
     withTransaction: <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => fn(mockQuery),
   }),
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql' as const,
 }));
 
@@ -52,19 +53,6 @@ describe('workflow run writes', () => {
       const [query] = mockQuery.mock.calls[0] as [string, unknown[]];
       expect(query).toContain('status = $1');
       expect(query).not.toContain('completed_at');
-    });
-
-    test('updates metadata', async () => {
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([], 0)) // prior metadata read
-        .mockResolvedValueOnce(createQueryResult([], 1)); // UPDATE
-
-      await updateWorkflowRun('workflow-run-123', { metadata: { lastStep: 'plan' } });
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.stringContaining('metadata = (metadata ||'), [
-        JSON.stringify({ lastStep: 'plan' }),
-        'workflow-run-123',
-      ]);
     });
 
     // output_root (#2200) is the durable pointer to a run's storage tree. It is
@@ -212,7 +200,7 @@ describe('workflow run writes', () => {
       expect(mockQuery).toHaveBeenCalledTimes(1);
       for (const [sql, params] of mockQuery.mock.calls as [string, unknown[]][]) {
         expect(sql).toContain(
-          `WHERE COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END) < ${mockPostgresDialect.nowMinusDays(1)}`
+          `WHERE COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END) < ${postgresDialect.nowMinusDays(1)}`
         );
         expect(params).toEqual([7]);
       }

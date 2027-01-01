@@ -3,7 +3,9 @@
  * which Archon versions a manifest accepts. Pure rules: the CLI installs and checks with
  * them, and the docs site, which builds under Node, marks its listings with them.
  */
+import lt from 'semver/functions/lt';
 import satisfies from 'semver/functions/satisfies';
+import valid from 'semver/functions/valid';
 import { RELEASE_PLATFORMS } from '@archon/paths/release-asset';
 import { pluginCompanionAssets, pluginReleaseAsset, type PluginManifest } from './index';
 
@@ -14,6 +16,11 @@ export function acceptsArchon(range: string | null | undefined, archonVersion: s
 
 /** A release tag as it may appear in a URL path segment or a plugin ref. */
 export const RELEASE_TAG = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+
+/** Whether `tag` names an older version than `than`; false when either is not a full version. */
+export function isOlderRelease(tag: string, than: string): boolean {
+  return valid(tag) !== null && valid(than) !== null && lt(tag, than);
+}
 
 /** Refuse a repository's latest release when its tag cannot be named in an install. */
 export function assertInstallableTag(repo: string, tag: string): void {

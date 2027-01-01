@@ -182,14 +182,14 @@ describe('a --branch start on a promised worktree', () => {
     );
     const oldId = queuedAs?.id ?? '';
     const got = await fixture.cli(route.get, ['workflow', 'get', oldId, '--json']);
-    expect(got.exitCode).toBe(1);
-    const answer = JSON.parse(got.stdout) as { message: string };
-    expect(answer).toMatchObject({
-      error: 'not_found',
+    expect(got.exitCode).toBe(2);
+    const { refusal } = JSON.parse(got.stdout) as { refusal: { message: string } };
+    expect(refusal).toMatchObject({
+      code: 'unknown_run',
       start: { status: 'refused', receiptId: receipt?.receipt_id },
     });
-    expect(answer.message).toStartWith('The start was refused: ');
-    expect(answer.message).toContain(`run ${asking?.id.slice(0, 8)}`);
+    expect(refusal.message).toContain('\nThe start was refused: ');
+    expect(refusal.message).toContain(`run ${asking?.id.slice(0, 8)}`);
     const request = await fixture.cli(route.start, ['start', 'inspect', oldId]);
     expect(JSON.parse(request.stdout)).toMatchObject({
       startId: oldId,

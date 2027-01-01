@@ -284,10 +284,41 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     consoleSpy.mockClear();
     await workflowStatusCommand(host, '/tmp/wt', { all: true });
     const statusOut = printed();
-    expect(statusOut).toContain("Paused at 'next', but its owner is gone.");
+    expect(statusOut).toContain(
+      `Owner:  unreachable — continue it: archon workflow resume --run ${parentId}`
+    );
     expect(statusOut).not.toContain('continues by itself');
-    expect(statusOut).toContain(`archon workflow resume --run ${parentId}`);
     expect(statusOut).toContain(`archon workflow abandon --run ${parentId}`);
+    expect(statusOut.match(/archon workflow resume/g)).toHaveLength(1);
+    expect(statusOut.match(/archon workflow abandon/g)).toHaveLength(1);
+  });
+
+  it('offers only abandon when a paused parent was asked to stop and lost its owner', async () => {
+    const deadOwner = localOwner(424242);
+    const { host, parentId } = await seedParentAndChildren({
+      parentOwner: deadOwner,
+      children: [{ owner: deadOwner, endAs: 'cancelled' }],
+    });
+    const at = new Date().toISOString();
+    await host.deps.store.requestRunStop(parentId, { at, by: null });
+    const abandon = `archon workflow abandon --run ${parentId}`;
+
+    consoleSpy.mockClear();
+    expect(await workflowGetCommand(host, parentId)).toBe(0);
+    const getOut = printed();
+    expect(getOut).toContain(`Status: paused, stopping since ${at}`);
+    expect(getOut).toContain('Paused, but its owner is gone.');
+    expect(getOut).toContain(abandon);
+    expect(getOut).not.toContain('archon workflow resume');
+
+    consoleSpy.mockClear();
+    await workflowStatusCommand(host, '/tmp/wt', { all: true });
+    const statusOut = printed();
+    expect(statusOut).toContain(
+      `Owner:  unreachable — end it once its processes are gone: ${abandon}`
+    );
+    expect(statusOut.match(/archon workflow abandon/g)).toHaveLength(1);
+    expect(statusOut).not.toContain('archon workflow resume');
   });
 
   it('reports owner lost when waited sub-run ended even if another child of the parent is still running', async () => {
@@ -308,9 +339,10 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
     consoleSpy.mockClear();
     await workflowStatusCommand(host, '/tmp/wt', { all: true });
     const statusOut = printed();
-    expect(statusOut).toContain("Paused at 'next', but its owner is gone.");
+    expect(statusOut).toContain(
+      `Owner:  unreachable — continue it: archon workflow resume --run ${parentId}`
+    );
     expect(statusOut).not.toContain('continues by itself');
-    expect(statusOut).toContain(`archon workflow resume --run ${parentId}`);
   });
 
   it('does not report owner lost when the parent owner is unknown (remote host)', async () => {

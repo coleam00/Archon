@@ -174,6 +174,7 @@ export const TOOL_FREE_THREAD_CONFIG: CodexConfig = {
   features: {
     goals: false,
     multi_agent: false,
+    model_catalog_lookup: false,
     shell_tool: false,
     unified_exec: false,
     view_image: false,

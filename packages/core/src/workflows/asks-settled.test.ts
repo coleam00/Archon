@@ -8,7 +8,9 @@ import { asksCheckoutMetadata } from '@archon/workflows/schemas/resource-start';
 import { asksResultMetadata } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import { createAsksCheckout, createAsksSettledStarts, optionOverlaps } from './asks-settled';
+import { createAsksCheckout, createAsksSettledStarts } from './asks-settled';
+import { optionOverlaps } from './on-binding-checks';
+import type { RunInputs } from './declared-inputs';
 import { readAsksSettledBindings } from './run-ended';
 
 const track = trackTempRoots();
@@ -86,12 +88,23 @@ async function triggersWith(files: Record<string, unknown>): Promise<string> {
   return directory;
 }
 
-async function prepareWith(files: Record<string, unknown>) {
+/** The asking run's inputs: its workflow declares `issue` and `note`, and it was given `issue`. */
+const ASKING_INPUTS: RunInputs = {
+  run: { workflow_name: 'plan' },
+  declaredInputs: ['issue', 'note'],
+  inputs: { issue: 'Fix the login page' },
+};
+
+async function prepareWith(
+  files: Record<string, unknown>,
+  runInputsOf: (runId: string) => Promise<RunInputs> = async () => ASKING_INPUTS
+) {
   const directory = await triggersWith(files);
   const prepare = createAsksSettledStarts({
     triggersDirectory: () => directory,
     getItem: async id => (id === ITEM.id ? ITEM : null),
     getItemAsk: async id => SETTLED.find(ask => ask.id === id) ?? null,
+    runInputsOf,
     projectKeyOf: async cwd => (cwd === PROJECT_CWD ? ITEM.projectKey : 'acme/other'),
     now: () => new Date('2026-11-16T10:00:00.000Z'),
   });
@@ -140,6 +153,73 @@ describe('asks-settled starts', () => {
         ],
       },
     ]);
+  });
+
+  describe("a binding that reads the asking run's inputs", () => {
+    const beside = {
+      'check.json': trigger({ decisions: { answers: true } }, PROJECT_CWD, {}, 'check'),
+    };
+
+    test('is refused alone when the asking workflow does not declare the name', async () => {
+      const { directory, build } = await prepareWith({
+        'build.json': trigger({ issue: { input: 'isue' } }),
+        ...beside,
+      });
+      const [refused, started, ...rest] = build?.(SETTLED, { metadata: {} }, NO_ITEM_ROWS) ?? [];
+      expect(rest).toEqual([]);
+      expect(refused).toMatchObject({
+        outcome: 'unmatched',
+        evaluatedBindings: [
+          {
+            reason: "input 'issue' reads 'isue', which 'plan' does not declare",
+            refused: {
+              reason: 'inputs_unmapped',
+              binding: { file: join(directory, 'build.json') },
+            },
+          },
+        ],
+      });
+      expect(started?.outcome).toBe('matched');
+    });
+
+    test('starts without a declared input the run was not given', async () => {
+      const { build } = await prepareWith({
+        'build.json': trigger({ issue: { input: 'issue' }, note: { input: 'note' } }),
+      });
+      const [receipt] = build?.(SETTLED, { metadata: {} }, NO_ITEM_ROWS) ?? [];
+      expect(receipt?.outcome).toBe('matched');
+      expect(receipt?.bindings?.[0]?.eventInputs).toEqual({ issue: 'Fix the login page' });
+    });
+
+    test('is refused alone, for a retry, when the definitions cannot be read; the set still settles', async () => {
+      const { build } = await prepareWith(
+        { 'build.json': trigger({ issue: { input: 'issue' } }), ...beside },
+        () => Promise.reject(new Error('config is broken'))
+      );
+      expect(build?.(SETTLED, { metadata: {} }, NO_ITEM_ROWS)).toMatchObject([
+        {
+          outcome: 'unmatched',
+          reason: expect.stringContaining('config is broken'),
+          evaluatedBindings: [{ refused: { reason: 'launch_preparation_failed' } }],
+        },
+        { outcome: 'matched' },
+      ]);
+    });
+
+    test('is the only one that costs a read of the definitions', async () => {
+      const read: string[] = [];
+      const runInputsOf = async (runId: string) => {
+        read.push(runId);
+        return ASKING_INPUTS;
+      };
+      await prepareWith(beside, runInputsOf);
+      expect(read).toEqual([]);
+      await prepareWith(
+        { 'build.json': trigger({ issue: { input: 'issue' } }), ...beside },
+        runInputsOf
+      );
+      expect(read).toEqual([RUN_ID]);
+    });
   });
 
   test('a binding that launches in another project starts nothing', async () => {

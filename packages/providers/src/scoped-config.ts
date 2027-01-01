@@ -298,10 +298,8 @@ function childNodes(node: z.core.JSONSchema.BaseSchema, key: PropertyKey): JsonS
       .filter(([pattern]) => new RegExp(pattern).test(name))
       .map(([, child]) => child),
   ];
-  // With propertyNames, Zod checks declared properties against additionalProperties too.
-  if (node.additionalProperties === undefined || (declared.length > 0 && !node.propertyNames))
-    return declared;
-  return [...declared, node.additionalProperties];
+  if (declared.length > 0 || node.additionalProperties === undefined) return declared;
+  return [node.additionalProperties];
 }
 
 /**

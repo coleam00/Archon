@@ -1,17 +1,17 @@
-// Each consumer runs in a separate test group: these SDK mocks and Pi caches are process-wide.
+// Each consumer runs in a separate test group: these SDK mocks are process-wide.
 import { PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';
 import { beforeEach, mock } from 'bun:test';
 import type {
   AgentSessionEvent,
   CreateAgentSessionOptions,
   CreateAgentSessionResult,
+  DefaultResourceLoader,
   ModelRegistry,
   ModelRuntime,
 } from '@earendil-works/pi-coding-agent';
+import * as realPi from '@earendil-works/pi-coding-agent';
 import type { Api, Credential, Model } from '@earendil-works/pi-ai';
-import type { ExtensionProviderRegistration } from './resource-loader';
 import { createMockLogger } from '../../test/mocks/logger';
-import { resetReloadedExtensionLoaderCache } from './resource-loader';
 
 export const mockLogger = createMockLogger();
 mock.module('@archon/paths', () => ({
@@ -132,21 +132,20 @@ export const mockModelRegistryFind = mock<ModelRegistry['find']>((provider, mode
   return createMockModel(provider, modelId);
 });
 
+/** The extension providers Pi registered when the session was created. */
+export const mockGetRegisteredProviderIds = mock<ModelRegistry['getRegisteredProviderIds']>(
+  () => []
+);
+
 const mockModelRegistryGetProvider = mock<ModelRegistry['getProvider']>(provider =>
   provider === 'nonexistent'
     ? undefined
     : ({ id: provider, name: provider } as NonNullable<ReturnType<ModelRegistry['getProvider']>>)
 );
-export type MockModelRegistry = Pick<ModelRegistry, 'find'> &
+export type MockModelRegistry = Pick<ModelRegistry, 'find' | 'getRegisteredProviderIds'> &
   Partial<
-    Pick<
-      ModelRegistry,
-      'getApiKeyAndHeaders' | 'getError' | 'hasConfiguredAuth' | 'registerProvider' | 'getProvider'
-    >
-  > & {
-    /** Per-registry extension provider registrations, for assertions. */
-    registered?: Map<string, unknown>;
-  };
+    Pick<ModelRegistry, 'getApiKeyAndHeaders' | 'getError' | 'hasConfiguredAuth' | 'getProvider'>
+  >;
 
 export type MockModelRuntime = Pick<
   ModelRuntime,
@@ -165,7 +164,7 @@ export type MockModelRuntime = Pick<
 function makeMockRegistry(runtime: MockModelRuntime): MockModelRegistry {
   return {
     find: mockModelRegistryFind,
-
+    getRegisteredProviderIds: mockGetRegisteredProviderIds,
     getProvider: mockModelRegistryGetProvider,
     hasConfiguredAuth: mock(model => runtime.hasConfiguredAuth(model.provider)),
     getApiKeyAndHeaders: mock(async model => {
@@ -176,16 +175,8 @@ function makeMockRegistry(runtime: MockModelRuntime): MockModelRegistry {
         env: fileCreds[model.provider]?.env,
       };
     }),
-
-    registerProvider: ((name: string, config: unknown) => {
-      mockRegistryRegistered.set(name, config);
-    }) as ModelRegistry['registerProvider'],
-    registered: mockRegistryRegistered,
   };
 }
-
-/** Per-registry provider registration map for the most-recent registry. */
-const mockRegistryRegistered = new Map<string, unknown>();
 
 // Return an object explicitly: Bun mock constructors do not reliably preserve `this`.
 function MockModelRegistryCtorImpl(this: unknown, runtime: MockModelRuntime): MockModelRegistry {
@@ -267,11 +258,11 @@ export const mockSettingsManagerInMemory = mock((_settings?: unknown) => ({
 }));
 export const mockResourceLoaderReload = mock(async () => undefined);
 
-// The SDK drains and replaces this queue when the first session binds extensions.
-export const mockLoaderRuntime: { pendingProviderRegistrations: ExtensionProviderRegistration[] } =
-  {
-    pendingProviderRegistrations: [],
-  };
+/** What the loaded extensions asked to register; the SDK clears it when it creates the session. */
+export const mockLoaderRuntime: Pick<
+  ReturnType<DefaultResourceLoader['getExtensions']>['runtime'],
+  'pendingProviderRegistrations'
+> = { pendingProviderRegistrations: [] };
 export const mockGetExtensions = mock(() => ({
   extensions: [],
   errors: [],
@@ -310,6 +301,7 @@ export const mockDefineTool = mock(
 );
 
 mock.module('@earendil-works/pi-coding-agent', () => ({
+  ...realPi,
   createAgentSession: mockCreateAgentSession,
 
   ModelRuntime: {
@@ -418,6 +410,4 @@ beforeEach(() => {
   delete process.env.GEMINI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_OAUTH_TOKEN;
-
-  resetReloadedExtensionLoaderCache();
 });

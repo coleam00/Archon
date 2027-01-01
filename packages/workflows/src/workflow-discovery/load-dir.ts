@@ -1,5 +1,4 @@
 import { join, resolve } from 'path';
-import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
@@ -17,6 +16,7 @@ import type { WorkflowFiles } from './files';
 import { getLog } from './log';
 import {
   fileSystemError,
+  isPackDirectory,
   isYamlFile,
   readPackWorkflowFolders,
   readScopePacks,
@@ -143,16 +143,6 @@ export async function loadScopeDirectory(
 // one level deliberately — deeper nesting has never been part of the documented
 // convention and adds only routing ambiguity.
 
-async function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
-  try {
-    await files.access(join(dirPath, PLUGIN_MANIFEST_FILE));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
-
 async function isWorkflowSubdirectory(
   files: WorkflowFiles,
   entryPath: string,
@@ -165,8 +155,6 @@ async function isWorkflowSubdirectory(
   // subdirectories are ignored (same convention as the paths-package
   // `findCommandFiles` depth cap).
   if (depth >= MAX_DISCOVERY_DEPTH) return false;
-  // A directory holding a pack manifest is a pack, read only by the pack loader,
-  // so a copied pack loads the same tree the same way as when it was installed.
   return !(await isPackDirectory(files, entryPath));
 }
 

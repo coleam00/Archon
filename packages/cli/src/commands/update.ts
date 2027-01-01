@@ -23,7 +23,8 @@
  * directory and the move's own change. Its report is printed, never stored; the command line
  * reaches it through `update-entry.ts`.
  */
-import type { BackupHomeResult, BackupRefusal } from '@archon/core/operations/home-backup';
+import type { BackupHomeResult } from '@archon/core/operations/home-backup';
+import type { BackupRefusal } from '@archon/core/operations/home-backup-refusal';
 import type { OperationOutcome } from '@archon/core/operations/operation';
 import type { ReceiptScan } from '@archon/plugin-manifest/store';
 import type { Release } from '@archon/core/plugins/github-release';

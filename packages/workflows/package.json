@@ -75,6 +75,7 @@
     "./item-of-run": "./src/item-of-run.ts",
     "./owner-observation": "./src/owner-observation.ts",
     "./owner-elsewhere-text": "./src/owner-elsewhere-text.ts",
+    "./owner-lost-text": "./src/owner-lost-text.ts",
     "./item-window": "./src/item-window.ts",
     "./item-list": "./src/item-list.ts",
     "./run-ended-list": "./src/run-ended-list.ts",
@@ -90,6 +91,7 @@
     "./skipped-fire-notice": "./src/skipped-fire-notice.ts",
     "./start-limit": "./src/start-limit.ts",
     "./pack-graph": "./src/pack-graph.ts",
+    "./pack-graph-nodes": "./src/pack-graph-nodes.ts",
     "./pack-graph-words": "./src/pack-graph-words.ts",
     "./display-declarations": "./src/display-declarations.ts",
     "./pack-declarations": "./src/pack-declarations.ts",
@@ -179,9 +181,9 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/script-api": "workspace:*",
-    "zod": "^4.4.3",
-    "ajv": "^8.20.0",
-    "yaml": "^2.9.0"
+    "zod": "^4.6.7",
+    "ajv": "^8.21.0",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@archon/providers": "workspace:*"

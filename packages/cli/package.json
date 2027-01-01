@@ -19,18 +19,14 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@clack/prompts": "^1.0.0",
+    "@clack/prompts": "^1.9.1",
     "@archon/forge": "workspace:*",
-    "@hono/zod-openapi": "^1.4.0",
-    "dotenv": "^17.2.3",
+    "dotenv": "^18.0.10",
     "@archon/plugin-manifest": "workspace:*",
     "@archon/chat-contract": "workspace:*",
     "github-slugger": "^2.0.0",
-    "yaml": "^2.9.0",
-    "zod": "^4.4.3"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "testConcurrency": 3,
   "testGroups": [
@@ -57,6 +53,9 @@
     ],
     [
       "src/commands/publish-plugin.test.ts"
+    ],
+    [
+      "src/commands/plugin-mutation-lock.test.ts"
     ],
     [
       "src/commands/version.test.ts",
@@ -193,6 +192,7 @@
       "src/utils/stdout.test.ts",
       "src/utils/cli-user.test.ts",
       "src/utils/exit-codes.test.ts",
+      "src/utils/print-refusal.test.ts",
       "src/utils/safe-console.test.ts",
       "src/utils/cli-start-telemetry.test.ts",
       "src/utils/cli-program-arguments.test.ts",

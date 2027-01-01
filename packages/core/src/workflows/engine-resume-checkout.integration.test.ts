@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { toBranchName } from '@archon/git';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { readStartWait, type StartWait } from '@archon/workflows/schemas/start-wait';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import { setPlatformPolicies } from '../platforms/registry';
 import { createFileWorkflowHost } from './file-host';
@@ -15,7 +16,7 @@ describeEngineResumeCheckoutConformance();
 
 const roots = trackTempRoots();
 
-test('a hand start refused a worktree a trigger reserved by branch names the checkout, not its free resource', async () => {
+test('a hand start that waits for a worktree a trigger reserved by branch names the checkout, not its free resource', async () => {
   registerBuiltinProviders();
   setPlatformPolicies([]);
   const dir = roots(await mkdtemp(join(tmpdir(), 'archon-engine-reserved-')));
@@ -52,9 +53,19 @@ test('a hand start refused a worktree a trigger reserved by branch names the che
     },
   });
   expect((await deps.store.getWorkflowRun(reserved))?.working_path).toBeNull();
-  const refused = await engine.submit({
+  const messages: string[] = [];
+  const waits: (StartWait | undefined)[] = [];
+  const cancelled = await engine.submit({
     platform: {
-      sendMessage: () => Promise.resolve(),
+      // The wait is recorded before it is said; the cancel then ends it.
+      sendMessage: async (_conversation, message) => {
+        messages.push(message);
+        for (const run of (await deps.store.listWorkflowRuns({ status: 'pending' })).runs)
+          if (run.workflow_name === 'hand') {
+            waits.push(readStartWait(run));
+            await deps.store.cancelWorkflowRun(run.id);
+          }
+      },
       getPlatformType: () => 'test',
       getStreamingMode: () => 'batch',
     },
@@ -66,11 +77,10 @@ test('a hand start refused a worktree a trigger reserved by branch names the che
       resource: { name: 'free-slot' },
       nodes: [{ id: 'work', bash: 'true' }],
     }),
-    options: { codebaseId: codebase.id, noWait: true },
+    options: { codebaseId: codebase.id },
   });
-  // Refused as a start without a resource is: by the run that holds the checkout.
-  expect(refused).toMatchObject({
-    success: false,
-    error: `Workflow already active on this path (pending): triggered, run ${reserved}. Start again once it ends, or stop it: \`archon workflow abandon --run ${reserved}\``,
-  });
+  expect(cancelled.success).toBe(false);
+  // It waits as a start without a resource does: for the run that holds the checkout.
+  expect(waits).toEqual([{ kind: 'checkout', heldBy: reserved, since: expect.any(String) }]);
+  expect(messages[0]).toContain(`this checkout, held by run ${reserved} of workflow 'triggered'`);
 });

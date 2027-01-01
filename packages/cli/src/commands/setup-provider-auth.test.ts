@@ -229,9 +229,7 @@ describe('collectPiConfig', () => {
 
   it('stops setup when the model question is cancelled', async () => {
     saveModel('openai/gpt-4o');
-    const cancelled = Symbol('cancelled');
-    answerAll('xai', cancelled);
-    spies.push(spyOn(prompts, 'isCancel').mockImplementation(value => value === cancelled));
+    answerAll('xai', prompts.CANCEL_SYMBOL);
     spies.push(spyOn(prompts, 'cancel').mockImplementation(() => undefined));
 
     await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
@@ -249,7 +247,7 @@ describe('collectPiConfig', () => {
     await expect(collectPiConfig()).rejects.toBeInstanceOf(SetupExit);
     expect(select).not.toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledWith(expect.stringContaining(configPath));
-    expect(cancel).toHaveBeenCalledWith(expect.stringContaining('tiers.bad'));
+    expect(cancel).toHaveBeenCalledWith(expect.stringContaining('tiers: Unrecognized key: "bad"'));
     expect(readFileSync(configPath, 'utf-8')).toBe(content);
   });
 

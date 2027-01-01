@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import { BUNDLED_IS_BINARY } from './bundled-build';
 import { envPath, envPathKey } from './env-path';
 import { getArchonHome } from './home-paths';
 import { installManagedScript } from './managed-script';
+import { shellQuote } from './shell-word';
 
 /**
  * The argv that re-enters this install's `archon` CLI, without shell parsing.
@@ -21,6 +23,38 @@ export function archonCliInvocation(): [string, ...string[]] {
         '--no-env-file',
         resolve(import.meta.dir, '..', '..', 'cli', 'src', 'cli.ts'),
       ];
+}
+
+function realpathOrUndefined(path: string): string | undefined {
+  try {
+    return realpathSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A path to the running executable that outlives an upgrade of it. A package manager that
+ * keeps each version in its own directory and deletes the old one on upgrade publishes the
+ * executable as a link in its prefix's `bin`, which the upgrade repoints: Homebrew's
+ * `<prefix>/bin/archon` (and `<prefix>/bin/bun` for a source install) leads to the versioned
+ * file the upgrade deletes. So each directory above the executable's own `bin` is checked for
+ * `bin/<its name>`, and the outermost one whose realpath is the running executable is taken:
+ * outermost, because a link inside the versioned directory goes with it. Nothing is read from
+ * PATH, argv0 or the working directory, so how Archon was started does not change the answer.
+ * A link to any other file is never taken. With none, a real-file install (the quick
+ * installer, Bun's own installer) records execPath, as it always has.
+ */
+export function stableExecutable(execPath: string = process.execPath): string {
+  const running = realpathOrUndefined(execPath);
+  if (running === undefined) return execPath;
+  const name = basename(running);
+  let stable = execPath;
+  for (let directory = dirname(dirname(running)); ; directory = dirname(directory)) {
+    const candidate = join(directory, 'bin', name);
+    if (candidate !== running && realpathOrUndefined(candidate) === running) stable = candidate;
+    if (dirname(directory) === directory) return stable;
+  }
 }
 
 /**
@@ -123,7 +157,7 @@ function archonCliShimScript(executable: string, args: readonly string[]): strin
   // `C:/...` path, and Windows accepts forward slashes, so the executable is written that
   // way. Its arguments go to the engine verbatim, as a script node passes them.
   const program = process.platform === 'win32' ? executable.replaceAll('\\', '/') : executable;
-  const argv = [program, ...args].map(part => `'${part.replaceAll("'", "'\\''")}'`).join(' ');
+  const argv = [program, ...args].map(shellQuote).join(' ');
   return [
     '#!/bin/sh',
     '# `archon` shim for Archon workflow runs: runs the engine that started the run',

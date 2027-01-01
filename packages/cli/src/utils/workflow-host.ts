@@ -16,11 +16,10 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { StartedRun } from './install-hosts';
 import { trackerExit } from './tracker-exit';
 import {
-  engineChangedSinceLoad,
   type LoadedEngine,
   loadedEngine,
   recordLoadedEngine,
-} from './engine-fingerprint';
+} from '@archon/paths/engine-fingerprint';
 
 /**
  * A host that executes workflows: it can start, resume or pause runs, so this process owes
@@ -132,7 +131,6 @@ export async function startWrittenStarts(
         ...host,
         hostId,
         startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
-        engineChanged: engineChangedSinceLoad,
       },
       receiptIds
     ).catch((error: unknown) => {

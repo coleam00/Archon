@@ -21,6 +21,7 @@ import { describeEventFeedConformance } from './store-conformance/event-feed';
 import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-conformance/fixtures';
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
 import { describeListingConformance } from './store-conformance/listing';
+import { describeListingFilterConformance } from './store-conformance/listing-filters';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describeOpenRestartConformance } from './store-conformance/open-restarts';
 import { describeStartNotPreparedConformance } from './store-conformance/start-not-prepared';
@@ -31,7 +32,9 @@ import { describeRunHoldConformance } from './store-conformance/run-holds';
 import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-claims';
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
 import { describeOperatorPauseConformance } from './store-conformance/operator-pause';
+import { describeEventSignalConformance } from './store-conformance/event-signals';
 import { describeStartReceiptConformance } from './store-conformance/start-receipts';
+import { describeEvaluatedBindingConformance } from './store-conformance/evaluated-bindings';
 import { describeUnknownOutcomeConformance } from './store-conformance/unknown-outcome';
 
 export interface WorkflowStoreHarness {
@@ -83,6 +86,7 @@ export function describeWorkflowStoreConformance(
     describeRunHoldConformance(current);
     describeCheckoutConformance(current);
     describeStartReceiptConformance(current);
+    describeEvaluatedBindingConformance(() => harness.store);
     describeOpenRestartConformance(current);
     describeStartWithdrawalConformance(current);
     describeStartNotPreparedConformance(current);
@@ -90,12 +94,14 @@ export function describeWorkflowStoreConformance(
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);
     describeOperatorPauseConformance(() => harness.store);
+    describeEventSignalConformance(() => harness.store);
     describeAttentionConformance(current);
     describeStalledAttentionConformance(current);
     describeElsewhereAttentionConformance(current);
     describeGatesAndTerminalsConformance(current);
     describeResumeReductionConformance(current);
     describeListingConformance(current);
+    describeListingFilterConformance(current);
     describeMetricRecordsConformance(current);
     describeUnknownOutcomeConformance(current);
   });

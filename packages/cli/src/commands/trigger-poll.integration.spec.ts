@@ -13,7 +13,7 @@ import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { registerFolder } from '@archon/core/handlers/clone';
 import { triggerCommand } from './trigger';
 import type { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
-import type { z } from '@hono/zod-openapi';
+import type { z } from 'zod';
 
 // Poll-style `trigger fire` behavior, run in-process: an external poller re-runs `fire`, and
 // each admitted start runs as its detached `start execute` owner would.
@@ -170,9 +170,18 @@ test('poll-style fires deduplicate keyed event inputs and reject bad ones', asyn
     const removed = spyOn(host.records.users, 'getUserById').mockResolvedValue(null);
     try {
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-124' }));
-      await expect(fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })).rejects.toThrow(
-        `unknown run-as user '${config.binding.runAsUserId}'`
-      );
+      const unknownUser = {
+        refusal: {
+          code: 'fire_refused',
+          message: expect.stringContaining(`unknown run-as user '${config.binding.runAsUserId}'`),
+        },
+      };
+      await expect(
+        fireAndExecute(host, { ...fire, deliveryId: 'order-124@1' })
+      ).rejects.toMatchObject(unknownUser);
+      await expect(
+        triggerCommand(host, 'schedule', ['install'], { binding: configPath })
+      ).rejects.toMatchObject(unknownUser);
       expect(await receipts()).toHaveLength(2);
       await writeFile(inputsPath, JSON.stringify({ order_id: 'order-123' }));
       await fireAndExecute(host, keyed);
@@ -239,7 +248,12 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
 
     await expect(
       triggerCommand(host, 'schedule', ['install'], { binding: configPath })
-    ).rejects.toThrow("Binding 'fired' is fire-only");
+    ).rejects.toMatchObject({
+      refusal: {
+        code: 'not_schedulable',
+        message: expect.stringContaining("Binding 'fired' is fire-only"),
+      },
+    });
     // Status needs no schedule, so it still answers for a fire-only file.
     const written = stdout.mock.calls.length;
     await triggerCommand(host, 'schedule', ['status'], { binding: configPath });
@@ -255,7 +269,12 @@ test('a fire-only binding starts a run on fire and has no timer to install', asy
     await writeFile(configPath, JSON.stringify({ ...fireOnly, clock }));
     await expect(
       triggerCommand(host, 'schedule', ['install'], { binding: configPath })
-    ).rejects.toThrow("Binding 'fired' has a clock, so it needs no timer");
+    ).rejects.toMatchObject({
+      refusal: {
+        code: 'not_schedulable',
+        message: expect.stringContaining("Binding 'fired' has a clock, so it needs no timer"),
+      },
+    });
 
     // A schedule that is present but incomplete is a broken timer, not a fire-only binding.
     await writeFile(configPath, JSON.stringify({ ...fireOnly, schedule: {} }));

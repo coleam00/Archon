@@ -3,7 +3,8 @@
  * start: follow the run's transcript to its end and exit with its result. Following changes
  * neither the start nor its run (a refusal it printed is recorded as told, `recordAnswerOwed`):
  * Ctrl-C stops the follow and leaves the start queued, or its run running or paused, and says how
- * to end it.
+ * to end it. The one exception is a start that waits for the run it was made from, which the
+ * follow ends (`callerWait`).
  *
  * A run paused on a time, event or usage-limit wait continues by a wake pass. A laptop may have
  * no wake job, so once the store lists the run as due the follower starts a pass of `archon
@@ -45,6 +46,7 @@ import { followWakeEnv } from '../utils/follow-wake';
 import { spawnDetachedCli } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
+import { callerWait, type CallerWait } from './caller-wait';
 import { capacityWaitLines } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { formatWaitOutcome } from './workflow-inspect';
@@ -113,14 +115,16 @@ function sayProblems(): (state: StartState) => void {
 /**
  * Wait until a start is admitted or ends: it waits for a drain of its host to prepare it, then
  * for a slot, and a drain can send it back from the queue to be prepared again.
- * Each poll reads its receipt. When `signal` stops the wait, where
- * the start last stood. An operator's start has the one binding, `OPERATOR_START_BINDING_ID`.
+ * Each poll reads its receipt. When `signal` stops the wait, where the start last stood; when
+ * `ownWait` ended it, the refusal. An operator's start has the one binding,
+ * `OPERATOR_START_BINDING_ID`.
  */
 async function awaitStart(
   host: Follow,
   start: RunStarted,
+  ownWait: CallerWait,
   signal: AbortSignal
-): Promise<StartState> {
+): Promise<StartState | { status: 'waits_for_caller'; refusal: string }> {
   const say = sayReturns(start.status === 'queued');
   const sayProblem = sayProblems();
   for (;;) {
@@ -129,6 +133,9 @@ async function awaitStart(
     if (state.status !== 'queued' && state.status !== 'pending') return state;
     say(state);
     sayProblem(state);
+    const refusal =
+      state.status === 'queued' ? await ownWait.endQueued(state.requestId) : undefined;
+    if (refusal !== undefined) return { status: 'waits_for_caller', refusal };
     if (!signal.aborted) await pause(signal);
     if (signal.aborted) return state;
   }
@@ -202,8 +209,10 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
   return async run => {
     if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) return true;
     if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
+    const attention = runAttention(run);
+    if (attention?.kind === 'unreadable') return true;
     const wait = pendingDurableWait(run);
-    if (wait === undefined) return runAttention(run)?.kind !== 'blocked_on_children';
+    if (wait === undefined) return attention?.kind !== 'blocked_on_children';
     const key = `${wait.stepName}@${wait.cursor.resumeAt}#${wait.cursor.pauseId ?? ''}`;
     if (pausedUsageLimitWait(run) !== undefined && !announced.has(key)) {
       announced.add(key);
@@ -272,13 +281,23 @@ function printStoppedFollowing(run: WorkflowRun): void {
 }
 
 /**
+ * Print why Archon did not run the followed start, and give the refusal's exit: a script can then
+ * tell it from a run that started and failed, which exits 1.
+ */
+function endWithoutRun(text: string): OperationExit<'runStart'> {
+  console.error(`Error: ${text}`);
+  return OPERATION_EXITS.runStart.refused.code;
+}
+
+/**
  * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
- * executes it, or `signal` stops it.
+ * executes it, `ownWait` ends it before its claim, or `signal` stops it.
  */
 async function followRun(
   host: Follow,
   runId: string,
   cwd: string,
+  ownWait: CallerWait,
   signal: AbortSignal
 ): Promise<OperationExit<'runStart'>> {
   const started = await host.deps.store.getWorkflowRun(runId);
@@ -295,12 +314,15 @@ async function followRun(
   const settles = settlesFollow(host, cwd);
   const lostOwner = followOwner(host);
   let lost: WorkflowRun | undefined;
+  let refusal: string | undefined;
   const run = await followRunTranscript(
     host,
     runId,
     transcriptPath,
     state,
     async read => {
+      refusal = await ownWait.endAdmitted(read);
+      if (refusal !== undefined) return true;
       if (await settles(read)) return true;
       lost = await lostOwner(read);
       return lost !== undefined;
@@ -309,6 +331,7 @@ async function followRun(
   );
   await drainTranscript(transcriptPath, state);
   await finishTranscriptDecode(state);
+  if (refusal !== undefined) return endWithoutRun(refusal);
   if (signal.aborted) {
     printStoppedFollowing(run);
     return OPERATION_EXITS.runStart.interrupted.code;
@@ -328,20 +351,24 @@ async function followRun(
  * Follow the run a start admitted, or will admit once queued, to its end: 0 when it completed or
  * its own `cancel:` node ended it, 1 when it failed, was cancelled otherwise or lost the process
  * that executes it, 0 when it waits for an operator, which the last line says, and 130 when Ctrl-C
- * stopped the follow, which leaves the start or its run as it is. `onAdmitted` hears the run id once the start is admitted, before
- * its transcript.
+ * stopped the follow, which leaves the start or its run as it is. A start that ends without a run
+ * gives 2, and so does one that waits for `callingRunId`, the run whose node made this call, or
+ * for an ancestor of it: the follow ends that one. `onAdmitted` hears the run id once the start is
+ * admitted, before its transcript.
  */
 export async function followStartedRun(
   host: Follow,
   start: RunStarted,
   cwd: string,
+  callingRunId: string | undefined,
   onAdmitted?: (runId: string) => Promise<void>
 ): Promise<OperationExit<'runStart'>> {
   const controller = new AbortController();
   const stop = (): void => controller.abort();
+  const ownWait = callerWait(host, callingRunId, controller.signal);
   process.on('SIGINT', stop);
   try {
-    const state = await awaitStart(host, start, controller.signal);
+    const state = await awaitStart(host, start, ownWait, controller.signal);
     switch (state.status) {
       case 'pending':
         console.error(
@@ -355,24 +382,22 @@ export async function followStartedRun(
         return OPERATION_EXITS.runStart.interrupted.code;
       case 'admitted':
         await onAdmitted?.(state.runId);
-        return await followRun(host, state.runId, cwd, controller.signal);
+        return await followRun(host, state.runId, cwd, ownWait, controller.signal);
+      case 'waits_for_caller':
+        return endWithoutRun(state.refusal);
       case 'refused': {
         // A refusal is final, so the receipt still holds the one this state read.
         const receipt = await host.deps.store.getStartReceipt(start.receiptId);
         const refused = refusedStartOf(receipt, OPERATOR_START_BINDING_ID);
-        if (refused === undefined) {
-          console.error(`Error: ${endedStartText(state)}`);
-          return 1;
-        }
-        console.error(`Error: ${refusedStartReportLines(refused).join('\n  ')}`);
+        if (refused === undefined) return endWithoutRun(endedStartText(state));
+        const code = endWithoutRun(refusedStartReportLines(refused).join('\n  '));
         // The operation answered that the start waits; this is the outcome it still owed, with
         // the reason and the way on that attention would give.
         await host.deps.store.recordAnswerOwed(start.receiptId, false);
-        return 1;
+        return code;
       }
       default:
-        console.error(`Error: ${endedStartText(state)}`);
-        return 1;
+        return endWithoutRun(endedStartText(state));
     }
   } finally {
     process.off('SIGINT', stop);

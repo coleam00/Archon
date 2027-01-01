@@ -1048,6 +1048,22 @@ export class SqliteAdapter implements IDatabase {
         created_at TEXT NOT NULL DEFAULT (datetime('now'))
       );
 
+      -- MCP clients' webhook subscriptions to events; see migrations/000_combined.sql.
+      CREATE TABLE IF NOT EXISTS remote_agent_mcp_event_subscriptions (
+        id TEXT PRIMARY KEY NOT NULL,
+        principal TEXT NOT NULL,
+        event_name TEXT NOT NULL,
+        arguments TEXT NOT NULL,
+        callback_url TEXT NOT NULL,
+        secret_encrypted TEXT NOT NULL,
+        previous_secret_encrypted TEXT,
+        previous_secret_expires_at TEXT,
+        token_kind TEXT NOT NULL,
+        token_hash TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
       -- Workflow events table
       CREATE TABLE IF NOT EXISTS remote_agent_workflow_events (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
@@ -1174,6 +1190,10 @@ export const sqliteDialect: SqlDialect = {
 
   timestamp(at: Date): string {
     return at.toISOString().replace('T', ' ').replace('Z', '');
+  },
+
+  instant(expr: string): string {
+    return `julianday(${expr})`;
   },
 
   jsonMerge(column: string, paramIndex: number): string {

@@ -11,15 +11,18 @@ import {
   readCapacityWait,
   SOURCE_RELEASE_METADATA_KEY,
   workflowWaitContextSchema,
-  readWorkflowWaitContext,
   workflowWaitDue,
-  workflowWaitStepName,
   type WorkflowAttentionWaitContext,
+  type WorkflowEventWaitContext,
   type WorkflowNodeWaitContext,
   type WorkflowRun,
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_REFUSED_METADATA_KEY,
+  type ContinuationRefusal,
+} from '@archon/workflows/schemas/continuation-refusal';
 import { CONTINUATION_RETRY_METADATA_KEY } from '@archon/workflows/schemas/continuation-retry';
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
@@ -28,10 +31,16 @@ import {
   attentionLabeledEvent,
   expiredAttentionWait,
   labeledAttentionWait,
+  resumeCursorMatches,
+  signalableEventWait,
+  signaledEventWait,
+  sitsAtConsumableWait,
   waitAnsweredEvent,
   waitCompletionEvents,
   waitContinuedEvent,
+  waitSignaledEvent,
   waitStartedEvent,
+  WorkflowRunPauseConflictError,
   type AttentionAnswerWrite,
   type AttentionLabelWrite,
   type NodeStateEventInput,
@@ -53,8 +62,7 @@ import {
   type WorkflowRunRow,
 } from './workflow-run-normalization';
 import { mergeMetadata } from './metadata-merge';
-import { getLog, jsonIntExtract, lockedRunRow, validJson } from './workflow-run-shared';
-import { WorkflowStatusReadError } from './workflow-run-status';
+import { getLog, lockedRunRow, storeFailure, validJson } from './workflow-run-shared';
 
 /** A read outside any transaction, in the shape the transaction readers take. */
 const poolQuery: TransactionQuery = (sql, params) => pool.query(sql, params);
@@ -84,7 +92,9 @@ export async function pauseWorkflowRunForWait(
         [id, JSON.stringify(parsedWaitContext), pauseCauseOfWait(parsedWaitContext)]
       );
       if ((result.rowCount ?? 0) === 0) {
-        throw new Error(`Workflow run not found or not in running state (id: ${id})`);
+        // Throws first for a status this version cannot read.
+        await lockedRunRow(query, id);
+        throw new WorkflowRunPauseConflictError(id);
       }
       if (pause.kind === 'started') {
         await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
@@ -94,10 +104,12 @@ export async function pauseWorkflowRunForWait(
       }
     });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Workflow run not found')) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_wait_pause_failed');
-    throw new Error(`Failed to pause workflow run for wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_wait_pause_failed',
+      'Failed to pause workflow run for wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -107,40 +119,25 @@ export async function clearWorkflowWaitContext(
   waitContext: WorkflowNodeWaitContext,
   completion: WorkflowWaitCompletion
 ): Promise<{ cleared: false } | { cleared: true; nodeEvent: NodeStateEventInput }> {
-  const dialect = getDialect();
-  const nodeExpr = dialect.jsonText('metadata', 'wait.nodeId');
-  const cursorExpr = dialect.jsonText(
-    'metadata',
-    `wait.${waitContext.kind === 'attention' ? 'waitingSince' : 'resumeAt'}`
-  );
-  const cursor = waitContext.kind === 'attention' ? waitContext.waitingSince : waitContext.resumeAt;
-  const pauseIdExpr = dialect.jsonText('metadata', 'wait.pauseId');
-  const occurrenceMatches =
-    waitContext.pauseId === undefined ? `${pauseIdExpr} IS NULL` : `${pauseIdExpr} = $4`;
-  const clearWait = dialect.jsonRemove('metadata', 'wait');
   try {
     return await getDatabase().withTransaction(async query => {
-      const result = await query(
+      const row = await lockedRunRow(query, id);
+      if (!row || !sitsAtConsumableWait(row, waitContext)) return { cleared: false };
+      await query(
         `UPDATE remote_agent_workflow_runs
-         SET metadata = ${clearWait}
-         WHERE id = $1 AND status = 'running' AND ${nodeExpr} = $2 AND ${cursorExpr} = $3 AND ${occurrenceMatches}`,
-        [
-          id,
-          waitContext.nodeId,
-          cursor,
-          ...(waitContext.pauseId === undefined ? [] : [waitContext.pauseId]),
-        ]
+         SET metadata = ${getDialect().jsonRemove('metadata', 'wait')}
+         WHERE id = $1`,
+        [id]
       );
-      if ((result.rowCount ?? 0) === 0) return { cleared: false };
       const rows = waitCompletionEvents(id, completion);
       await insertWorkflowEvent(query, rows.outcome);
       await insertWorkflowEvent(query, rows.node);
       return { cleared: true, nodeEvent: rows.node };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_wait_clear_failed');
-    throw new Error(`Failed to clear workflow wait: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_wait_clear_failed', 'Failed to clear workflow wait', {
+      workflowRunId: id,
+    });
   }
 }
 
@@ -229,9 +226,11 @@ export async function listDueWorkflowContinuations(
       offset += result.rows.length;
     }
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err }, 'db.workflow_continuation_due_list_failed');
-    throw new Error(`Failed to list due workflow continuations: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_continuation_due_list_failed',
+      'Failed to list due workflow continuations'
+    );
   }
 }
 
@@ -297,11 +296,15 @@ async function releasedQuotaWaits(
 
 export interface WorkflowEventSignalCandidate {
   runId: string;
-  wait: Extract<WorkflowWaitContext, { kind: 'event' }>;
+  wait: WorkflowEventWaitContext;
   outputType: string;
   structuredOutput: unknown;
 }
 
+/**
+ * The runs an event named `event` can signal now, each with a typed output it recorded. SQL
+ * narrows the rows; `signalableEventWait`, the signal's own rule, decides each.
+ */
 export async function listWorkflowEventSignalCandidates(
   event: string,
   now: Date
@@ -345,14 +348,11 @@ export async function listWorkflowEventSignalCandidates(
       const eventData = parseJsonObject(row.event_data);
       if (!metadata || !eventData) continue;
 
-      const parsedWait = readWorkflowWaitContext(metadata.wait);
+      // The query returns paused runs only.
+      const wait = signalableEventWait({ status: 'paused', metadata }, now);
       const outputType = eventData.output_type;
       if (
-        !parsedWait ||
-        parsedWait.kind !== 'event' ||
-        parsedWait.event !== event ||
-        parsedWait.signaledAt !== undefined ||
-        Date.parse(parsedWait.resumeAt) <= now.getTime() ||
+        wait?.event !== event ||
         typeof outputType !== 'string' ||
         outputType === '' ||
         !Object.hasOwn(eventData, 'structured_output')
@@ -362,66 +362,57 @@ export async function listWorkflowEventSignalCandidates(
 
       candidates.push({
         runId: row.run_id,
-        wait: parsedWait,
+        wait,
         outputType,
         structuredOutput: eventData.structured_output,
       });
     }
     return candidates;
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, event }, 'db.workflow_event_signal_candidates_list_failed');
-    throw new Error(`Failed to list workflow event signal candidates: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_event_signal_candidates_list_failed',
+      'Failed to list workflow event signal candidates',
+      { event }
+    );
   }
 }
 
-/** Back off a continuation that could not acquire execution prerequisites. */
 export type WorkflowContinuationCursor = WorkflowResumeCursor;
 
+/** Back off a continuation that could not start yet (see `IWorkflowStore.deferWorkflowContinuation`). */
 export async function deferWorkflowContinuation(
   id: string,
   retryAt: string,
-  cursor: WorkflowContinuationCursor
+  cursor: WorkflowContinuationCursor,
+  refused?: ContinuationRefusal
 ): Promise<void> {
-  const dialect = getDialect();
-  const metadataText = (path: string): string => dialect.jsonText('metadata', path);
-  const waitResumeAt = metadataText('wait.resumeAt');
-  const scheduledResumeAt = metadataText('scheduled_resume.resumeAt');
-  const scheduledTriggeredAt = metadataText('scheduled_resume.triggeredAt');
-  const waitNodeId = metadataText('wait.nodeId');
-  const scheduledAttempt = jsonIntExtract('metadata', 'scheduled_resume.attempt');
-  const waitPauseId = metadataText('wait.pauseId');
-  const releaseNodeId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`);
-  const releasedAt = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releasedAt`);
-  const releaseId = metadataText(`${SOURCE_RELEASE_METADATA_KEY}.releaseId`);
   try {
-    await mergeMetadata(
-      { table: 'remote_agent_workflow_runs', id },
-      `UPDATE remote_agent_workflow_runs
-       SET metadata = ${dialect.jsonMerge('metadata', 2)}
-       WHERE id = $1 AND ((status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitResumeAt} = $3 AND ${waitNodeId} = $4
-           AND (${waitPauseId} = $7 OR (${waitPauseId} IS NULL AND $7 IS NULL)))
-         OR (status = 'failed' AND ${scheduledResumeAt} = $3
-           AND ${scheduledTriggeredAt} IS NULL AND ${scheduledAttempt} = $5)
-         OR (status = 'paused' AND ${releaseNodeId} IS NULL AND ${waitPauseId} = $6 AND ${waitNodeId} = $4)
-         OR (status = 'paused' AND ${releaseNodeId} = $4 AND ${releasedAt} = $8
-           AND (${releaseId} = $9 OR (${releaseId} IS NULL AND $9 IS NULL))))`,
-      [
-        id,
-        JSON.stringify({ [CONTINUATION_RETRY_METADATA_KEY]: retryAt }),
-        cursor.kind === 'wait' || cursor.kind === 'quota' ? cursor.resumeAt : null,
-        cursor.kind === 'quota' ? null : cursor.nodeId,
-        cursor.kind === 'quota' ? cursor.attempt : null,
-        cursor.kind === 'answered' ? cursor.pauseId : null,
-        cursor.kind === 'wait' ? (cursor.pauseId ?? null) : null,
-        cursor.kind === 'source' ? cursor.releasedAt : null,
-        cursor.kind === 'source' ? (cursor.releaseId ?? null) : null,
-      ]
-    );
+    await getDatabase().withTransaction(async query => {
+      const row = await lockedRunRow(query, id);
+      if (!row || !resumeCursorMatches(row, cursor)) return;
+      await mergeMetadata(
+        { table: 'remote_agent_workflow_runs', id },
+        `UPDATE remote_agent_workflow_runs
+         SET metadata = ${getDialect().jsonMerge('metadata', 2)}
+         WHERE id = $1`,
+        [
+          id,
+          JSON.stringify({
+            [CONTINUATION_RETRY_METADATA_KEY]: retryAt,
+            [CONTINUATION_REFUSED_METADATA_KEY]: refused ?? null,
+          }),
+        ],
+        { query }
+      );
+    });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_continuation_defer_failed');
-    throw new Error(`Failed to defer workflow continuation: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_continuation_defer_failed',
+      'Failed to defer workflow continuation',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -443,10 +434,12 @@ export async function answerAttentionWait(
       return { answered: true } as const;
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_answer_failed');
-    throw new Error(`Failed to answer attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_answer_failed',
+      'Failed to answer attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -466,10 +459,12 @@ export async function expireAttentionWait(
       return { expired: true };
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_expire_failed');
-    throw new Error(`Failed to expire attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_expire_failed',
+      'Failed to expire attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -500,10 +495,12 @@ export async function labelAttentionWait(
       return { labeled: true, wait: labeled } as const;
     });
   } catch (error) {
-    if (error instanceof WorkflowStatusReadError) throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_attention_label_failed');
-    throw new Error(`Failed to label attention wait: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_attention_label_failed',
+      'Failed to label attention wait',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -522,84 +519,26 @@ async function writeWaitContext(
   ]);
 }
 
-/** Atomically record the signal for one exact paused event wait. */
+/** Atomically record the signal for one exact event wait (see `IWorkflowStore.signalWorkflowWait`). */
 export async function signalWorkflowWait(
   id: string,
-  waitContext: Extract<WorkflowWaitContext, { kind: 'event' }>,
+  waitContext: WorkflowEventWaitContext,
   payload?: unknown
 ): Promise<{ signaled: boolean }> {
-  const parsedWaitContext = workflowWaitContextSchema.parse(waitContext);
-  if (parsedWaitContext.kind !== 'event') {
-    throw new Error('Cannot signal a non-event workflow wait');
-  }
-  const dialect = getDialect();
-  const eventExpr = dialect.jsonText('metadata', 'wait.event');
-  const nodeExpr = dialect.jsonText('metadata', 'wait.nodeId');
-  const signaledExpr = dialect.jsonText('metadata', 'wait.signaledAt');
-  const resumeAtExpr = dialect.jsonText('metadata', 'wait.resumeAt');
-  const pauseIdExpr = dialect.jsonText('metadata', 'wait.pauseId');
-  const pauseIdParam = payload === undefined ? 6 : 7;
-  const occurrenceMatch =
-    parsedWaitContext.pauseId === undefined
-      ? `${pauseIdExpr} IS NULL`
-      : `${pauseIdExpr} = $${String(pauseIdParam)}`;
-  const signaledAt = new Date().toISOString();
-  const metadataWrite =
-    payload === undefined
-      ? getDatabaseType() === 'postgresql'
-        ? "jsonb_set(metadata, '{wait,signaledAt}', to_jsonb($5::text), true)"
-        : "json_set(metadata, '$.wait.signaledAt', $5)"
-      : getDatabaseType() === 'postgresql'
-        ? "jsonb_set(jsonb_set(metadata, '{wait,signaledAt}', to_jsonb($5::text), true), '{wait,payload}', $6::jsonb, true)"
-        : "json_set(metadata, '$.wait.signaledAt', $5, '$.wait.payload', json($6))";
   try {
     return await getDatabase().withTransaction(async query => {
-      const result = await query(
-        `UPDATE remote_agent_workflow_runs
-         SET metadata = ${metadataWrite}
-         WHERE id = $1 AND status = 'paused' AND ${eventExpr} = $2
-           AND ${nodeExpr} = $3 AND ${resumeAtExpr} = $4
-           AND ${occurrenceMatch}
-           AND ${signaledExpr} IS NULL AND ${resumeAtExpr} > $5`,
-        payload === undefined
-          ? [
-              id,
-              parsedWaitContext.event,
-              parsedWaitContext.nodeId,
-              parsedWaitContext.resumeAt,
-              signaledAt,
-              ...(parsedWaitContext.pauseId === undefined ? [] : [parsedWaitContext.pauseId]),
-            ]
-          : [
-              id,
-              parsedWaitContext.event,
-              parsedWaitContext.nodeId,
-              parsedWaitContext.resumeAt,
-              signaledAt,
-              JSON.stringify(payload),
-              ...(parsedWaitContext.pauseId === undefined ? [] : [parsedWaitContext.pauseId]),
-            ]
-      );
-      const signaled = (result.rowCount ?? 0) > 0;
-      if (signaled) {
-        await insertWorkflowEvent(query, {
-          workflow_run_id: id,
-          event_type: 'wait_signaled',
-          step_name: workflowWaitStepName(parsedWaitContext),
-          data: {
-            event: parsedWaitContext.event,
-            ...(payload !== undefined ? { payload } : {}),
-          },
-        });
-      }
-      return { signaled };
+      const row = await lockedRunRow(query, id);
+      const signaled =
+        row && signaledEventWait(row, { wait: waitContext, payload, now: new Date() });
+      if (!signaled) return { signaled: false };
+      await writeWaitContext(query, id, signaled);
+      await insertWorkflowEvent(query, waitSignaledEvent(id, signaled));
+      return { signaled: true };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error(
-      { err, workflowRunId: id, event: parsedWaitContext.event },
-      'db.workflow_wait_signal_failed'
-    );
-    throw new Error(`Failed to signal workflow wait: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_wait_signal_failed', 'Failed to signal workflow wait', {
+      workflowRunId: id,
+      event: waitContext.event,
+    });
   }
 }

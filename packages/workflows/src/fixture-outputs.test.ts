@@ -82,7 +82,7 @@ async function runWithheld(
     workflows: [{ workflow, source: 'project' }],
     sourceConfig: DEFAULT_WORKFLOW_SOURCE_CONFIG,
     sourceRoots: {
-      ...liveSourceRoots(cwd),
+      ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
       globalWorkflows: join(cwd, '.empty', 'global-workflows'),
       bundledWorkflows: join(cwd, '.empty', 'bundled-workflows'),
     },

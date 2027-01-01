@@ -4,11 +4,18 @@
  * running no check at all.
  */
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ROOT_TEST_PLAN } from './repo-tests';
-import { VALIDATE_CHECKS, parseOnly, selectChecks, runCheckCommands } from './validate';
+import {
+  VALIDATE_CHECKS,
+  type ValidateCheck,
+  parseOnly,
+  runCheckCommands,
+  runChecks,
+  selectChecks,
+} from './validate';
 
 const track = trackTempRoots();
 
@@ -23,7 +30,6 @@ describe('validate check selection', () => {
       'ratchet',
       'format',
       'installer',
-      'auth-service-tests',
       'package-tests',
       'cli-tests',
       'core-tests',
@@ -228,4 +234,24 @@ describe('grouped check execution', () => {
     ).toBe(23);
     expect(readFileSync(join(root, 'order'), 'utf8')).toBe('abc');
   });
+});
+
+test('a failed check stops no later one; the end names each failure and the first code is returned', async () => {
+  const exits = (id: string, code: number): ValidateCheck => ({
+    id,
+    label: id,
+    commands: [[process.execPath, '-e', `process.exit(${String(code)})`]],
+  });
+  const log = spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    const checks = [exits('first', 23), exits('passes', 0), exits('last', 5)];
+    expect(await runChecks(checks, process.env)).toBe(23);
+    const printed = log.mock.calls.flat().join('\n');
+    expect(printed).toMatch(/first +FAILED \(exit 23\)/);
+    expect(printed).toMatch(/passes +\d/);
+    expect(printed).toMatch(/last +FAILED \(exit 5\)/);
+    expect(printed).toContain('bun run validate --only first,last');
+  } finally {
+    log.mockRestore();
+  }
 });

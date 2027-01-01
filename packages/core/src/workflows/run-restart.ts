@@ -8,10 +8,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
 import {
   type CheckoutHandoffRunMetadata,
   readCheckoutHandoff,
-  restartFrom,
   RESTART_BINDING_ID,
   RESTART_SOURCE_ACTOR,
   type PreparedWorkflowLaunch,
@@ -19,6 +19,7 @@ import {
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
+import { restartFrom } from '@archon/workflows/schemas/restart-from';
 import type { RunDefinitions } from '@archon/workflows/schemas/run-definitions';
 import {
   readSubrunMetadata,
@@ -81,12 +82,13 @@ export function restartRefusalOf(
           ? 'Restart its top run instead.'
           : `Restart its parent instead with runRestart; if the parent is a sub-run too, restart the top run (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.parent_run_id)}\`).`),
     };
-  if (restartFrom(run) === 'binding')
+  const from = restartFrom(run);
+  if (from !== 'record')
     return {
       code: 'pr_head',
       message:
         `Run ${run.id} was started on a pull request's head, which a restart from its record cannot fetch. ` +
-        'Start it again from its binding, which reads the head again.',
+        `Start it again ${from === 'binding' ? 'from its binding' : `with ${START_AGAIN_WITH[from]}`}, which reads the head again.`,
     };
   const source = readWorkflowSourceState(run.metadata);
   if (source.kind === 'unreadable')

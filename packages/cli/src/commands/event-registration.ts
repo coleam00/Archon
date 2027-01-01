@@ -81,12 +81,18 @@ export interface PlannedSource {
   created: boolean;
 }
 
+/** Why a source cannot be used, and which case that is. */
+export interface UnusableSource {
+  refused: string;
+  why: 'unknown_source' | 'source_ambiguous' | 'unreadable';
+}
+
 /** The source `id` names, the default one to add, or why it cannot be used. */
 export function plannedSource(
   files: EventFiles,
   id: string,
   defaultSource: EventSourceEntry
-): PlannedSource | { refused: string } {
+): PlannedSource | UnusableSource {
   const [source, ...others] = files.sources.filter(
     ({ value }) => eventFileIds(value).sourceInstanceId === id
   );
@@ -99,9 +105,13 @@ export function plannedSource(
         }
       : {
           refused: `No event source '${id}' is configured. Configured: ${sourceIds(files.sources)}.`,
+          why: 'unknown_source',
         };
   if (source.entry === undefined || others.length > 0)
-    return { refused: `${source.fault?.reason ?? source.file}. ${source.fault?.fix ?? ''}.` };
+    return {
+      refused: `${source.fault?.reason ?? source.file}. ${source.fault?.fix ?? ''}.`,
+      why: others.length > 0 ? 'source_ambiguous' : 'unreadable',
+    };
   return { entry: source.entry, file: source.file, created: false };
 }
 

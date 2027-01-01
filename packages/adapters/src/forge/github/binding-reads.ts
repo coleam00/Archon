@@ -14,7 +14,7 @@ import type {
   DescribedBinding,
   SourceBindingDescription,
 } from '@archon/workflows/webhook-source-plugin';
-import type { z } from '@hono/zod-openapi';
+import type { z } from 'zod';
 import {
   type GitHubSourceBinding,
   githubSourceBinding,

@@ -4,5 +4,5 @@ export * from './capabilities';
 export * from './bindings';
 export * from './operations';
 export * from './cli-response';
-export { parseRemoteUrl, remoteWithoutCredentials } from './remote-url';
+export { parseRemoteUrl, remoteHost, remoteWithoutCredentials } from './remote-url';
 export * from './cli-json-schemas';

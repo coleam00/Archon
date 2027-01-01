@@ -21,12 +21,12 @@ import { assertResumeCheckoutExists } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
-  assertCliWorkflowRequirementsMet,
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
 } from './workflow-run-preflight';
 import { cliUserIdOf, resolveCliUser, type CliUser } from '../utils/cli-user';
+import { refused } from '../utils/print-refusal';
 
 /** One attempt of `executeResumedRun`, or a dry run's selection. */
 export interface OwnedRunRequest {
@@ -81,7 +81,7 @@ export async function selectRunWorkflow(request: OwnedRunRequest): Promise<RunSe
   const workflowEntry = workflowEntries.find(ws => ws.workflow === workflow);
 
   // Keys this workflow's YAML declares that the engine drops (#2213). Written to
-  // stderr, never stdout: in --json mode Pino is silenced and stdout must stay
+  // stderr, never stdout: in --json mode the logger is silenced and stdout must stay
   // exactly the machine-readable payload, so this is the ONLY channel that
   // reaches an agent driving runs through `--json`. Not gated on --quiet — a
   // dropped key can be a gate the author believes is protecting the run.
@@ -151,7 +151,11 @@ async function discoverRunWorkflows(
   }
 
   if (workflowEntries.length === 0 && errors.length === 0) {
-    throw new Error('No workflows found in .archon/workflows/');
+    const message = 'No workflows found in .archon/workflows/';
+    // Only a dry run looks its workflow up by name.
+    throw options.continuationRun === undefined
+      ? refused('workflow dry-run', { code: 'unknown_workflow', message })
+      : new Error(message);
   }
   return { workflowEntries, errors };
 }
@@ -172,37 +176,29 @@ function workflowNotFoundError(
     workflowEntries.map(entry => entry.workflow)
   );
   const suggestedWorkflows = suggestions.map(name => `  - ${name}`).join('\n');
-  return new Error(
-    `Workflow '${workflowName}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`
-  );
+  // Only a dry run looks its workflow up by name.
+  return refused('workflow dry-run', {
+    code: 'unknown_workflow',
+    message: `Workflow '${workflowName}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`,
+  });
 }
 
-/**
- * Admit a resumed run to execute: it needs the run it continues, and the gates that must
- * refuse before its container restarts or any AI cost.
- */
+/** Admit a resumed run to execute: it needs the run it continues. */
 export async function admitRunExecution(
   request: OwnedRunRequest,
   selection: RunSelection
 ): Promise<OwnedRunAdmission> {
   const { host, workflowName, cwd } = request;
-  const { continuationRun, workflow } = selection;
+  const { continuationRun } = selection;
   if (continuationRun === undefined) {
     throw new Error(
       `Cannot resume workflow '${workflowName}' at path '${cwd}': the run to continue was not found.`
     );
   }
-  // A continued run runs as the user its row records, so this lookup may come back
-  // unresolved; only the requirement gate below then refuses it.
+  // A continued run runs as the user its row records, so this lookup may come back unresolved.
   const cliUser = await resolveCliUser(cliId =>
     host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId)
   );
-
-  // Capability gate: hard-fail before any container restart or AI cost if the workflow
-  // declares `requires: [github]` and the acting CLI user hasn't connected. No-op on solo
-  // PAT installs. Mirrors the start drain's gate (`assertBindingRequirements`), so a resume
-  // and a start enforce `requires: [github]` identically.
-  await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
   return { ...selection, continuationRun, cliUser };
 }

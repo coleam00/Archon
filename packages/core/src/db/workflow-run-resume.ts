@@ -1,5 +1,5 @@
 /**
- * Resume of workflow runs: finding a chat conversation's resumable run, the resume compare-and-swap,
+ * Resume of workflow runs: finding a chat conversation's resumable runs, the resume compare-and-swap,
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
@@ -27,11 +27,12 @@ import {
   FAN_OUT_CANCEL_REASONS,
   StartHeldError,
   WorkflowNotResumableError,
+  WorkflowRunStateError,
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
   RunLimitError,
   ResumeCheckoutHeldError,
-  ResumeCheckoutReleasedError,
+  type ResumeCheckoutReleasedError,
   ResumeOutcomeUnknownError,
   movedCheckoutRefusal,
   type LiveUnknownOutcome,
@@ -62,6 +63,7 @@ import {
 import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
+import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
 import {
@@ -75,7 +77,9 @@ import {
   getLog,
   normalizeMetadata,
   runCheckoutReleased,
+  storeFailure,
 } from './workflow-run-shared';
+import { readWorkflowRunStatus } from './workflow-run-status';
 
 /**
  * The runs `cancelResumableRunsForConversation` (`/reset`) would cancel now, newest first,
@@ -96,46 +100,8 @@ export async function listResumableRunsForConversation(
   return result.rows.map(run => normalizeWorkflowRun(run));
 }
 
-/**
- * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
- * codebase). The orchestrator (all platforms) continues one only when it is the single run a
- * chat message could continue; with more than one it continues none and lists them. Codebase
- * scope prevents cross-project resume on persistent chat conversation IDs (chat_id,
- * Slack thread, etc.).
- *
- * The order (paused first, then newest within a status) only orders that listing.
- */
-export async function listResumableRunsByParentConversation(
-  workflowName: string,
-  parentConversationId: string,
-  codebaseId: string
-): Promise<WorkflowRun[]> {
-  try {
-    const params: unknown[] = [workflowName, parentConversationId, codebaseId];
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE workflow_name = $1
-         AND parent_conversation_id = $2
-         AND codebase_id = $3
-         AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
-       ORDER BY CASE WHEN status = $${String(params.push(workflowRunStatusSchema.enum.paused))} THEN 0 ELSE 1 END, started_at DESC`,
-      params
-    );
-    return result.rows.map(normalizeWorkflowRun);
-  } catch (error) {
-    const err = error as Error;
-    getLog().error(
-      { err, workflowName, parentConversationId, codebaseId },
-      'db.workflow_run_list_resumable_by_parent_failed'
-    );
-    throw new Error(`Failed to list resumable runs by parent conversation: ${err.message}`);
-  }
-}
-
-type PriorRunRow = Pick<
-  WorkflowRunRow,
-  'status' | 'metadata' | 'files_retired_at' | 'working_path'
-> & {
+type PriorRunRow = Pick<WorkflowRunRow, 'metadata' | 'files_retired_at' | 'working_path'> & {
+  status: WorkflowRun['status'];
   resource_key?: string | null;
   item_id?: string | null;
   parent_run_id?: string | null;
@@ -144,7 +110,7 @@ type PriorRunRow = Pick<
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
-  const priorRows = await query<PriorRunRow>(
+  const priorRows = await query<Omit<PriorRunRow, 'status'> & { status: string }>(
     `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.working_path,
             w.parent_run_id, w.codebase_id
        FROM remote_agent_workflow_runs w
@@ -153,16 +119,18 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
       WHERE w.id = $1${getDialect().rowLock('w')}`,
     [id]
   );
-  return priorRows.rows[0];
+  const row = priorRows.rows[0];
+  return row && { ...row, status: readWorkflowRunStatus(id, row.status) };
 }
 
-/** Why the pinned run cannot go on at all: its files were retired. */
-function priorRetiredMessage(id: string, prior: PriorRunRow): string | undefined {
-  return runFilesRetiredMessage({
+/** The refusal of a pinned run that cannot go on at all: its files were retired. */
+function priorRetired(id: string, prior: PriorRunRow): RunFilesRetiredError | undefined {
+  const retired = runFilesRetiredMessage({
     id,
     files_retired_at:
       prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
   });
+  return retired === undefined ? undefined : new RunFilesRetiredError(retired);
 }
 
 function priorMatchesCursor(
@@ -174,7 +142,7 @@ function priorMatchesCursor(
     cursor === undefined ||
     resumeCursorMatches(
       {
-        status: workflowRunStatusSchema.parse(prior.status),
+        status: prior.status,
         metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
       },
       cursor
@@ -275,7 +243,7 @@ async function admitResume(
   | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
   | { checkout: Pick<CheckoutClaimedRun, 'checkoutShared'> }
 > {
-  const status = workflowRunStatusSchema.parse(prior.status);
+  const { status } = prior;
   const failed = status === 'failed';
   // Read before this resume takes the admission lock (`lockAdmission`).
   const config = await loadAdmissionConfig();
@@ -343,7 +311,7 @@ async function casResumeRun(
   const dialect = getDialect();
   const { metadataPatch, events } = resumeTransition({
     id,
-    status: workflowRunStatusSchema.parse(prior.status),
+    status: prior.status,
     metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
@@ -396,12 +364,14 @@ async function casResumeRun(
 
   if (result.rowCount === 0) return undefined;
   for (const event of events) await insertWorkflowEvent(query, event);
-  const selected = await query<WorkflowRunRow>(
-    'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
+  const selected = await query<WorkflowRunRow & { refused_item_id: string | null }>(
+    `SELECT w.*, CAST(w.origin AS TEXT) AS origin, ${refusedItemOf('w')} AS refused_item_id
+       FROM remote_agent_workflow_runs w WHERE w.id = $1`,
     [id]
   );
-  const row = selected.rows[0];
-  if (!row) throw new Error(`Workflow run vanished after update (id: ${id})`);
+  if (!selected.rows[0]) throw new Error(`Workflow run vanished after update (id: ${id})`);
+  const { refused_item_id: refusedItem, ...row } = selected.rows[0];
+  await closeRefusalsMovedOnBy(query, refusedItem);
   return normalizeWorkflowRun(row);
 }
 
@@ -421,7 +391,7 @@ async function resumeRefusalBeforeAdmission(
 ): Promise<Error | undefined> {
   const { workingPath } = use;
   const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath, use);
-  if (moved && canResume(workflowRunStatusSchema.parse(prior.status))) return moved;
+  if (moved && canResume(prior.status)) return moved;
   return runCheckoutReleased(query, id, workingPath);
 }
 
@@ -448,7 +418,6 @@ export async function resumeWorkflowRun(
   let updateResult:
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
-    | { retired: string }
     | { refused: Error }
     | { admitted: CheckoutClaimedRun };
   try {
@@ -458,14 +427,13 @@ export async function resumeWorkflowRun(
       if (!prior) return { rowCount: 0 };
       // Refused before any admission write: its frozen source is gone. The row lock holds
       // the marker still against a retention claim racing this resume.
-      const retired = priorRetiredMessage(id, prior);
-      if (retired) return { retired };
+      const retired = priorRetired(id, prior);
+      if (retired) return { refused: retired };
       if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
-      const status = workflowRunStatusSchema.parse(prior.status);
       // An automatic claim never continues a run holding a live unknown outcome.
       const unknown = isAutomaticClaim(cursor) ? await liveUnknownOutcomesOf(query, id, prior) : [];
       if (unknown.length > 0)
-        return { refused: new ResumeOutcomeUnknownError(id, status, unknown) };
+        return { refused: new ResumeOutcomeUnknownError(id, prior.status, unknown) };
       // Refused before any write, so the run keeps its status.
       const refused = await resumeRefusalBeforeAdmission(query, id, prior, use);
       if (refused) return { refused };
@@ -475,12 +443,11 @@ export async function resumeWorkflowRun(
       return admitted ? { admitted: { ...admitted, ...decided.checkout } } : { rowCount: 0 };
     });
   } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_resume_failed');
-    throw new Error(`Failed to resume workflow run: ${err.message}`);
+    throw storeFailure(error, 'db.workflow_run_resume_failed', 'Failed to resume workflow run', {
+      workflowRunId: id,
+    });
   }
   if ('busy' in updateResult) throw updateResult.busy;
-  if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
   if ('refused' in updateResult) throw updateResult.refused;
 
   if ('rowCount' in updateResult) {
@@ -496,15 +463,19 @@ export async function resumeWorkflowRun(
       );
       probeRows = probe.rows;
     } catch (error) {
-      const err = error as Error;
-      getLog().error({ err, workflowRunId: id }, 'db.workflow_run_resume_probe_failed');
-      throw new Error(`Failed to resume workflow run: ${err.message}`, { cause: err });
+      throw storeFailure(
+        error,
+        'db.workflow_run_resume_probe_failed',
+        'Failed to resume workflow run',
+        { workflowRunId: id }
+      );
     }
-    const currentStatus = probeRows[0]?.status;
-    if (currentStatus === undefined) {
+    const probed = probeRows[0];
+    if (!probed) {
       getLog().warn({ workflowRunId: id }, 'db.workflow_run_resume_not_found');
-      throw new Error(`Workflow run not found (id: ${id})`);
+      throw new WorkflowRunStateError(id, `Workflow run not found (id: ${id})`);
     }
+    const currentStatus = readWorkflowRunStatus(id, probed.status);
     getLog().info({ workflowRunId: id, currentStatus }, 'db.workflow_run_resume_not_resumable');
     throw new WorkflowNotResumableError(id, currentStatus);
   }
@@ -544,9 +515,12 @@ export async function recoverCancelledFanOutRun(
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
       const recovered = prior && (await casResumeRun(query, id, prior, 'fan_out_cancel'));
       if (!recovered) {
-        const retired = prior && priorRetiredMessage(id, prior);
-        if (retired) throw new RunFilesRetiredError(retired);
-        throw new Error(`Workflow run is not an engine-cancelled fan-out child (id: ${id})`);
+        const retired = prior && priorRetired(id, prior);
+        if (retired) throw retired;
+        throw new WorkflowRunStateError(
+          id,
+          `Workflow run is not an engine-cancelled fan-out child (id: ${id})`
+        );
       }
       // A refusal rolls the write back.
       if (held?.holds === 'checkout') throw new ResumeCheckoutHeldError(id, 'cancelled', held.id);
@@ -561,17 +535,12 @@ export async function recoverCancelledFanOutRun(
       return { ...recovered, ...checkout };
     });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;
-    if (
-      error instanceof RunLimitError ||
-      error instanceof RunFilesRetiredError ||
-      error instanceof ResumeCheckoutHeldError ||
-      error instanceof ResumeCheckoutReleasedError
-    )
-      throw error;
-    const err = error as Error;
-    getLog().error({ err, workflowRunId: id }, 'db.workflow_run_fan_out_recover_failed');
-    throw new Error(`Failed to recover cancelled fan-out run: ${err.message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_run_fan_out_recover_failed',
+      'Failed to recover cancelled fan-out run',
+      { workflowRunId: id }
+    );
   }
 }
 
@@ -598,7 +567,7 @@ export async function releasePausedRunSlot(
       !row?.resource_key ||
       !pauseCursorMatches(
         {
-          status: workflowRunStatusSchema.parse(row.status),
+          status: readWorkflowRunStatus(id, row.status),
           metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
         },
         cursor

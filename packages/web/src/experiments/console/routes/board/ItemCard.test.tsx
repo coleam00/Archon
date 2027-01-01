@@ -8,7 +8,8 @@ import type { RunRecord } from '../../factory/api';
 import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
-import { toRun, type ItemAsk } from '../../primitives/run';
+import { type ItemAsk, toAttentionRun } from '../../primitives/run';
+import { attentionRun } from '../../primitives/run.test-fixtures';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -245,6 +246,32 @@ test('an item that waits on a question with no open ask shows its state label, n
     const card = view.container.querySelector('[data-item="issue-9"]');
     expect(card?.querySelector('[data-needs-you-link]')).toBeNull();
     expect(card?.querySelector('[data-chip]')?.textContent).toBe('Waiting');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a card says its run waits for an answer only for a run that asks, and links to that run', async () => {
+  const base = READS[0]!;
+  const card = (key: string, questions: object[]): ItemRead =>
+    ({
+      ...base,
+      item: { ...base.item, id: `id-${key}`, key },
+      questions,
+    }) as unknown as ItemRead;
+  const limited = { kind: 'usage_limit', run: { id: 'limited' } };
+  const view = await mount([
+    card('issue-14', [limited]),
+    card('issue-15', [limited, { kind: 'ask', run: { id: 'asking' } }]),
+  ]);
+  try {
+    expect(view.container.querySelector('[data-item="issue-14"]')?.textContent).not.toContain(
+      'waits for an answer'
+    );
+    const link = [
+      ...view.container.querySelectorAll('[data-item="issue-15"] [data-card-actions] a'),
+    ].find(action => action.textContent === 'Its run waits for an answer');
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/asking');
   } finally {
     await view.unmount();
   }
@@ -502,14 +529,16 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
   // issue-7 also has a paused run, which the tab lists beside its ask.
-  const paused = toRun({
-    id: 'paused-7',
-    workflow_name: 'build',
-    codebase_id: 'web',
-    item_key: 'issue-7',
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-  });
+  const paused = toAttentionRun(
+    attentionRun({
+      id: 'paused-7',
+      workflow_name: 'build',
+      codebase_id: 'web',
+      item_key: 'issue-7',
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+    })
+  );
   const attention = {
     runs: [paused],
     stuck: [],
@@ -561,7 +590,8 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
       ['2', '2'],
     ]);
   } finally {
-    for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+    for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+      invalidate(prefix);
   }
 });
 

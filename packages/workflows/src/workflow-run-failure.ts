@@ -13,7 +13,13 @@ import {
 } from './schemas/run-terminal-reason';
 import type { SourceReceiptAcceptance } from './schemas/resource-start';
 import type { NodeFailureKind } from './schemas/node-execution';
-import { DETACHED_LAUNCH_METADATA_KEY, claimedFailureStatuses, executionClaim } from './store';
+import {
+  DETACHED_LAUNCH_METADATA_KEY,
+  claimedFailureStatuses,
+  executionClaim,
+  WorkflowRunStateError,
+  type RunEndUsage,
+} from './store';
 
 export interface WorkflowRunFailureOptions {
   /** Restrict failure to a pending run; mismatches do not write. */
@@ -36,6 +42,8 @@ export interface WorkflowRunFailureOptions {
   pausedUnderClaim?: true;
   /** The item run's change size at the clean commit its checkout ended on (#6261). */
   changeSize?: ChangeSize | null;
+  /** What the run has spent, stored with a won failure (`runEndUsageWrite`). */
+  usage?: RunEndUsage;
   /**
    * The starts this failure causes (run-failed bindings), accepted in the same transaction and
    * only when this call wins, as `completeWorkflowRun` accepts its `startReceipts`. A store
@@ -121,11 +129,11 @@ export function prepareWorkflowRunFailure(
       executionClaim(current.metadata) !== options.expectedExecutionClaim)
   )
     return null;
-  if (!current) throw new Error(`Run missing: ${id}`);
+  if (!current) throw new WorkflowRunStateError(id, `Run missing: ${id}`);
   const run = structuredClone(current);
   if (isTerminalRunStatus(run.status)) return null;
   if (run.status !== 'pending' && !claimed.includes(run.status))
-    throw new Error('Run not in pending/running state');
+    throw new WorkflowRunStateError(id, 'Run not in pending/running state');
   run.status = 'failed';
   delete run.metadata.scheduled_resume;
   delete run.metadata.stop_reason;

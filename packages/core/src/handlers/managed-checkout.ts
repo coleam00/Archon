@@ -19,6 +19,7 @@ import {
   getManagedSourcePath,
   ProjectSourceOccupiedError,
 } from '@archon/paths';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import {
   assertSavedCheckoutRemote,
@@ -142,7 +143,7 @@ export async function placeCheckout(
   await ensureStorage().catch(refuseOccupiedSource);
   try {
     // Windows refuses to rename onto an existing directory, even an empty one.
-    await rmdir(targetPath);
+    await retryWindowsHandles('remove', targetPath, () => rmdir(targetPath));
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
     // ENOTDIR: a link to a directory. Windows and Linux report a full directory differently.
@@ -153,7 +154,7 @@ export async function placeCheckout(
       { cause: error }
     );
   }
-  await rename(clonePath, targetPath);
+  await retryWindowsHandles('rename', clonePath, () => rename(clonePath, targetPath));
 }
 
 /** The managed `source/` a project is registered at, or null when its checkout is not Archon's. */

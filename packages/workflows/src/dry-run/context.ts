@@ -31,6 +31,7 @@ import {
 import type { DryRunResolution, DryRunTraceEntry } from './schemas';
 import type { DryRunStore } from './store';
 import { nodeTypeName } from '../node-type-name';
+import { maskFailureText } from '../failure-text';
 import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
@@ -162,22 +163,7 @@ export async function loadDryRunCommand(
   command: string
 ): Promise<string> {
   await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const result = await loadCommandPrompt(
-    {
-      // Unreachable: `loadCommandPrompt` consults `loadConfig` only when its source roots
-      // carry no `load_default_commands`, and `ctx.sourceRoots` always does — the field is
-      // a required boolean on every roots value. Throwing rather than returning a stub
-      // config keeps a future signature change from silently resolving commands against a
-      // fabricated policy.
-      loadConfig: () => {
-        throw new Error('dry-run resolves commands from its source roots, never from config');
-      },
-    },
-    ctx.cwd,
-    command,
-    undefined,
-    ctx.sourceRoots
-  );
+  const result = await loadCommandPrompt(ctx.sourceRoots, command);
   if (!result.success) throw new Error(result.message);
   return resolveIncludeOutputAliases(node, result.content);
 }
@@ -206,7 +192,6 @@ export function resolveText(
     ctx.artifactsDir,
     'dry-run-base',
     docsDir,
-    undefined,
     loopPrevOutput,
     {
       shellSafe: surface !== 'prompt',
@@ -221,7 +206,7 @@ export function resolveText(
         probe ? { artifactsDir: ctx.artifactsDir, requiredContext: probe.requiredContext } : {}
       ),
     }
-  ).prompt;
+  );
 }
 
 /**
@@ -297,7 +282,7 @@ export function recordSkipped(
     state: 'skipped',
     reason,
     cause,
-    ...(diagnostic !== undefined ? { diagnostic } : {}),
+    ...(diagnostic !== undefined ? { diagnostic: maskFailureText(diagnostic) } : {}),
     ...(iteration ? { iteration } : {}),
   });
 }
@@ -311,12 +296,14 @@ export function recordFailed(
   iteration?: number,
   kind?: 'operational'
 ): void {
-  outputs.set(node.id, { state: 'failed', output: '', error: reason });
+  // Masked before a later node can quote it, as a real run records it.
+  const error = maskFailureText(reason);
+  outputs.set(node.id, { state: 'failed', output: '', error });
   ctx.trace.push({
     nodeId: node.id,
     nodeType: nodeTypeName(node),
     state: 'failed',
-    reason,
+    reason: error,
     ...(kind !== undefined ? { kind } : {}),
     ...(resolvedText !== undefined ? { resolvedText } : {}),
     ...(iteration ? { iteration } : {}),

@@ -99,8 +99,8 @@ export function registerChatInbound(
           parentConversationId: message.parentConversationId,
           actor,
           operatorDeps,
-          // A run this message starts, by a typed command or through the assistant, names it,
-          // so the plugin marks this message. A message that continues a run is not its trigger.
+          // A run the assistant starts for this message names it, so the plugin marks this
+          // message. A message that continues a run is not its trigger.
           // A queued start names the run it admits as; one no host prepared names none yet.
           onRunStarted: ({ runId }) => {
             if (runId !== null && message.messageId) triggers.record(runId, message.messageId);

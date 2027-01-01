@@ -140,7 +140,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
   }),
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
-   * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
+   * item, and kept on a sub-run that was refused for it, which is cancelled.
    */
   heldBehind: itemHeldBehindSchema.nullable(),
   /**

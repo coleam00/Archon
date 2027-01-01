@@ -16,9 +16,10 @@ import type { WakeMapping, WakeStart } from '../db/item-waits';
 import { capturedSourceRoots, resolveRunSourceCapture } from '@archon/workflows/workflow-source';
 import type { BindingDefinitionsDeps } from './definition-source';
 import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
+import { declaredInputNames } from '@archon/workflows/workflow-inputs';
 import { recordedCheckout } from './asks-settled';
 import { itemAnswers } from './item-answers';
-import { declaredInputNames, undeclaredInputReads } from './declared-inputs';
+import { undeclaredInputReads } from './declared-inputs';
 import { mappedInputs } from './run-ended';
 
 export const wakeStart: WakeStart = (wake, { runId, run, item }) => {
@@ -28,7 +29,10 @@ export const wakeStart: WakeStart = (wake, { runId, run, item }) => {
     run === null
       ? { gone: `run '${runId}', which left the wait, no longer exists`, itemAnswers: answers }
       : {
-          inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+          runInputs: {
+            checkedBeforeWake: true,
+            inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+          },
           // A waiting run's result is not kept; `wakeInputSourceSchema` reads none.
           result: undefined,
           itemAnswers: answers,
@@ -68,7 +72,8 @@ export function createWakeMapping(deps: Pick<BindingDefinitionsDeps, 'loadConfig
       const discovered = await discoverWorkflowsWithConfig(
         launch.cwd,
         deps.loadConfig,
-        capturedSourceRoots(capture.anchor)
+        capturedSourceRoots(capture.anchor),
+        { admittedRun: true }
       );
       const waitingWorkflow = discovered.workflows.find(
         found => found.workflow.name === wake.workflowName

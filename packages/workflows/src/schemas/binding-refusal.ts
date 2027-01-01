@@ -11,7 +11,11 @@ import {
 } from '../start-commands';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
-import { OPERATOR_START_BINDING_ID } from './resource-start';
+import {
+  OPERATOR_START_BINDING_ID,
+  type SourceReceiptAcceptance,
+  type StartCause,
+} from './resource-start';
 import { type CheckoutHeld, checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import {
   stoppedLimitSchema,
@@ -167,6 +171,28 @@ export function refusalRetryable(refused: {
     (refused.messageKept === true && refusalRedelivers(refused.refusal))
   );
 }
+
+/**
+ * Whether an event from a source (a webhook, a label, a comment) made a start, given its `cause`
+ * and the source its receipt stored. A fire by hand has the same cause but stores the trigger file
+ * it read (`firedSource`), which no event does.
+ */
+export const madeByEvent = (cause: StartCause | null, firedSource: unknown): boolean =>
+  cause?.kind === 'receipt' && (firedSource ?? null) === null;
+
+/**
+ * Whether a refused start stands until it is retried, whatever starts later on its item or from
+ * its rule: an event made it and its start was recorded. No later work reads the event, so only
+ * the retry answers it. One with no recorded start has no such retry and does not stand alone.
+ */
+export const refusalStandsAlone = (refused: {
+  cause: StartCause | null;
+  firedSource: unknown;
+  intent: unknown;
+  refusal: { reason: string } | null | undefined;
+}): boolean =>
+  madeByEvent(refused.cause, refused.firedSource) &&
+  refusedStartRetryable(refused.intent, refused.refusal);
 
 /**
  * Whether a receipt's binding is offered `archon start retry`: it was refused, can be retried
@@ -329,20 +355,52 @@ export function refusalStartsAgainText(
 }
 
 /**
- * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a hand start
- * stands by itself, any other start for its binding. The withdrawal, which clears either, is
- * offered beside this (`leavesAttentionLine` in the attention text).
+ * What clears a refused start from attention, on its own entry and on its item's stop: the one
+ * wording of the rule in core's `replaced-starts.ts`.
  */
-export function itemlessRefusalClearsText({
+export function refusalClearsText(
+  start: Parameters<typeof itemlessRefusalClearsText>[0] &
+    Parameters<typeof refusalStartsAgainText>[0] & {
+      itemKey: string | null;
+      restartOf?: string;
+      limit?: unknown;
+      standsAlone?: boolean;
+      laterRun?: string;
+    }
+): string {
+  const { itemKey, bindingId, laterRun } = start;
+  if (itemKey === null) return itemlessRefusalClearsText(start);
+  if (start.standsAlone)
+    return laterRun === undefined
+      ? `this start stays until it is retried: an event made it, and no step on item ${itemKey} answers it`
+      : `this start stays until it is retried or withdrawn: an event made it, and run ${laterRun} on item ${itemKey} did not answer it`;
+  const clears = `this start clears when a step starts on item ${itemKey}`;
+  if (start.timer)
+    return `${clears}, or when binding ${bindingId} next starts there, from a tick or a fire; a refusal of that start takes its place, so read its id here again before you retry it`;
+  return start.restartOf !== undefined || start.limit !== undefined
+    ? clears
+    : `${clears}, or when ${refusalStartsAgainText(start)}`;
+}
+
+/**
+ * What takes a refused start on no item off the list (`listStoredRefusedStarts`): a timer's stands
+ * for its rule, which starts again by itself, any other for itself. The withdrawal, which clears
+ * either, is offered beside this (`leavesAttentionLine` in the attention text).
+ */
+function itemlessRefusalClearsText({
   bindingId,
   retryable,
+  timer = false,
 }: {
   bindingId: string;
   retryable: boolean;
+  timer?: boolean;
 }): string {
   if (bindingId === OPERATOR_START_BINDING_ID)
     return 'this clears when it is retried; a retry refused at once says so in its own answer';
-  return `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from any event or tick${retryable ? ', a retry included' : ''}, and a refusal of that start takes its place; removing the binding does not clear it`;
+  if (timer)
+    return `this is binding ${bindingId}'s newest start: it clears when the binding next starts, from a tick or a fire${retryable ? ', a retry included' : ''}, and a refusal of that start takes its place; removing the binding does not clear it`;
+  return `this stays until it is ${retryable ? 'retried or ' : ''}withdrawn: a later start of binding ${bindingId} does not clear it, and neither does removing the binding`;
 }
 
 /**
@@ -377,6 +435,34 @@ export function rejectedPreparationRefusal(input: {
     ...(binding === undefined ? {} : { binding }),
     ...(problem === undefined ? {} : { problem }),
     ...(inputs === undefined ? {} : { inputs }),
+  };
+}
+
+/**
+ * The refusal a binding that started nothing records with its receipt, the same in every store.
+ * An unmatched binding was not refused; a rejection is the hand-off's, with the binding's own
+ * report when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any
+ * other was made before a start was recorded, by the source while mapping the event or by the
+ * wake's resolution (`rejected_by_source`): only the event coming back starts it, so it records
+ * the route its source named for that (`refusalRedelivers`), the `fault` its source named, which
+ * lists it in attention when it is on no item (`messageEntryKey`), and the reason as `problem`,
+ * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error keeps the
+ * reason whole for `start inspect` and older binaries.
+ */
+export function evaluatedBindingRefusal(
+  evaluated: NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number],
+  route: SourceReceiptAcceptance['route']
+): BindingRefusal | undefined {
+  if (evaluated.status !== 'rejected') return undefined;
+  if (evaluated.refused !== undefined) {
+    const { workflow: _workflow, reason, ...detail } = evaluated.refused;
+    return { reason, ...detail };
+  }
+  return {
+    reason: 'rejected_by_source' satisfies BindingRefusalReason,
+    ...(route === undefined ? {} : { route }),
+    ...(evaluated.fault === undefined ? {} : { fault: evaluated.fault }),
+    problem: storedProblem(evaluated.reason),
   };
 }
 

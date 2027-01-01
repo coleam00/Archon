@@ -1,46 +1,12 @@
-import type { Octokit } from '@octokit/rest';
-import type { GitHubAuth } from '@archon/core';
 import { isRecord } from '@archon/paths/record';
+import type { GitHubApi } from './conversation-api';
 
-type CreateCommentArgs = NonNullable<Parameters<Octokit['rest']['issues']['createComment']>[0]>;
-type ListCommentsArgs = NonNullable<Parameters<Octokit['rest']['issues']['listComments']>[0]>;
-type ListComment = Awaited<ReturnType<Octokit['rest']['issues']['listComments']>>['data'][number];
-type ListCommentUser = Pick<NonNullable<ListComment['user']>, 'login'>;
-type RepositoryData = Awaited<ReturnType<Octokit['rest']['repos']['get']>>['data'];
-
-/** The Octokit REST surface the conversational adapter calls. */
-export interface GitHubApi {
-  rest: {
-    issues: {
-      createComment(args: CreateCommentArgs): Promise<unknown>;
-      listComments(args: ListCommentsArgs): Promise<{
-        data: { body?: ListComment['body'] | null; user?: ListCommentUser | null }[];
-      }>;
-    };
-    repos: {
-      get(
-        args: NonNullable<Parameters<Octokit['rest']['repos']['get']>[0]>
-      ): Promise<{ data: Pick<RepositoryData, 'default_branch'> }>;
-    };
-  };
-}
-
-/** Runs one API call with the repository's client, refreshing an App token once on 401. */
+/** Runs one API call with the repository's token, refreshing an App token once on 401. */
 export type GitHubApiCall = <T>(
   owner: string,
   repo: string,
-  fn: (octokit: GitHubApi) => Promise<T>
+  call: (api: GitHubApi) => Promise<T>
 ) => Promise<T>;
-
-type GitHubAppAuth = Extract<GitHubAuth, { kind: 'app' }>;
-export type GitHubAdapterAuth =
-  | Exclude<GitHubAuth, { kind: 'app' }>
-  | {
-      kind: 'app';
-      provider: Omit<GitHubAppAuth['provider'], 'getOctokitForInstallation'> & {
-        getOctokitForInstallation(owner: string, repo: string): Promise<GitHubApi>;
-      };
-    };
 
 export interface WebhookEvent {
   action: 'opened' | 'closed' | 'created' | 'edited' | 'reopened' | 'labeled' | (string & {});

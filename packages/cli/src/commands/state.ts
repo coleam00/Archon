@@ -1,4 +1,4 @@
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import {
   projectKeyForCodebase,
   projectKeyForStorageRoot,
@@ -20,6 +20,7 @@ import {
   statePatchSchema,
   stateValueSchema,
   type stateWriteScopeSchema,
+  NULL_VALUE_REFUSAL,
   StateDocumentTooLargeError,
   StatePatchError,
   claimFirstStateDocument,
@@ -42,6 +43,8 @@ export class StateProjectResolutionError extends Error {}
 export class StateStoreMismatchError extends Error {}
 /** `get --raw` on a document whose value is not a string. */
 export class StateValueNotTextError extends Error {}
+/** A put of `null`, which only a delete can mean. */
+export class StateNullValueError extends Error {}
 export interface StateCommandOptions {
   cwd: string;
   ifRevision?: string;
@@ -104,9 +107,17 @@ function parseLeaseChange(
   return options.lease ? 'take' : 'release';
 }
 
-function parseRevision(text: string): number {
-  if (!/^(0|[1-9][0-9]*)$/u.test(text)) throw new Error('Expected a nonnegative integer');
-  return stateRevisionNumberSchema.parse(Number(text));
+/** Reads one argument, or refuses it by name (`what`) with the rule its schema states. */
+function parseArgument<T>(what: string, schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  throw new Error(`Invalid ${what}: ${parsed.error.issues[0]?.message ?? 'not accepted'}`);
+}
+
+function parseIntegerFlag(flag: string, text: string, schema: z.ZodType<number>): number {
+  const what = `${flag} '${text}'`;
+  if (!/^(0|[1-9][0-9]*)$/u.test(text)) throw new Error(`Invalid ${what}: expected a whole number`);
+  return parseArgument(what, schema, Number(text));
 }
 
 function parseStateArguments(
@@ -122,17 +133,27 @@ function parseStateArguments(
       named ? 'Expected one document name' : `state ${command} takes no document name`
     );
   validateStateOptions(command, options);
-  const name = named ? stateDocumentNameSchema.parse(args[0]) : '';
+  const name = named
+    ? parseArgument(`document name '${args[0]}'`, stateDocumentNameSchema, args[0])
+    : '';
   const prefix =
-    options.prefix === undefined ? undefined : stateNamePrefixSchema.parse(options.prefix);
+    options.prefix === undefined
+      ? undefined
+      : parseArgument(`--prefix '${options.prefix}'`, stateNamePrefixSchema, options.prefix);
   const ifRevision =
-    options.ifRevision === undefined ? undefined : parseRevision(options.ifRevision);
+    options.ifRevision === undefined
+      ? undefined
+      : parseIntegerFlag('--if-revision', options.ifRevision, stateRevisionNumberSchema);
   const lease = parseLeaseChange(command, options);
 
   const limit =
     options.limit === undefined
       ? undefined
-      : z.number().int().positive().parse(parseRevision(options.limit));
+      : parseIntegerFlag(
+          '--limit',
+          options.limit,
+          z.number().int().positive('expected at least 1')
+        );
   return { command, name, prefix, ifRevision, limit, lease };
 }
 
@@ -197,7 +218,7 @@ async function resolveNamedProjectKey(host: StateHost, spec: string): Promise<st
       // Documents of a removed or never registered project stay reachable by its key.
       const key = stateProjectKeySchema.safeParse(spec);
       if (key.success) return key.data;
-      throw new StateProjectResolutionError(unknownProjectMessage(spec, { byKey: true }));
+      throw new StateProjectResolutionError(unknownProjectMessage(spec));
     }
   }
 }
@@ -256,6 +277,15 @@ async function getStateDocument(store: StateDocuments, scope: StateScope, name: 
     : { scope, name, revision, value, lease };
 }
 
+function parseInput(source: string): unknown {
+  try {
+    return JSON.parse(source);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    throw new Error('Invalid JSON input');
+  }
+}
+
 async function putStateDocument(
   store: StateDocuments,
   input: StateWriteInput,
@@ -266,8 +296,10 @@ async function putStateDocument(
   const { scope, name } = input;
   if (ifRevision === undefined) throw new Error('put requires --if-revision');
   const source = await readInput();
-  const value = raw ? source : stateValueSchema.parse(JSON.parse(source) as unknown);
-  if (value === null) throw new StatePatchError(name, 0, 'Use delete for a tombstone');
+  const value = raw
+    ? source
+    : parseArgument('value on stdin', stateValueSchema, parseInput(source));
+  if (value === null) throw new StateNullValueError(`Cannot put '${name}': ${NULL_VALUE_REFUSAL}`);
   return { scope, ...(await store.putStateDocument({ ...input, value, ifRevision })) };
 }
 
@@ -309,7 +341,7 @@ async function claimStateDocuments(
   readInput: () => Promise<string>
 ) {
   if (writer.kind !== 'run') throw new Error('state claim is only valid inside a run');
-  const candidates = stateClaimCandidatesSchema.safeParse(JSON.parse(await readInput()));
+  const candidates = stateClaimCandidatesSchema.safeParse(parseInput(await readInput()));
   if (!candidates.success)
     throw new Error('Invalid claim input; expected [{"name": "...", "ifRevision": <n>}, ...]');
   return {
@@ -403,6 +435,7 @@ function stateErrorCode(error: unknown): CommandExit<'state'> {
   if (
     error instanceof StateDocumentTooLargeError ||
     error instanceof StatePatchError ||
+    error instanceof StateNullValueError ||
     error instanceof StateValueNotTextError
   )
     return EXIT.invalid.code;
@@ -411,8 +444,9 @@ function stateErrorCode(error: unknown): CommandExit<'state'> {
 }
 
 function stateErrorMessage(error: unknown): string {
-  if (error instanceof z.ZodError) return 'Invalid state command arguments';
-  if (error instanceof SyntaxError) return 'Invalid JSON input';
+  // Arguments, input and stored revisions are refused above; this is any other stored record.
+  if (error instanceof z.ZodError || error instanceof SyntaxError)
+    return 'Archon could not read its own stored data';
   return error instanceof Error ? error.message : String(error);
 }
 

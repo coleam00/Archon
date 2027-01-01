@@ -25,7 +25,7 @@ import { WorkflowStatusReadError } from './workflow-status-read';
 import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
-import type { WorkflowDeps } from './deps';
+import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { ResumeCheckoutHeldError, type IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
@@ -352,6 +352,7 @@ nodes:
       );
 
       let outsideResult: Awaited<ReturnType<typeof executeWorkflow>> | undefined;
+      const outsideMessages: string[] = [];
       const outside = await discover('fan-child');
       class SharedCheckoutStore extends InMemoryStore {
         maxLiveChildren = 0;
@@ -368,16 +369,23 @@ nodes:
             this.maxLiveChildren = [...this.runs.values()].filter(
               r => r.parent_run_id === parentRunId && r.status === 'running'
             ).length;
+            // It would wait for the parent to end, so it is cancelled once it says who it waits for.
+            const platform: IWorkflowPlatform = {
+              ...makePlatform(),
+              sendMessage: async (_conversation, message) => {
+                outsideMessages.push(message);
+                const waiting = [...this.runs.values()].find(r => r.status === 'pending');
+                if (waiting) await this.cancelWorkflowRun(waiting.id);
+              },
+            };
             outsideResult = await executeWorkflow(
               makeDeps(this),
-              makePlatform(),
+              platform,
               'outside',
               cwd,
               outside,
               'outside',
-              { conversationId: 'outside' },
-              // A start without it waits for the parent; refused, it shows who holds the checkout.
-              { noWait: true }
+              { conversationId: 'outside' }
             );
             this.pairClaimed.resolve();
           }
@@ -403,8 +411,7 @@ nodes:
       expect(result.success).toBe(true);
       expect(store.maxLiveChildren).toBe(2);
       expect(outsideResult?.success).toBe(false);
-      if (outsideResult?.success !== false) throw new Error('outside run was not refused');
-      expect(outsideResult.error).toContain('Workflow already active on this path');
+      expect(outsideMessages[0]).toStartWith('⏳ Waiting for this checkout, held by run ');
       const children = [...store.runs.values()].filter(
         r => r.parent_run_id === result.workflowRunId
       );

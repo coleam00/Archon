@@ -1,6 +1,6 @@
 /**
- * Deleting a project: the one operation the HTTP API, `archon project remove` and chat
- * `/remove-project` share.
+ * Deleting a project: what the `projectRemove` operation runs, through its deps, for every
+ * surface (the HTTP API, `archon project remove`, MCP and the chat tool).
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
@@ -17,6 +17,7 @@ import {
 } from '@archon/git';
 import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { shellWord } from '@archon/paths/shell-word';
 import * as codebaseDb from '../db/codebases';
 import type { Codebase } from '../schemas/codebase';
 import { defaultCwdProblem } from '../utils/codebase-path';
@@ -31,6 +32,7 @@ import {
   ActiveWorktreeEnvironmentsError,
   WorktreeRegistrationChangedError,
 } from '../db/codebase-delete-error';
+import { operatorDeclarations } from './operator-declarations';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -38,14 +40,25 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/**
+ * How a refusal tells the operator to remove the project anyway: the `projectRemove` operation
+ * with its input key, and the CLI spelling, which works whatever surface was refused.
+ */
+function forceRemedy(projectId: string): string {
+  const { name, cli } = operatorDeclarations.projectRemove;
+  return `${name} with force (on the CLI: \`archon ${cli.command.join(' ')} --project ${shellWord(projectId)} --force\`)`;
+}
+
 /** Where a project's checkout lives: one of its worktrees, or its main checkout. */
 type HeldCheckout =
-  | { envId: string; holder: CheckoutHolder }
-  | { envId: null; holder: CheckoutHolder };
+  { envId: string; holder: CheckoutHolder } | { envId: null; holder: CheckoutHolder };
 
 /** The project is kept, and nothing was removed: something holds one or more of its checkouts. */
 export class ProjectCheckoutsHeldError extends Error {
-  constructor(readonly held: readonly HeldCheckout[]) {
+  constructor(
+    projectId: string,
+    readonly held: readonly HeldCheckout[]
+  ) {
     super(
       `Project kept: ${held
         .map(({ envId, holder }) =>
@@ -54,7 +67,7 @@ export class ProjectCheckoutsHeldError extends Error {
             : `worktree ${envId}: ${holder.display}`
         )
         .join('; ')}. ` +
-        'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.'
+        `Wait for that work to finish or release it, or remove the checkouts anyway: ${forceRemedy(projectId)}.`
     );
     this.name = 'ProjectCheckoutsHeldError';
   }
@@ -65,10 +78,10 @@ export class ProjectCheckoutsHeldError extends Error {
  * checkout, which an unforced deletion never removes with it.
  */
 export class ProjectCloneHoldsOtherCheckoutsError extends Error {
-  constructor(inside: readonly string[]) {
+  constructor(projectId: string, inside: readonly string[]) {
     super(
       `Project kept: its clone holds ${inside.join('; ')}. ` +
-        'Remove those first, or delete with force to remove the clone with them.'
+        `Remove those first, or remove the clone with them: ${forceRemedy(projectId)}.`
     );
     this.name = 'ProjectCloneHoldsOtherCheckoutsError';
   }
@@ -235,7 +248,7 @@ export async function deleteProject(
     worktrees.length === 0
       ? null
       : await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
-  if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
+  if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError(codebase.id, [outcome.held]);
   if (outcome?.kind === 'failed')
     throw new ProjectWorktreeCleanupError(outcome.envId, outcome.error, outcome.removed);
 
@@ -277,7 +290,7 @@ async function refuseHeldCheckouts(
     if (holder.reason === 'live_run' && !named.has(holder.runId))
       held.push({ envId: null, holder });
   }
-  if (held.length > 0) throw new ProjectCheckoutsHeldError(held);
+  if (held.length > 0) throw new ProjectCheckoutsHeldError(codebaseId, held);
 }
 
 /**
@@ -303,7 +316,7 @@ async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string
       inside.push(`worktree ${env.id} at ${env.working_path}`);
     }
   }
-  if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(inside);
+  if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(codebaseId, inside);
 }
 
 /**

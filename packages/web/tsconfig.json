@@ -14,7 +14,7 @@
     "incremental": true,
     "jsx": "react-jsx",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["vite/client", "bun-types"],
+    "types": ["vite/client", "bun"],
     "skipLibCheck": true,
     "paths": {
       "@/*": ["./src/*"]

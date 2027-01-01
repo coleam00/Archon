@@ -2,7 +2,8 @@
 
 import { z } from 'zod';
 import type { ForgeMutationRequest, ForgeResponse } from '@archon/forge/operations';
-import { githubRequest, location, type Fetch, type Sleep } from './api';
+import { githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { location, type Sleep } from './api';
 import { applied, refused, unverified, type Submit } from './mutation-outcome';
 import { mergeCommit, prRecord, readPull } from './pull-requests';
 import { readUntil } from './read-back';

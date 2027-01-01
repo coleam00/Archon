@@ -36,9 +36,6 @@ export type GitError =
   | { code: 'no_space'; path: string }
   | { code: 'unknown'; message: string };
 
-/** Workspace sync mode */
-export type WorkspaceSyncMode = 'fast-forward' | 'fetch-only';
-
 /** Local branch state relative to origin/<branch> */
 export type WorkspaceSyncState = 'in_sync' | 'behind' | 'ahead' | 'diverged' | 'dirty';
 
@@ -46,7 +43,6 @@ export type WorkspaceSyncState = 'in_sync' | 'behind' | 'ahead' | 'diverged' | '
 export interface WorkspaceSyncResult {
   branch: BranchName;
   synced: boolean;
-  mode: WorkspaceSyncMode;
   state: WorkspaceSyncState;
   /** HEAD SHA before the sync operation (short, 8 chars) */
   previousHead: string;

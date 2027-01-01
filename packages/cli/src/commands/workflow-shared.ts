@@ -2,21 +2,21 @@
  * Helpers shared by the `archon workflow` command modules: the logger, run options,
  * run destination and run-id resolution.
  */
-import { isFullRunId, resolveProjectRun } from '@archon/core/workflows/run-id';
+import {
+  isFullRunId,
+  type ProjectRunResolution,
+  resolveProjectRun,
+} from '@archon/core/workflows/run-id';
 import { readChatProjectScope } from '../workflow-scope';
 
 import type { Conversation } from '@archon/core/schemas/conversation';
 import type { CliReaders } from '../utils/command-host';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
-import {
-  workflowOperationErrorMessage,
-  type ResumeRefusal,
-} from '@archon/core/operations/workflow-operations';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { writeJsonLine } from '../utils/stdout';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -182,6 +182,7 @@ export function cliResumeRefusalError(
     case 'checkout_missing':
     case 'outcome_unknown':
     case 'source_unavailable':
+    case 'requirement_unmet':
       text = subject('');
       break;
     default: {
@@ -190,15 +191,6 @@ export function cliResumeRefusalError(
     }
   }
   return text === refusal.message ? cause : new Error(text, { cause });
-}
-
-export function printJsonWriteError(runId: string, action: string, error: unknown): Promise<void> {
-  return writeJsonLine(jsonWriteError(runId, action, error));
-}
-
-/** The `{ ok: false }` value a write command reports for a run it could not act on. */
-export function jsonWriteError(runId: string, action: string, error: unknown) {
-  return { ok: false, runId, action, error: workflowOperationErrorMessage(error) } as const;
 }
 
 export async function inheritedWorkflowCodebase(host: CliReaders, all?: boolean) {
@@ -227,6 +219,28 @@ export function chatProjectScope(): string | undefined {
   const scope = readChatProjectScope();
   if (scope === '') throw new Error(`--chat-project-id must name a registered project.`);
   return scope;
+}
+
+/** Why a run id does not name one run of its project. `candidates` holds every match. */
+export type RunIdRefusal =
+  | { code: 'unknown_run'; message: string }
+  | { code: 'run_ambiguous'; message: string; candidates: string[] };
+
+/**
+ * A run id that does not name one run. The by-id reads answer with `refusal`; to any other
+ * command it is an error like the rest.
+ */
+export class RunIdRefusedError extends Error {
+  readonly refusal: RunIdRefusal;
+  constructor(resolution: Exclude<ProjectRunResolution, { kind: 'found' }>) {
+    const { message } = resolution;
+    super(message);
+    this.name = 'RunIdRefusedError';
+    this.refusal =
+      resolution.kind === 'none'
+        ? { code: 'unknown_run', message }
+        : { code: 'run_ambiguous', message, candidates: resolution.runIds };
+  }
 }
 
 /** The refusal for a short run id prefix that has no project to resolve in. */
@@ -295,7 +309,7 @@ export async function resolveRunIdArg(
   const resolution = await resolveProjectRun(host.deps.store, runId, resolvedCodebaseId);
   if (resolution.kind === 'found') return resolution.run.id;
   if (resolution.kind === 'none' && !requirePrefixMatch) return runId;
-  throw new Error(resolution.message);
+  throw new RunIdRefusedError(resolution);
 }
 
 async function resolveProjectScopedRunId(
@@ -304,7 +318,7 @@ async function resolveProjectScopedRunId(
   codebaseId: string
 ): Promise<string> {
   const resolution = await resolveProjectRun(host.deps.store, runId, codebaseId);
-  if (resolution.kind !== 'found') throw new Error(resolution.message);
+  if (resolution.kind !== 'found') throw new RunIdRefusedError(resolution);
   return resolution.run.id;
 }
 

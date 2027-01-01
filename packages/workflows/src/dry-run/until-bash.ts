@@ -1,8 +1,5 @@
 import { resolveBashPath } from '@archon/git';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { bashInvocation } from '../bash-invocation';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { inputEnvVars, type RequiredOutputRefContext } from '../dag/references';
@@ -11,6 +8,7 @@ import { executionMetadata, newNodeInvocation, startNodeExecution } from '../nod
 import { substituteTemplate, templateToken } from '../output-ref';
 import { formatHostSpawnFailure, formatSubprocessFailure } from '../executor-shared';
 import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
+import { configCredentialValues } from '../config-credentials';
 import {
   hostSpawnFailure,
   execOwnedProcessGroup,
@@ -72,11 +70,7 @@ export async function evaluateLoopCompletion(
     return completion;
   const label = `Node '${node.id}' ${node.kind === 'loop' ? 'loop' : 'loop_group'}.until_bash`;
   const timeout = node.timeout ?? 300_000;
-  let credentialValues = collectCredentialValues(
-    { ...process.env, ...ctx.envVars },
-    ctx.protectedEnvKeys,
-    ctx.protectedCredentialValues
-  );
+  let credentialValues = configCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(
       node,
@@ -263,7 +257,6 @@ async function executeProbe(
       !failure.treeSurvived
     )
       return { kind: 'incomplete' };
-    const { userMessage } = formatSubprocessFailure(failure, label, command);
-    throw new Error(failure.signal ? `${userMessage} [signal ${failure.signal}]` : userMessage);
+    throw new Error(formatSubprocessFailure(failure, label, command).userMessage);
   }
 }

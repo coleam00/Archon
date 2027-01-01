@@ -18,7 +18,14 @@ import type { ThreadSource } from "./ThreadSource";
  *
  * Prefer using thread_id whenever possible.
  */
-export type ThreadForkParams = { threadId: string,
+export type ThreadForkParams = {
+/**
+ * Select MCP with true or native web search with false.
+ * If Apps is unavailable or managed settings require standalone search,
+ * Core uses native routing, including its existing hosted fallback.
+ * Omit to use existing routing.
+ */
+useSearchMcp?: boolean | null, threadId: string,
 /**
  * Start from the loaded parent's effective config, tools, environments, and
  * persisted history to maximize prompt-cache reuse. Requires a loaded,

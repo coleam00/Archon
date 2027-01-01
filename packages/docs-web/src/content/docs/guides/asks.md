@@ -36,6 +36,8 @@ Name the field that holds the questions: `returns: { node: verdict, asks: asks }
 
 All five fields are required, and no others are allowed, except the `name` [below](#name-the-questions). To recommend nothing, set `option` to null and say why. Leave `options` out only when the workflow [declares them](#fix-the-options).
 
+Do not write an option with the id `other`: Archon adds that answer itself. A question that breaks a rule on this page fails the node that wrote it, and none opens. An agent on Codex or Pi is [asked to correct it](/guides/results/#what-happens-when-the-output-does-not-fit) first.
+
 ```bash
 archon workflow attention
 archon workflow answer --ref ask:<id> --choose send-back --text "Fix the null check first"
@@ -86,7 +88,7 @@ returns: { node: decide, asks: asks, names: [route, scope] }
 - With a list, each question carries one of these names. They are kebab-case.
 - With `names: true`, the run chooses each name, for questions about things known only at run time, such as one per package. A name is one line of at most 200 characters, such as `@acme/ui`. Archon tells the agent to name what the question is about, so that the same thing gets the same name in every run.
 
-`name` is then a required field of each question. It is `null` when no name fits. Two questions of a run with the same name fail the run, and the error names it.
+`name` is then a required field of each question. It is `null` when no name fits. Two questions with the same name fail the node that wrote them, and the error names it.
 
 The next stage finds the answer by the name. Here the rule passes `decisions: { answers: true }`:
 

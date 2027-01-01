@@ -10,9 +10,7 @@
     "./providers/load-provider-plugins": "./src/providers/load-provider-plugins.ts",
     "./providers/inspect-provider-plugin": "./src/providers/inspect-provider-plugin.ts",
     "./providers/process-registration": "./src/providers/process-registration.ts",
-    "./effort": "./src/effort.ts",
     "./types": "./src/types/index.ts",
-    "./db": "./src/db/index.ts",
     "./db/*": "./src/db/*.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/*": "./src/operations/*.ts",
@@ -35,6 +33,7 @@
     "./platforms/registry": "./src/platforms/registry.ts",
     "./platforms/types": "./src/platforms/types.ts",
     "./github-auth/config": "./src/github-auth/config.ts",
+    "./github-auth/github-client": "./src/github-auth/github-client.ts",
     "./credentials/setup-token": "./src/credentials/setup-token.ts",
     "./github-auth/errors": "./src/github-auth/errors.ts",
     "./github-auth/credential-helper-install": "./src/github-auth/credential-helper-install.ts",
@@ -63,17 +62,14 @@
     "@archon/provider-contract": "workspace:*",
     "@archon/providers": "workspace:*",
     "@archon/workflows": "workspace:*",
-    "@hono/zod-openapi": "^1.4.0",
-    "@octokit/auth-app": "^8.0.0",
-    "@octokit/rest": "^22.0.0",
-    "pg": "^8.11.0",
-    "yaml": "^2.9.0",
-    "zod": "^4.4.3",
+    "@hono/zod-openapi": "^1.8.0",
+    "pg": "^8.23.1",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7",
     "@archon/chat-contract": "workspace:*"
   },
   "devDependencies": {
-    "@types/pg": "^8.11.0",
-    "pino": "^9"
+    "@types/pg": "^8.23.1"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

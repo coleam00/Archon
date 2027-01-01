@@ -86,9 +86,21 @@ export const listDashboardRunsOptionsSchema = z.object({
   codebaseId: z.string().optional(),
   parentRunIds: z.array(z.string()).optional(),
   excludeLeafStatuses: z.array(workflowRunStatusSchema).optional(),
+  /**
+   * Text the workflow name, message, project name, item key or item title contains, or the run
+   * id starts with. Every character is literal, and the case of ASCII letters is ignored:
+   * SQLite folds no others, so no store does.
+   */
   search: z.string().optional(),
-  after: z.string().optional(),
-  before: z.string().optional(),
+  /** Runs whose `started_at` is at or after this time. SQLite records it to the second. */
+  after: z.date().optional(),
+  /** Runs whose `started_at` is before this time. */
+  before: z.date().optional(),
+  /**
+   * Runs that ended at or after this time, by the rule the ended-run list uses. A run that has
+   * not ended never matches. SQLite records it to the second.
+   */
+  endedAfter: z.date().optional(),
   limit: z.number().optional(),
   offset: z.number().optional(),
 });

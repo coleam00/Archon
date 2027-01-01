@@ -50,8 +50,6 @@ export const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   'ai alias list': ['json'],
   'ai alias set': ['scope', 'effort'],
   'ai alias unset': ['scope'],
-  'ai capacity': ['json'],
-  'ai capacity list': ['json'],
   'ai default': ['scope'],
   'ai key set': ['name'],
   'ai login': ['name', 'token'],
@@ -266,8 +264,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow notice',
   // Read the install.
   'ai alias list',
-  'ai capacity',
-  'ai capacity list',
   'ai tier list',
   'doctor',
   'home backup-schedule status',
@@ -316,6 +312,42 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   // Acts on the forge, not on the install.
   'forge',
 ];
+
+/**
+ * The commands off the operator table that a chat member's turn credential may run: reads of
+ * runs, and the CLI's own version and help. This list is the only owner of what a member's
+ * shell may run outside the table; every operation on the table runs, and the table decides
+ * it, as the member. An entry covers every mode of its command.
+ */
+export const MEMBER_OPEN_READS: readonly string[] = [
+  'workflow runs',
+  'workflow get',
+  'workflow status',
+  'workflow logs',
+  'workflow wait',
+  'workflow attention',
+  'workflow artifacts',
+  'workflow list',
+  'version',
+  'help',
+];
+
+/**
+ * Whether a chat member's turn credential may run `mode`. An operation counts only where argv
+ * selects it: `workflow run --internal-resume-run` is a command mode (`FLAG_MODES`), which
+ * continues any run it names unchecked.
+ */
+export function openToMember(mode: CommandMode): boolean {
+  return (
+    mode.kind === 'operation' ||
+    MEMBER_OPEN_READS.some(read => mode.path === read || mode.path.startsWith(`${read} `))
+  );
+}
+
+/** Whether code that a dry run or a fixture executes may run `mode`: it cannot change the install. */
+export function openToDryRun(mode: CommandMode): boolean {
+  return mode.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode.path);
+}
 
 /**
  * Command paths that call an operator operation as their own work, and so read its flags
@@ -437,6 +469,18 @@ export function modeOf(
   if (!Object.hasOwn(COMMAND_FLAGS, path)) return undefined;
   const flags = new Set([...GLOBAL_FLAGS, ...commandFlags(path, COMMAND_FLAGS[path] ?? [])]);
   return { kind: 'command', path, flags };
+}
+
+/**
+ * The command modes `path` and the paths under it run without a flag that selects another
+ * (`trigger schedule`: its install, remove and status), operator operations left out.
+ */
+export function commandModesOf(path: string): Extract<CommandMode, { kind: 'command' }>[] {
+  const under = Object.keys(COMMAND_FLAGS).filter(other => other.startsWith(`${path} `));
+  return [path, ...under].flatMap(words => {
+    const mode = modeOf(words.split(' '), {});
+    return mode?.kind === 'command' ? [mode] : [];
+  });
 }
 
 /**

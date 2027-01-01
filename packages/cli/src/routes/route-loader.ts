@@ -5,15 +5,10 @@ import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { getLog } from './context';
 
 let providersRegistered = false;
+let fatalErrorHandlersInstalled = false;
 let databaseRouteLoaded = false;
-let providerProcessErrorHandlersInstalled = false;
 
-function installProviderProcessErrorHandlers(
-  claimPiExtensionProcessError: (reason: unknown) => boolean
-): void {
-  if (providerProcessErrorHandlersInstalled) return;
-  providerProcessErrorHandlersInstalled = true;
-
+function installFatalErrorHandlers(): void {
   const exitForUnhandledError = (
     reason: unknown,
     event: 'unhandled_rejection' | 'uncaught_exception',
@@ -28,25 +23,19 @@ function installProviderProcessErrorHandlers(
   };
 
   process.on('unhandledRejection', reason => {
-    if (!claimPiExtensionProcessError(reason)) {
-      exitForUnhandledError(reason, 'unhandled_rejection');
-    }
+    exitForUnhandledError(reason, 'unhandled_rejection');
   });
   process.on('uncaughtException', (error, origin) => {
-    if (!claimPiExtensionProcessError(error)) {
-      exitForUnhandledError(error, 'uncaught_exception', origin);
-    }
+    exitForUnhandledError(error, 'uncaught_exception', origin);
   });
 }
 
 export async function registerProviders(): Promise<void> {
   if (providersRegistered) return;
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
-  if (BUNDLED_IS_BINARY) {
-    const { claimPiExtensionProcessError } = await import(
-      '@archon/providers/pi/extension-error-broker'
-    );
-    installProviderProcessErrorHandlers(claimPiExtensionProcessError);
+  if (BUNDLED_IS_BINARY && !fatalErrorHandlersInstalled) {
+    fatalErrorHandlersInstalled = true;
+    installFatalErrorHandlers();
   }
   // Before the read, so a plugin installed while it runs counts as a change since.
   recordLoadedPlugins();

@@ -13,6 +13,13 @@ import { join } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { extractWWWAuthenticateParams } from '@modelcontextprotocol/client';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { attentionInstall, openAsk } from '../test-support/attention-install';
+import {
+  newWebhookSecret,
+  subscribe,
+  subscribeRequest,
+  webhookReceiver,
+} from '../test-support/webhook-receiver';
 
 // Taken before the mock below replaces the module.
 const realModule = await import('better-auth');
@@ -45,11 +52,14 @@ const ENV_KEYS = [
   'DATABASE_URL',
   'BETTER_AUTH_SECRET',
   'ARCHON_PUBLIC_URL',
+  'ARCHON_MCP_WEBHOOKS',
   'ARCHON_AUTH_OPEN_SIGNUP',
 ] as const;
 const saved = Object.fromEntries(ENV_KEYS.map(k => [k, process.env[k]]));
 
 let home = '';
+const install = attentionInstall();
+const receiver = webhookReceiver();
 let app: OpenAPIHono;
 let mcp: typeof import('../test-support/operation-surface');
 let oauth: typeof import('../test-support/mcp-oauth-flow');
@@ -74,6 +84,7 @@ beforeAll(async () => {
   process.env.BETTER_AUTH_SECRET = 'a-secure-better-auth-secret-with-32-characters';
   process.env.ARCHON_PUBLIC_URL = 'https://archon.example.com';
   process.env.ARCHON_AUTH_OPEN_SIGNUP = 'true';
+  process.env.ARCHON_MCP_WEBHOOKS = 'true';
 
   users = await import('@archon/core/db/users');
   operatorTokens = await import('@archon/core/db/operator-tokens');
@@ -92,8 +103,9 @@ beforeAll(async () => {
   const auth = getAuth();
   if (!auth) throw new Error('auth was not built');
 
-  // What whoami and the admin-only operatorTokenList read; anything else throws.
+  // What whoami, the admin-only operatorTokenList and an event stream read; anything else throws.
   const deps = operatorDepsWith({
+    queue: install.queue,
     userOf: users.getUserById,
     operatorTokens,
   });
@@ -101,7 +113,7 @@ beforeAll(async () => {
   mountWebAuth(app);
   registerApiGate(app);
   registerOperationRoutes(app, operatorOperations, deps);
-  registerMcpRoute(app, deps);
+  registerMcpRoute(app, deps, receiver.sender);
 
   flow = oauth.mcpOAuthFlow(app);
   await flow.registerClient(auth, 'Hosted Client');
@@ -202,8 +214,10 @@ describe('an OAuth access token on /mcp', () => {
       ...tables.remote_agent_auth_oauth_refresh_token,
     ]);
     for (const value of [access, refresh, ...bare]) expect(stored).not.toContain(value);
-    // And the stored form still finds the token: /mcp honours it.
+    // And the stored form still finds the token: /mcp honours it, but not the hash itself.
     expect((await flow.callTool(access, 'whoami')).status).toBe(200);
+    const hash = String(access_?.token);
+    expect((await flow.callTool(`archon_at_${hash}`, 'whoami')).status).toBe(401);
   });
 
   test('a refresh rotates the refresh token, and the old one then fails', async () => {
@@ -424,12 +438,67 @@ describe('an OAuth access token on /mcp', () => {
   });
 });
 
+describe('a webhook subscription made with an OAuth access token', () => {
+  test('ends no later than the token, and goes on under a renewed one as the same subscription', async () => {
+    const first = await flow.tokensFor('webhook@example.test');
+    const row = tables.remote_agent_auth_oauth_access_token.at(-1);
+    if (!row) throw new Error('the access token row was not found');
+    row.expiresAt = new Date(Date.now() + 4 * 60_000);
+    const secret = newWebhookSecret();
+    const made = await subscribe(app, first.access, { secret });
+    const lasts = Date.parse(made.refreshBefore) - Date.now();
+    expect(lasts).toBeGreaterThan(3 * 60_000);
+    expect(lasts).toBeLessThanOrEqual(4 * 60_000);
+    // Less than that when the client asks for less.
+    const short = await subscribe(app, first.access, { secret, ttlMs: 2 * 60_000 });
+    expect(Date.parse(short.refreshBefore) - Date.now()).toBeLessThanOrEqual(2 * 60_000);
+
+    const { body } = await flow.token({
+      grant_type: 'refresh_token',
+      refresh_token: first.refresh,
+    });
+    const renewed = String(body.access_token);
+    const refreshed = await subscribe(app, renewed, { secret });
+    expect(refreshed.id).toBe(made.id);
+    expect(Date.parse(refreshed.refreshBefore) - Date.now()).toBeGreaterThan(9 * 60_000);
+
+    // The first token's end no longer matters; the renewed one's does.
+    row.expiresAt = new Date(Date.now() - 1000);
+    expect((await subscribeRequest(app, first.access, { secret })).status).toBe(401);
+    install.items = [openAsk('while-renewed')];
+    install.move();
+    expect((await receiver.received(1)).map(({ body }) => body.data.ref)).toEqual([
+      'while-renewed',
+    ]);
+    const renewedRow = tables.remote_agent_auth_oauth_access_token.at(-1);
+    if (!renewedRow) throw new Error('the renewed access token row was not found');
+    renewedRow.expiresAt = new Date(Date.now() - 1000);
+    install.items = [];
+    install.move();
+    await Bun.sleep(2500);
+    expect(receiver.events).toHaveLength(1);
+    expect((await subscribeRequest(app, renewed, { secret })).status).toBe(401);
+  });
+});
+
 describe('RFC 7009 revocation at /oauth2/revoke', () => {
   test('a client revokes its access token: 200, and /mcp refuses the token next', async () => {
     const { access } = await flow.tokensFor('revoke-access@example.test');
     expect((await flow.callTool(access, 'whoami')).status).toBe(200);
     expect(await flow.revoke(access)).toBe(200);
     expect((await flow.callTool(access, 'whoami')).status).toBe(401);
+  });
+
+  test('a token that expires while its event stream is open gets no event: the stream ends', async () => {
+    const { access } = await flow.tokensFor('expire-stream@example.test');
+    const stream = await mcp.mcpEventStream(app, access);
+    expect((await stream.next()).method).toBe('notifications/events/active');
+    const row = tables.remote_agent_auth_oauth_access_token.at(-1);
+    if (!row) throw new Error('the access token row was not found');
+    row.expiresAt = new Date(Date.now() - 1000);
+    install.items = [openAsk('after-expiry')];
+    install.move();
+    expect((await stream.next()).method).toBe('notifications/events/terminated');
   });
 
   test('an unknown token answers 200', async () => {

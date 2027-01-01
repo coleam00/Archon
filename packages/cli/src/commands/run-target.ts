@@ -5,10 +5,11 @@
  */
 import type { CliReaders } from '../utils/command-host';
 import { resolveProjectRun } from '@archon/core/workflows/run-id';
+import { replacedStartText } from '@archon/workflows/start-commands';
 import { type NamedStart, startNamed, type StartState } from '@archon/core/workflows/start-state';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { chatProjectScope, resolveRunIdArg } from './workflow-shared';
+import { chatProjectScope, resolveRunIdArg, RunIdRefusedError } from './workflow-shared';
 import { TRANSCRIPT_POLL_INTERVAL_MS } from './workflow-transcript';
 
 /** The states a start ends in without a run. */
@@ -41,17 +42,17 @@ async function findRun(
   runId: string,
   cwd: string | undefined,
   scope: string | undefined
-): Promise<{ run: WorkflowRun | null; refusal?: string }> {
+): Promise<{ run: WorkflowRun | null; refusal?: RunIdRefusedError }> {
   const { store } = host.deps;
   if (scope === undefined) {
     const id = await resolveRunIdArg(host, runId, cwd, 'refuse-outside-project');
     return { run: await store.getWorkflowRun(id) };
   }
   const resolution = await resolveProjectRun(store, runId, scope);
-  if (resolution.kind === 'ambiguous') throw new Error(resolution.message);
+  if (resolution.kind === 'ambiguous') throw new RunIdRefusedError(resolution);
   return resolution.kind === 'found'
     ? { run: resolution.run }
-    : { run: null, refusal: resolution.message };
+    : { run: null, refusal: new RunIdRefusedError(resolution) };
 }
 
 /**
@@ -67,7 +68,7 @@ export async function readRunTarget(
   const found = await findRun(host, runId, cwd, scope);
   if (found.run) return { kind: 'run', run: found.run };
   const named = await startNamed(host.deps.store, runId);
-  if (found.refusal !== undefined && named?.codebaseId !== scope) throw new Error(found.refusal);
+  if (found.refusal !== undefined && named?.codebaseId !== scope) throw found.refusal;
   if (named === null) return { kind: 'missing' };
   const { request, receiptId, start } = named;
   switch (start.status) {
@@ -123,6 +124,8 @@ export function endedStartText(state: EndedStart): string {
   switch (state.status) {
     case 'withdrawn':
       return 'The start was withdrawn before it ran.';
+    case 'replaced':
+      return `The start ${replacedStartText(state.by)}.`;
     case 'skipped':
       return 'The start was skipped, so it will not run.';
     case 'refused':
@@ -134,15 +137,9 @@ export function endedStartText(state: EndedStart): string {
   }
 }
 
-/** The `--json` fields a `not_found` answer gains when a start had the id. */
-export function missingStartFields({ start }: Pick<MissingTarget, 'start'>) {
-  return start === undefined
-    ? {}
-    : {
-        message: endedStartText(start.state),
-        start: { status: start.state.status, receiptId: start.receiptId },
-      };
-}
+/** The `start` a `--json` answer about an id with no run gains when a start had the id. */
+export const missingStartField = ({ start }: Pick<MissingTarget, 'start'>) =>
+  start === undefined ? {} : { start: { status: start.state.status, receiptId: start.receiptId } };
 
 /** How the start of an id with no run ended; none when no start had the id. */
 export const endedStartLines = ({ start }: Pick<MissingTarget, 'start'>): string[] =>
@@ -150,4 +147,10 @@ export const endedStartLines = ({ start }: Pick<MissingTarget, 'start'>): string
 
 export function missingRunLines(runId: string, target: Pick<MissingTarget, 'start'>): string[] {
   return [`Workflow run not found: ${runId}`, ...endedStartLines(target)];
+}
+
+/** The refusal of an id with no run. Null is a start that an older binary recorded without one. */
+export function missingRunRefusal(runId: string | null, target: Pick<MissingTarget, 'start'>) {
+  const lines = runId === null ? endedStartLines(target) : missingRunLines(runId, target);
+  return { code: 'unknown_run', message: lines.join('\n') } as const;
 }

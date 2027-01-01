@@ -8,6 +8,7 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './d
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
+import type { RestartFrom } from './schemas/restart-from';
 import type { OpenRestart } from './schemas/start-acceptance';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
@@ -67,6 +68,19 @@ const raiseEach = (
 const ON_HEAD = "it ran on a pull request's head, which a restart from its record cannot read";
 
 /**
+ * What starts a run again that `restartFrom` does not start from its record, to follow "with". The
+ * record of an operator's start does not say whether a comment or a direct call made it.
+ */
+export const START_AGAIN_WITH: Record<Exclude<RestartFrom, 'record'>, string> = {
+  binding: 'a new event its binding matches',
+  operator:
+    'a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest)',
+};
+
+const startAgainOnHead = (restart: Exclude<RestartFrom, 'record'>, run = 'it'): string =>
+  `start ${run} again with ${START_AGAIN_WITH[restart]}, ${RESTART_REPEATS}: ${ON_HEAD}`;
+
+/**
  * How a failed run goes on and what closes its entry, the same on an item's stop and on a run's
  * own entry. The resume leads, since it repeats the least; a run it refuses (`resumeRefusal`) says
  * why instead. A limit a child used up (`childLimits`) is raised before either. The restart
@@ -78,14 +92,21 @@ export function failedRunAdvice(
     resumeRefusal,
     childLimits = [],
   }: Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>,
-  /**
-   * Where it is started again (`restartFrom`): from its record, or from its binding. `separate` is
-   * a binding whose new run is other work, as on no item, so it does not close this entry.
-   */
-  restart: RunFailedQueueItem['restart'] | 'separate',
+  /** Where it is started again (`restartFrom`). */
+  restart: RestartFrom,
   others: readonly string[],
-  /** What the advice calls the run: an entry that stands for several names the newest. */
-  run = 'it'
+  {
+    run = 'it',
+    separate = false,
+  }: {
+    /** What the advice calls the run: an entry that stands for several names the newest. */
+    run?: string;
+    /**
+     * The run is on no item, so a new run that is not a restart from its record is other work and
+     * does not close this entry.
+     */
+    separate?: boolean;
+  } = {}
 ): string[] {
   const refusal = resumeRefusal === null ? undefined : RESUME_REFUSAL_TEXT[resumeRefusal];
   const limited = childLimits.length > 0;
@@ -100,18 +121,19 @@ export function failedRunAdvice(
         checkout === undefined ? '' : ` in this run's checkout (${checkout})`
       )
     : 'fix what its error names';
-  const again = {
-    record: `${raiseForRestart}start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`,
-    binding: `${raiseForRestart}start ${run} again with a new event its binding matches, ${RESTART_REPEATS}: ${ON_HEAD}`,
-    separate: undefined,
-  }[restart];
+  const again =
+    restart === 'record'
+      ? `start ${run} again from its record, ${RESTART_REPEATS}, and closes this once it completes: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+      : separate
+        ? undefined
+        : startAgainOnHead(restart, run);
   const ways = [
     ...(refusal === undefined
       ? [
           `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`,
         ]
       : []),
-    ...(again === undefined ? [] : [again]),
+    ...(again === undefined ? [] : [`${raiseForRestart}${again}`]),
     ...others,
   ];
   return [
@@ -121,8 +143,8 @@ export function failedRunAdvice(
     ),
     ...(refusal === undefined ? [] : [`it cannot be resumed: ${refusal.why}`]),
     ...ways.map((way, index) => `${index === 0 ? 'to clear this, ' : 'or '}${way}`),
-    ...(restart === 'separate'
-      ? [`${ON_HEAD}; a new event its binding matches does its work again and leaves this listed`]
+    ...(separate && restart !== 'record'
+      ? [`${ON_HEAD}; ${START_AGAIN_WITH[restart]} does its work again and leaves this listed`]
       : []),
   ];
 }
@@ -132,8 +154,10 @@ export const checkThenResumeText = (runId: string): string =>
   `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 
 /** What starts a cancelled run again: no resume takes one. */
-export const restartCancelledText = (runId: string): string =>
-  `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`;
+export const restartCancelledText = (runId: string, restart: RestartFrom): string =>
+  restart === 'record'
+    ? `start it again from its record, ${RESTART_REPEATS}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', runId)}`
+    : startAgainOnHead(restart);
 
 /**
  * A failed run no stop shows, one that observes its item, one on no item or one that failed at
@@ -161,10 +185,9 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
     ...failedRunAdvice(
       runId,
       failed,
-      // On no item, the run a new event starts is separate work, which does not clear this one.
-      restart === 'binding' && item.item === undefined ? 'separate' : restart,
+      restart,
       [`abandon ${run}${closesAll}: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`],
-      run
+      { run, separate: item.item === undefined }
     ),
     `show the run: ${command(`get ${runId}`)}`,
     ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),

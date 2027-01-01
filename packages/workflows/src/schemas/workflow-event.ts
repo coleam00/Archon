@@ -62,6 +62,17 @@ export function describeProviderSlotWait(step: string, data: ProviderSlotWaitEve
 }
 
 /**
+ * What readers use of a `loop_iteration_started`, `_completed` or `_failed` row's data.
+ * Started has `maxIterations`, completed has `duration`, failed has `duration` and `error`.
+ */
+export const loopIterationEventDataSchema = z.object({
+  iteration: z.number().int().positive(),
+  maxIterations: z.number().int().positive().optional(),
+  duration: z.number().optional(),
+  error: z.string().optional(),
+});
+
+/**
  * `stall_message` data. `sent: true` is a message the engine handed the stalled session
  * (`count` of `limit` for that node attempt). `sent: false` is one the session did not
  * get: `reason: 'provider_refused'` when the provider's runtime refused the message it was
