@@ -70,7 +70,7 @@ mock.module('../services/cleanup/merged-sweep', () => ({
 /** The one reader a sweep builds; every removal check in the sweep must read through it. */
 const sweepTipsReader: RunLock.RemoteTipsReader = async () => ({
   commits: [],
-  branches: new Set(),
+  branches: new Map(),
 });
 const freeRemoval: RunLock.RemovalCheck = {
   blocker: null,

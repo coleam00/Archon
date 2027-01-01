@@ -39,6 +39,7 @@ import {
   mockExecFileAsync,
   mockIsBranchMerged,
   mockIsPatchEquivalent,
+  mockCommitOf,
   mockReadContentLanding,
   mockLocalBranchExists,
   mockIsWorktreeRegistered,
@@ -812,12 +813,8 @@ describe('getWorktreeStatusBreakdown', () => {
         daysInactive: 30,
       },
     ]);
-    // Verify the remote-qualified ref is threaded through to isBranchMerged.
-    expect(mockIsBranchMerged).toHaveBeenCalledWith(
-      '/workspace/repo',
-      'merged-branch',
-      'origin/main'
-    );
+    // Status asks no remote: the base is the tracking ref, as last fetched.
+    expect(mockCommitOf).toHaveBeenCalledWith('/workspace/repo', 'origin/main');
   });
 
   test('reports a failed inspection instead of calling the worktree stale', async () => {

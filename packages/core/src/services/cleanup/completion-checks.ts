@@ -287,7 +287,7 @@ async function checkCompletionWithoutRemote(
     const repoPath = toRepoPath(env.codebase_default_cwd);
     const projectBase = await readSettingsBase(env.codebase_id, repoPath);
     const local = await landingBases(env, repoPath, { remote: null, projectBase });
-    lookedIn = local.refs;
+    lookedIn = local.found.map(({ name }) => name);
     landing = await landedByContent(env, repoPath, await readLocalTips(repoPath, env), local);
   } catch (error) {
     landingUnverified(env, error as Error, check);

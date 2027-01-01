@@ -143,7 +143,7 @@ interface BranchPrEvidenceInput {
 }
 
 export interface MergeJudgmentInput extends BranchPrEvidenceInput {
-  /** Fetches the remote, so the bases are current, and lists what it advertises. */
+  /** Fetches the remote, and lists what it advertises: the bases are read from that. */
   remoteTips: RemoteTipsReader;
   includeClosed?: boolean;
 }
@@ -236,7 +236,8 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
   const bases = await gitCheck(env, 'read the base branches the work may have landed on', () =>
     readBases(input, live)
   );
-  const compare = `find out whether the work is on ${bases.refs.join(' or ') || 'a base'}`;
+  const baseNames = bases.found.map(({ name }) => name);
+  const compare = `find out whether the work is on ${baseNames.join(' or ') || 'a base'}`;
   const base = await gitCheck(env, compare, () => landedByCommits(env, repoPath, tips, bases));
   const commits = await resolveTips(input, tips);
   const evidence = await readBranchPrEvidence(input, commits);
@@ -267,7 +268,7 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
     if (landing.base !== null) return landedOn(landing.base);
     const unlanded = await unlandedCommits(repoPath, [...commits], bases, mergedHeads);
     return unprovenVerdict(input, tips, evidence, {
-      lookedIn: bases.refs,
+      lookedIn: baseNames,
       unread: landing.unread,
       unlanded,
     });
@@ -347,7 +348,8 @@ async function unlandedCommits(
   bases: LandingBases,
   mergedHeads: readonly string[]
 ): Promise<string[]> {
-  if (tips.length === 0 || bases.refs.length + mergedHeads.length === 0) return [];
+  const baseCommits = bases.found.map(({ commit }) => commit);
+  if (tips.length === 0 || baseCommits.length + mergedHeads.length === 0) return [];
   const without = async (landed: readonly string[]): Promise<string[]> => {
     const { stdout } = await execFileAsync(
       'git',
@@ -367,7 +369,7 @@ async function unlandedCommits(
     return stdout.split('\n').filter(Boolean);
   };
   const heads = mergedHeads.length > 0 ? mergedHeads.map(head => [head]) : [[]];
-  const lists = await Promise.all(heads.map(head => without([...bases.refs, ...head])));
+  const lists = await Promise.all(heads.map(head => without([...baseCommits, ...head])));
   return lists.reduce((fewest, list) => (list.length < fewest.length ? list : fewest));
 }
 

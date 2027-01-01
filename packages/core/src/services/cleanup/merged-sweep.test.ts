@@ -29,6 +29,8 @@ import {
   mockIsRevCoveredBy,
   mockDestroy,
   mockCommitOf,
+  DEV_COMMIT,
+  MAIN_COMMIT,
   mockReadContentLanding,
   mockReadBranchPullRequests,
   mockExecFileAsync,
@@ -164,11 +166,7 @@ describe('cleanupMergedWorktrees', () => {
     mockLoadRepoConfig.mockResolvedValue({ worktree: { baseBranch: 'dev', remote: 'upstream' } });
     mockIsBranchMerged.mockResolvedValue(true);
     expect((await sweepMerged('codebase-1', '/workspace/repo')).removed).toEqual(['integrated']);
-    expect(mockIsBranchMerged).toHaveBeenCalledWith(
-      '/workspace/repo',
-      'integrated',
-      'upstream/dev'
-    );
+    expect(mockIsBranchMerged).toHaveBeenCalledWith('/workspace/repo', 'integrated', DEV_COMMIT);
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
   });
 
@@ -770,7 +768,7 @@ describe('merged and closed PRs as proof', () => {
     mockLocalBranchExists.mockResolvedValue(refExists);
     if (refExists) mockWorktreeExists.mockResolvedValue(false);
     await sweepMerged('codebase-1', '/workspace/repo');
-    expect(mockCommitOf.mock.calls.filter(([, rev]) => rev !== 'origin/main')).toEqual([
+    expect(mockCommitOf.mock.calls.filter(([, rev]) => rev !== MAIN_COMMIT)).toEqual([
       refExists
         ? [toRepoPath('/workspace/repo'), 'refs/heads/local-feature']
         : [toWorktreePath('/workspace/repo/worktrees/local-feature'), 'HEAD'],
@@ -852,7 +850,7 @@ describe('merged and closed PRs as proof', () => {
     async failure => {
       if (failure === 'resolution')
         mockCommitOf.mockImplementation(async (_path, rev) => {
-          if (rev === 'origin/main') return 'a'.repeat(40);
+          if (rev === MAIN_COMMIT) return rev;
           throw new Error('cannot inspect');
         });
       else mockIsRevCoveredBy.mockRejectedValue(new Error('cannot inspect'));

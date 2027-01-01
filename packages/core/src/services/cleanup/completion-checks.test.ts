@@ -48,7 +48,10 @@ const gitLanding = await import('./git-landing');
 mock.module('./git-landing', () => ({
   ...gitLanding,
   readLocalTips: async () => ({ refExists: true, hasWorktree: true }),
-  landingBases: async () => ({ refs: ['refs/heads/dev'], unread: [] }),
+  landingBases: async () => ({
+    found: [{ name: 'refs/heads/dev', commit: 'a'.repeat(40) }],
+    unread: [],
+  }),
   landedByContent: mockLandedByContent,
 }));
 

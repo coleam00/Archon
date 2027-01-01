@@ -232,13 +232,13 @@ describe('git utilities', () => {
         expect.objectContaining({
           repoPath: '/workspace/repo',
           branchName: 'feature',
-          mainBranch: 'main',
+          base: 'main',
         }),
         'branch_merge_check_failed'
       );
     });
 
-    test('uses provided mainBranch parameter', async () => {
+    test('uses the given base', async () => {
       execSpy.mockResolvedValue(output('* develop\n  feature\n'));
 
       const result = await git.isBranchMerged(

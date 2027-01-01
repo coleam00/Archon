@@ -255,19 +255,19 @@ export async function hasUncommittedChanges(
 }
 
 /**
- * Check if a branch has been merged into main.
+ * Check if a branch has been merged into `base`, a ref or a commit.
  *
  * Returns false for a confirmed non-repository; other failures propagate.
  */
 export async function isBranchMerged(
   repoPath: RepoPath,
   branchName: BranchName,
-  mainBranch: BranchName
+  base: string
 ): Promise<boolean> {
   try {
     const stdout = await runWorktreeCommand(repoPath, {
       run: 'list-merged-branches',
-      into: mainBranch,
+      into: base,
     });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
@@ -276,11 +276,10 @@ export async function isBranchMerged(
     if (error instanceof GitFailure && error.kind === 'not_repository') return false;
 
     // Unexpected errors (permission denied, corruption) - propagate so callers can report
-    getLog().error({ err: error, repoPath, branchName, mainBranch }, 'branch_merge_check_failed');
-    throw new Error(
-      `Failed to check if ${branchName} is merged into ${mainBranch}: ${err.message}`,
-      { cause: error }
-    );
+    getLog().error({ err: error, repoPath, branchName, base }, 'branch_merge_check_failed');
+    throw new Error(`Failed to check if ${branchName} is merged into ${base}: ${err.message}`, {
+      cause: error,
+    });
   }
 }
 

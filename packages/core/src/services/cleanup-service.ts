@@ -320,7 +320,7 @@ async function inspectWorktreeMerge(
     const bases = await landingBases(env, repoPath, context);
     const landing = await landedByContent(env, repoPath, tips, bases);
     if (landing.base !== null) return { status: 'merged' };
-    return bases.refs.length > 0
+    return bases.found.length > 0
       ? { status: 'unmerged' }
       : { status: 'failed', errors: bases.unread };
   } catch (error) {

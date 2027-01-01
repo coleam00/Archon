@@ -159,8 +159,8 @@ export async function countUnpushedCommits(
 export interface RemoteTips {
   /** The commits its refs point at (listRemoteTips). */
   commits: string[];
-  /** The names of its branches, which say what a tracking ref cannot: that the branch exists. */
-  branches: ReadonlySet<string>;
+  /** Each branch's commit by its name. A tracking ref can name an older one, or a gone branch. */
+  branches: ReadonlyMap<string, string>;
 }
 export type RemoteTipsReader = (repo: RepoPath) => Promise<RemoteTips>;
 
@@ -178,9 +178,8 @@ export async function listRemoteTips(repo: RepoPath): Promise<string[]> {
 /**
  * A reader for one sweep: the first read of a repository fetches its remote (`git fetch`,
  * the same fetch a run start does), then lists the advertised tips; later reads reuse
- * them. The fetch keeps what the sweep judges against current: the merge judgment's
- * remote-tracking base, and the objects of the advertised branch tips, without which a
- * published commit would read as unpushed. A sweep reads it before it judges a
+ * them. The fetch brings the objects of the advertised branch tips that the clone's refspec
+ * covers, without which a published commit would read as unpushed. A sweep reads it before it judges a
  * repository's environments, so a failed fetch or listing keeps them all and reports why.
  * A failure that outlasts the fetch's own repeats is not retried within the sweep.
  */
@@ -198,7 +197,7 @@ export function sweepRemoteTips(): RemoteTipsReader {
 
 async function fetchAndListTips(repo: RepoPath): Promise<RemoteTips> {
   const choice = await readCleanupRemote(repo);
-  if (choice.kind !== 'remote') return { commits: [], branches: new Set() };
+  if (choice.kind !== 'remote') return { commits: [], branches: new Map() };
   const remote = choice.name;
   // `--no-prune` overrides a configured fetch.prune or remote.<name>.prune: cleanup never deletes refs.
   await fetchWithRetry(repo, ['--quiet', '--no-prune', '--', remote]);
@@ -219,11 +218,11 @@ export async function readCleanupRemote(repo: RepoPath): Promise<RemoteChoice> {
 async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<RemoteTips> {
   const live = ['-C', repo, 'ls-remote', '--quiet', '--', remote];
   const { stdout } = await execFileAsync('git', live, { timeout: 10000 });
-  const tips = { commits: [] as string[], branches: new Set<string>() };
+  const tips = { commits: [] as string[], branches: new Map<string, string>() };
   for (const line of stdout.split('\n').filter(Boolean)) {
     const [commit = '', ref = ''] = line.split('\t');
     tips.commits.push(commit);
-    if (ref.startsWith('refs/heads/')) tips.branches.add(ref.slice('refs/heads/'.length));
+    if (ref.startsWith('refs/heads/')) tips.branches.set(ref.slice('refs/heads/'.length), commit);
   }
   return tips;
 }

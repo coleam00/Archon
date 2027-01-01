@@ -449,11 +449,14 @@ mock.module('./checkout-presence', () => ({
 export const branchUnmergedHeadAtTip: typeof Git.isPatchEquivalent = (_path, rev) =>
   Promise.resolve(rev === 'HEAD');
 
-/** Any commit to a Git call; `ls-remote` advertises the base branches these suites use. */
+/** The commits `ls-remote` advertises for the base branches these suites use. */
+export const MAIN_COMMIT = 'a'.repeat(40);
+export const DEV_COMMIT = 'd'.repeat(40);
+
+/** The advertised bases to `ls-remote`, and a commit to any other Git call. */
 export const gitAnswers: typeof Git.execFileAsync = async (_file, args) => {
-  const commit = 'a'.repeat(40);
-  const refs = ['main', 'dev'].map(branch => `${commit}\trefs/heads/${branch}\n`).join('');
-  return { stdout: args.includes('ls-remote') ? refs : commit, stderr: '' };
+  const refs = `${MAIN_COMMIT}\trefs/heads/main\n${DEV_COMMIT}\trefs/heads/dev\n`;
+  return { stdout: args.includes('ls-remote') ? refs : MAIN_COMMIT, stderr: '' };
 };
 
 export function resetCleanupMocks(): void {

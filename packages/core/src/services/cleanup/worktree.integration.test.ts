@@ -3000,6 +3000,39 @@ describe('completing a branch whose work was squash-merged', () => {
     await expectCompleted('upstream/release');
   });
 
+  /** As `git clone --single-branch`: a plain fetch refreshes no other branch. */
+  const fetchOnlyMain = () =>
+    git(repo, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
+
+  test('a base the clone does not fetch proves work that landed on it from elsewhere', async () => {
+    await fetchOnlyMain();
+    await commitFile('one');
+    await commitFile('two');
+    await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:feature');
+    const elsewhere = join(root, 'elsewhere');
+    await git(root, 'clone', '-q', join(root, 'remote.git'), elsewhere);
+    await git(elsewhere, 'checkout', '-q', '-b', 'release');
+    await git(elsewhere, 'merge', '-q', '--squash', 'origin/feature');
+    await git(elsewhere, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'squashed');
+    await git(elsewhere, 'push', '-q', 'origin', 'release', ':feature');
+    await recordBase('release');
+    pullRequests([]);
+    await expectCompleted('upstream/release');
+  });
+
+  test('a base rewritten on the remote without the work proves nothing', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    await fetchOnlyMain();
+    await remoteGit('update-ref', 'refs/heads/release', 'refs/heads/main');
+    // The tracking ref still has the work.
+    expect(await git(repo, 'rev-parse', 'upstream/release')).toBe(
+      await git(repo, 'rev-parse', 'release')
+    );
+    pullRequests([]);
+    expect(await refusal()).toContain('upstream/release');
+  });
+
   test.each(['recorded', 'project'])(
     'a %s base that is gone from the remote proves nothing',
     async named => {

@@ -5,6 +5,7 @@
  */
 import {
   commitOf,
+  fetchBranch,
   isBranchMerged,
   isPatchEquivalent,
   landingBranchRef,
@@ -16,6 +17,8 @@ import {
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { readContentLanding } from '@archon/git/content-landing';
 import { readWorktreeBaseBranch, type IsolationEnvironmentRow } from '@archon/isolation';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
+import { getLog } from './log';
 import type { RemoteTips } from './run-lock';
 
 /** What judging a worktree reads of its record. */
@@ -40,9 +43,15 @@ export async function readLocalTips(
   };
 }
 
-/** The base refs the work may have landed on, in order, and why one was left out. */
+/** A base to compare the work with: the ref an operator knows it by, and the commit compared. */
+export interface LandingBase {
+  name: string;
+  commit: string;
+}
+
+/** The bases the work may have landed on, in order, and why one was left out. */
 export interface LandingBases {
-  refs: string[];
+  found: LandingBase[];
   unread: string[];
 }
 
@@ -56,51 +65,87 @@ export interface ProjectBase {
  * The base the worktree was cut from, then the project's base: work cut from one branch can
  * land on the other. `remote` is null for a repository that has none, whose bases are local.
  *
- * A tracking ref outlives the remote branch it records, so with `live`, what the remote
- * advertises now, only a branch that is still there is a base. `/status` reads no remote and
- * passes none.
+ * With `live`, what the remote advertises now, a base is the commit it advertises. The tracking
+ * ref is not read: it outlives the remote branch, and a fetch refreshes only the branches the
+ * clone's refspec covers. `/status` reads no remote, passes none, and gets the tracking ref.
  */
 export async function landingBases(
   env: JudgedEnvironment,
   repoPath: RepoPath,
   from: { remote: string | null; projectBase: ProjectBase | undefined; live?: RemoteTips }
 ): Promise<LandingBases> {
-  const { remote, projectBase } = from;
-  const bases: LandingBases = { refs: [], unread: [] };
-  for (const branch of new Set([readWorktreeBaseBranch(env.metadata), projectBase?.branch])) {
-    if (branch === undefined) continue;
-    const isProjectBase = branch === projectBase?.branch;
-    // The branch is no proof of its own work, except pushed to a remote that has it as its base.
-    if (branch === env.branch_name && (remote === null || !isProjectBase)) continue;
-    const ref = remote === null ? landingBranchRef(null, branch) : `${remote}/${branch}`;
-    const problem = await baseProblem(repoPath, { branch, ref }, from);
-    if (problem === null) bases.refs.push(ref);
-    else bases.unread.push(`${ref} was not compared, because it ${problem}`);
+  const { remote, projectBase, live } = from;
+  const bases: LandingBases = { found: [], unread: [] };
+  for (const branch of baseBranches(env, remote, projectBase?.branch)) {
+    const name = remote === null ? landingBranchRef(null, branch) : `${remote}/${branch}`;
+    const read = await readBase(repoPath, { name, branch }, remote, live);
+    if ('commit' in read) bases.found.push({ name, commit: read.commit });
+    else {
+      const fix = read.gone && branch === projectBase?.branch ? projectBase.fix : undefined;
+      const problem = `${name} was not compared, because it ${read.problem}`;
+      bases.unread.push(fix === undefined ? problem : `${problem}. ${fix}`);
+    }
   }
   return bases;
 }
 
-/** Why a branch is no base to compare with, with the fix when a setting names it; else null. */
-async function baseProblem(
+/** The branches to read as bases, each once. */
+function baseBranches(
+  env: JudgedEnvironment,
+  remote: string | null,
+  projectBase: string | undefined
+): string[] {
+  const branches = new Set([readWorktreeBaseBranch(env.metadata), projectBase]);
+  // The branch is no proof of its own work, except pushed to a remote that has it as its base.
+  if (remote === null || projectBase !== env.branch_name) branches.delete(env.branch_name);
+  return [...branches].filter(branch => branch !== undefined);
+}
+
+/** A base's commit, or why there is none; `gone` when the branch itself does not exist. */
+type BaseRead = { commit: string } | { problem: string; gone: boolean };
+
+async function readBase(
   repoPath: RepoPath,
-  { branch, ref }: { branch: string; ref: string },
-  { remote, projectBase, live }: Parameters<typeof landingBases>[2]
-): Promise<string | null> {
-  const fix =
-    branch === projectBase?.branch && projectBase.fix !== undefined ? `. ${projectBase.fix}` : '';
-  if (live && !live.branches.has(branch)) return `is not on the remote${fix}`;
-  if ((await commitOf(repoPath, ref)) !== undefined) return null;
-  return remote === null ? `does not exist${fix}` : 'has not been fetched';
+  { name, branch }: { name: string; branch: string },
+  remote: string | null,
+  live: RemoteTips | undefined
+): Promise<BaseRead> {
+  if (remote !== null && live) return advertisedCommit(repoPath, { remote, branch }, live);
+  const commit = await commitOf(repoPath, name);
+  if (commit !== undefined) return { commit };
+  return remote === null
+    ? { problem: 'does not exist', gone: true }
+    : { problem: 'has not been fetched', gone: false };
+}
+
+/** The commit the remote advertises for `branch`, fetched when this clone does not have it. */
+async function advertisedCommit(
+  repoPath: RepoPath,
+  { remote, branch }: { remote: string; branch: string },
+  live: RemoteTips
+): Promise<BaseRead> {
+  const commit = live.branches.get(branch);
+  if (commit === undefined) return { problem: 'is not on the remote', gone: true };
+  if ((await commitOf(repoPath, commit)) !== undefined) return { commit };
+  try {
+    await fetchBranch(repoPath, remote, toBranchName(branch));
+  } catch (error) {
+    const reason = redactCredentialText(error instanceof Error ? error.message : String(error));
+    getLog().warn({ repoPath, remote, branch, reason }, 'cleanup.base_fetch_failed');
+  }
+  return (await commitOf(repoPath, commit)) !== undefined
+    ? { commit }
+    : { problem: 'could not be fetched', gone: false };
 }
 
 type Tip =
   | { kind: 'branch'; path: RepoPath; rev: BranchName }
   | { kind: 'worktree'; path: WorktreePath; rev: 'HEAD' };
-type TipCheck = (tip: Tip, base: string) => Promise<boolean>;
+type TipCheck = (tip: Tip, base: LandingBase) => Promise<boolean>;
 
 /**
- * The first base that has the work of every local tip. One base must cover them all, and a
- * branch whose ref is gone proves nothing here.
+ * The name of the first base that has the work of every local tip. One base must cover them
+ * all, and a branch whose ref is gone proves nothing here.
  */
 async function firstCoveringBase(
   env: JudgedEnvironment,
@@ -112,19 +157,19 @@ async function firstCoveringBase(
   if (!tips.refExists) return null;
   const branch: Tip = { kind: 'branch', path: repoPath, rev: toBranchName(env.branch_name) };
   const head: Tip = { kind: 'worktree', path: toWorktreePath(env.working_path), rev: 'HEAD' };
-  for (const base of bases.refs) {
+  for (const base of bases.found) {
     if (!(await covers(branch, base))) continue;
-    if (!tips.hasWorktree || (await covers(head, base))) return base;
+    if (!tips.hasWorktree || (await covers(head, base))) return base.name;
   }
   return null;
 }
 
-const coveredByCommits: TipCheck = async (tip, base) =>
+const coveredByCommits: TipCheck = async (tip, { commit }) =>
   // `isBranchMerged` looks a branch up by name, so it cannot answer for a HEAD.
-  (tip.kind === 'branch' && (await isBranchMerged(tip.path, tip.rev, toBranchName(base)))) ||
-  (await isPatchEquivalent(tip.path, tip.rev, base, { throwOnExpectedError: true }));
+  (tip.kind === 'branch' && (await isBranchMerged(tip.path, tip.rev, commit))) ||
+  (await isPatchEquivalent(tip.path, tip.rev, commit, { throwOnExpectedError: true }));
 
-/** The base that has every commit of the local tips, or an equal patch of it; null when none. */
+/** The name of the base that has every commit of the local tips, or an equal patch of it; null when none. */
 export function landedByCommits(
   env: JudgedEnvironment,
   repoPath: RepoPath,
@@ -134,7 +179,7 @@ export function landedByCommits(
   return firstCoveringBase(env, repoPath, tips, bases, coveredByCommits);
 }
 
-/** The base that has the work, or null and what Git could not tell about the bases. */
+/** The name of the base that has the work, or null and what Git could not tell about the bases. */
 export type GitLanding = { base: string } | { base: null; unread: string[] };
 
 /**
@@ -148,13 +193,13 @@ export async function landedByContent(
   bases: LandingBases
 ): Promise<GitLanding> {
   const unread = new Set(bases.unread);
-  const base = await firstCoveringBase(env, repoPath, tips, bases, async (tip, ref) => {
-    if (await coveredByCommits(tip, ref)) return true;
+  const base = await firstCoveringBase(env, repoPath, tips, bases, async (tip, base) => {
+    if (await coveredByCommits(tip, base)) return true;
     const rev = tip.kind === 'worktree' ? tip.rev : `refs/heads/${tip.rev}`;
-    const landing = await readContentLanding(tip.path, rev, ref);
+    const landing = await readContentLanding(tip.path, rev, base.commit);
     if (landing === 'conflict')
       unread.add(
-        `Git cannot tell whether the work is on ${ref}, because merging it there conflicts`
+        `Git cannot tell whether the work is on ${base.name}, because merging it there conflicts`
       );
     if (landing === 'unsupported')
       unread.add(
