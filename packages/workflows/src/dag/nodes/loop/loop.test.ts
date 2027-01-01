@@ -942,7 +942,11 @@ describe('loop node execution', () => {
             expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
               'loop-retry-policy-run',
               expect.objectContaining({ kind: 'quota', nodeId: 'my-loop' }),
-              { kind: 'started', stepName: 'my-loop' }
+              {
+                kind: 'started',
+                stepName: 'my-loop',
+                limit: { provider: 'claude', limit_class: 'rate_limited' },
+              }
             );
           } else {
             expect(store.failWorkflowRun).toHaveBeenCalled();

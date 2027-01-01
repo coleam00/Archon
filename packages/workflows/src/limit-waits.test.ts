@@ -32,7 +32,10 @@ function read(runs: Record<string, Row[]>, limit = 20): Promise<LimitWaitList> {
           startedAt: '',
           data: {},
         })),
-      listEventsForRuns: async ids => new Map(ids.map(id => [id, rows(id)])),
+      listEventsForRuns: async (ids, types) =>
+        new Map(
+          ids.map(id => [id, rows(id).filter(row => types.some(type => type === row.event_type))])
+        ),
       getWorkflowRunItemIds: async () => [],
       getItem: async () => null,
     },
