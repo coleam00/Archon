@@ -3,6 +3,12 @@ import { isAbsolute } from 'node:path';
 import { z } from 'zod';
 import { jsonValueSchema, type JsonValue } from '@archon/workflows/output-ref';
 import {
+  itemMappingSchema,
+  mappedItemKey,
+  type ItemMapping,
+} from '@archon/workflows/schemas/item-mapping';
+import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
+import {
   resourceStartBindingIntentSchema,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
@@ -67,8 +73,18 @@ const bindingSchema = resourceStartBindingIntentSchema
       z.string().min(1),
       z.string().refine(isJsonPointer, 'Invalid JSON Pointer')
     ),
+    // `prefix` is required: without it a sender could name any item, such as `issue-42`.
+    item: itemMappingSchema.required({ prefix: true }).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(({ inputMapping, item }, context) => {
+    if (item && !Object.hasOwn(inputMapping, item.field))
+      context.addIssue({
+        code: 'custom',
+        path: ['item', 'field'],
+        message: `'${item.field}' is not an input of inputMapping`,
+      });
+  });
 
 export const standardWebhooksSourceConfigSchema = z
   .object({ version: z.literal(1), signingSecretEnv: z.string().min(1) })
@@ -110,6 +126,69 @@ function describe({ bindingId, launch }: StandardWebhooksBinding): SourceBinding
     delivered: true,
     unserved: 'a Standard Webhooks message is not observed; it starts from its signed delivery',
   };
+}
+
+type EvaluatedBinding = NonNullable<SourceReceiptAcceptance['evaluatedBindings']>[number];
+
+/**
+ * The item key a message's value makes. Agents read keys in attention, so text a stranger wrote
+ * must not break out of one: a value with white space or a control character makes none. The rule
+ * is this source's own, since a GitHub binding may map a check's name, which can hold spaces.
+ */
+function messageItemKey(item: ItemMapping, value: unknown): ReturnType<typeof mappedItemKey> {
+  if (typeof value === 'string' && /[\s\p{Cc}]/u.test(value))
+    return {
+      ok: false,
+      problem: 'unusable',
+      reason: `field '${item.field}' contains white space or a control character`,
+    };
+  return mappedItemKey(item, value);
+}
+
+/** The start one binding makes of a message, or why the message does not fit it. */
+function evaluateBinding(
+  { inputMapping, item, ...binding }: StandardWebhooksBinding,
+  payload: JsonValue
+): { start: ResourceStartBindingIntent } | { rejected: EvaluatedBinding } {
+  const bindingRevision = createHash('sha256')
+    .update(JSON.stringify({ ...binding, inputMapping, item }))
+    .digest('hex');
+  // The binding as configured, no event input: a rejection keeps it to name and place it.
+  const template = resourceStartBindingIntentSchema.parse({ ...binding, bindingRevision });
+  // A rejection names no item, also when the item mapped: on an item it would leave its entry in
+  // attention, and later work there, which never read the message, would take it off the list.
+  const rejected = (reason: string, fault: MappingFault) => ({
+    rejected: {
+      bindingId: binding.bindingId,
+      bindingRevision,
+      status: 'rejected' as const,
+      reason,
+      fault,
+      intent: template,
+    },
+  });
+  const mapped = new Map<string, JsonValue>();
+  for (const [input, pointer] of Object.entries(inputMapping)) {
+    const value = resolveJsonPointer(payload, pointer);
+    if (value === undefined)
+      return rejected(`Input '${input}': pointer ${pointer} did not resolve`, {
+        kind: 'input',
+        input,
+        field: pointer,
+        problem: 'missing',
+      });
+    mapped.set(input, value);
+  }
+  const start = { ...template, eventInputs: Object.fromEntries(mapped) };
+  if (!item) return { start };
+  const itemKey = messageItemKey(item, mapped.get(item.field));
+  return itemKey.ok
+    ? { start: { ...start, itemKey: itemKey.key } }
+    : rejected(`Item: ${itemKey.reason}`, {
+        kind: 'item',
+        field: item.field,
+        problem: itemKey.problem,
+      });
 }
 
 export const splitConfig: SplitSourceConfig = raw => {
@@ -154,40 +233,11 @@ const createStandardWebhooksSource: WebhookSourcePluginFactory = ({
       return { receipt, outcome: 'malformed', reason: 'invalid_json', bindings: [] };
     }
     const bindings: ResourceStartBindingIntent[] = [];
-    const evaluatedBindings: NonNullable<SourceReceiptAcceptance['evaluatedBindings']> = [];
-    for (const { inputMapping, ...binding } of sourceBindings) {
-      const bindingRevision = createHash('sha256')
-        .update(JSON.stringify({ ...binding, inputMapping }))
-        .digest('hex');
-      // The binding as configured, no event input: a rejection keeps it to name and place it.
-      const template = resourceStartBindingIntentSchema.parse({ ...binding, bindingRevision });
-      const mapped = new Map<string, JsonValue>();
-      let missing: { input: string; pointer: string } | undefined;
-      for (const [input, pointer] of Object.entries(inputMapping)) {
-        const value = resolveJsonPointer(payload, pointer);
-        if (value === undefined) {
-          missing = { input, pointer };
-          break;
-        }
-        mapped.set(input, value);
-      }
-      if (missing) {
-        evaluatedBindings.push({
-          bindingId: binding.bindingId,
-          bindingRevision,
-          status: 'rejected',
-          reason: `Input '${missing.input}': pointer ${missing.pointer} did not resolve`,
-          fault: {
-            kind: 'input',
-            input: missing.input,
-            field: missing.pointer,
-            problem: 'missing',
-          },
-          intent: template,
-        });
-        continue;
-      }
-      bindings.push({ ...template, eventInputs: Object.fromEntries(mapped) });
+    const evaluatedBindings: EvaluatedBinding[] = [];
+    for (const binding of sourceBindings) {
+      const evaluated = evaluateBinding(binding, payload);
+      if ('start' in evaluated) bindings.push(evaluated.start);
+      else evaluatedBindings.push(evaluated.rejected);
     }
     const [first, ...rest] = bindings;
     return {
