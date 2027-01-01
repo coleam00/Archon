@@ -3,6 +3,11 @@ import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import {
   GH_ENTERPRISE_TOKEN_KEYS,
+  GITHUB_APP_REPO_ENV,
+  GITHUB_APP_URL_ENV,
+  GITHUB_TOKEN_KEYS,
+  GIT_AUTHOR_EMAIL_ENV,
+  GIT_AUTHOR_NAME_ENV,
   GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
   ghTokenKeysForHost,
@@ -24,11 +29,7 @@ import {
   StoredCredentialDeliveryError,
   type PreparedRunAiConfiguration,
 } from './run-preflight';
-import {
-  GITHUB_TOKEN_KEYS,
-  resolveGithubTokenOverrides,
-  type UserGithubIdentity,
-} from './utils/github-token-policy';
+import { resolveGithubTokenOverrides, type UserGithubIdentity } from './utils/github-token-policy';
 import {
   type GitHubTokenProject,
   formatGitCredential,
@@ -109,7 +110,8 @@ type WorkflowGithubCodebase =
 export type UnselectedGitHubGit = 'inherit' | 'refuse';
 
 /**
- * The run's GitHub identity: its user's token or scrub, else the App's installation token for
+ * The GitHub identity of a run, or of a chat turn on the same project (`withTurnGithubAccess` in
+ * `@archon/core`): its user's token or scrub, else the App's installation token for
  * the project. The user comes first because either answer replaces the App token: an App that
  * is down, or not installed on the repository, must not stop a run that does not use it. An
  * App the run does need still fails it. `envVars` is what the run's env already sets.
@@ -235,7 +237,7 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
  * the `owner/repo` of a repository project's stored remote on the GitHub host, or null when
  * it has no remote there. Throws when the remote is on the host but names no `owner/repo`
  * (see {@link githubAppRepository}). Dispatch and the git credential source both ask here,
- * so they agree on a run's project.
+ * so they agree on the project of a run or a chat turn.
  */
 export function githubAppProject(
   codebase: Pick<
@@ -300,8 +302,8 @@ function resolveGithubCliShimEnv(
   return {
     PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir,
     [GIT_CREDENTIAL_PORT_ENV]: port,
-    ARCHON_GITHUB_APP_REPO: installation.repo,
-    ARCHON_GITHUB_APP_URL: installation.github.webUrl,
+    [GITHUB_APP_REPO_ENV]: installation.repo,
+    [GITHUB_APP_URL_ENV]: installation.github.webUrl,
   };
 }
 
@@ -347,9 +349,9 @@ async function resolveUserGithubEnvForWorkflow(
   if (userId && deps.getUserGithubAuthor) {
     const author = await deps.getUserGithubAuthor(userId);
     if (author) {
-      env.GIT_AUTHOR_NAME = author.name;
-      env.GIT_AUTHOR_EMAIL = author.email;
-      protectedKeys.push('GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL');
+      env[GIT_AUTHOR_NAME_ENV] = author.name;
+      env[GIT_AUTHOR_EMAIL_ENV] = author.email;
+      protectedKeys.push(GIT_AUTHOR_NAME_ENV, GIT_AUTHOR_EMAIL_ENV);
     }
   }
   return { kind, env, protectedKeys };

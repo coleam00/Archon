@@ -1,7 +1,7 @@
 /**
  * Conformance for the scoped stopped-item read on the SQL stores, run by the SQLite and
  * PostgreSQL integration tests: a scope reads the stops the whole read would list among its
- * named runs and its named items' last steps, an attention watch reads the run history only at
+ * named runs and its named items' last steps, an attention watch reads whole only at
  * its snapshot and sweep, and a change reaches the stops it can show or hide through the queue's
  * dependency rule (`itemsAffectedBy`), work orders however nested.
  */
@@ -37,7 +37,7 @@ async function ticked(harness: Harness, reads: { mock: { calls: unknown[] } }, c
 }
 
 export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<Harness>): void {
-  test('a quiet attention watch reads the run history once, then only the stops it shows', async () => {
+  test('a quiet attention watch reads every stop once, then only the stops it shows', async () => {
     const harness = await makeHarness();
     const shown = await completeOnItem(harness, 'review', 'blocked', 'Blocked.');
     const reads = spyOn(harness.store, 'listStoppedItemRuns');

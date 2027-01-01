@@ -28,25 +28,30 @@ import type { DiscoveryContext } from './context';
 import {
   addPackToScope,
   loadPackagedWorkflowsFromDir,
+  loadPackWorkflowAt,
   loadScopeDirectory,
   loadWorkflowsFromDir,
   mergeScopeResults,
   parsedWorkflowFile,
   type DirLoadResult,
+  type PackLoad,
+  type PackWorkflowFile,
   type ParsedWorkflowFile,
   type ScopeFile,
   type WorkflowParseContext,
 } from './load-dir';
-import { isYamlFile } from './pack-layout';
+import { isYamlFile, readPackWorkflowFolders } from './pack-layout';
 import {
   AmbiguousSourcePackError,
+  packCopyView,
   sourcePackFolder,
   type SourcePackFolder,
 } from '../workflow-source/source-pack';
+import type { PackCopy } from '../workflow-source/roots';
 import { isPublishedAs, listInstalledPacks } from '../workflow-source/installed-packs';
 import type { PublishedPackIdentity } from '../schemas/pack-settings';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
-import type { WorkflowFiles } from './files';
+import { fileExists, type WorkflowFiles } from './files';
 import { getLog } from './log';
 
 /** Workflows by filename; a higher scope's file replaces a lower scope's of the same name. */
@@ -367,7 +372,8 @@ async function loadRepoWorkflows(
 /**
  * Merge the pack the source folder is into the project scope's files. A pack folder that
  * cannot be read, or that also holds a nested copy of itself, is a load error, and no
- * workflow of that pack loads from either copy.
+ * workflow of that pack loads from either copy. When the roots carry the files a run copies
+ * (`packCopy`), the pack is read as that copy, and what the run leaves out is a load error.
  */
 async function addSourcePack(
   context: DiscoveryContext,
@@ -393,8 +399,14 @@ async function addSourcePack(
   }
   if (pack === null) return;
   getLog().debug({ pack: pack.name, packDir: pack.dir }, 'source_pack_folder_found');
-  const packaged: DirLoadResult = { workflows: new Map(), errors: [] };
-  const files = await addPackToScope(context, packaged, new Set(), {
+  const copied = await asRunCopies(context, pack);
+  if (copied.rootFiles.length > 0) {
+    into.errors.push(...copied.rootFiles);
+    return;
+  }
+  const packaged: DirLoadResult = { workflows: new Map(), errors: [...copied.workflows] };
+  const read = { ...context, files: copied.files };
+  const files = await addPackToScope(read, packaged, new Set(), {
     name: pack.name,
     path: pack.dir,
     source: 'project',
@@ -402,17 +414,103 @@ async function addSourcePack(
       ? { published: await publishedIdentity(context, pack.owner, pack.name) }
       : {}),
   });
-  // As `plugin add` and an installed pack do, a declared entrypoint the pack layout does
-  // not load is an error, so local validation fails where installing would.
-  for (const [entry, path] of Object.entries(pack.entrypoints)) {
-    if (files.some(file => `${file.folder}/${file.filename}` === path)) continue;
-    packaged.errors.push({
+  packaged.errors.push(...entrypointErrors(pack, files, copied.workflows));
+  mergeScopeResults(into, packaged);
+}
+
+/**
+ * As `plugin add` and an installed pack do, a declared entrypoint the pack layout does not
+ * load is an error, so local validation fails where installing would. One `leftOut` already
+ * names is reported once.
+ */
+function entrypointErrors(
+  pack: SourcePackFolder,
+  files: readonly PackWorkflowFile[],
+  leftOut: readonly WorkflowLoadError[]
+): WorkflowLoadError[] {
+  const known = new Set([
+    ...files.map(file => `${file.folder}/${file.filename}`),
+    ...leftOut.map(({ filename }) => filename),
+  ]);
+  return Object.entries(pack.entrypoints)
+    .filter(([, path]) => !known.has(path))
+    .map(([entry, path]) => ({
       filename: path,
       error: `Entrypoint '${entry}' in ${PLUGIN_MANIFEST_FILE} names ${path}, which did not load as a workflow of pack '${pack.name}'.`,
       errorType: 'validation_error',
-    });
+    }));
+}
+
+/**
+ * The reads of the pack folder, as a run's copy of it when the roots carry one (`packCopy`),
+ * and the load errors of the pack's root files and workflows that copy leaves out.
+ */
+async function asRunCopies(
+  context: DiscoveryContext,
+  pack: SourcePackFolder
+): Promise<{
+  files: WorkflowFiles;
+  rootFiles: readonly WorkflowLoadError[];
+  workflows: readonly WorkflowLoadError[];
+}> {
+  const copy = context.roots.kind === 'live' ? context.roots.packCopy : undefined;
+  if (copy === undefined) return { files: context.files, rootFiles: [], workflows: [] };
+  return {
+    files: packCopyView(context.files, copy),
+    rootFiles: await rootFilesLeftOut(context, pack, copy),
+    workflows: await workflowsLeftOut(context, pack, copy),
+  };
+}
+
+/**
+ * A load error for the pack's manifest and its `.pack/pack.yaml`, when it is on disk but not
+ * in a run's `copy`: without it a run does not read the folder as the pack it is here.
+ */
+async function rootFilesLeftOut(
+  context: DiscoveryContext,
+  pack: SourcePackFolder,
+  copy: PackCopy
+): Promise<WorkflowLoadError[]> {
+  const errors: WorkflowLoadError[] = [];
+  for (const path of [PLUGIN_MANIFEST_FILE, PACK_DECLARATION_PATH]) {
+    const file = join(pack.dir, path);
+    if (!copy.holds(file) && (await fileExists(context.files, file)))
+      errors.push(leftOutError(pack, path));
   }
-  mergeScopeResults(into, packaged);
+  return errors;
+}
+
+/**
+ * A load error for each workflow on disk in the pack folder that a run's `copy` does not hold.
+ * A YAML file that is no valid workflow is not named: an ignored folder may hold any YAML.
+ */
+async function workflowsLeftOut(
+  context: DiscoveryContext,
+  pack: SourcePackFolder,
+  copy: PackCopy
+): Promise<WorkflowLoadError[]> {
+  const listing = await readPackWorkflowFolders(context.files, pack.dir, pack.name);
+  // The pack's own load reads the same folder and reports this error.
+  if ('error' in listing) return [];
+  const load: PackLoad = { ...context, pack: pack.name, source: 'project', label: pack.name };
+  const errors: WorkflowLoadError[] = [];
+  for (const entry of listing.folders) {
+    if (entry.kind !== 'workflow' || copy.holds(join(entry.path, entry.filename))) continue;
+    const loaded = await loadPackWorkflowAt(load, pack.dir, entry.folder, entry.filename);
+    if (loaded === undefined || !('parsed' in loaded)) continue;
+    const workflowName = loaded.parsed.workflow.name;
+    errors.push({ ...leftOutError(pack, `${entry.folder}/${entry.filename}`), workflowName });
+  }
+  return errors;
+}
+
+/** The error of a file, by pack-relative path, that Git ignores. */
+function leftOutError(pack: SourcePackFolder, filename: string): WorkflowLoadError {
+  return {
+    filename,
+    error: `Git ignores ${join(pack.dir, filename)}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`,
+    errorType: 'validation_error',
+  };
 }
 
 /**

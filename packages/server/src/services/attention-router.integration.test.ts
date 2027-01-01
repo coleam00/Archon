@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { sendNotification, WebPushError } from 'web-push';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
+import { listNotifiedTerminalRuns } from '@archon/core/db/push-notice-runs';
 import { createWorkflowRun } from '@archon/core/db/workflows';
 import {
   getDagResumeSnapshot,
@@ -591,6 +592,52 @@ test('a run pushed for a pause and a stall still gets its finish notice', async 
     { kind: 'stalled' },
     { kind: 'terminal' },
   ]);
+});
+
+test('a finish whose delivery failed is sent by a later router, and then its run is settled', async () => {
+  let fail = false;
+  const sender = mock<typeof sendNotification>(async sub => {
+    if (fail) throw new WebPushError('down', 503, {}, '', sub.endpoint);
+    return sent;
+  });
+  const destination = new WebPushDestination(new Set(), sender);
+  await subscribeWebPush(destination, userId, subscription('one'));
+  const router = new AttentionRouter([destination], new Set());
+  const settled = async (runId: string): Promise<boolean> =>
+    (
+      await getDatabase().query(
+        'SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 AND push_settled_end = completed_at',
+        [runId]
+      )
+    ).rows.length === 1;
+  const endLongAgo = async (runId: string): Promise<void> => {
+    await finish(runId);
+    await getDatabase().query(
+      'UPDATE remote_agent_workflow_runs SET completed_at = $2 WHERE id = $1',
+      [runId, '2026-12-01T00:00:00.000Z']
+    );
+  };
+  const runId = await pause();
+  await router.scan();
+  // The item tracker records what it showed in the same ledger, and is owed no finish notice.
+  const tracked = await pause();
+  await insertWorkflowEvent(getDatabase().query.bind(getDatabase()), {
+    workflow_run_id: tracked,
+    event_type: 'attention_notice_sent',
+    data: { destination: 'tracker:acme/app', key: 'terminal:0' },
+  });
+  await endLongAgo(runId);
+  await endLongAgo(tracked);
+  expect((await listNotifiedTerminalRuns()).map(run => run.id)).toEqual([runId]);
+
+  fail = true;
+  await router.scan();
+  expect(await settled(tracked)).toBe(true);
+  expect(await settled(runId)).toBe(false);
+  fail = false;
+  await new AttentionRouter([destination], new Set()).scan();
+  expect(payloads(sender).at(-1)).toMatchObject({ runId, kind: 'terminal' });
+  expect(await settled(runId)).toBe(true);
 });
 
 test('a stall whose process is gone, or that cleared before its turn to be sent, is not pushed', async () => {

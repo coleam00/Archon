@@ -207,7 +207,11 @@ export async function waitQueueItem(
     labels: {},
     pausedAt: first.openedAt,
     waitingIn: { runId: first.runId, workflow: first.workflowName },
-    waits: set.map(({ event, about }) => ({ event, about })),
+    waits: set.map(({ event, about, cannotEndReason }) => ({
+      event,
+      about,
+      ...(cannotEndReason === null ? {} : { cannotEndReason }),
+    })),
     deadline: waitSetDeadline(set),
   };
 }

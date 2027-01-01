@@ -18,7 +18,9 @@ import {
 } from '../primitives/run.test-fixtures';
 import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
-import { endedRuns, olderRun, serveRuns } from './runs-api.test-helpers';
+import { useDashboardSSE } from '../lib/sse';
+import { NO_STARTS } from '../primitives/start';
+import { endedRuns, listedStart, olderRun, serveRuns } from './runs-api.test-helpers';
 
 const { titledRun } = activeRuns();
 const titledRow = listedRun({
@@ -60,16 +62,28 @@ afterEach(async () => {
   for (const prefix of ['runs', 'attention']) invalidate(prefix);
 });
 
-/** Mounts the page over a server that holds `rows`, read anew for each request. */
-async function mountOver(rows: () => readonly ListedRun[], url = '/console'): Promise<HTMLElement> {
+/** The dashboard stream as the console root mounts it, so a frame reaches the page. */
+function DashboardStream(): null {
+  useDashboardSSE(ignoreRun);
+  return null;
+}
+const ignoreRun = (): void => undefined;
+
+/** Mounts the page over a server that holds `rows` and `starts`, read anew for each request. */
+async function mountOver(
+  rows: () => readonly ListedRun[],
+  url = '/console',
+  starts?: Parameters<typeof serveRuns>[1]
+): Promise<HTMLElement> {
   await unmount?.();
   served?.restore();
-  served = serveRuns(rows);
+  served = serveRuns(rows, starts);
   set(K.attention, NOTHING_WAITS);
   set(K.projectAttention('p1'), NOTHING_WAITS);
   set(K.projects, []);
   const mounted = await mountTree(
     <MemoryRouter initialEntries={[url]}>
+      <DashboardStream />
       <Routes>
         <Route path="/console" element={<RunsPage />} />
         <Route path="/console/p/:projectId" element={<RunsPage />} />
@@ -164,7 +178,11 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
   const unserved = globalThis.fetch;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> =>
-      String(input).startsWith('/api/dashboard/runs') ? respond() : unserved(input),
+      String(input).startsWith('/api/dashboard/starts')
+        ? Response.json(NO_STARTS)
+        : String(input).startsWith('/api/dashboard/runs')
+          ? respond()
+          : unserved(input),
     { preconnect: unserved.preconnect }
   );
   return () => {
@@ -195,6 +213,7 @@ test('the filter tabs show no count until the runs feed answers, then show its c
   );
   try {
     const root = await mountBeforeFeed();
+    await settle();
     expect(filterTabs(root)).toEqual(NO_COUNTS);
 
     const response = Response.json({
@@ -472,7 +491,7 @@ test.each([
         if (path === '/api/workflows/runs/run-1') return Response.json(detailFixture);
         if (path.startsWith('/api/runs/attention'))
           return Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} });
-        if (path.startsWith('/api/dashboard/runs')) return original.fetch(input);
+        if (path.startsWith('/api/dashboard/')) return original.fetch(input);
         throw new Error(`Unexpected request ${path}`);
       },
       { preconnect: original.fetch.preconnect }
@@ -654,4 +673,88 @@ test('the result of an action on a run that stays active is not shown as a close
     globalThis.fetch = original.fetch;
     globalThis.confirm = original.confirm;
   }
+});
+
+const shownStarts = (root: HTMLElement): (string | null)[] =>
+  [...root.querySelectorAll('[data-start-id]')].map(entry => entry.getAttribute('data-start-id'));
+
+test('a start that waits is listed with its reason, and a cue alone makes the same entry its run', async () => {
+  const streams: { onmessage: ((event: { data: string }) => void) | null }[] = [];
+  const quiet = globalThis.EventSource;
+  globalThis.EventSource = class extends quiet {
+    constructor(url: string | URL) {
+      super(url);
+      streams.push(this as (typeof streams)[number]);
+    }
+  };
+  try {
+    let rows: ListedRun[] = [];
+    let starts = {
+      ...NO_STARTS,
+      waiting: [listedStart({ id: 'same-id', lines: ['Served reason.'] })],
+    };
+    const root = await mountOver(
+      () => rows,
+      '/console',
+      () => starts
+    );
+    expect(shownStarts(root)).toEqual(['same-id']);
+    expect(root.querySelector('[data-start-id]')?.textContent).toContain('Served reason.');
+    // A start that waits is no run: no counter has it, and nothing links to a page it lacks.
+    expect(filterTabs(root)[0]).toBe('Running0');
+    expect(root.querySelector('[data-start-id] a')).toBeNull();
+
+    starts = NO_STARTS;
+    rows = [olderRun('same-id', 'pending')];
+    await act(async () =>
+      streams[0]?.onmessage?.({ data: JSON.stringify({ type: 'starts_changed', timestamp: 1 }) })
+    );
+    await settle();
+    await settle();
+    expect(shownStarts(root)).toEqual([]);
+    expect(listedIds(root)).toEqual(['same-id']);
+  } finally {
+    globalThis.EventSource = quiet;
+  }
+});
+
+test('a start that became its run between the two reads is shown once, as the run', async () => {
+  const root = await mountOver(
+    () => [olderRun('same-id', 'pending')],
+    '/console',
+    () => ({ ...NO_STARTS, waiting: [listedStart({ id: 'same-id' })] })
+  );
+  expect(shownStarts(root)).toEqual([]);
+  expect(listedIds(root)).toEqual(['same-id']);
+});
+
+test('refused starts show with the engine reason: new ones on Running, every open one on Failed', async () => {
+  const refused = listedStart({
+    id: 'refused-1',
+    status: 'refused',
+    refusedAt: '2026-10-01T00:00:00.000Z',
+    lines: ['Served refusal.'],
+  });
+  const root = await mountOver(
+    () => [],
+    '/console',
+    query =>
+      query.has('refusedAfter')
+        ? NO_STARTS
+        : { waiting: [], refused: { starts: [refused], total: 1 } }
+  );
+  expect(shownStarts(root)).toEqual([]);
+  await open(root, 'Failed');
+  expect(shownStarts(root)).toEqual(['refused-1']);
+  expect(root.textContent).toContain('Served refusal.');
+});
+
+test('a run whose setup failed shows the error in its row', async () => {
+  const root = await mountOver(() => [
+    olderRun('no-setup', 'failed', { launch_error: 'postCreate exited 3' }),
+  ]);
+  await open(root, 'Failed');
+  expect(root.querySelector('[data-run-id="no-setup"]')?.textContent).toContain(
+    'postCreate exited 3'
+  );
 });
