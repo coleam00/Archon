@@ -22,7 +22,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$NODE_SCRATCH_DIR` | A directory for this node only, removed when the node ends |
 | `$STATE_DIR` | The project's directory for files that outlive a run; see [state](/reference/state/) |
 | `$PACK_DIR` | The folder of the pack this workflow file is in, as the run copied it. Read only. An error outside a pack |
-| `$BASE_BRANCH` | The branch the work goes back to |
+| `$BASE_BRANCH` | The branch the work goes back to. In a run in the project's own checkout, the files on disk need not be from it |
 | `$RUN_START_COMMIT` | The commit the run started from; see [below](#run_start_commit) |
 | `$DOCS_DIR` | `docs.path` from the config, or `docs/` |
 | `$WORKFLOW_ID` | The run's id |

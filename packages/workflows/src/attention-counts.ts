@@ -177,16 +177,13 @@ export async function countAttentionWaitStarts(
   source: {
     store: Pick<
       IWorkflowStore,
-      | 'listAttentionWaitStarts'
-      | 'getWorkflowRunsByIds'
-      | 'getProjectIdentity'
-      | 'listEventsForRuns'
+      'listWaitStarts' | 'getWorkflowRunsByIds' | 'getProjectIdentity' | 'listEventsForRuns'
     >;
   },
   query: AttentionQueueQuery & { countBy: AttentionQueueCountBy; since?: Date }
 ): Promise<AttentionQueueCounts> {
   const { since } = query;
-  const starts = (await source.store.listAttentionWaitStarts()).filter(
+  const starts = (await source.store.listWaitStarts({ kind: 'attention' })).filter(
     start => since === undefined || Date.parse(start.startedAt) >= since.getTime()
   );
   const runIds = [...new Set(starts.map(start => start.runId))];

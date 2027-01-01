@@ -136,8 +136,9 @@ export async function connectUpdateDeps(
     };
     const actor = cliActor(undefined, OPERATOR_CALLER);
     // The withdrawal drains what the hold kept; `startHeld` reports what that drain left.
-    let drained: Pick<QueuedStartDrain, 'refusedStarts' | 'failures'> = {
+    let drained: Pick<QueuedStartDrain, 'refusedStarts' | 'retryingStarts' | 'failures'> = {
       refusedStarts: [],
+      retryingStarts: [],
       failures: [],
     };
     return {

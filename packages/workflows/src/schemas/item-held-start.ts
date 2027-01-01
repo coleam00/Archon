@@ -4,13 +4,14 @@
  */
 import { z } from 'zod';
 import type { HeldStart, PreparingStart } from '../resource-start-store';
+import { preparationRetrySchema } from './preparation-retry';
 import { startIdSchema } from './start-id';
 import type { WorkflowItem } from './workflow-run';
 
 /** A held `trigger` start on one item, as the item read lists it. */
 export type HeldItemStart = Pick<
   Extract<HeldStart, { kind: 'trigger' }>,
-  'startId' | 'receiptId' | 'bindingId' | 'hostId' | 'workflow' | 'receivedAt'
+  'startId' | 'receiptId' | 'bindingId' | 'hostId' | 'workflow' | 'receivedAt' | 'problem' | 'retry'
 >;
 
 /**
@@ -37,6 +38,10 @@ export const itemHeldStartSchema = z.object({
   hostId: z.string().nullable(),
   workflow: z.string().nullable(),
   receivedAt: z.string(),
+  /** The fault that stopped its last preparation; null when none did. */
+  problem: z.string().nullable(),
+  /** When it is prepared again after that fault; null when no time is set. */
+  retry: preparationRetrySchema.nullable(),
 });
 export type ItemHeldStart = z.infer<typeof itemHeldStartSchema>;
 
@@ -44,7 +49,11 @@ export type ItemHeldStart = z.infer<typeof itemHeldStartSchema>;
  * A start on the item withdrawn before it ran (`archon start withdraw`): before it was
  * prepared, or from its queue. `workflow` is null when its stored launch does not read.
  */
-export const itemWithdrawnStartSchema = itemHeldStartSchema.omit({ hostId: true });
+export const itemWithdrawnStartSchema = itemHeldStartSchema.omit({
+  hostId: true,
+  problem: true,
+  retry: true,
+});
 export type WithdrawnItemStart = z.infer<typeof itemWithdrawnStartSchema>;
 
 /**
@@ -108,13 +117,15 @@ export function heldStartsOn(
 ): ItemHeldStart[] {
   return held
     .filter(start => start.projectKey === item.projectKey && start.itemKey === item.key)
-    .map(({ startId, receiptId, bindingId, hostId, workflow, receivedAt }) => ({
+    .map(({ startId, receiptId, bindingId, hostId, workflow, receivedAt, problem, retry }) => ({
       startId,
       receiptId,
       bindingId,
       hostId,
       workflow,
       receivedAt,
+      problem,
+      retry,
     }));
 }
 

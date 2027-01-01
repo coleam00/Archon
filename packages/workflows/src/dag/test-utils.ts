@@ -203,7 +203,7 @@ export function createMockStore(): MockWorkflowStore {
         async (ids, types) => new Map(ids.map(id => [id, runEvents(id, types)]))
       ),
       listMetricRecords: mock<IWorkflowStore['listMetricRecords']>(async () => []),
-      listAttentionWaitStarts: mock<IWorkflowStore['listAttentionWaitStarts']>(async () => []),
+      listWaitStarts: mock<IWorkflowStore['listWaitStarts']>(async () => []),
       listWorkflowNoticeRows: mock<IWorkflowStore['listWorkflowNoticeRows']>(async () => []),
       findWorkflowRunsByIdPrefix: mock<IWorkflowStore['findWorkflowRunsByIdPrefix']>(
         async () => []

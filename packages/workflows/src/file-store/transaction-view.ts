@@ -721,7 +721,7 @@ export function createTransactionView(
       run.metadata.wait = workflowWaitContextSchema.parse(wait);
       run.metadata[PAUSE_CAUSE_METADATA_KEY] = pauseCauseOfWait(wait);
       if (pause.kind === 'started') {
-        record(waitStartedEvent(id, wait, pause.stepName));
+        record(waitStartedEvent(id, wait, pause));
         if (pause.nodeEvent) record(pause.nodeEvent);
       } else record(waitContinuedEvent(id, wait));
     },

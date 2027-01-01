@@ -11,6 +11,7 @@ import type {
 } from '@archon/core/operations/start-operations';
 import type { WithdrawnSource } from '@archon/core/workflows/queued-launch-source';
 import { snapshotNote } from '@archon/core/operations/start-retry';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import {
   inspectStartCommand,
   refusalRetryCommand,
@@ -155,7 +156,9 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
     case 'pending':
     case 'failed':
       if (binding.error !== null)
-        return `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`;
+        return binding.retry === null
+          ? `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`
+          : `${subject} did not begin: ${binding.error}. It is ${preparationRetryText(binding.retry)}.`;
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
         : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
