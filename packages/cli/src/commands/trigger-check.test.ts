@@ -1012,6 +1012,45 @@ describe('a rule on each event of a workflow with two outcomes', () => {
   });
 });
 
+test("a pack's rule collides with no other pack's, and one on a workflow of no pack is a problem", async () => {
+  const { root, archonHome, config, check } = await fixture();
+  for (const key of ['a', 'b']) {
+    const pack = join(root, key, '.archon', 'workflows', key);
+    for (const folder of ['.pack', 'plan', 'stage'])
+      await mkdir(join(pack, folder), { recursive: true });
+    await writeFile(join(pack, '.pack', 'pack.yaml'), '{}\n');
+    await writeFile(join(pack, 'plan', 'plan.yaml'), PLAN);
+    await writeFile(join(pack, 'stage', 'stage.yaml'), WORKFLOW);
+  }
+  await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+  const rule = async (key: string, source: { discoveryCwd?: string }): Promise<void> => {
+    const { binding, ...rest } = config({ a: 1 }, false);
+    const launch = { ...binding.launch, ...source, isolation: { kind: 'default' } };
+    await writeFile(
+      join(archonHome, 'triggers', `${key}.json`),
+      JSON.stringify({
+        ...rest,
+        sourceInstanceId: key,
+        pack: { key, repository: 'github.com/acme/widgets', binding: 'stage' },
+        binding: { ...binding, bindingId: key, launch },
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      })
+    );
+  };
+  await rule('a', { discoveryCwd: join(root, 'a') });
+  await rule('b', { discoveryCwd: join(root, 'b') });
+  // Read from the project, whose `plan` is of no pack.
+  await rule('c', {});
+
+  const { runEnded, exitCode } = (await check()) as unknown as {
+    runEnded: { problems: string[] }[];
+    exitCode: number;
+  };
+
+  expect(runEnded.map(({ problems }) => problems.length)).toEqual([0, 0, 1]);
+  expect(exitCode).toBe(1);
+});
+
 /** The whole report on valid and invalid rules of each kind, and on rules that collide. */
 test('reports every kind of `on` rule, alone and beside the others, entry by entry', async () => {
   const { root, archonHome, user, check } = await fixture();

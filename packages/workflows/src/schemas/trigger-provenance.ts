@@ -8,8 +8,9 @@ import { z } from 'zod';
  * a folder.
  * `repository` also finds the binding an operator orders an item of that repository through
  * (`readOrderBindings` in core), so a file without `pack` takes no orders. `key` and `binding`
- * are the name a rule is fired by (`readRuleFiles` in core). Nothing else starts by it. Unknown keys inside it are dropped: provenance can gain a field without any binary
- * refusing the file.
+ * are the name a rule is fired by (`readRuleFiles` in core). A rule with `on` also follows only
+ * runs that recorded this `key` (`followsWorkflow` in core). Unknown keys inside it are dropped:
+ * provenance can gain a field without any binary refusing the file.
  *
  * `digest` is of the generated part of the file as the pack wrote it (`generatedDigest` in the
  * CLI). An apply reads a file whose generated part has another digest as edited by hand, and

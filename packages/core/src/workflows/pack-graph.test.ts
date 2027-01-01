@@ -103,6 +103,11 @@ describe('readPackGraph', () => {
     // Same project, but neither end is a stage of the pack.
     await write('unrelated', trigger('unrelated', project, { from: 'x-a', to: 'x-b' }));
 
+    await write('other-pack', {
+      ...trigger('other-pack', project),
+      pack: { key: 'other', repository: 'github.com/acme/widgets', binding: 'b' },
+    });
+
     const graph = await readPackGraph(project, 'chain', deps);
 
     expect(graph.stages.map(s => s.name).sort()).toEqual(['chain-a', 'chain-b']);

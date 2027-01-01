@@ -23,13 +23,18 @@ import {
   runEndedBindingProblems,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import type { AsksSettledBinding, OnBinding } from './trigger-files';
+import {
+  followsPack,
+  followsWorkflow,
+  type AsksSettledBinding,
+  type OnBinding,
+} from './trigger-files';
 
 /**
  * Every problem with a binding, read against the workflows of the project it launches in: the
- * workflow that fires it exists and declares what the binding reads of it
- * (`firedWorkflowProblems`), and the started workflow exists and accepts its inputs as a start
- * would: `launch.inputs` and the mapped names, none undeclared and no required one missing.
+ * workflow that fires it exists, in the pack that wrote the file when one did, and declares what
+ * the binding reads of it (`firedWorkflowProblems`), and the started workflow exists and accepts
+ * its inputs as a start would: `launch.inputs` and the mapped names, none undeclared and no required one missing.
  * With `checkout`, neither workflow may be pinned in place. `triggerChecks` reports it with the
  * rest. `startsStep` says whether the started workflow, as resolved, is a step of its item
  * (`observesItem`), as the static readers count a start; one that does not resolve is a problem
@@ -42,16 +47,14 @@ export async function onBindingCheck(
   const { binding, trigger } = file;
   const found = await discoverBindingWorkflows(file, deps);
   if ('refused' in found) return { ...found.refused, startsStep: true, read: false };
-  // An event carries the run's own workflow name, so this matches it exactly.
-  const fired = found.discovered.workflows
-    .map(({ workflow }) => workflow)
-    .find(({ name }) => name === trigger.workflowName);
+  const workflows = found.discovered.workflows.map(({ workflow }) => workflow);
+  const fired = workflows.find(({ name, pack }) =>
+    followsWorkflow(file, { workflowName: name, pack: pack?.key ?? null })
+  );
   const started = selectStartedWorkflow(binding.launch, found.discovered);
   return {
     problems: [
-      ...(fired
-        ? firedWorkflowProblems(file, fired)
-        : [`workflow '${trigger.workflowName}' is not in this project`]),
+      ...(fired ? firedWorkflowProblems(file, fired) : [unfollowedProblem(file, workflows)]),
       ...checkoutProblems(file, fired, started),
       ...startedWorkflowInputProblems(started, binding.launch.inputs, {
         mapped: Object.keys(trigger.inputs ?? {}),
@@ -60,6 +63,19 @@ export async function onBindingCheck(
     startsStep: !('workflow' in started && observesItem(started.workflow)),
     read: true,
   };
+}
+
+/**
+ * Why no workflow of the project fires the binding: none has the name, or the one that has it
+ * is not of the pack that wrote the file, whose runs never start it.
+ */
+function unfollowedProblem(file: OnBinding, workflows: readonly ResolvedWorkflow[]): string {
+  const { workflowName } = file.trigger;
+  const named = workflows.find(({ name }) => name === workflowName);
+  if (named === undefined || file.pack === undefined)
+    return `workflow '${workflowName}' is not in this project`;
+  const owner = named.pack === undefined ? 'no pack' : `pack '${named.pack.key}'`;
+  return `workflow '${workflowName}' in this project belongs to ${owner}, and pack '${file.pack.key}' wrote this binding, so no run of it starts this binding`;
 }
 
 /** What the workflow whose run fires the binding must declare for it. */
@@ -214,7 +230,10 @@ export async function triggerChecks(
   }
   for (const own of checked) {
     const others = checked.filter(
-      other => other !== own && other.stages.some(stage => own.stages.includes(stage))
+      other =>
+        other !== own &&
+        followsPack(own.file, other.file.pack?.key) &&
+        other.stages.some(stage => own.stages.includes(stage))
     );
     if (others.length > 0)
       own.check.problems.push(
@@ -248,7 +267,8 @@ export function optionOverlaps(
   return bindings.map((own, index) =>
     bindings.flatMap((other, at) => {
       if (at === index || projects[index] === null || projects[index] !== projects[at]) return [];
-      if (own.trigger.workflowName !== other.trigger.workflowName) return [];
+      const followed = { workflowName: other.trigger.workflowName, pack: other.pack?.key };
+      if (!followsWorkflow(own, followed)) return [];
       const mine = own.trigger.option;
       const theirs = other.trigger.option;
       const option = mine ?? theirs;

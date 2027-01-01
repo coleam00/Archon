@@ -48,7 +48,7 @@ export interface OnBindingFile {
   file: string;
   sourceInstanceId: string;
   binding: TriggerConfig['binding'];
-  /** The pack and repository that wrote the file, when `pack bindings` did. */
+  /** The pack and repository that wrote the file, when `pack bindings` did: whose runs it follows. */
   pack?: TriggerConfig['pack'];
 }
 
@@ -511,6 +511,23 @@ export async function assertReadsAsRegistered(
 /** The `on` of a binding as its file spells it: what its revision covers and `trigger check` prints. */
 export function fileOn({ kind, trigger }: OnBinding): NonNullable<TriggerConfig['on']> {
   return { [kind]: trigger };
+}
+
+/**
+ * Whether a file may start from what belongs to `pack`: a file a pack wrote follows that pack
+ * only, one without `pack` any. `null` is known to have no pack, which no pack's file follows.
+ * `undefined` is a pack not known (a deleted run), or another file's that follows any.
+ */
+export function followsPack(file: OnBindingFile, pack: string | null | undefined): boolean {
+  return file.pack === undefined || pack === undefined || file.pack.key === pack;
+}
+
+/** Whether a file with `on` follows runs of this workflow: its public name, and its pack (`followsPack`). */
+export function followsWorkflow(
+  file: OnBinding,
+  ran: { workflowName: string; pack: string | null | undefined }
+): boolean {
+  return file.trigger.workflowName === ran.workflowName && followsPack(file, ran.pack);
 }
 
 /** The end of a run a file binds, or null for one that something else starts. */

@@ -13,12 +13,13 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
+  bindsRunEnd,
   type OnBinding,
   type OnBindingFile,
+  type RunEndedBinding,
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { onBindingCheck } from './on-binding-checks';
-import { boundEnd } from './trigger-files';
 
 /**
  * An outcome after which a run's item stops: see `runEndedStops`. `unless` names what the
@@ -43,6 +44,13 @@ interface PlacedBinding extends NamedBinding {
   project: string;
 }
 
+/** A usable run-ended file that starts a step on the item itself. */
+interface BoundEnd {
+  project: string;
+  file: RunEndedBinding;
+}
+
+/** One line of the report: bindings that name the same workflow find the same stop. */
 const stopKey = (project: string, workflow: string, outcome: string): string =>
   JSON.stringify([project, workflow, outcome]);
 
@@ -50,7 +58,7 @@ const stopKey = (project: string, workflow: string, outcome: string): string =>
 function workflowStops(
   workflow: ResolvedWorkflow,
   project: string,
-  bound: ReadonlySet<string>
+  bound: readonly BoundEnd[]
 ): RunEndedStop[] {
   const outcome = declaredOutcome(workflow);
   if (outcome === undefined) return [];
@@ -58,12 +66,17 @@ function workflowStops(
     ...(workflow.result?.asks !== undefined ? (['asks'] as const) : []),
     ...(workflow.result?.waits !== undefined ? (['waits'] as const) : []),
   ];
+  const isBound = (value: string): boolean =>
+    bound.some(({ file, project: launches }) =>
+      bindsRunEnd(file, launches, {
+        workflowName: workflow.name,
+        pack: workflow.pack?.key ?? null,
+        outcome: value,
+        projectKey: project,
+      })
+    );
   return outcomeValues(outcome.form)
-    .filter(
-      value =>
-        declaredItemFate(workflow, value, bound.has(stopKey(project, workflow.name, value))) ===
-        'stops'
-    )
+    .filter(value => declaredItemFate(workflow, value, isBound(value)) === 'stops')
     .map(value => ({ project, workflow: workflow.name, outcome: value, unless }));
 }
 
@@ -101,26 +114,26 @@ export async function runEndedStops(
 }
 
 /**
- * Each binding that can start, with its project, and every outcome a usable run-ended file
- * binds to a step on the item: one that starts a workflow observing its item starts no step.
+ * Each binding that can start, with its project, and every usable run-ended file that binds
+ * an outcome to a step on the item: one that starts a workflow observing its item starts no step.
  */
 async function placeBindings(
   bindings: readonly NamedBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<{ read: PlacedBinding[]; bound: Set<string> }> {
+): Promise<{ read: PlacedBinding[]; bound: BoundEnd[] }> {
   const read: PlacedBinding[] = [];
-  const bound = new Set<string>();
+  const bound: BoundEnd[] = [];
   for (const { candidate, named } of bindings) {
     // A binding whose checkout is gone never starts; `triggerChecks` reports it.
     if (!existsSync(candidate.binding.launch.cwd)) continue;
     const project = (await bindingProjectKey(candidate, deps)) ?? candidate.binding.launch.cwd;
-    if ('kind' in candidate) {
-      const end = boundEnd(candidate);
-      if (end !== null && end.linked === undefined) {
-        const { problems, startsStep } = await onBindingCheck(candidate, deps);
-        if (problems.length === 0 && startsStep)
-          bound.add(stopKey(project, end.workflowName, end.outcome));
-      }
+    if (
+      'kind' in candidate &&
+      candidate.kind === 'runEnded' &&
+      candidate.trigger.linked === undefined
+    ) {
+      const { problems, startsStep } = await onBindingCheck(candidate, deps);
+      if (problems.length === 0 && startsStep) bound.push({ project, file: candidate });
     }
     read.push({ project, candidate, named });
   }
@@ -130,7 +143,7 @@ async function placeBindings(
 /** The stops of the workflows one binding names, read from its own definitions. */
 async function bindingStops(
   { project, candidate, named }: PlacedBinding,
-  bound: ReadonlySet<string>,
+  bound: readonly BoundEnd[],
   deps: BindingDefinitionsDeps
 ): Promise<RunEndedStop[]> {
   const found = await discoverBindingWorkflows(candidate, deps);

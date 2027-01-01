@@ -58,6 +58,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { onBindingCheck } from './on-binding-checks';
+import { followsPack } from './trigger-files';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
@@ -119,11 +120,13 @@ function arrowOf(
 /**
  * The run-ended and asks-settled files that touch the pack and launch in the project of `cwd`, each with what keeps the engine from starting it. `touches` says whether a workflow name is one of
  * the pack's: a stage, or a name its declared bindings use, so a file about a stage that
- * failed to load still shows. `unread` are the files that do not read and may touch the pack:
- * they name one of its workflows loosely, or none a reader can tell.
+ * failed to load still shows. A file another pack wrote names that pack's own workflows at both
+ * ends, so it is left out whatever their names. `unread` are the files that do not read and may
+ * touch the pack: they name one of its workflows loosely, or none a reader can tell.
  */
 async function installedArrows(
   cwd: string,
+  packKey: string,
   touches: (workflowName: string) => boolean,
   deps: GraphDeps
 ): Promise<{ arrows: InstalledArrow[]; unread: TriggerFileReport[] }> {
@@ -135,6 +138,7 @@ async function installedArrows(
     )
     .map(({ file, reason, fix }) => ({ file, reason, fix }));
   const drawn = read.bindings.flatMap(file => {
+    if (!followsPack(file, packKey)) return [];
     const arrow = arrowOf(file);
     return arrow === undefined ? [] : [{ file, ...arrow }];
   });
@@ -279,7 +283,7 @@ export async function readPackGraph(
   );
   const touches = (name: string): boolean => own.has(name);
   const copies = await packCopies(discovered, roots, packKey);
-  const { arrows: installed, unread } = await installedArrows(cwd, touches, deps);
+  const { arrows: installed, unread } = await installedArrows(cwd, packKey, touches, deps);
   const graph = buildPackGraph({
     packKey,
     stages,

@@ -45,7 +45,6 @@ archon event list          # which watcher runs, and when each label was last re
 - **A rule you removed stays off.** The output lists it as left out, with the command that brings it back. A rule the pack gained is added, marked `(new in the pack)`: read the dry run first.
 - The files in the `--out` folder record what you turned off. Keep them, use the same `--out` each time, and give the `trigger` and `event` commands those files.
 - Timers are installed only when you add `--schedule`.
-- When the install has no GitHub event source, the command adds one that polls every 60 seconds.
 - `archon pack graph <pack>` shows how the pack's stages connect.
 
 ## Write a rule
@@ -167,6 +166,8 @@ Replace `schedule` with `on` and the rule starts from a run on an item:
 | `asksSettled: { workflowName, settled: "answered" }` | The questions a run left are answered |
 | `runFailed: { workflowName }` | A run of that workflow fails after it began work. A pack cannot declare this one |
 
+A rule that `pack bindings` wrote follows only its own pack's runs. One you wrote by hand follows every run of that workflow name.
+
 With `inputs`, each of the three can pass on an input the run was given: `"inputs": { "issue": { "input": "issue" } }`. If the run's workflow does not declare the name you read, the start is refused and `archon workflow attention` lists it. Only that start: the run's end, its failure or your answer still goes through.
 
 A complete rule that reports a failed build:
@@ -209,7 +210,7 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` places nothing and fails when the file does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a missing workflow, an input that is not declared, and a `runAsUserId` that this install does not know. It also lists the outcomes that no rule follows.
+- `trigger add` places nothing and fails when the file does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a workflow that is missing or another pack's, an input that is not declared, and a `runAsUserId` that this install does not know. It also lists the outcomes that no rule follows.
 - A clean check does not prove that a start will be accepted. It does not test the forge access that a pack requires, for example, nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing that it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
@@ -248,7 +249,7 @@ archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --in
 - A rule that starts from an event cannot be fired.
 - `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.
 
-A rule file that you [wrote yourself](#write-a-rule) belongs to no pack. Fire it by its path, with `--binding <file>` or `trigger.fire('<file>')`.
+Fire a rule file that you [wrote yourself](#write-a-rule) by its path, with `--binding <file>` or `trigger.fire('<file>')`.
 
 ## Fire a rule from a script
 
