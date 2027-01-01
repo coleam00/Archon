@@ -397,6 +397,25 @@ function readAt(root: string, options: CheckoutReadOptions): Promise<CheckoutRea
   return withCapture(root, options, async ({ state }) => ({ kind: 'state' as const, state }));
 }
 
+export interface LocalBranch {
+  name: string;
+  /** Checked out in a worktree other than this one. */
+  elsewhere: boolean;
+}
+
+/**
+ * Every local branch. Worktrees share them, so they are not part of a {@link CheckoutState}:
+ * another run's new branch is no change of this checkout.
+ */
+export async function readLocalBranches(path: WorktreePath): Promise<LocalBranch[]> {
+  // Two marks before the name: `*` when checked out here, `+` when checked out in any worktree.
+  const format = '--format=%(HEAD)%(if)%(worktreepath)%(then)+%(else)-%(end) %(refname:lstrip=2)';
+  return (await gitAt(path)(['for-each-ref', format, 'refs/heads']))
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map(line => ({ name: line.slice(3), elsewhere: line.startsWith(' +') }));
+}
+
 /** Whether two states name the same commit, branch, index and files. */
 export function sameCheckout(a: CheckoutState, b: CheckoutState): boolean {
   return (

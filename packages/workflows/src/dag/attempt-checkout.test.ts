@@ -249,6 +249,57 @@ describe('a retried attempt', () => {
   });
 });
 
+describe('a branch the attempt made is left alone and named to the next one', () => {
+  const tip = (branch: string): string => git('rev-parse', `refs/heads/${branch}`);
+  const commitNothing = (): string => git('commit', '-qm', 'attempt', '--allow-empty', '--only');
+
+  test('when the checkout is put back, unlike a branch from before', async () => {
+    git('branch', 'older-topic');
+    const names = ['older-topic', 'second-topic', 'first-topic'];
+    let left: string[] = [];
+    const { seen, recoveries } = await run([
+      () => {
+        git('switch', '-q', 'older-topic');
+        commitNothing();
+        git('switch', '-q', '-c', 'second-topic');
+        commitNothing();
+        git('switch', '-q', '-c', 'first-topic', 'work');
+        interruptedWork();
+        left = names.map(tip);
+      },
+    ]);
+    expect(recoveries.map(recovery => recovery?.outcome)).toEqual(['put_back']);
+    expect(names.map(tip)).toEqual(left);
+    for (const named of ['`first-topic`', '`second-topic`', `\`${recoveries[0]?.branch}\``])
+      expect(seen[1].prompt).toContain(named);
+    expect(seen[1].prompt).not.toContain('older-topic');
+  });
+
+  test('when the checkout is unchanged, without the branches of other worktrees', async () => {
+    git('worktree', 'add', '-q', '-b', 'older-neighbour', join(home, 'older'));
+    const { seen, recoveries } = await run([
+      () => {
+        git('branch', 'first-topic');
+        git('worktree', 'remove', join(home, 'older'));
+        git('worktree', 'add', '-q', '-b', 'newer-neighbour', join(home, 'newer'));
+      },
+    ]);
+    expect(recoveries).toEqual([{ outcome: 'unchanged' }]);
+    expect(seen[1].prompt).toContain('`first-topic`');
+    expect(seen[1].prompt).not.toContain('neighbour');
+  });
+
+  test('when the checkout is kept on it', async () => {
+    const { seen, recoveries } = await run(
+      [() => (git('switch', '-q', '-c', 'first-topic'), interruptedWork())],
+      { processes: { ...ended, running: async () => [4242] } }
+    );
+    expect(recoveries.map(recovery => recovery?.reason)).toEqual(['processes_running']);
+    expect(git('symbolic-ref', '--short', 'HEAD').trim()).toBe('first-topic');
+    expect(seen[1].prompt).toContain('`first-topic`');
+  });
+});
+
 describe('the checkout stays as the attempt left it', () => {
   test('while a process of an earlier attempt still runs', async () => {
     let alive = true;
