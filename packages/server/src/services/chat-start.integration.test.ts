@@ -6,16 +6,20 @@
  * runs through the operations every surface calls.
  */
 import { expect, spyOn, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { getRunArtifactsDirForRoot } from '@archon/paths/archon-paths';
 import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { registerOperatorOperationRoutes } from '../routes/api.operator-operations';
 import { join } from 'node:path';
 import { createCodebase } from '@archon/core/db/codebases';
 import { getDatabase } from '@archon/core/db/connection';
-import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
+import {
+  createSqlWorkflowHost,
+  createSqlWorkflowOperations,
+} from '@archon/core/workflows/sql-host';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import {
@@ -28,6 +32,7 @@ import {
   resultCard,
   runOf,
   runsOf,
+  scriptStart,
   sentTo,
   THREAD,
   useChatStartFixture,
@@ -54,6 +59,28 @@ test('a start asked for in a thread is announced with its link, run as the threa
   expect(question).toContain(`archon workflow answer --ref ${run.id}:`);
   await chat.settled();
   await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
+}, 60_000);
+
+test('a run started from a message with a file has the file after the upload is gone', async () => {
+  const chat = await openChat();
+  const upload = join(chatStartPaths().project, '..', 'upload_spec.pdf');
+  await writeFile(upload, 'the spec');
+  scriptStart('gated');
+  await chat.type('run gated on this', 'web', [
+    { path: upload, name: 'spec.pdf', mimeType: 'application/pdf', size: 8 },
+  ]);
+  await rm(upload);
+  const run = await runOf('gated');
+  await paused(run.id, 'review');
+  const recorded = await createSqlWorkflowHost().deps.store.getWorkflowRun(run.id);
+  const folder = join(
+    getRunArtifactsDirForRoot(recorded?.output_root ?? '', run.id),
+    'message-files'
+  );
+  expect(recorded?.user_message).toContain(folder);
+  expect(await readFile(join(folder, '1-spec.pdf'), 'utf8')).toBe('the spec');
+  await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
+  await chat.settled();
 }, 60_000);
 
 test('a start on a checkout a paused run holds is queued behind it, and runs once the holder ends and the host drains', async () => {

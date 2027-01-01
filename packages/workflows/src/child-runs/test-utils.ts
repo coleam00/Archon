@@ -22,7 +22,7 @@ import { afterAll, mock } from 'bun:test';
 import { mkdir, cp } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { existsSync } from 'fs';
-import { dirname, join, sep } from 'path';
+import { dirname, join } from 'path';
 import { hostname, tmpdir } from 'os';
 
 // --- Mock logger + telemetry (passthrough real path utilities like loader.test.ts) ---
@@ -98,32 +98,10 @@ mock.module('@archon/git', () => ({
   toRepoPath: mock((p: string) => p),
 }));
 
-// --- Filesystem controls keep source removal pending or force the rename the recursive
-//     executeWorkflow performs (moving the staged capture under the child's
-//     artifacts directory) to throw. The wrap's `finally` is the only thing that
-//     can reclaim that staged capture when the rename fails — without the fix
-//     in runChildWorkflow, the staged tree leaks until the hourly age-based
-//     sweep reaps it (review R1). Removal gates only target existing, finalized
+// --- A filesystem control keeps source removal pending. It only targets existing, finalized
 //     roots under the current test staging directory; preparation and other cleanup
-//     delegate to the real filesystem.
-//
-//     The forced failure targets ONLY the move-out-of-staging rename: source
-//     lives under `staged-source/`, destination does NOT. `captureWorkflowSource`
-//     also does a rename (staged-source/<uuid>.partial -> staged-source/<uuid>)
-//     and that one must keep working, otherwise `prepareWorkflowSource` itself
-//     throws before runChildWorkflow reaches the recursive call.
-//
-//     The path predicate uses `path.sep`, not a hardcoded forward slash:
-//     `fs/promises.rename` on Windows is called with backslash-separated paths
-//     produced by `path.join`, so a literal `'staged-source/'` substring check
-//     never matches there and the test fails to exercise the reclaim path it is
-//     here to prove. ---
+//     delegate to the real filesystem. ---
 const realFsPromises = await import('fs/promises');
-let forceRenameFailure = false;
-export function setForceRenameFailure(value: boolean): void {
-  forceRenameFailure = value;
-}
-const passthroughRename = realFsPromises.rename;
 const passthroughRemove = realFsPromises.rm;
 let removeSource: typeof passthroughRemove | undefined;
 
@@ -170,21 +148,10 @@ export function holdSourceRemoval(
     },
   };
 }
-const stagedSourcePathSep = `staged-source${sep}`;
 mock.module('fs/promises', () => ({
   ...realFsPromises,
   rm: (...args: Parameters<typeof passthroughRemove>): Promise<void> =>
     (removeSource ?? passthroughRemove)(...args),
-  rename: async (src: string, dst: string): Promise<void> => {
-    if (
-      forceRenameFailure &&
-      src.includes(stagedSourcePathSep) &&
-      !dst.includes(stagedSourcePathSep)
-    ) {
-      throw new Error(`forced rename failure for test: ${src} -> ${dst}`);
-    }
-    return passthroughRename(src, dst);
-  },
 }));
 
 // --- Bootstrap provider registry: `makeDeps` runs children on it ---

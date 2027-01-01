@@ -93,7 +93,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 
 `mutates_checkout: false` means two things:
 
-- **On a workflow it is your promise**, and nothing checks it. It lets several runs work in one folder at once.
+- **On a workflow it is your promise**, and nothing checks it. It lets several runs work in one folder at once, and lets a run in the project's own checkout start on an item with a [landing branch](/guides/items-and-stages/#work-orders-and-links).
 - **On a node it is a check** of the whole folder before and after the node. In a shared folder, a file that anything else changes meanwhile, such as another run, also fails the node.
 
 A workflow that writes documents into the project has two ways. Leave the field out, and its runs take turns in the folder. Or set it on the workflow only, and [let one run at a time write each file](/guides/worktrees/#several-runs-in-one-folder). A run in a worktree must end on its own branch, also with the field.
@@ -238,6 +238,8 @@ A start without a message is refused before anything runs, and the refusal repea
 - One input takes the message.
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
+
+A run that the assistant starts from a console chat message gets a copy of each file sent with it, in `$ARTIFACTS_DIR/message-files/`. The message, and the input it fills, end with that folder and the file names. Files alone do not count as a message. A start whose files cannot be copied fails.
 
 ## Providers and models
 

@@ -9,10 +9,8 @@ import type { ValidationConfig, ValidationIssue } from './types';
 /** One `validateWorkflowResources` call: its inputs, and the issues found so far. */
 export interface ResourceValidation {
   cwd: string;
-  /** Where commands are read: `config.sourceRoots`, else `cwd` with default settings. */
+  /** Where commands and scripts are read: `config.sourceRoots`, else `cwd` with default settings. */
   sourceRoots: LiveWorkflowSourceRoots;
-  /** The project folder of `sourceRoots`, where scripts are read. */
-  sourceRoot: string;
   providers: ProviderRegistry;
   config: ValidationConfig | undefined;
   defaultProvider: string | undefined;

@@ -6,16 +6,10 @@
 import { existsSync } from 'node:fs';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowHostStore } from './host-store';
-import { type OnBindingFile, runAsUserFix } from './trigger-files';
+import type { OnBindingFile } from './trigger-files';
+import { missingDirectoryFix, runAsUserFix } from './trigger-fixes';
 
-/** What a check found wrong with one binding. */
-export interface BindingCheck {
-  problems: string[];
-  /** Set when a problem has a remedy of its own: it replaces the fix the lister would give. */
-  fix?: string;
-}
-
-/** Why no new start of a binding is accepted, and what repairs it. */
+/** Why a start of a binding is refused, and what repairs it. */
 export interface BindingRefusal {
   problem: string;
   fix: string;
@@ -73,24 +67,40 @@ export async function judgeDelivery(
   return { recorded: false, refusal: null };
 }
 
+/**
+ * What a check found wrong with one binding, as `trigger check` prints it: each problem, and,
+ * when there is one, each different fix once, in that order, one per line.
+ */
+export function checkReport(refusals: readonly BindingRefusal[]): {
+  problems: string[];
+  fix?: string;
+} {
+  const problems = refusals.map(({ problem }) => problem);
+  if (problems.length === 0) return { problems };
+  return { problems, fix: [...new Set(refusals.map(({ fix }) => fix))].join('\n') };
+}
+
 /** A refusal as the one message a start throws; without a last period, which reports add. */
 export function refusalText({ problem, fix }: BindingRefusal): string {
   return `${problem}. Fix: ${fix}`;
 }
 
 /**
- * The check of a binding whose `launch.cwd` is gone, or null when it is there. No definitions
+ * The refusals of a binding whose `launch.cwd` is gone, or null when it is there. No definitions
  * can be read for such a binding, so this also says when its run-as user is refused.
  */
 export async function missingCheckout(
   file: Pick<OnBindingFile, 'file' | 'pack' | 'binding'>,
   isKnownUser: IsKnownUser
-): Promise<BindingCheck | null> {
+): Promise<BindingRefusal[] | null> {
   const { cwd } = file.binding.launch;
   if (existsSync(cwd)) return null;
-  const missing = `binding.launch.cwd '${cwd}' does not exist, so this binding never starts; fix the path or remove the file`;
   const refusal = await bindingRefusal(file.binding, isKnownUser, file);
-  return refusal === null
-    ? { problems: [missing] }
-    : { problems: [refusal.problem, missing], fix: refusal.fix };
+  return [
+    ...(refusal === null ? [] : [refusal]),
+    {
+      problem: `binding.launch.cwd '${cwd}' does not exist, so this binding never starts`,
+      fix: missingDirectoryFix(file, cwd),
+    },
+  ];
 }

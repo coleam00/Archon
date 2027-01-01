@@ -3,7 +3,7 @@
  *
  * Lifecycle mutations submit at most one write; check reruns submit one per run.
  * Each write is read back before claiming success; the read-backs of a check rerun, a draft
- * transition and a merge repeat for a short bounded time, because GitHub reports them late.
+ * transition, a merge and a push repeat for a short bounded time, because GitHub reports them late.
  * The outcome is decided by how far the write got: nothing submitted is a refusal, a
  * submitted request whose answer was lost is unknown, and an acknowledged write whose
  * read-back does not agree is a verification failure carrying what may remain on the forge.
@@ -21,6 +21,7 @@ import {
   setDraftState,
 } from './pull-requests';
 import { mergePullRequest } from './merge';
+import { pushPullRequest } from './push';
 import { upsertComment } from './comments';
 import { replyOnThread, resolveThread } from './review-threads';
 import { submitReview } from './reviews';
@@ -40,10 +41,13 @@ export async function handleGithubMutation(
   request: ForgeMutationRequest,
   fetchImpl: Fetch,
   token: string,
-  sleep: Sleep
+  sleep: Sleep,
+  pushDeadline?: AbortSignal
 ): Promise<ForgeResponse> {
   if (request.op === 'checks.rerun')
     return handleGithubChecksRerun(request, fetchImpl, token, sleep);
+  if (request.op === 'pr.push')
+    return pushPullRequest(request, fetchImpl, token, sleep, pushDeadline);
   const progress: { phase: 'not_submitted' | 'submitted' | 'acknowledged' } = {
     phase: 'not_submitted',
   };

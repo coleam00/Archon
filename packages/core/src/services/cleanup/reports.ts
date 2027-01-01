@@ -135,12 +135,12 @@ export const orphanRunFilesSchema = z.object({
   /**
    * Paths that are not where their names say (`containment`), never followed or removed:
    * owner directories, project roots and run directories left unscanned, and run-id paths,
-   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
+   * owned or not, that are or hold links out of the workspace (`removalCandidate`).
    */
   linked: z.array(linkedPathSchema),
   /**
-   * Paths with no row that changed within `ORPHAN_MIN_AGE_MS`, left for now, and when (an
-   * ISO time) the last of them is old enough to list. A removal that failed part way changes
+   * Paths no run or waiting start owns that changed within `ORPHAN_MIN_AGE_MS`, left for now,
+   * and when (an ISO time) the last of them is old enough to list. A removal that failed part way changes
    * its path, so its leftovers land here first.
    */
   deferred: z.object({

@@ -23,6 +23,7 @@ import {
 } from './identity';
 
 import { checkSelectionSchema, selectedChecksSchema } from './checks';
+import { prPushRequestSchema } from './pr-push';
 
 const text = z.string().min(1);
 
@@ -555,6 +556,7 @@ export const mutationRequestSchemas = [
   prReadyRequestSchema,
   prDraftRequestSchema,
   prCloseRequestSchema,
+  prPushRequestSchema,
   commentUpsertRequestSchema,
   workItemCommentUpsertRequestSchema,
   workItemCreateRequestSchema,
@@ -830,6 +832,7 @@ export const mutationResultSchemas = [
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
+  z.object({ op: prPushRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: commentUpsertRequestSchema.shape.op, value: appliedSchema.extend(upsertReceipt) }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
