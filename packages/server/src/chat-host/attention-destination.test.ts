@@ -117,7 +117,12 @@ const answerText = (projected: ChatAttentionNotice): string => {
   const answer = projected.type === 'attention' ? projected.cliAnswer : undefined;
   return answer === undefined
     ? ''
-    : [answer.command, ...answer.choices.map(choice => choice.command), answer.see].join('\n');
+    : [
+        answer.command,
+        ...(answer.artifacts ?? []),
+        ...answer.choices.map(choice => choice.command),
+        answer.see,
+      ].join('\n');
 };
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(

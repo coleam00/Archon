@@ -8,6 +8,7 @@ function run(id: string, over: Partial<Run> = {}): Run {
     projectId: null,
     projectName: null,
     cost: null,
+    tokens: null,
     conversationId: null,
     conversationPlatformId: null,
     workerPlatformId: null,

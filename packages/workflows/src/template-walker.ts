@@ -49,6 +49,8 @@ export type TemplateSlotName =
   | 'wait.attention'
   | 'wait.options'
   | 'wait.recommendation'
+  | 'wait.artifacts'
+  | 'wait.artifacts.*'
   | 'wait.labels.*'
   | 'workflow.input'
   | 'workflow.with.*'
@@ -89,6 +91,8 @@ export const SLOT_SPEC = {
   'wait.attention': { surface: 'prompt', outputReference: true },
   'wait.options': { surface: 'value', outputReference: true },
   'wait.recommendation': { surface: 'value', outputReference: true },
+  'wait.artifacts': { surface: 'value', outputReference: true },
+  'wait.artifacts.*': { surface: 'value', outputReference: true },
   'wait.labels.*': { surface: 'value', outputReference: true },
   'workflow.input': { surface: 'value', outputReference: true },
   'workflow.with.*': { surface: 'value', outputReference: true, valuePosition: 'workflow_with' },
@@ -324,12 +328,34 @@ function walkWait(node: WaitNode, emit: SlotEmitter): void {
       const wait = node.wait;
       if (wait.attention !== undefined) node.wait = { ...wait, recommendation: value };
     });
+  walkWaitArtifacts(node, emit);
   for (const [key, label] of Object.entries(node.wait.labels ?? {}))
     emit.slot('wait.labels.*', `wait.labels.${key}`, label, value => {
       const wait = node.wait;
       if (wait.attention !== undefined)
         node.wait = { ...wait, labels: { ...wait.labels, [key]: value } };
     });
+}
+
+function walkWaitArtifacts(node: WaitNode, emit: SlotEmitter): void {
+  const { artifacts } = node.wait;
+  if (typeof artifacts === 'string')
+    emit.slot('wait.artifacts', 'wait.artifacts', artifacts, value => {
+      const wait = node.wait;
+      if (wait.attention !== undefined) node.wait = { ...wait, artifacts: value };
+    });
+  else
+    for (const [index, { path }] of (artifacts ?? []).entries())
+      emit.slot('wait.artifacts.*', `wait.artifacts.${String(index)}.path`, path, value => {
+        const wait = node.wait;
+        if (wait.attention !== undefined && Array.isArray(wait.artifacts))
+          node.wait = {
+            ...wait,
+            artifacts: wait.artifacts.map((file, at) =>
+              at === index ? { ...file, path: value } : file
+            ),
+          };
+      });
 }
 
 function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitter): void {

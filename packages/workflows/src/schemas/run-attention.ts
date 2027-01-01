@@ -28,6 +28,7 @@ import {
   attentionRecommendationSchema,
   type AttentionRecommendation,
 } from './wait-node';
+import { questionArtifactSchema } from './artifact-pointer';
 import type { WorkflowRun } from './workflow-run';
 
 // ---------------------------------------------------------------------------
@@ -125,6 +126,8 @@ const nonTerminalRunAttentionSchemas = [
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
     other: z.literal(true).optional(),
     recommendation: attentionRecommendationSchema.optional(),
+    /** The files of this run the operator should read, as the pause found them. */
+    artifacts: z.array(questionArtifactSchema).optional(),
     /** When the engine answers it `expired`, if nobody has. */
     deadline: z.string().datetime().optional(),
   }),
@@ -388,6 +391,7 @@ export function openAttention(
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
     ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
+    ...(wait.artifacts !== undefined ? { artifacts: wait.artifacts } : {}),
     ...(wait.deadlineAt !== undefined ? { deadline: wait.deadlineAt } : {}),
   };
 }

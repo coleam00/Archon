@@ -61,6 +61,7 @@ export function activeRuns() {
     projectId: null,
     projectName: 'Archon',
     cost: null,
+    tokens: null,
     conversationId: null,
     conversationPlatformId: null,
     workerPlatformId: null,

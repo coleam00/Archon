@@ -37,7 +37,6 @@ const storeWith = ({
   getItemMerge: async id => (merged && id === 'item-1' ? merge : null),
   getHoldingItemEnd: async () => null,
   listItemLinks: async () => [],
-  listItemStarts: async () => [],
   getWorkflowRunForAttention: async id => (id === carrier?.id ? carrier : null),
 });
 

@@ -138,12 +138,29 @@ function choiceEntry({ label, does, command }: CliAnswer['choices'][number]): st
   return `${truncate(does === undefined ? label : `${label}: ${does}`, room)}\n${commandLine}`;
 }
 
+/** The files a question names, whole lines only, with a count of those that do not fit. */
+function filesBlock({ artifacts = [], see }: CliAnswer): KnownBlock[] {
+  if (artifacts.length === 0) return [];
+  const more = (count: number): string => `${String(count)} more to read: \`${see}\``;
+  const room = SECTION_TEXT_MAX - more(artifacts.length).length - 1;
+  const shown: string[] = [];
+  for (const line of artifacts) {
+    if ([...shown, line].join('\n').length > room) break;
+    shown.push(line);
+  }
+  const hidden = artifacts.length - shown.length;
+  return [contextBlock([...shown, ...(hidden === 0 ? [] : [more(hidden)])].join('\n'))];
+}
+
 /**
  * How to answer a pause from the CLI, in at most `budget` blocks. The answer command and the
- * command listing every choice always lead; whole choices follow while blocks remain, and a
- * last block counts the choices not shown and says where to see them. No command is cut.
+ * command listing every choice always show; whole choices follow while blocks remain, and a
+ * last block counts the choices not shown and says where to see them. The files the question
+ * names come first, in one block, when there is room for it. No command is cut.
  */
-function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
+function cliAnswerBlocks(answer: CliAnswer, blocks: number): KnownBlock[] {
+  const files = blocks > 2 ? filesBlock(answer) : [];
+  const budget = blocks - files.length;
   const texts: string[] = [];
   let shown = 0;
   for (const choice of answer.choices) {
@@ -159,6 +176,7 @@ function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
   }
   const hidden = answer.choices.length - shown;
   return [
+    ...files,
     contextBlock(
       `Answer from the CLI: \`${answer.command}\` with a choice below; \`${answer.see}\` lists every choice.`
     ),

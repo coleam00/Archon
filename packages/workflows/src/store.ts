@@ -249,8 +249,8 @@ export interface IWorkflowStore
     input: { rulingId: string } & ItemAct
   ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
-   * The newest end on an item while no step on it is live or started or resumed since, or
-   * null. Runs only: readers call `readHoldingItemEnd`, which adds `listItemStarts`. An
+   * The newest end on an item while it holds, or null: no step on the item is live, queued, or
+   * started or resumed since. An observer opens nothing, nor does a start not yet prepared. An
    * unreadable row is reported, not thrown.
    */
   getHoldingItemEnd(

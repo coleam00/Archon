@@ -969,6 +969,19 @@ describe('a reference reads only an upstream node (#8605)', () => {
         },
       },
     },
+    'wait.artifacts': {
+      field: 'wait.artifacts',
+      node: { wait: { attention: 'Ok?', artifacts: '$a.output.files' } },
+    },
+    'wait.artifacts.*': {
+      field: 'wait.artifacts.0.path',
+      node: {
+        wait: {
+          attention: 'Ok?',
+          artifacts: [{ type: 'archon_artifact', run_id: '$WORKFLOW_ID', path: '$a.output.file' }],
+        },
+      },
+    },
     'wait.labels.*': {
       field: 'wait.labels.approve',
       node: { wait: { attention: 'Ok?', form: 'approval', labels: { approve: '$a.output' } } },
