@@ -11,6 +11,7 @@ import { execFileAsync } from '@archon/git';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
 import type { GlobalConfig } from '@archon/core/config';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
+import { isBatchFile } from '@archon/providers/binary-resolution';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
 import { getArchonConfigPath } from '@archon/paths';
@@ -128,9 +129,10 @@ export function detectClaudeExecutablePath(): string | null {
     if (probeFileExists(npmCliJs)) return npmCliJs;
   }
 
-  // 3. Fallback: resolve via `which` / `where` (Homebrew, winget, custom layouts)
+  // 3. Fallback: resolve via `which` / `where` (Homebrew, winget, custom layouts).
+  // npm's `claude.cmd` is no hit: a CLAUDE_BIN_PATH that names it is refused.
   const fromPath = probeWhichClaude();
-  if (fromPath && probeFileExists(fromPath)) return fromPath;
+  if (fromPath && !isBatchFile(fromPath) && probeFileExists(fromPath)) return fromPath;
 
   return null;
 }
@@ -344,6 +346,9 @@ async function resolvePiModel(
 async function probeClaudeBinarySpawns(
   path: string
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
+  if (isBatchFile(path)) {
+    return { ok: false, reason: 'Archon does not start a .cmd or .bat file' };
+  }
   try {
     await execFileAsync(path, ['--version'], { timeout: 5000 });
     return { ok: true };
