@@ -178,6 +178,8 @@ export interface RunDerived {
   execContext: ExecutionContext;
   /** Workflow name — used for persist_session keying + telemetry. */
   workflowName: string;
+  /** False when the run's workflow declares `mutates_checkout: false`. */
+  mutatesCheckout: boolean;
   /**
    * The pack the run's workflow was loaded from, undefined outside a pack. A node
    * authored in that file reads it as `$PACK_DIR`; an included node reads its own

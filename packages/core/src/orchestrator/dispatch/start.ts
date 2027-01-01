@@ -24,7 +24,10 @@ interface StartingChat {
   readonly conversationId: string;
   readonly conversation: Conversation;
   readonly actor: StartActor;
-  readonly options: Pick<HandleMessageContext, 'operatorDeps' | 'onRunStarted' | 'pullRequest'>;
+  readonly options: Pick<
+    HandleMessageContext,
+    'operatorDeps' | 'onRunStarted' | 'pullRequest' | 'attachedFiles'
+  >;
 }
 
 /** A workflow as discovery read it: what `sendRunStartNotices` reports about it. */
@@ -34,15 +37,15 @@ type RunStart = (typeof operatorOperations)['runStart'];
 
 /**
  * Start a run for a conversation through the operator table's `runStart`: the one way a chat
- * message starts one, called by the assistant's `runStart` tool. It fills in the
- * conversation and its pull request, moves the conversation to the run's project (but leaves one
- * without a project as it is where runs get a worker conversation of their own), and tells the
- * conversation what it must know even when the reply that asked fails: what the workflow
- * warns of, and a start that waits. An admitted run is announced by its host. The outcome is the
- * caller's to report; a refusal is posted here only for a start that is recorded and may still
- * run. After any other refusal nothing will run, so the conversation goes back to the project and
- * checkout it had; so a conversation makes one start at a time. `definitionOf` reads the named
- * workflow for its notices, in the project the start names.
+ * message starts one, called by the assistant's `runStart` tool. It gives the run the files sent
+ * with the message, fills in the conversation and its pull request, moves the conversation to the
+ * run's project (but leaves one without a project as it is where runs get a worker conversation of
+ * their own), and tells the conversation what it must know even when the reply that asked fails:
+ * what the workflow warns of, and a start that waits. An admitted run is announced by its host.
+ * The outcome is the caller's to report; a refusal is posted here only for a start that is
+ * recorded and may still run. After any other refusal nothing will run, so the conversation goes
+ * back to the project and checkout it had; so a conversation makes one start at a time.
+ * `definitionOf` reads the named workflow for its notices, in the project the start names.
  */
 export async function startInConversation(
   chat: StartingChat,
@@ -51,7 +54,7 @@ export async function startInConversation(
   definitionOf: (codebaseId: string, workflow: string) => Promise<NoticedWorkflow | undefined>
 ): Promise<OperationOutcome<ResultOf<RunStart>, RefusalOf<RunStart>>> {
   const { conversation, conversationId, actor, options } = chat;
-  const { operatorDeps, pullRequest, onRunStarted } = options;
+  const { operatorDeps, pullRequest, onRunStarted, attachedFiles } = options;
   // A start may name another conversation; this one then neither moves nor hears of it.
   let here = false as boolean;
   let recorded = false as boolean;
@@ -68,6 +71,7 @@ export async function startInConversation(
       ...operatorDeps,
       runStart: {
         ...operatorDeps.runStart,
+        files: attachedFiles,
         // Called once the start is recorded: a failure after it leaves a start that may run.
         started: written => {
           recorded = true;

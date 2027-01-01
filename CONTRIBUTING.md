@@ -136,6 +136,7 @@ is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash
 bun run check:changed                       # changed packages and their dependents
+bun run check:changed --static              # only lint and the ratchet for that scope
 bun run check:changed --list                # print that scope without running it
 bun run validate                            # optional local checks
 bun run validate --only generated-files     # generated artifacts
@@ -387,6 +388,13 @@ isolation) are reached only through the operator table, `operatorOperations` in
   - chat: the orchestrator (`packages/core/src/orchestrator`) and the chat commands
     (`handlers/commands/`, `handlers/command-handler.ts`) may not import the SQL composition or
     the file store's host; their writes are `chatWriters` (`orchestrator/chat-writers.ts`);
+- a reader module reaches any other function of `packages/core/src/db` that writes, other than
+  through its surface's named writers. Nobody registers a write: `scripts/database-writes.ts`
+  derives them. A function writes when its SQL inserts, updates or deletes, or when it refers to
+  one in `packages/core/src/db` that writes; what runs in a read-only transaction
+  (`withTransaction(..., { readOnly: true })`) counts as a read. Reading stays allowed. The
+  check covers writes in `packages/core/src/db` and no more: not SQL a surface runs itself, a
+  write in or behind a function declared elsewhere, or the connection adapters (`db/adapters/`);
 - a reader module reaches a function an operation runs through its deps, such as
   `deleteProject`. These are the functions a module on the table types a member of its deps as
   (`deleteProject: typeof deleteProject`), for the host to fill in;

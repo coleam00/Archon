@@ -81,7 +81,6 @@ export async function validateWorkflowResources(
   const validation: ResourceValidation = {
     cwd,
     sourceRoots,
-    sourceRoot: sourceRoots.project ?? cwd,
     providers,
     config,
     defaultProvider,

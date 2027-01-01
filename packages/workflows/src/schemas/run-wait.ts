@@ -87,7 +87,7 @@ export const declaredAnswererNameSchema = z
 
 const declaredAnswererFields = {
   declared: declaredAnswererNameSchema.describe(
-    "The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
+    "The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
   ),
 };
 const userAnswererFields = {
@@ -127,7 +127,7 @@ export const storedAttentionAnswererSchema = z.union([
 export const attentionAnswererProofSchema = z
   .enum(['token', 'declared'])
   .describe(
-    "`token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
+    "`token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
   );
 export type AttentionAnswererProof = z.infer<typeof attentionAnswererProofSchema>;
 

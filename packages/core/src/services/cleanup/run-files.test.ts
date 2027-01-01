@@ -116,6 +116,53 @@ test('a source captured for a recorded start is found and removed with its run, 
   expect([ofRun, ofNone].map(path => existsSync(path))).toEqual([false, true]);
 });
 
+test('the files of a start that waits are no orphans, and those of a withdrawn start are', async () => {
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const { store } = host.deps;
+  const bindingId = 'b';
+  const starts = [id(1), id(2)].map(startId => ({ startId, receiptId: crypto.randomUUID() }));
+  const artifacts: string[] = [];
+  for (const { startId, receiptId } of starts) {
+    const [path = ''] = await writeRunFiles(projectRoot, startId);
+    artifacts.push(path);
+    await store.acceptStartReceipt({
+      receipt: {
+        id: receiptId,
+        sourceInstanceId: 'source',
+        deliveryId: null,
+        contentDigest: 'digest',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      },
+      outcome: 'matched',
+      startIds: { [bindingId]: startId },
+      bindings: [
+        {
+          bindingId,
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/p', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
+        },
+      ],
+    });
+  }
+  await age(artifacts, ORPHAN_MIN_AGE_MS + 60_000);
+  const [, withdrawn] = starts;
+  await store.withdrawStartBinding({
+    receiptId: withdrawn?.receiptId ?? '',
+    bindingId,
+    from: 'unprepared',
+    act: { via: 'cli', by: null, byProof: null, fromRun: null },
+  });
+
+  const { orphans } = await findOrphanRunFiles(store);
+  expect(orphans.map(({ path }) => path)).toEqual(artifacts.slice(1));
+});
+
 test("locates a run without a recorded root through its project, and reports one it can't", async () => {
   const paths = await writeRunFiles(projectRoot, id(1));
   const report = await removeRunFiles(

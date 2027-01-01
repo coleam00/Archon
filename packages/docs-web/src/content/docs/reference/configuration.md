@@ -82,7 +82,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `retention.days` | install | How long ended runs keep their files. Default 14; `false` keeps them |
 | `streaming.slack` | install | `batch` (default) or `stream` |
 | `attentionNotices`, `itemTracker` | install | [Notifications](/guides/notifications/) |
-| `githubApp.tokenRepositories` | install | [Which repositories a run's token reaches](/adapters/github-app-setup/) |
+| `githubApp.tokenRepositories` | install | [Which repositories a token reaches, in runs and in chat](/adapters/github-app-setup/) |
 | `forge` | install | [Forge plugins and hosts](/reference/forge/) |
 | `chat.plugins` | install | Chat plugins run from a command |
 | `botName` | install | The @mention the GitHub bot answers to |

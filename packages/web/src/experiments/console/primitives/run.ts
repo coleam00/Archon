@@ -1,6 +1,7 @@
 import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
+import type { ListedStarts } from './start';
 import type { RoundPath } from './event';
 import type { Reported, TokenUsage } from './node-execution';
 
@@ -99,6 +100,13 @@ export interface Run {
    * one that has recorded none; absent for a run this client assembled.
    */
   startWait?: components['schemas']['StartWait'] | null;
+  /**
+   * Set while the run is admitted and its setup has not ended, with what the server observes of
+   * the process that prepares it. Null for any other run; absent where the payload does not say.
+   */
+  awaitingExecution?: components['schemas']['ListedWorkflowRun']['awaiting_execution'];
+  /** What failed a run that could not launch, such as its setup; absent outside the run list. */
+  launchError?: components['schemas']['ListedWorkflowRun']['launch_error'];
   /**
    * What the server observes about the execution owner of a run that needs one. Null or absent
    * when it makes no claim: the run needs no owner now, or the payload carries no observation.
@@ -403,7 +411,13 @@ function dashboardFields(raw: ListedRun | DashboardWorkflowRun) {
 
 /** A run from `GET /api/dashboard/runs`. */
 export function toListedRun(raw: ListedRun): Run {
-  return { ...dashboardFields(raw), startOrigin: raw.start_origin, suppliedInputs: {} };
+  return {
+    ...dashboardFields(raw),
+    startOrigin: raw.start_origin,
+    awaitingExecution: raw.awaiting_execution,
+    launchError: raw.launch_error,
+    suppliedInputs: {},
+  };
 }
 
 /** A run from `GET /api/runs/attention`. */
@@ -423,6 +437,7 @@ export function toDetailRun(raw: DetailRun): Run {
     activeNodes: [],
     queuedNodes: [],
     conversationPlatformId: raw.conversation_platform_id,
+    awaitingExecution: raw.awaiting_execution,
     terminalRecord: raw.terminal_record,
     continuedFromRunId: raw.continued_from_run_id,
     adoptedBy: raw.adopted_by,
@@ -474,12 +489,18 @@ export interface RunsTabQuery {
   offset: number;
   /** The page of the runs that finished since `watchingSince`, which the Running tab lists too. */
   finishedOffset: number;
+  /** The page of the refused starts. */
+  refusedOffset: number;
   /** When the page opened, in milliseconds. */
   watchingSince: number;
 }
 
-/** A runs tab: its page of runs, and on the Running tab a page of those that just finished. */
-export type RunsTab = RunList & { finished: Pick<RunList, 'runs' | 'total'> | null };
+/** A runs tab: its page of runs, its starts, and on the Running tab a page of the runs that just finished. */
+export type RunsTab = RunList & {
+  finished: Pick<RunList, 'runs' | 'total'> | null;
+  /** The starts with no run this tab shows; none is counted as a run. */
+  starts: ListedStarts;
+};
 
 type AttentionResponse = components['schemas']['RunsNeedingAttentionResponse'];
 type AttentionQueueItem = components['schemas']['AttentionQueueItem'];

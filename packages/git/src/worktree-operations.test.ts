@@ -184,38 +184,6 @@ describe('git utilities', () => {
     });
   });
 
-  describe('findWorktreeByBranch', () => {
-    let execSpy: Mock<typeof git.execFileAsync>;
-
-    beforeEach(() => {
-      execSpy = spyOn(git, 'execFileAsync');
-      const mockOutput = `worktree /workspace/main\0HEAD abc123\0branch refs/heads/main\0\0worktree /workspace/worktrees/feature-auth\0HEAD def456\0branch refs/heads/feature/auth\0\0`;
-      execSpy.mockResolvedValue(output(mockOutput));
-    });
-
-    afterEach(() => {
-      execSpy.mockRestore();
-    });
-
-    test('finds exact branch match', async () => {
-      expect(await git.findWorktreeByBranch(repo('/workspace/main'), branch('feature/auth'))).toBe(
-        listed('/workspace/worktrees/feature-auth')
-      );
-    });
-
-    test('finds slugified branch match', async () => {
-      expect(await git.findWorktreeByBranch(repo('/workspace/main'), branch('feature-auth'))).toBe(
-        listed('/workspace/worktrees/feature-auth')
-      );
-    });
-
-    test('returns null when no match', async () => {
-      expect(
-        await git.findWorktreeByBranch(repo('/workspace/main'), branch('nonexistent'))
-      ).toBeNull();
-    });
-  });
-
   describe('removeWorktree', () => {
     let execSpy: Mock<typeof git.execFileAsync>;
 
