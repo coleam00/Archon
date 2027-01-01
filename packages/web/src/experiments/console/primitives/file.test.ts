@@ -3,6 +3,26 @@ import { isAcceptedFileType, formatBytes } from './file';
 
 const file = (name: string, type = ''): File => new File(['x'], name, { type });
 
+// The names and types both upload checks disagreed on; the server's test sends the same ones.
+describe('isAcceptedFileType agrees with the server', () => {
+  test.each([
+    ['logo.svg', 'image/svg+xml', false],
+    ['p.heic', 'image/heic', false],
+    ['a.bmp', 'image/bmp', false],
+    ['a.yaml', 'application/yaml', true],
+    ['a.toml', 'application/toml', true],
+    ['a.sh', 'application/x-sh', true],
+    ['a.yaml', '', true],
+    ['a.xml', '', true],
+    ['a.ini', '', true],
+    ['a.env', '', true],
+    ['a.swift', '', true],
+    ['a.php', '', true],
+  ])('%s (%s) -> %p', (name, type, accepted) => {
+    expect(isAcceptedFileType(file(name, type))).toBe(accepted);
+  });
+});
+
 describe('isAcceptedFileType', () => {
   test('accepts by MIME — text/*, image/*, pdf, json', () => {
     expect(isAcceptedFileType(file('a', 'text/plain'))).toBe(true);

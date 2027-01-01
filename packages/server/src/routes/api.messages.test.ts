@@ -412,6 +412,37 @@ describe('POST /api/conversations/:id/message', () => {
     expect(mockAddMessage).not.toHaveBeenCalled();
   });
 
+  // The console's file.test.ts holds the same rows. A FormData part with no type goes out
+  // as application/octet-stream, as a browser sends it, and the parser may guess another.
+  test.each([
+    ['logo.svg', 'image/svg+xml', 400],
+    ['p.heic', 'image/heic', 400],
+    ['a.bmp', 'image/bmp', 400],
+    ['a.yaml', 'application/yaml', 200],
+    ['a.toml', 'application/toml', 200],
+    ['a.sh', 'application/x-sh', 200],
+    ['a.yaml', '', 200],
+    ['a.xml', '', 200],
+    ['a.ini', '', 200],
+    ['a.env', '', 200],
+    ['a.swift', '', 200],
+    ['a.php', '', 200],
+    ['a.rs', '', 200],
+    ['a.json', '', 200],
+    ['a.zip', 'application/zip', 400],
+  ])('answers an upload of %s (%s) with %i', async (name, type, status) => {
+    mockFindConversationByPlatformId.mockResolvedValue(null);
+    const { app } = makeApp();
+    const form = new FormData();
+    form.set('message', 'Hello');
+    form.append('files', new File(['x'], name, { type }));
+    const response = await app.request('/api/conversations/web-test-abc/message', {
+      method: 'POST',
+      body: form,
+    });
+    expect(response.status).toBe(status);
+  });
+
   test('persists the user message to the conversation it was sent to', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
     const { app } = makeApp();

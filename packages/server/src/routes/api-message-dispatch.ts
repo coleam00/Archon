@@ -26,7 +26,7 @@ export function formEntries(raw: string | File | (string | File)[] | undefined):
  * Binary (non-text) MIME types explicitly allowed for upload.
  * All text/* types are accepted separately via isAllowedUploadType().
  */
-const ALLOWED_UPLOAD_BINARY_MIME_TYPES = new Set([
+export const ALLOWED_UPLOAD_BINARY_MIME_TYPES = new Set([
   'image/png',
   'image/jpeg',
   'image/gif',
@@ -36,8 +36,8 @@ const ALLOWED_UPLOAD_BINARY_MIME_TYPES = new Set([
   'application/json',
 ]);
 
-/** Extensions accepted when browser reports an empty MIME type (code/config files). */
-const ALLOWED_UPLOAD_EXTENSIONS = new Set([
+/** Text and code extensions accepted when the MIME type is empty or `application/*`. */
+export const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   '.md',
   '.txt',
   '.csv',
@@ -84,19 +84,20 @@ const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   '.sql',
 ]);
 
-/** Returns true if the MIME type is allowed for upload. */
-function isAllowedUploadType(mimeType: string, fileName: string): boolean {
+/**
+ * Returns true if the file is allowed for upload. The console's `isAcceptedFileType`
+ * restates this rule; `scripts/upload-rules-conformance.test.ts` holds the two together.
+ */
+export function isAllowedUploadType(mimeType: string, fileName: string): boolean {
+  const mime = (mimeType.split(';')[0] ?? '').trim().toLowerCase();
   // All text/* types are acceptable (covers .md, .py, .rs, .go, .sh, .yaml, etc.)
-  if (mimeType.startsWith('text/')) return true;
-  if (ALLOWED_UPLOAD_BINARY_MIME_TYPES.has(mimeType)) return true;
-  // Browsers assign empty MIME types to many code/config extensions — fall back to extension
-  if (!mimeType) {
-    const dotIndex = fileName.lastIndexOf('.');
-    if (dotIndex !== -1) {
-      return ALLOWED_UPLOAD_EXTENSIONS.has(fileName.slice(dotIndex).toLowerCase());
-    }
-  }
-  return false;
+  if (mime.startsWith('text/')) return true;
+  if (ALLOWED_UPLOAD_BINARY_MIME_TYPES.has(mime)) return true;
+  // Code and config files arrive with no type or an `application/*` one: the browser
+  // picks it, or the multipart parser guesses it from the name. The extension decides.
+  if (mime && !mime.startsWith('application/')) return false;
+  const dotIndex = fileName.lastIndexOf('.');
+  return dotIndex !== -1 && ALLOWED_UPLOAD_EXTENSIONS.has(fileName.slice(dotIndex).toLowerCase());
 }
 
 export async function persistUploadedFiles(
