@@ -559,6 +559,7 @@ export async function cliOperatorDeps(
       store: host.deps.store,
     },
     endTurns: { store: host.deps.store },
+    steering: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
       getConversation: id => host.records.conversations.getConversationById(id),

@@ -59,6 +59,7 @@ import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runSteerConformance } from './run-steer.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
@@ -137,6 +138,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runListEndedConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runSteerConformance,
   runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
@@ -317,6 +319,7 @@ export function runOperatorConformance(
         ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),
         runTargets: { store, codebases: records.codebases },
         endTurns: { store },
+        steering: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
         // reach which; the operator reaches every one whatever this says.
         nodeSessions: {

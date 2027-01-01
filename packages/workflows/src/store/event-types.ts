@@ -19,10 +19,20 @@ import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
 
 export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
-/** Node state writes must remain durable, including resume-cache invalidations. */
-export const NODE_STATE_EVENT_TYPES = [
+/**
+ * The node-state rows that begin or end an attempt of a step, or reset it. The step's newest
+ * one says whether an attempt is live: it is while that row is its `node_started`. A scheduled
+ * retry is not one: a loop iteration's retry goes on inside the same attempt, and a node's
+ * follows the row that ended the attempt.
+ */
+export const NODE_ATTEMPT_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
   ...Object.values(NODE_REPLAY_EVENT_TYPES),
+] as const;
+
+/** Node state writes must remain durable, including resume-cache invalidations. */
+export const NODE_STATE_EVENT_TYPES = [
+  ...NODE_ATTEMPT_EVENT_TYPES,
   // Follows the failed attempt's own `node_failed`. `data` carries `nodeId`, `retry_class`,
   // `retry_attempt`, `max_retries`, `delay_ms`, for a loop iteration `iteration`, and for an
   // agent attempt `checkout_recovery`.
@@ -249,9 +259,12 @@ export const WORKFLOW_EVENT_TYPES = [
   // or a trigger fire is skipped. `data` is `workflowNoticeDataSchema`: `text`, `labels` and
   // the emitting `node`, null for the engine's; the row's timestamp is when.
   'workflow_notice',
-  // The engine sent a stalled session a message, or found its provider cannot take one.
+  // The engine's message to a stalled session: handed over, or why it was not.
   // `data` is `stallMessageEventDataSchema` (`schemas/workflow-event.ts`).
   'stall_message',
+  // An operator's message to a running step, and what became of it. `data` is
+  // `operatorMessageEventDataSchema` (`schemas/workflow-event.ts`).
+  'operator_message',
   // #2512 — audit snapshot of a composed fan-out's ordered instance set (identity +
   // item per ordinal), written before the first instance schedules.
   'fan_out_instances',

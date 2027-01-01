@@ -73,7 +73,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `assistants.<provider>` | both | Settings per agent: [Claude and Codex](/getting-started/agents/), [Pi](/getting-started/pi/) |
 | `tiers`, `aliases` | both | [What a model name means](/getting-started/credentials/) |
 | `workflows.toolCallAttentionMs` | both | Silence of a tool call before the run is listed as `stalled`. Default 1800000 (30 minutes); 0 turns it off |
-| `workflows.stallMessageLimit` | both | Messages Archon sends a stalled agent. Default 2; 0 turns them off |
+| `workflows.stallMessageLimit` | both | Messages Archon itself sends a stalled agent. Default 2; 0 turns them off. `archon workflow steer` works either way |
 | `workflows.autoResumeOnQuotaReset` | both | Wait for a usage limit to reset. Default true; false fails the run |
 | `container` | both | `enabled`, `image`, `network`, `memoryMb`, `pidsLimit`: [container runs](/guides/container-isolation/) |
 | `defaultAssistant` | install | The provider used where nothing else names one |

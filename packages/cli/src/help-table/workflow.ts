@@ -287,6 +287,10 @@ total counts them, next is not null, and the rest, with the same project or --al
       'runEndTurn',
       "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since"
     ),
+    operationEntry(
+      'runSteer',
+      "Send a message to a running step's agent while it works; the step goes on\nThe run's owner hands it over at its next check, and the run's events say whether it was\nRefused when the run or the step is not running, or the step's agent takes no messages\nWith --item: the item's running run; --as records who sends it"
+    ),
     operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
       'attentionWithdraw',

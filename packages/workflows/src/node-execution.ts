@@ -153,6 +153,7 @@ export function startNodeExecution(input: {
         : hasProvider
           ? { sessionOrigin: 'fresh' as const }
           : {}),
+      ...(caps !== undefined ? { takesMessages: caps.turnMessages === true } : {}),
     },
     timing: { startedAt: now },
     spend: {

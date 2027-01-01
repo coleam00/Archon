@@ -12,10 +12,16 @@ import { dispatchAgentNode } from './nodes/agent/dispatch';
 import { snapshotBodySessionCursorAncestry } from './pause';
 import type { DagNode } from '../schemas';
 import { writeInvocationListings } from '../invocation-listings';
+import { endOperatorMessages } from '../operator-message';
 import { resolveNodeModelScope } from '../node-model-resolution';
 import { aiConfigTextResolver } from './references';
 import { resolveNodeProviderAndModel, runModelStart } from './provider-resolution';
-import { type LayerNodeResult, type RunLayersContext, sessionCheckpoint } from './run-context';
+import {
+  type LayerNodeResult,
+  operatorMessageStep,
+  type RunLayersContext,
+  sessionCheckpoint,
+} from './run-context';
 
 /**
  * `isParallelLayer` is whether the node shares its layer with siblings; an agent node
@@ -60,7 +66,7 @@ export async function dispatchNode(
         resolvedLoopTier,
         resolvedLoopEffort,
         sessionCheckpoint(ctx, node, loopProvider)
-      );
+      ).finally(() => endOperatorMessages(operatorMessageStep(ctx, node, loopProvider)));
       // Loop nodes run every iteration on the same resolved provider, so the
       // result session (if any) is attributable to loopProvider — tag it so a
       // downstream sequential node on a different provider starts fresh (#1992).

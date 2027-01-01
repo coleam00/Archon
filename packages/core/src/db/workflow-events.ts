@@ -15,7 +15,7 @@ import type { IDatabase } from './adapters/types';
  * writes use `persistWorkflowEvent` and propagate storage failure to their owner.
  * Read operations also throw on error — callers own the degradation policy.
  */
-import { pool, getDialect } from './connection';
+import { pool, getDatabase, getDialect } from './connection';
 import type { QueryResult, SqlDialect } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
@@ -34,6 +34,7 @@ import { sqlInList } from './sql-in-list';
 import { storeFailure, UnreadableEventDataError } from './workflow-run-shared';
 import {
   PROVIDER_EVENT_ROW_TYPES,
+  NODE_ATTEMPT_EVENT_TYPES,
   NODE_STATE_EVENT_TYPES,
   foldActiveNodeIds,
   foldQueuedNodes,
@@ -196,30 +197,54 @@ export function persistWorkflowEvent(data: WorkflowEventInput): Promise<void> {
  * pause. This is one conditional INSERT rather than a SELECT followed by an INSERT: on
  * SQLite, a plain cancellation query can otherwise join the claim's open transaction
  * between those two statements. PostgreSQL additionally locks the selected run row, so
- * its concurrent cancellation UPDATE observes the same claim order.
+ * its concurrent cancellation UPDATE observes the same claim order. `liveAttemptEventId` adds
+ * the condition `IWorkflowStore` describes.
  */
 export async function persistWorkflowEventIfRunning(
   data: WorkflowEventInput,
-  options?: { allowPaused?: boolean }
+  options?: { allowPaused?: boolean; liveAttemptEventId?: string }
 ): Promise<{ persisted: boolean }> {
+  const lock = getDialect().rowLock();
   const statusPredicate =
     options?.allowPaused === true ? "status IN ('running', 'paused')" : "status = 'running'";
-  const result = await inRunOrder(data.workflow_run_id, () =>
-    pool.query(
+  const params: unknown[] = [
+    getDialect().generateUuid(),
+    data.workflow_run_id,
+    data.event_type,
+    data.step_index ?? null,
+    data.step_name ?? null,
+    JSON.stringify(data.data ?? {}),
+    eventCreatedAt(getDialect()),
+  ];
+  let attemptPredicate = '';
+  if (options?.liveAttemptEventId !== undefined) {
+    params.push(options.liveAttemptEventId, data.step_name ?? null);
+    attemptPredicate = ` AND $8 = (
+       SELECT e.id FROM remote_agent_workflow_events e
+       WHERE e.workflow_run_id = $2 AND e.step_name = $9
+         AND e.event_type IN (${sqlInList(params, NODE_ATTEMPT_EVENT_TYPES)})
+       ORDER BY COALESCE(e.event_order, 0) DESC, e.created_at DESC, e.id DESC LIMIT 1)`;
+  }
+  const insert = (query: EventInsertQuery): Promise<QueryResult<unknown>> =>
+    query(
       `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
      SELECT $1, $2, $3, $4, $5, $6, $7
      FROM remote_agent_workflow_runs
-     WHERE id = $2 AND ${statusPredicate}${getDialect().rowLock()}`,
-      [
-        getDialect().generateUuid(),
-        data.workflow_run_id,
-        data.event_type,
-        data.step_index ?? null,
-        data.step_name ?? null,
-        JSON.stringify(data.data ?? {}),
-        eventCreatedAt(getDialect()),
-      ]
-    )
+     WHERE id = $2 AND ${statusPredicate}${attemptPredicate}${lock}`,
+      params
+    );
+  const result = await inRunOrder(data.workflow_run_id, () =>
+    attemptPredicate === ''
+      ? insert((sql, values) => pool.query(sql, values))
+      : getDatabase().withTransaction(async query => {
+          // The insert must be a statement of its own after the lock. Every event insert holds
+          // its run's row through the foreign key, so the lock waits for a row that ends the
+          // attempt, and on PostgreSQL only a later statement's snapshot sees that row.
+          await query(`SELECT id FROM remote_agent_workflow_runs WHERE id = $1${lock}`, [
+            data.workflow_run_id,
+          ]);
+          return insert(query);
+        })
   );
   return { persisted: result.rowCount > 0 };
 }

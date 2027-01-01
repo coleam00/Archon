@@ -7,6 +7,8 @@
  */
 
 import type { components } from '../../../lib/api.generated';
+import { isRecord, readNumberOrNull, readString, readStringOrNull } from './event-data';
+import { operatorMessageText } from './operator-message';
 
 interface RunEventBase {
   id: string;
@@ -148,30 +150,11 @@ type TokenUsage = Pick<
   'input' | 'output'
 >;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
 function readTokens(value: unknown): TokenUsage | null {
   if (!isRecord(value)) return null;
   const input = readNumberOrNull(value, 'input');
   const output = readNumberOrNull(value, 'output');
   return input === null || output === null ? null : { input, output };
-}
-
-function readString(obj: Record<string, unknown>, key: string): string {
-  const v = obj[key];
-  return typeof v === 'string' ? v : '';
-}
-
-function readStringOrNull(obj: Record<string, unknown>, key: string): string | null {
-  const v = obj[key];
-  return typeof v === 'string' ? v : null;
-}
-
-function readNumberOrNull(obj: Record<string, unknown>, key: string): number | null {
-  const v = obj[key];
-  return typeof v === 'number' ? v : null;
 }
 
 type EventBase = Pick<RunEventBase, 'id' | 'runId' | 'timestamp' | 'nodeId'>;
@@ -484,6 +467,9 @@ const EVENT_MAPPERS = {
   run_budget_refused: toFallback,
   workflow_notice: toFallback,
   stall_message: toFallback,
+  // Rendered as `text`, NOT `system`: someone changed what the agent was told.
+  operator_message: (raw, base): RunEvent =>
+    textEvent(base, operatorMessageText(raw.step_name, raw.data)),
   fan_out_instances: toFallback,
   provider_slot_wait: toSlotWait,
 } satisfies Record<WorkflowEventType, EventMapper>;

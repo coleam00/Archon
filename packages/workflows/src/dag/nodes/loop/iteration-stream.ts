@@ -1,5 +1,5 @@
 import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
-import { createStallMessenger } from '../../../stall-message';
+import { createAgentMessenger } from '../../../agent-messenger';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
@@ -342,11 +342,12 @@ function iterationTurn(
       nodeId: node.id,
       iteration: i,
     }),
-    stallMessenger: createStallMessenger({
+    messenger: createAgentMessenger({
       store: ctx.deps.store,
       logDir: ctx.logDir,
       runId: ctx.workflowRun.id,
       stepName: run.stepName,
+      attemptId: run.attemptEvents.attemptId,
       provider: run.workflowProvider,
       iteration: i,
       capabilities: run.capabilities,

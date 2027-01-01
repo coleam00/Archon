@@ -7,7 +7,7 @@
  * must never collide with the "running" signal.
  */
 import { stuckLabel, type Run } from '../primitives/run';
-import { formatDateTime } from './format';
+import { actorName, formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
 export type RunStatus = Exclude<components['schemas']['WorkflowRun']['status'], 'pending'>;
@@ -178,19 +178,8 @@ export function operatorPauseHint(run: Run): string | null {
   const pause = run.operatorPause;
   if (pause == null) return null;
   const { by, byProof, via, at } = pause.requested;
-  // The generated type loses the answerer union to `unknown`; it is `{ declared }`,
-  // `{ userId }` or null.
-  const name =
-    typeof by === 'object' && by !== null
-      ? 'declared' in by
-        ? by.declared
-        : 'userId' in by
-          ? by.userId
-          : null
-      : null;
-  // How the name was established: an operator token, or declared and unchecked.
-  const proof = byProof == null ? '' : ` (${byProof})`;
-  const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
+  const name = actorName(by, byProof);
+  const who = name === null ? via : `${name} via ${via}`;
   if (pause.state === 'requested')
     return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
   return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;

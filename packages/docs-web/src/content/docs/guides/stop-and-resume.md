@@ -9,7 +9,7 @@ sidebar:
   order: 2
 ---
 
-Six commands act on a run that is not going the way you want. They differ in what they keep. `cancel` refuses a run that no process executes, such as most paused runs. Use `abandon` for those. Look first, then choose from the table.
+Seven commands act on a run that is not going the way you want. They differ in what they keep. `cancel` refuses a run that no process executes, such as most paused runs. Use `abandon` for those. Look first, then choose from the table.
 
 ```bash
 archon workflow get <run-id>          # status, error, what was left behind
@@ -24,15 +24,32 @@ archon workflow logs <run-id> --format text
 | Stop for now | `pause` | Stops before the next node, round of a loop or item of a list. What is running finishes first: a round or an item with everything in it, and a sub-run, to its end. The run keeps its slot, checkout and item, and only `resume` continues it |
 | End a run that a process executes | `cancel` | Stops the processes. The work of the current node is lost. The worktree stays, and its uncommitted files with it, until an `abandon`. A cleanup keeps a worktree with changed or new files. Files that git ignores, such as a copied `.env`, go with a worktree it removes. A container run loses every change not yet applied. The run cannot be resumed, only restarted |
 | End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted** |
+| Tell a running agent something | `steer` | Hands your message to the agent of one running step. Nothing is stopped or lost, and the agent decides what to do with it |
 | Free one stuck tool call | `end-turn` | Ends the agent's turn and loses its unfinished work. The run goes on, and the node's retry decides whether it tries again |
 
 ```bash
 archon workflow resume --run <run-id>
 ```
 
-All six take the full run id, not the short one. `archon workflow runs --json` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart` and `end-turn`.
+All seven take the full run id, not the short one. `archon workflow runs --json` lists it, and so does the operation `runList` for an assistant in chat or [over MCP](/guides/mcp-connector/). You can also name `--project <project> --item <key>`. If several runs match, the command refuses and lists them; `--all` acts on each, except for `restart`, `steer` and `end-turn`.
 
 `resume` and `restart` return while the run goes on in the background. Follow it with `archon workflow wait <run-id>`.
+
+## The agent goes the wrong way
+
+Tell it, while it works:
+
+```bash
+archon workflow steer --run <run-id> --node <step> --message "Skip the slow suite, CI runs it."
+```
+
+`--node` is the step's name in the workflow, such as `review`, or `fix-loop.review` for a step inside the loop `fix-loop`. If no running step has that name, the refusal lists the steps that can take a message. The run must be running and the step too: a message is never kept for later. Claude and Codex take messages; Pi does not, and the command then refuses and says so. The agent reads at the top of the message that it comes from the operator of the run and is not part of its prompt.
+
+The command records the message, and the process that runs the run hands it over within about ten seconds. The run's page in the console and `archon workflow logs <run-id> --format text` then show who sent it, its text and what became of it:
+
+- **Handed to the agent** means that its session has the text. It does not say that the agent has read it or follows it. An agent in the middle of a tool call sees it after that call.
+- **Not handed over** comes with the reason: the step ended first, the turn ended before the provider confirmed it, or the provider refused it.
+- A message that stays **recorded for delivery** on the run's page was not handled. The log shows a message only once it has an outcome. Check that [the process of the run is not gone](#the-process-of-a-run-is-gone).
 
 ## The run failed
 
@@ -54,7 +71,8 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 
 1. Read the open call in the item. It may be a long build that is fine.
 2. If one process hangs, stop that process. The tool returns an error and the agent continues with everything it has done.
-3. If that is not possible, use `archon workflow end-turn --run <run-id>`. The command only records the request. The run acts on it at its next check, if the stall is still there.
+3. If you know what the agent should do instead, tell it with [`archon workflow steer`](#the-agent-goes-the-wrong-way). It cannot reach a tool call that never returns.
+4. If neither helps, use `archon workflow end-turn --run <run-id>`. The command only records the request. The run acts on it at its next check, if the stall is still there.
 
 A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
 

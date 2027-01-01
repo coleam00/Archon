@@ -126,6 +126,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
     runTargets: { store, codebases: records.codebases },
     events: { bundled: bundledSourcePlugins, codebases: records.codebases, store },
     endTurns: { store },
+    steering: { store },
     nodeSessions: {
       store,
       getConversation: id => records.conversations.getConversationById(id),

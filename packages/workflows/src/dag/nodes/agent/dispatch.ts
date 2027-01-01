@@ -18,6 +18,7 @@ import { spellWorkflowCommand } from '../../../deps';
 import { readNodeArtifacts } from '../../../artifacts-index';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { readComposedMeta } from '../../../compiled-command';
+import { endOperatorMessages } from '../../../operator-message';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { aiConfigTextResolver } from '../../references';
@@ -40,6 +41,7 @@ import {
   type RunLayersContext,
   type SessionResumeIntent,
   forkableHandle,
+  operatorMessageStep,
   sessionCheckpoint,
 } from '../../run-context';
 import { namedStart, type ResumeFork } from '../../resume-lineage';
@@ -130,7 +132,7 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork, record: session.record },
           checkout
         );
-      }),
+      }).finally(() => endOperatorMessages(operatorMessageStep(ctx, node, provider))),
     runRetryBoundary({
       node,
       platform: ctx.platform,

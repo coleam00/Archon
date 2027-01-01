@@ -1,5 +1,6 @@
 import type { RunEnding } from './run-ending';
 import type { createProviderLimitDeadlineResolver } from '../executor-shared';
+import type { OperatorMessageStep } from '../operator-message';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
 import type { OperatorPauseBoundary } from './operator-pause-boundary';
@@ -418,6 +419,21 @@ export function aiNodeEnvironment(
     // The engine's own home: project env cannot move the install a node acts on.
     agentArchonHomeEnv()
   );
+}
+
+/** The step a node of this walk runs as, for the operator messages sent to it. */
+export function operatorMessageStep(
+  ctx: RunLayersContext,
+  node: DagNode,
+  provider: string
+): OperatorMessageStep {
+  return {
+    store: ctx.deps.store,
+    logDir: ctx.logDir,
+    runId: ctx.workflowRun.id,
+    stepName: ctx.stepNamePrefix + node.id,
+    provider,
+  };
 }
 
 /**
