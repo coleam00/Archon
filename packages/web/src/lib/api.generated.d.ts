@@ -24044,8 +24044,7 @@ export interface components {
               | 'remote_unverified'
               | 'open_pull_request'
               | 'pull_request_unverified'
-              | 'remote_branch_missing'
-              | 'remote_branch_unverified'
+              | 'landing_unverified'
               | 'unpushed_commits'
               | 'unique_commits'
               | 'commits_unverified';

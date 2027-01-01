@@ -444,7 +444,7 @@ Cleanup asks your plugin before it removes a worktree. Only the first read is re
 | You declare | Cleanup uses it for | Without it |
 |---|---|---|
 | `pr.view` | The open pull request of a branch (a `head` selector). It keeps the worktree | Every worktree on your hosts is kept |
-| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so squash merges stay. An open pull request from a branch of another name is not seen |
+| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so a squash merge stays when Git cannot find its content on the base. An open pull request from a branch of another name is not seen |
 | `pr.view:any-head-repo` | A `head` selector without `headRepo`: the branch in any repository, forks included | Only pull requests from the project's own repository are found by branch |
 | `pr.view:any-state` | The newest pull request of a branch in any state, asked only beside `pr.of-commit` | A closed one that your commit lookup leaves out is not found, which `--include-closed` needs |
 

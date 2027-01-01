@@ -255,19 +255,19 @@ export async function hasUncommittedChanges(
 }
 
 /**
- * Check if a branch has been merged into main.
+ * Check if a branch has been merged into `base`, a ref or a commit.
  *
  * Returns false for a confirmed non-repository; other failures propagate.
  */
 export async function isBranchMerged(
   repoPath: RepoPath,
   branchName: BranchName,
-  mainBranch: BranchName
+  base: string
 ): Promise<boolean> {
   try {
     const stdout = await runWorktreeCommand(repoPath, {
       run: 'list-merged-branches',
-      into: mainBranch,
+      into: base,
     });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
@@ -276,19 +276,19 @@ export async function isBranchMerged(
     if (error instanceof GitFailure && error.kind === 'not_repository') return false;
 
     // Unexpected errors (permission denied, corruption) - propagate so callers can report
-    getLog().error({ err: error, repoPath, branchName, mainBranch }, 'branch_merge_check_failed');
-    throw new Error(
-      `Failed to check if ${branchName} is merged into ${mainBranch}: ${err.message}`,
-      { cause: error }
-    );
+    getLog().error({ err: error, repoPath, branchName, base }, 'branch_merge_check_failed');
+    throw new Error(`Failed to check if ${branchName} is merged into ${base}: ${err.message}`, {
+      cause: error,
+    });
   }
 }
 
 /**
- * Check if a branch is patch-equivalent to the upstream (e.g. squash-merged).
+ * Check if a branch is patch-equivalent to the upstream, commit by commit. A squash of
+ * several commits is not; `readContentLanding` sees that one.
  *
  * Uses `git cherry <upstream> <branch>` which lists branch commits not in upstream:
- *   - `- <sha>` means the patch IS already in upstream (squash-merged / cherry-picked)
+ *   - `- <sha>` means the patch IS already in upstream (cherry-picked, or a squash of one commit)
  *   - `+ <sha>` means the patch is NOT in upstream (genuinely unmerged)
  *
  * Returns true if every reported commit is patch-equivalent and no merge commit

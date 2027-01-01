@@ -10,6 +10,7 @@
     "./archon-build": "./src/archon-build.ts",
     "./archon-commit": "./src/archon-commit.ts",
     "./checkout-state": "./src/checkout-state.ts",
+    "./content-landing": "./src/content-landing.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
     "./delete-branch": "./src/delete-branch.ts",
     "./exec": "./src/exec.ts",
