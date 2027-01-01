@@ -18,6 +18,7 @@ import {
   mockChatVendor,
   mockDiscoverWorkflowsWithConfig,
   mockGenerateAndSetTitle,
+  mockGetAgentProvider,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
@@ -31,6 +32,7 @@ import {
   mockProjectKeyOfCodebase,
   mockSelectCredential,
   operator,
+  resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
 import { serializeLoggedError } from '../../../paths/src/log-error-serializer';
 import { handleMessage } from './orchestrator-agent';
@@ -1248,5 +1250,102 @@ describe('resolveTitleRequest', () => {
     const req = await resolveTitleRequest('codex', 'user-1');
 
     expect(req).toEqual({ provider: 'codex', options: {} });
+  });
+});
+
+// ─── What a message asks of the turn's provider and of the title's ──────────
+
+describe('settings, tiers and title of a chat turn', () => {
+  beforeEach(() => {
+    resetDispatchMocks();
+    mockGetOrCreateConversation.mockResolvedValue(makeConversation({ title: null }));
+    mockLoadConfig.mockReset();
+    mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
+    mockRequireUserAiPrefs.mockReset();
+    mockRequireUserAiPrefs.mockImplementation(async () => ({}));
+    mockSendQuery.mockClear();
+    mockGetAgentProvider.mockClear();
+    mockGenerateAndSetTitle.mockClear();
+  });
+
+  const send = (message: string) =>
+    handleMessage(makePlatform(), 'conv-1', message, {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+  test.each([
+    { assistant: 'claude', settings: { settingSources: ['project', 'user'] } },
+    { assistant: 'codex', settings: { model: 'inherit' } },
+  ])('a $assistant turn gets only its own settings', async ({ assistant, settings }) => {
+    mockGetOrCreateConversation.mockResolvedValue(
+      makeConversation({ ai_assistant_type: assistant })
+    );
+    mockLoadConfig.mockResolvedValue(
+      makeConfig({
+        assistants: {
+          claude: { settingSources: ['project', 'user'] },
+          codex: { model: 'inherit' },
+        },
+      })
+    );
+
+    await send('hello');
+
+    expect(mockSendQuery.mock.calls[0]?.[3]?.assistantConfig).toEqual(settings);
+  });
+
+  test("the repository's tiers choose provider, model and effort of the turn and its title", async () => {
+    mockLoadConfig.mockResolvedValue(
+      makeConfig({
+        tiers: {
+          large: { provider: 'codex', model: 'gpt-5.5', effort: 'high' },
+          small: { provider: 'claude', model: 'haiku' },
+        },
+      })
+    );
+
+    await send('hello');
+
+    expect(mockGetAgentProvider).toHaveBeenCalledWith('codex');
+    expect(mockSendQuery.mock.calls[0]?.[3]).toMatchObject({
+      model: 'gpt-5.5',
+      nodeConfig: { effort: 'high' },
+    });
+    expect(mockGenerateAndSetTitle).toHaveBeenCalledWith(
+      'conv-1-db',
+      'hello',
+      'claude',
+      expect.any(String),
+      undefined,
+      expect.objectContaining({ model: 'haiku' })
+    );
+  });
+
+  test('an untitled conversation gets one title request', async () => {
+    await send('Hello world');
+
+    expect(mockGenerateAndSetTitle).toHaveBeenCalledTimes(1);
+    expect(mockGenerateAndSetTitle).toHaveBeenCalledWith(
+      'conv-1-db',
+      'Hello world',
+      'claude',
+      '/home/test/.archon/workspaces',
+      undefined,
+      expect.objectContaining({ model: 'haiku', assistantConfig: {} })
+    );
+  });
+
+  // `/status` is answered before the title rule; only an unknown command reaches it.
+  test.each([
+    { message: '/status', title: null },
+    { message: '/unknown-command', title: null },
+    { message: 'Hello world', title: 'Existing title' },
+  ])('"$message" with title $title requests no title', async ({ message, title }) => {
+    mockGetOrCreateConversation.mockResolvedValue(makeConversation({ title }));
+
+    await send(message);
+
+    expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
   });
 });

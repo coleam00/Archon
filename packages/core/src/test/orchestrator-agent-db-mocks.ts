@@ -38,6 +38,9 @@ export const mockUpdateConversation = mock<typeof ConversationDb.updateConversat
 export const mockBindConversationCheckout = mock<typeof ConversationDb.bindConversationCheckout>(
   () => Promise.resolve(true)
 );
+export const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =>
+  Promise.resolve()
+);
 export const mockSelectConversationProject = mock<typeof ConversationDb.selectConversationProject>(
   () => Promise.resolve()
 );
@@ -215,5 +218,5 @@ export const conversationsModuleMock = {
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
   bindConversationCheckout: mockBindConversationCheckout,
-  touchConversation: mock(() => Promise.resolve()),
+  touchConversation: mockTouchConversation,
 };

@@ -5,6 +5,7 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   DEFAULT_PROVIDER_CAPS,
+  makeCodebase,
   makeCodebaseForSync,
   makeConfig,
   makeConversation,
@@ -13,6 +14,7 @@ import {
   mockEnsureArchonWorkspacesPath,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
+  mockGetConversationByPlatformId,
   mockGetDefaultRemote,
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
@@ -20,10 +22,14 @@ import {
   mockLoadConfig,
   mockLoadRepoConfig,
   mockLogger,
+  mockResolveWorkflowSourceRoot,
   mockSendQuery,
   mockSyncWorkspace,
+  mockUpdateConversation,
   operator,
+  resetDispatchMocks,
 } from '../test/orchestrator-agent-harness';
+import { ConversationNotFoundError } from '../types';
 import { handleMessage } from './orchestrator-agent';
 import { discoverAllWorkflows } from './chat-context';
 import { buildOrchestratorSystemAppend, formatWorkflowContextSection } from './prompt-builder';
@@ -571,5 +577,141 @@ describe('handleMessage — workflow context injection', () => {
     });
 
     expect(mockSendQuery).toHaveBeenCalled();
+  });
+});
+
+// ─── Thread context inheritance ─────────────────────────────────────────────
+
+describe('thread context inheritance', () => {
+  const thread = makeConversation({ id: 'thread-db', platform_conversation_id: 'thread-1' });
+  const project = { codebase_id: 'codebase-1', cwd: '/worktrees/feature' };
+  const parent = makeConversation({
+    id: 'channel-db',
+    platform_conversation_id: 'channel-1',
+    ...project,
+  });
+
+  beforeEach(() => {
+    resetDispatchMocks();
+    mockGetOrCreateConversation.mockResolvedValue(thread);
+    mockGetConversationByPlatformId.mockReset();
+    mockGetConversationByPlatformId.mockResolvedValue(parent);
+    mockSendQuery.mockClear();
+  });
+
+  const sendInThread = () =>
+    handleMessage(makePlatform(), 'thread-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+      parentConversationId: 'channel-1',
+    });
+
+  test("a thread without a project takes over its parent's project and folder", async () => {
+    mockGetOrCreateConversation
+      .mockResolvedValueOnce(thread)
+      .mockResolvedValueOnce({ ...thread, ...project });
+
+    await sendInThread();
+
+    expect(mockGetConversationByPlatformId).toHaveBeenCalledWith('web', 'channel-1');
+    expect(mockUpdateConversation).toHaveBeenCalledWith('thread-db', project);
+  });
+
+  test('a thread with a project keeps it', async () => {
+    mockGetOrCreateConversation.mockResolvedValue({
+      ...thread,
+      codebase_id: 'own-codebase',
+      cwd: '/own/path',
+    });
+
+    await sendInThread();
+
+    expect(mockGetConversationByPlatformId).not.toHaveBeenCalled();
+    expect(mockUpdateConversation).not.toHaveBeenCalled();
+  });
+
+  test('a thread whose parent is missing is answered without a project', async () => {
+    mockGetConversationByPlatformId.mockResolvedValue(null);
+
+    await sendInThread();
+
+    expect(mockGetConversationByPlatformId).toHaveBeenCalledWith('web', 'channel-1');
+    expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockSendQuery).toHaveBeenCalled();
+  });
+
+  test('a thread whose conversation vanished during the takeover is still answered', async () => {
+    mockUpdateConversation.mockRejectedValueOnce(new ConversationNotFoundError('thread-db'));
+
+    await sendInThread();
+
+    expect(mockUpdateConversation).toHaveBeenCalled();
+    expect(mockSendQuery).toHaveBeenCalled();
+  });
+});
+
+// ─── Workflow source and prompt context ─────────────────────────────────────
+
+describe('workflow source and prompt context', () => {
+  beforeEach(() => {
+    resetDispatchMocks();
+    mockLoadConfig.mockReset();
+    mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
+    mockSendQuery.mockClear();
+  });
+
+  test('workflows are read from the source checkout under its settings, not from the worktree', async () => {
+    const worktree = '/worktrees/feature';
+    const source = '/repos/source';
+    mockGetOrCreateConversation.mockResolvedValue(
+      makeConversation({ codebase_id: 'codebase-1', cwd: worktree })
+    );
+    mockGetCodebase.mockResolvedValue(makeCodebase());
+    mockResolveWorkflowSourceRoot.mockResolvedValue(source);
+    mockLoadConfig.mockImplementation(async cwd =>
+      makeConfig({ commands: cwd === source ? { folder: 'source-commands' } : {} })
+    );
+
+    await handleMessage(makePlatform(), 'conv-1', 'help', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith(worktree);
+    const repositoryRoots = mockDiscoverWorkflowsWithConfig.mock.calls
+      .filter(([cwd]) => cwd === worktree)
+      .map(([, , roots]) => roots);
+    expect(repositoryRoots).toEqual([
+      expect.objectContaining({
+        project: source,
+        config: expect.objectContaining({ command_folder: 'source-commands' }),
+      }),
+    ]);
+  });
+
+  test('a failed workflow discovery does not stop the turn', async () => {
+    mockDiscoverWorkflowsWithConfig.mockRejectedValue(new Error('discovery failed'));
+
+    await handleMessage(makePlatform(), 'conv-1', 'help', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+    expect(mockSendQuery).toHaveBeenCalled();
+  });
+
+  test.each([
+    { context: { issueContext: 'Issue #42: "Login bug"' }, heading: 'Additional Context' },
+    { context: { threadContext: 'Issue #42: "Login bug"' }, heading: 'Thread Context' },
+  ])('the prompt holds what the platform passed under "$heading"', async ({ context, heading }) => {
+    await handleMessage(makePlatform(), 'conv-1', 'fix this', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+      ...context,
+    });
+
+    const prompt = mockSendQuery.mock.calls[0]?.[0];
+    expect(prompt).toContain(heading);
+    expect(prompt).toContain('Issue #42: "Login bug"');
   });
 });
