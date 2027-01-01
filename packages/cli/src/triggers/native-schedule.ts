@@ -43,6 +43,11 @@ export interface NativeScheduleConfig {
    * `SCHEDULE_KEY_ENV`. An unkeyed job's definition has none.
    */
   keyed: boolean;
+  /**
+   * launchd only: start the command itself, without the launcher in front that keeps an update
+   * from costing a run. Only the wake job sets it (`workflowWakeScheduleConfig` says why).
+   */
+  withoutLauncher?: true;
   /** The commands a refused reinstall tells the operator to run, in order; not part of the job. */
   removeCommand: string;
   installCommand: string;

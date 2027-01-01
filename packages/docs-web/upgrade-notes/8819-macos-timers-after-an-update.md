@@ -45,5 +45,5 @@ archon trigger schedule install --config <file>
 
 The wake job needs no step: it starts again by itself within seconds.
 
-**What breaks.** On macOS, `install` with unchanged settings is refused for a job from an earlier
-release, the wake job included. Run `remove` first. A script that repeats `install` needs this once.
+**What breaks.** On macOS, `install` with unchanged settings is refused for one of these timers from
+an earlier release. Run `remove` first. A script that repeats `install` needs this once.

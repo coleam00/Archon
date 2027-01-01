@@ -1117,7 +1117,10 @@ describe('workflow wake native schedule', () => {
         runCommand,
       };
       const installed = await installNativeSchedule(generated, runtime);
-      expect(await readFile(installed.path, 'utf8')).toContain('<string>wake</string>');
+      const definition = await readFile(installed.path, 'utf8');
+      expect(definition).toContain('<string>wake</string>');
+      // An earlier release's `archon update` reads this definition and knows no launcher.
+      expect(definition).not.toContain('<string>/bin/sh</string>');
       expect(await installNativeSchedule(generated, runtime)).toEqual(installed);
       expect(commands[1]).toEqual([
         '/bin/launchctl',
