@@ -188,6 +188,15 @@ export interface SqlDialect {
   jsonText(column: string, path: string): string;
 
   /**
+   * SQL condition: the JSON value at a dotted key path is an array holding an object whose
+   * `name` is the parameter. False, never an error, for any other stored shape.
+   * @param column - JSON column, optionally table-qualified (`e.data`)
+   * @param path - Dot-separated object keys
+   * @param paramIndex - Parameter placeholder index
+   */
+  jsonArrayHasName(column: string, path: string, paramIndex: number): string;
+
+  /**
    * SQL expression for a JSON object with the given top-level keys removed.
    * @param column - JSON object expression
    * @param keys - Top-level keys to remove

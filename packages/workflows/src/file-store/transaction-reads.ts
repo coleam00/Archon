@@ -121,6 +121,10 @@ function readMetrics(event: WorkflowEventRow): unknown {
   return (structured as { metrics?: unknown }).metrics ?? undefined;
 }
 
+const holdsMetric = (metrics: unknown, name: string): boolean =>
+  Array.isArray(metrics) &&
+  metrics.some((entry: { name?: unknown } | null) => entry?.name === name);
+
 /** `structured_output.metric_dimensions`, when the output has one. */
 function readMetricDimensions(event: WorkflowEventRow): Pick<MetricRecordRow, 'metricDimensions'> {
   const structured = event.data.structured_output as { metric_dimensions?: unknown };
@@ -225,7 +229,7 @@ export function createTransactionReads(
           at: event.created_at,
           data: structuredClone(event.data),
         })),
-    listMetricRecords: async () =>
+    listMetricRecords: async ({ name } = {}) =>
       // event_order counts within one run's log here, so only time orders across runs.
       [...events]
         .sort(
@@ -239,6 +243,7 @@ export function createTransactionReads(
           const metrics = readMetrics(event);
           if (
             metrics === undefined ||
+            (name !== undefined && !holdsMetric(metrics, name)) ||
             event.event_type !== 'node_completed' ||
             event.step_name === null ||
             !run

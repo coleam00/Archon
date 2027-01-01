@@ -311,6 +311,15 @@ export const windowItemSchema = z.object({
 });
 export type WindowItem = z.infer<typeof windowItemSchema>;
 
+/**
+ * What is recorded on an item, with its runs' own fields: a `WindowItem` without the parts read
+ * for each run and start. A reader of many items' figures (`item-metrics.ts`) stops here.
+ */
+export type ItemRecord = Omit<
+  WindowItem,
+  'project' | 'standing' | 'runs' | 'queued' | 'skipped' | 'withdrawn' | 'runLimit' | 'startLimits'
+> & { runs: z.infer<typeof runFieldsSchema>[] };
+
 export const itemRunSchema = windowItemRunSchema.extend({ spend: recordedSpendSchema });
 export type ItemRun = z.infer<typeof itemRunSchema>;
 
@@ -617,8 +626,9 @@ type PlacedFacts = Pick<
 
 /**
  * Where the item stands, from the few reads that decide it (`facts`), and `read` for the rest
- * of the item. A reader of many items reads the rest only of those it shows whole
- * (`item-window.ts`), or of none (`item-list.ts`). Null when the item has gone from the store.
+ * of the item, built on `record` (`ItemRecord`). A reader of many items reads the rest only of
+ * those it shows whole (`item-window.ts`), or of none (`item-list.ts`). Null when the item has
+ * gone from the store.
  */
 export async function placeItem(
   source: ItemReadSource,
@@ -637,6 +647,7 @@ export async function placeItem(
   own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
   /** What the item was placed by: what is open on it, and its runs that could not be read. */
   facts: PlacedFacts;
+  record: () => Promise<ItemRecord>;
   read: () => Promise<WindowItem>;
   /** A cycle of links was cut short in placing it (`readParts`). */
   cut: boolean;
@@ -726,7 +737,7 @@ export async function placeItem(
       ...degraded.filter(report => tree.has(report.runId)),
     ]),
   };
-  const read = async (): Promise<WindowItem> => {
+  const record = async (): Promise<ItemRecord> => {
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
@@ -736,7 +747,6 @@ export async function placeItem(
       degraded: factsDegraded,
       ...itemFacts
     } = await readItemFacts(source, found.item, merge, linkReads, end, dependsOn);
-    const terminalEvents = await completionEvents(source, own.values);
     const askReads = await source.store.listItemAsks(found.item.id);
     const asks = splitAttentionRead(askReads);
     // An unreadable ruling or ask is reported in `degraded`, so `unreadable` adds nothing here.
@@ -745,6 +755,23 @@ export async function placeItem(
       rulings,
       asks: askReads,
     });
+    return {
+      ...facts,
+      runs: own.values.map(runFields),
+      answers,
+      ...itemFacts,
+      // A paused item run the store could not read is in both reports, and an unreadable
+      // open ask in the queue's and the item's; list each run once.
+      degraded: [
+        ...distinctByRun([...facts.degraded, ...asks.degraded]),
+        ...factsDegraded,
+        ...unplacedHeld,
+      ],
+    };
+  };
+  const read = async (): Promise<WindowItem> => {
+    const recorded = await record();
+    const terminalEvents = await completionEvents(source, own.values);
     const holds = await itemHolds(source, found.item.id, own.values);
     const startLimits = await source.store.readItemStartLimits(found.item.id);
     const queued: ItemQueuedStart[] = [];
@@ -764,7 +791,7 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      ...facts,
+      ...recorded,
       project: await source.store.getProjectByKey(found.item.projectKey),
       standing,
       runs: await Promise.all(
@@ -784,19 +811,10 @@ export async function placeItem(
       withdrawn: await source.store.listWithdrawnItemStarts(found.item.id),
       runLimit: runLimit && { limit: runLimit.limit, live: runLimit.live },
       startLimits: await withLimitBindings(startLimits.limits, source.limitBindings),
-      answers,
-      ...itemFacts,
-      // A paused item run the store could not read is in both reports, and an unreadable
-      // open ask in the queue's and the item's; list each run once.
-      degraded: [
-        ...distinctByRun([...facts.degraded, ...asks.degraded]),
-        ...factsDegraded,
-        ...unplacedHeld,
-      ],
     };
   };
   const run = own.values.find(({ id }) => id === standing.runId);
-  return { standing, run, own, facts, read, cut };
+  return { standing, run, own, facts, record, read, cut };
 }
 
 /**

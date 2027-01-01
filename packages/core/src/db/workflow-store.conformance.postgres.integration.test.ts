@@ -54,6 +54,7 @@ import { describeSqlFoldedRefusedStartConformance } from './folded-refused-start
 import { describeSqlStartProjectConformance } from './start-project.conformance';
 import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
+import { describeSqlMetricRecordConformance } from './metric-records.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlItemFailureConformance } from './item-failures.conformance';
 import { describeSqlNoItemFailureConformance } from './no-item-failures.conformance';
@@ -658,6 +659,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskStartConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlUsageHistoryConformance(makeHarness);
+  describeSqlMetricRecordConformance(makeHarness);
   describeSqlGuardedStartConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
   describeRefusalStandingConformance(makeHarness);

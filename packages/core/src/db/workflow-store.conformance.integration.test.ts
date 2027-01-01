@@ -32,6 +32,7 @@ import {
 } from './attention-sequence.conformance';
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlUsageHistoryConformance } from './usage-history.conformance';
+import { describeSqlMetricRecordConformance } from './metric-records.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlItemStopPreservationConformance } from './item-stop-preservation.conformance';
 import { describeSqlItemStopHandOffConformance } from './item-stop-handoff.conformance';
@@ -142,6 +143,7 @@ describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunEventRetentionConformance(makeHarness);
 describeSqlUsageHistoryConformance(makeHarness);
+describeSqlMetricRecordConformance(makeHarness);
 describeSqlGuardedStartConformance(makeHarness);
 describeSqlStartLimitConformance(makeHarness);
 describeRefusalStandingConformance(makeHarness);

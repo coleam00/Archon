@@ -84,6 +84,41 @@ export function describeMetricRecordsConformance(getHarness: () => WorkflowStore
       expect(await store.listMetricRecords()).toEqual([]);
     });
 
+    test('with a name, returns whole only the outputs that hold a record of it', async () => {
+      const named = {
+        name: 'docs.clarity',
+        kind: 'score',
+        unit: 'points',
+        value: 4,
+        subject: null,
+      };
+      const dimensions = [{ route: 'plan' }, {}];
+      const outputs: Record<string, unknown>[] = [
+        { metrics: [...metrics, named], metric_dimensions: dimensions },
+        { metrics },
+        { metrics: ['docs.clarity', 7, null, ['docs.clarity']] },
+        { metrics: 'docs.clarity' },
+        { metrics: named },
+        { metrics: { first: named } },
+        { metrics: [{ name: { name: 'docs.clarity' } }] },
+        { metrics: ['stray', named] },
+      ];
+      const ids: string[] = [];
+      for (const structured_output of outputs) {
+        const run = await create(store);
+        ids.push(run.id);
+        await complete(run.id, { structured_output });
+        await Bun.sleep(2);
+      }
+      const rows = await store.listMetricRecords({ name: 'docs.clarity' });
+      expect(rows.map(row => [row.runId, row.metrics, row.metricDimensions])).toEqual([
+        [ids[0], outputs[0]?.metrics, dimensions],
+        [ids[7], outputs[7]?.metrics, undefined],
+      ]);
+      expect(await store.listMetricRecords({ name: 'docs.absent' })).toEqual([]);
+      expect((await store.listMetricRecords()).map(row => row.runId)).toEqual(ids);
+    });
+
     test('carries the run codebase and the completed node type', async () => {
       const scoped = await create(store, { codebase_id: CONFORMANCE_CODEBASE_ID });
       const other = await create(store);

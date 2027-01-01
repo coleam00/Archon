@@ -104,7 +104,13 @@ function store(
   }: { steps?: WorkflowEventRow[]; events?: WorkflowEventRow[]; runs?: WorkflowRun[] } = {}
 ): MetricsStore {
   return {
-    listMetricRecords: async () => rows,
+    listMetricRecords: async ({ name } = {}) =>
+      rows.filter(
+        ({ metrics }) =>
+          name === undefined ||
+          (Array.isArray(metrics) &&
+            metrics.some((entry: { name?: unknown }) => entry.name === name))
+      ),
     listEventsForRuns: async ids =>
       new Map(ids.map(id => [id, events.filter(row => row.workflow_run_id === id)])),
     getWorkflowRunsByIds: async ids => runs.filter(run => ids.includes(run.id)),
@@ -390,6 +396,16 @@ describe('queryMetrics', () => {
       window
     );
     expect(report.metrics[0]?.instruments[0]).toMatchObject({ value: 1, n: 1 });
+  });
+
+  test('a later completion without the queried metric still replaces the one that had it', async () => {
+    const first = completion([count(3)], { run: 'run-replaced' });
+    const again = completion([count(1, { name: 'factory.other' })], { run: 'run-replaced' });
+    const report = await queryMetrics(store([first, again]), {
+      ...window,
+      name: 'factory.prs_merged',
+    });
+    expect(report.metrics).toEqual([]);
   });
 
   test('each loop iteration of a node counts; within one only the latest terminal event', async () => {

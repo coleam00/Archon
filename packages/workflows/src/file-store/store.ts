@@ -455,7 +455,8 @@ export async function createFileWorkflowStore(
       query([id], view => view.listWorkflowEvents(id, options), true),
     listEventsForRuns: (ids, types, options) =>
       query(ids, view => view.listEventsForRuns(ids, types, options), true),
-    listMetricRecords: () => query('all', view => view.listMetricRecords(), true),
+    listMetricRecords: metricQuery =>
+      query('all', view => view.listMetricRecords(metricQuery), true),
     listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),

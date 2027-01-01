@@ -6,7 +6,9 @@ import {
   type ItemWindowQuery,
   type ItemWindowSource,
 } from './item-window';
+import { reportItemMetrics } from './item-metrics';
 import { ITEM_STANDING_STATES } from './item-standing';
+import { liveSourceRoots } from './workflow-source';
 import type { ItemLink } from './schemas/item-link';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
@@ -659,4 +661,41 @@ describe('reading items over a window', () => {
       ItemWindowQueryError
     );
   });
+});
+
+test('item metrics read a window of many items once, and no start receipt', async () => {
+  const items = Array.from({ length: ITEM_WINDOW_MAX_LIMIT + 5 }, (_, i) => ({
+    id: `item-${String(i).padStart(3, '0')}`,
+    projectKey: PROJECT,
+    key: String(i),
+  }));
+  const started = {
+    resource_start: { receiptId: '11111111-1111-4111-8111-111111111111', bindingId: 'on-end' },
+  };
+  const many = source({
+    items,
+    runsByItem: new Map(
+      items.map(item => [item.id, [run(item.key, item.id, 'build', '2026-11-02T00:00:00.000Z')]])
+    ),
+    metadata: Object.fromEntries(items.map(item => [item.key, started])),
+    unreadable: ['3'],
+  });
+  const reads = { queue: 0, receipts: 0 };
+  const { listAttentionQueueRows } = many.store;
+  many.store.listAttentionQueueRows = async (...args) => {
+    reads.queue += 1;
+    return listAttentionQueueRows(...args);
+  };
+  many.store.getStartReceipt = async () => {
+    reads.receipts += 1;
+    return null;
+  };
+  const report = await reportItemMetrics(
+    many,
+    liveSourceRoots(null, { load_default_workflows: false, load_default_commands: false }),
+    PROJECT,
+    NOVEMBER
+  );
+  expect([report.items, report.degraded_items]).toEqual([items.length, ['3']]);
+  expect(reads).toEqual({ queue: 1, receipts: 0 });
 });
