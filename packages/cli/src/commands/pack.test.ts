@@ -2265,7 +2265,14 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
     const { receipts } = await runEndStarts(
       bindings,
       {
-        run: { id: runId, item_id: 'item-1', workflow_name: 'fixture-plan' } as WorkflowRun,
+        run: {
+          id: runId,
+          item_id: 'item-1',
+          workflow_name: 'fixture-plan',
+          metadata: {
+            dispatch: { base_branch: '', pack: 'fixture', pack_workflow: 'fixture-plan' },
+          },
+        } as WorkflowRun,
         declaredInputs: ['issue'],
         outcomeForm: { kind: 'enum', values: ['planned', 'blocked'] },
         outcome: { kind: 'enum', value: 'planned' },
