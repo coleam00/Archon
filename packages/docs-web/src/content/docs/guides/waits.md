@@ -220,7 +220,7 @@ Answering or signalling only records the fact. Something must then continue the 
 - Without a server, `archon workflow wake schedule install` installs a job that does. `archon workflow wake --watch` does it in a terminal, for as long as that is open.
 - By hand: `archon workflow resume --run <run-id>`.
 
-The process that continues a run uses its own environment, not the one the run started with. Put what a run needs in the project's variables, or start the server with `--no-wake` and continue runs from your own shell.
+The process that continues a run uses its own environment, not the one the run started with. That can also be the one that sends a signal. So put what a run needs in the project's variables. To keep runs in your own shell, start the server with `--no-wake`, and signal and resume from that shell.
 
 If the run's AI login no longer works when the wait is over, the run stays paused and `archon workflow attention` says why. Once the login works, the next wake continues it.
 
