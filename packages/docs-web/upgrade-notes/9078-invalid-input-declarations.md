@@ -14,6 +14,13 @@ A workflow that includes the refused one does not load either. A `workflow:` nod
 it fails when the run reaches the node.
 
 An empty `inputs:` still means no inputs, and an unknown key inside a declaration is still a
-warning. Runs that have already started can still be resumed.
+warning.
+
+A name with nothing after it, such as `areas:`, now declares an optional input. Archon 0.21
+dropped it. When a workflow declared its inputs only in this way, a start could pass any name.
+Now a start that passes a name the workflow does not declare is refused.
+
+Runs that have already started can still be resumed, with one rare exception: a run of such a
+workflow that reads an input the workflow does not declare. Correct the file and start it again.
 
 **What to do.** Run `archon validate workflows` and correct the input it names.
