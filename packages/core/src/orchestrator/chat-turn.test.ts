@@ -313,9 +313,10 @@ describe('stale session ID clearing on error_during_execution', () => {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
-    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
-      '⚠️ AI error: max output tokens exceeded. Try /reset if issue persists.',
-    ]);
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    expect(platform.sendMessage.mock.calls[0]?.[1]).toStartWith(
+      '⚠️ AI error: max output tokens exceeded. '
+    );
   });
 
   // A provider names its session before its result, so a turn stopped before any result

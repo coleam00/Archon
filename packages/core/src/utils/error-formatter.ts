@@ -51,7 +51,7 @@ function providerAdvice(failure: ProviderFailure, detail: string): string {
     case 'schema_unmet':
       return `The AI could not produce output matching the required format${detail}. Try again.`;
     case 'unknown':
-      return `AI error${detail}. Try /reset if issue persists.`;
+      return `AI error${detail}. Archon cannot tell whether trying again will help. /reset helps only if the agent session itself is the problem, such as a full context window. It ends this conversation's paused and failed runs and removes their worktrees, with uncommitted files.`;
     default: {
       const exhaustive: never = failure.class;
       return exhaustive;

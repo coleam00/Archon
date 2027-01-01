@@ -23,8 +23,8 @@ function withEnv(key: string, value: string, run: () => void): void {
 
 test.each(ORDINARY_ERRORS)('both formatters show an ordinary error as written: %s', message => {
   expect(classifyAndFormatError(new Error(message))).toBe(`⚠️ ${message}`);
-  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toBe(
-    `⚠️ AI error: ${message}. Try /reset if issue persists.`
+  expect(formatProviderFailure({ class: 'unknown', evidence: message }, [])).toStartWith(
+    `⚠️ AI error: ${message}. `
   );
 });
 
@@ -99,7 +99,10 @@ describe('formatProviderFailure', () => {
     ['rate_limited', 'The AI provider is rate limiting requests.'],
     ['overloaded', 'The AI provider is at capacity'],
     ['transient', 'The AI provider failed temporarily: Invalid API key. Try again.'],
-    ['unknown', 'AI error: Invalid API key. Try /reset if issue persists.'],
+    [
+      'unknown',
+      "AI error: Invalid API key. Archon cannot tell whether trying again will help. /reset helps only if the agent session itself is the problem, such as a full context window. It ends this conversation's paused and failed runs and removes their worktrees, with uncommitted files.",
+    ],
   ] as const)('%s failures get their own advice', (failureClass, expected) => {
     expect(
       formatProviderFailure({ class: failureClass, evidence: 'Invalid API key' }, [])
