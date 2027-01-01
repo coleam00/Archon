@@ -1,8 +1,7 @@
 /**
  * Which upgrading pages an update crosses. The installed Archon is older than the releases it
  * moves to, so it reads the list of pages from archon.diy and compares it with the versions the
- * update moves between. It loads no engine code: a Docker install, which `archon update` never
- * opens, asks the same question.
+ * update moves between.
  */
 import { UPGRADING_PAGES_URL, upgradingPagesSchema } from '@archon/paths/upgrading-pages';
 import type { UpgradingPage } from '@archon/paths/upgrading-pages';

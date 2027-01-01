@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { NETWORK_GUARD_ENV } from '@archon/paths/network-guard';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -53,14 +53,7 @@ import {
   type RunningArchon,
 } from './update-entry';
 import { showOperation } from './update-move';
-import {
-  refusal,
-  renderResult,
-  type Command,
-  type InstallHold,
-  type UpdateReport,
-  type UpdateResult,
-} from './update-report';
+import { renderResult, type Command, type InstallHold, type UpdateReport } from './update-report';
 import { backupHome, readServices } from './update-deps';
 import { followedWakeJob, lastPassRecorder } from './wake-job';
 import {
@@ -207,7 +200,6 @@ function fakeInstall(overrides: Partial<Install> = {}) {
   const envs: Record<string, Record<string, string> | undefined> = {};
   const calls: string[] = [];
   const announced: string[] = [];
-  const setIds = new WeakMap<InstallHold, string>();
   let sets = 0;
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
   let runReads = 0;
@@ -280,17 +272,16 @@ function fakeInstall(overrides: Partial<Install> = {}) {
         setHold: async () => {
           calls.push('setHold');
           if (install.hold !== null) return { hold: install.hold, alreadySet: true };
-          install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString() };
           // Numbered, so a hold set again has another id and the first is OWN_SET_ID.
           sets += 1;
           const setId = `set-${String(sets)}`;
-          setIds.set(install.hold, setId);
+          install.hold = { setBy: 'updater', setAt: new Date(clock).toISOString(), setId };
           return { hold: install.hold, alreadySet: false, setId };
         },
         withdrawIfSet: async setId => {
           calls.push('withdrawIfSet');
           // Only the set this id names: a hold set again, even at the same time, has another.
-          if (!install.hold || setIds.get(install.hold) !== setId) return false;
+          if (install.hold?.setId !== setId) return false;
           install.hold = null;
           return true;
         },
@@ -529,7 +520,7 @@ describe('archon update on a source install', () => {
   });
 
   it('keeps a hold someone else set and never tries to withdraw it', async () => {
-    const owner = { setBy: 'owner', setAt: '2026-12-08T19:13:51.000Z' };
+    const owner = { setBy: 'owner', setAt: '2026-12-08T19:13:51.000Z', setId: 'theirs' };
     const { install, calls, deps } = fakeInstall({ hold: owner });
     const report = await update(deps);
     expect(report.ok).toBe(true);
@@ -550,7 +541,7 @@ describe('archon update on a source install', () => {
     const exec = deps.exec;
     deps.exec = async (argv, cwd) => {
       if (argv[1] === 'install' && install.hold)
-        install.hold = replaced = { setBy: 'owner', setAt: install.hold.setAt };
+        install.hold = replaced = { setBy: 'owner', setAt: install.hold.setAt, setId: 'theirs' };
       return exec(argv, cwd);
     };
     const report = await update(deps);
@@ -1265,7 +1256,7 @@ describe('archon update on a quick-installer install', () => {
   });
 
   it('reports a release it is already at as done under a hold someone else set, and leaves the hold', async () => {
-    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z' };
+    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z', setId: 'theirs' };
     const { install, calls, executable, deps } = fakeRelease(
       { latest: 'v0.19.0' },
       { hold: theirs }
@@ -1979,7 +1970,7 @@ describe('archon update on a Homebrew install', () => {
   });
 
   it('keeps a hold someone else set, after an upgrade and when already current', async () => {
-    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z' };
+    const theirs = { setBy: 'ops', setAt: '2026-12-09T08:00:00.000Z', setId: 'theirs' };
     const upgraded = fakeBrew({}, { hold: theirs });
     const report = await update(upgraded.deps);
     expect(report.ok).toBe(true);
@@ -2315,34 +2306,19 @@ describe('the wake job on the new code', () => {
     ));
 });
 
-describe('archon update on another install kind', () => {
+describe('the way into archon update', () => {
   it('runs a source install as every other launch of it does', async () => {
     const connected: string[][] = [];
     const entry = updateEntry(
       { env: {}, execPath: process.execPath, isBinary: false, version: 'dev', cwd: '/' },
+      tempDir(),
       async archon => {
         connected.push(archon);
         return fakeInstall().deps;
       }
     );
-    if (entry.installKind === 'docker') throw new Error('Expected a source install');
     await entry.connect();
     expect(connected).toEqual([archonCliInvocation()]);
-  });
-
-  it('names the commands that update each kind', () => {
-    const { instead: docker, message } = refusal('docker', { status: 'read', pages: [] });
-    expect(docker[0]).toStartWith('docker compose pull && docker compose up -d');
-    expect(docker[1]).toStartWith('docker pull ghcr.io/coleam00/archon:latest');
-    expect(message).toContain('recreate the container');
-  });
-
-  it('refuses docker with the upgrading pages up to the latest release', async () => {
-    const lookup = { latestRelease: async () => 'v0.20.1', upgradingPages: async () => PAGES };
-    const entry = { installKind: 'docker', version: '0.19.0', lookup } as const;
-    const result: UpdateResult = await updateInstall(flags(), entry);
-    expect(result).toEqual(refusal('docker', { status: 'read', pages: [page('0.20.0')] }));
-    expect(renderResult(result)).toContain(`  0.20.0  ${page('0.20.0').url}\nRun instead:\n`);
   });
 });
 
@@ -2462,9 +2438,9 @@ describe('the update command line', () => {
     if (result.status === null)
       throw new Error(`archon update ${args.join(' ')} did not end: ${result.stderr}`);
     // The whole of stdout is the one report; without one, the failure carries what went wrong.
-    let report: UpdateResult;
+    let report: UpdateReport;
     try {
-      report = JSON.parse(result.stdout) as UpdateResult;
+      report = JSON.parse(result.stdout) as UpdateReport;
     } catch {
       throw new Error(
         `archon update ${args.join(' ')} exited ${String(result.status)} without a report: ${result.stderr}`
@@ -2488,7 +2464,7 @@ describe('the update command line', () => {
     };
   }
 
-  it('plans, refuses a diverged upstream, a run from elsewhere and Docker, and changes nothing', () => {
+  it('plans, refuses a diverged upstream and a run from elsewhere, and changes nothing', () => {
     const { root, checkout } = scratchInstall();
     // The upstream is one commit ahead, one this checkout never fetched.
     const other = join(root, 'other');
@@ -2538,22 +2514,6 @@ describe('the update command line', () => {
     expect(elsewhere.status).toBe(1);
     expect(elsewhere.report.message).toContain(`cd ${checkout}`);
     expect(elsewhere.home).toEqual([]);
-
-    // A store that cannot open: the Docker refusal must not reach it.
-    const docker = update(checkout, [], {
-      ARCHON_INSTALL_KIND: 'docker',
-      DATABASE_URL: `postgresql://nobody@localhost/none?host=${join(root, 'no-socket')}`,
-    });
-    expect(docker.status).toBe(1);
-    // The network is refused here: the lookup fails and the commands still come.
-    expect(docker.report).toEqual(
-      refusal('docker', {
-        status: 'unavailable',
-        reason: expect.stringContaining('Test network guard'),
-      })
-    );
-    expect(docker.home).toEqual([]);
-    expect(state(checkout)).toEqual(before);
   }, 60_000);
 });
 
@@ -2640,11 +2600,15 @@ describe('the processes the update names', () => {
 describe('the update flags', () => {
   it('put the backup beside the home by default, so deleting the home keeps it', () => {
     const home = join(tmpdir(), 'install', '.archon');
-    expect(parseUpdateFlags({}, home, tmpdir()).backupDir).toBe(
+    expect(parseUpdateFlags({}, home, tmpdir(), 'source').backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
     );
-    expect(parseUpdateFlags({}, `${home}/`, tmpdir()).backupDir).toBe(
+    expect(parseUpdateFlags({}, `${home}/`, tmpdir(), 'source').backupDir).toBe(
       join(tmpdir(), 'install', '.archon-backups')
+    );
+    // Beside a container's /.archon is its own layer, so there it goes to the user's home.
+    expect(parseUpdateFlags({}, home, tmpdir(), 'docker').backupDir).toBe(
+      join(homedir(), '.archon-backups')
     );
   });
 });
@@ -2671,7 +2635,7 @@ describe('the update backup', () => {
       GITHUB_APP_PRIVATE_KEY_PATH: '',
     });
     try {
-      const dir = parseUpdateFlags({}, home, tmpdir()).backupDir;
+      const dir = parseUpdateFlags({}, home, tmpdir(), 'source').backupDir;
       const outcome = await backupHome(dir);
       if (!outcome.ok) throw new Error(outcome.refusal.message);
       expect(dirname(outcome.result.path)).toBe(dir);

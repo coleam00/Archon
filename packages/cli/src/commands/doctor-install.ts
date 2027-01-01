@@ -79,7 +79,7 @@ export async function checkInstallKind(): Promise<CheckResult> {
       kind === 'source'
         ? `source checkout at ${runningCheckout()} (update with archon update)`
         : kind === 'docker'
-          ? 'docker (archon update prints how to update it)'
+          ? 'docker (update with archon update, before and after you replace the image)'
           : `${kind} (update with archon update)`,
   };
 }

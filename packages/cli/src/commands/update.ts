@@ -1,17 +1,17 @@
 /**
- * `archon update`: update a source, quick-installer or Homebrew install without breaking
- * running work.
+ * `archon update`: update an install without breaking running work.
  * It holds new starts, waits for live runs to finish on their own, backs up the install,
  * moves the install to its new code, checks the install on that code, waits for the wake job
  * to pass again on it, and withdraws only the hold it set, only when every step passed. How the
  * code moves is the install kind's `Move`: a source checkout fast-forwards and installs its
  * dependencies (`CheckoutMove`); a quick-installer binary is swapped for a verified release
  * and its first-party plugins brought to that release (`ReleaseMove`); a Homebrew install is
- * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A Docker
- * install is refused without opening it, with what to run instead.
+ * upgraded by brew and its plugins brought along the same way (`HomebrewMove`). A process
+ * cannot replace the image it runs in, so on Docker the same steps (`UpdateSteps`) run in two
+ * calls with the image change between them (`ImageUpdate`).
  *
  * Before anything changes it names the upgrading page of every release it crosses
- * (`crossedPages`): in the dry run's report and the Docker refusal, and in a real run on stderr
+ * (`crossedPages`): in the dry run's report, and in a real run on stderr
  * before the move's preparation and the hold.
  *
  * Preflight and a dry run change nothing the install runs: they read, and on Homebrew refresh
@@ -44,25 +44,24 @@ import {
   errorText,
   showOperation,
   StepFailure,
-  Steps,
+  type Steps,
   tail,
   type Check,
   type Move,
 } from './update-move';
+import { updateImage, type ImageInstall } from './update-image';
+import { baseReport, UpdateSteps } from './update-steps';
 import { crossedPages, type ReleaseLookup } from './update-pages';
 import { ReleaseMove } from './update-release';
 import {
-  refusal,
   upgradingLines,
   type Command,
   type HomebrewReport,
   type InstallHold,
-  type RefusedKind,
   type ReleaseReport,
   type Restart,
   type SourceReport,
   type UpdateReport,
-  type UpdateResult,
 } from './update-report';
 
 export interface CommandResult {
@@ -167,8 +166,7 @@ export interface UpdateDeps extends ReleaseLookup {
 }
 
 /**
- * How the update reaches the install. Only an install kind it updates has an engine to open,
- * so a refused kind cannot reach one. `invokedFrom` is the directory the CLI loaded
+ * How the update reaches the install. `invokedFrom` is the directory the CLI loaded
  * its environment from; the checks run there, so they read the same install. A source
  * install must be invoked from its checkout.
  */
@@ -187,46 +185,32 @@ export type UpdateEntry =
       connect(): Promise<UpdateDeps>;
     }
   | (HomebrewInstall & { installKind: 'homebrew'; connect(): Promise<UpdateDeps> })
-  | { installKind: RefusedKind; version: string; lookup: ReleaseLookup };
-
-function baseReport(flags: UpdateFlags): Omit<SourceReport, 'installKind' | 'checkout'> {
-  return {
-    ok: false,
-    dryRun: flags.dryRun,
-    from: '',
-    target: null,
-    targetRef: flags.ref ?? null,
-    upgrading: null,
-    hold: { before: null, setByThisUpdate: null, withdrawnByThisUpdate: false },
-    steps: [],
-    recovery: null,
-    restart: [],
-    message: '',
-  };
-}
+  | (ImageInstall & { installKind: 'docker'; connect(): Promise<UpdateDeps> });
 
 /**
- * One update: the sequence every install kind shares, with the kind's `Move` changing the
- * code. Each step records itself in the report, and a failed step throws `StepFailure`.
+ * One update: the sequence of every kind that changes its own code, with the kind's `Move` doing so.
  */
-class Update {
-  private sources: WorkflowSource[] = [];
+class Update extends UpdateSteps<UpdateReport> {
   private wake: WakeJob = { installed: false };
-  private writes: InstallWrites | undefined;
-  /** The set id of the hold this update set; the withdrawal compares it, nothing else. */
-  private setId: string | undefined;
   /** The installed revision as the move began, once it began; undefined before. */
   private beforeMove: { revision: string | undefined } | undefined;
 
+  private readonly move: Move;
+
   constructor(
-    private readonly flags: UpdateFlags,
-    /** Where the checks run: the directory the CLI loaded its environment from. */
-    private readonly cwd: string,
-    private readonly deps: UpdateDeps,
-    readonly report: UpdateReport,
-    private readonly steps: Steps,
-    private readonly move: Move
-  ) {}
+    flags: UpdateFlags,
+    cwd: string,
+    deps: UpdateDeps,
+    report: UpdateReport,
+    move: (deps: UpdateDeps, steps: Steps) => Move
+  ) {
+    super(flags, cwd, deps, report);
+    this.move = move(deps, this.steps);
+  }
+
+  protected override ownChecks(): Check[] {
+    return this.move.checks();
+  }
 
   async run(): Promise<UpdateReport> {
     try {
@@ -250,21 +234,13 @@ class Update {
       const restartFrom = await this.wakeDefinition(changedAt);
       if (restartFrom) await this.wakeRestart(restartFrom);
       else this.steps.record('wake-restart', 'skipped', 'the wake job definition was not upgraded');
-      const failed = this.report.steps.filter(entry => entry.status === 'failed');
-      if (failed.length > 0)
-        throw new StepFailure(`checks failed: ${failed.map(entry => entry.name).join(', ')}`);
+      this.requireChecksPassed();
       return await this.withdraw(this.move.updated());
     } catch (error) {
       return this.stopped(error);
     } finally {
       await this.move.discard();
     }
-  }
-
-  private finish(message: string): UpdateReport {
-    this.report.ok = true;
-    this.report.message = message;
-    return this.report;
   }
 
   private stopped(error: unknown): UpdateReport {
@@ -356,7 +332,7 @@ class Update {
    * PostgreSQL backup. Returns true when the install is already there.
    */
   private async preflight(): Promise<boolean> {
-    const { flags, report, deps, move } = this;
+    const { report, deps, move } = this;
     await move.inspect();
     await move.resolve();
     // Before every later refusal, so one that hands over the installer command names them too.
@@ -366,11 +342,7 @@ class Update {
       if (move.unfinishedAtTarget) report.hold.before = await deps.currentHold();
       return true;
     }
-    if (deps.store.kind === 'postgresql' && !flags.databaseBackedUp && !flags.dryRun)
-      this.steps.fail(
-        'preflight',
-        'the install uses PostgreSQL, which the update does not back up: take a backup with pg_dump or your provider, then run again with --database-backed-up'
-      );
+    this.requireDatabaseBackup();
     this.wake = await deps.wakeJob();
     // A job the scheduler cannot run would never restart on the new code: refuse it here,
     // with the repair `wake schedule status` gives, rather than hold and wait it out.
@@ -397,66 +369,21 @@ class Update {
     return false;
   }
 
-  private async readSources(): Promise<WorkflowSource[]> {
-    let discovered: WorkflowSource[];
-    try {
-      discovered = await this.deps.discoverSources();
-    } catch (error) {
-      return this.steps.fail('preflight', `the trigger files did not read: ${errorText(error)}`);
-    }
-    return [
-      ...this.flags.workflowSources.map(source => ({ source, cwd: this.cwd })),
-      ...discovered,
-    ].filter(
-      (entry, index, all) =>
-        all.findIndex(other => other.source === entry.source && other.cwd === entry.cwd) === index
-    );
-  }
-
   private describeInstall(runs: LiveRuns): string[] {
-    const { report, deps, wake, sources } = this;
-    const before = report.hold.before;
-    const { store } = deps;
     return [
       ...this.move.describe(),
-      store.kind === 'sqlite'
-        ? `store sqlite at ${store.path}${store.exists ? '' : ' (no database yet)'}`
-        : 'store postgresql',
-      before ? `hold already set by ${before.setBy} at ${before.setAt}` : 'no hold set',
-      `${runs.live.length} live run(s), ${runs.paused} paused`,
-      sources.length > 0
-        ? `pack sources to validate: ${sources.map(entry => entry.source).join(', ')}`
-        : 'no other pack source to validate',
-      wake.installed ? 'wake job installed' : 'no wake job',
+      ...this.describeEngine(runs),
+      this.wake.installed ? 'wake job installed' : 'no wake job',
     ];
   }
 
   private plan(): void {
-    const { flags, deps, report, wake, steps } = this;
-    const before = report.hold.before;
+    const { wake, steps } = this;
     const moves = this.move.planned();
     for (const { name, summary } of moves.prepare) steps.record(name, 'planned', summary);
-    steps.record(
-      'hold',
-      'planned',
-      before
-        ? `keep the hold ${before.setBy} set; this update will not withdraw it`
-        : 'hold new starts'
-    );
-    steps.record(
-      'drain',
-      'planned',
-      `wait up to ${flags.waitMinutes} minute(s) for live runs to end`
-    );
-    steps.record(
-      'backup',
-      'planned',
-      deps.store.kind === 'sqlite'
-        ? `back up the database and the operator files into ${flags.backupDir} and run quick_check on the database copy`
-        : 'PostgreSQL: needs --database-backed-up after you take a backup'
-    );
+    this.planHoldToBackup();
     for (const { name, summary } of moves.apply) steps.record(name, 'planned', summary);
-    for (const { name, summary } of this.checkList()) steps.record(name, 'planned', summary);
+    this.planChecks();
     if (this.wakeDefinitionArgs())
       steps.record(
         'wake-definition',
@@ -470,108 +397,7 @@ class Update {
         ? "wait for the wake job's own watch to pass a wake on the new code (its watch exits when the code changes)"
         : 'no wake job to restart'
     );
-    steps.record(
-      'withdraw',
-      'planned',
-      before
-        ? 'leave the hold set: this update did not set it'
-        : 'withdraw the hold this update set, only when every step passed, and start what it kept'
-    );
-  }
-
-  /** `setHold` keeps a hold that is already set and says so, so ownership is decided by the same write that would take it. */
-  private async hold(): Promise<void> {
-    this.writes = await this.deps.openForWrites();
-    const set = await this.writes.setHold();
-    const { hold } = set;
-    const report = this.report.hold;
-    if (set.alreadySet) {
-      report.before = hold;
-      this.steps.record(
-        'hold',
-        'skipped',
-        `the hold set by ${hold.setBy} at ${hold.setAt} stays; this update will not withdraw it`
-      );
-      return;
-    }
-    report.before = null;
-    report.setByThisUpdate = hold;
-    this.setId = set.setId;
-    this.steps.record('hold', 'done', 'new starts are held');
-  }
-
-  private async waitForQuiet(): Promise<void> {
-    const { flags, deps } = this;
-    const deadline = deps.now().getTime() + flags.waitMinutes * 60_000;
-    for (;;) {
-      const { live, paused } = await deps.runs();
-      if (live.length === 0) {
-        const pausedNote =
-          paused > 0 ? `; ${paused} paused run(s) stay paused and continue after the update` : '';
-        this.steps.record('drain', 'done', `no live run${pausedNote}`);
-        return;
-      }
-      if (deps.now().getTime() >= deadline)
-        this.steps.fail(
-          'drain',
-          `${live.length} run(s) still live after ${flags.waitMinutes} minute(s) (${live.join(', ')}); nothing was cancelled`
-        );
-      await deps.sleep(flags.pollSeconds * 1000);
-    }
-  }
-
-  private async backup(): Promise<void> {
-    const { flags, deps } = this;
-    if (deps.store.kind !== 'sqlite') {
-      this.steps.record('backup', 'skipped', 'PostgreSQL: the operator confirmed a backup');
-      return;
-    }
-    let outcome: Awaited<ReturnType<UpdateDeps['backupHome']>>;
-    try {
-      outcome = await deps.backupHome(flags.backupDir);
-    } catch (error) {
-      return this.steps.fail(
-        'backup',
-        `backup into ${flags.backupDir} failed: ${errorText(error)}`
-      );
-    }
-    if (!outcome.ok) return this.steps.fail('backup', outcome.refusal.message);
-    // A file the install names that the backup could not copy is named, never passed over.
-    const notHeld = outcome.result.notHeld.map(file => `; not held: ${file.path} (${file.reason})`);
-    this.steps.record(
-      'backup',
-      'done',
-      `${outcome.result.path} (quick_check ok)${notHeld.join('')}`
-    );
-  }
-
-  /** The checks, each with the step name and summary it records: the command it runs, and where. */
-  private checkList(): Check[] {
-    const { cwd } = this;
-    return [
-      { name: 'doctor', summary: 'archon doctor', args: ['doctor'], cwd },
-      {
-        name: 'trigger-check',
-        summary: 'archon trigger check',
-        args: ['trigger', 'check', '--json'],
-        cwd,
-      },
-      ...this.move.checks(),
-      ...this.sources.map(({ source, cwd: projectCwd }) => ({
-        name: 'validate',
-        summary: `archon validate workflows --workflow-source ${source}, in ${projectCwd}`,
-        args: ['validate', 'workflows', '--workflow-source', source, '--json'],
-        cwd: projectCwd,
-      })),
-    ];
-  }
-
-  /** Every check runs, so one report names every failure; any failure keeps the hold. */
-  private async checks(): Promise<void> {
-    for (const { name, summary, args, cwd } of this.checkList()) {
-      const result = await this.deps.exec(this.deps.archon(...args), cwd);
-      this.steps.record(name, result.code === 0 ? 'done' : 'failed', summary, tail(result));
-    }
+    this.planWithdraw();
   }
 
   /**
@@ -663,49 +489,12 @@ class Update {
       await deps.sleep(5000);
     }
   }
-
-  /**
-   * The withdrawal is the update's last write and its commit point: once the hold is gone the
-   * report says so, and a start the withdrawal's drain could not begin is reported after it,
-   * with what to run, without calling the update failed before the withdrawal.
-   */
-  private async withdraw(updated: string): Promise<UpdateReport> {
-    const { hold } = this.report;
-    const { writes, setId } = this;
-    if (!hold.setByThisUpdate || !writes || setId === undefined) {
-      this.steps.record('withdraw', 'skipped', 'the hold was set before this update; it stays set');
-      return this.finish(`${updated}.`);
-    }
-    if (!(await writes.withdrawIfSet(setId))) {
-      this.steps.record(
-        'withdraw',
-        'skipped',
-        'the install hold is no longer the one this update set; it stays'
-      );
-      return this.finish(`${updated}.`);
-    }
-    hold.withdrawnByThisUpdate = true;
-    this.steps.record('withdraw', 'done', 'the hold this update set is withdrawn');
-    const failures = await writes.startHeld();
-    if (failures.length === 0) {
-      this.steps.record('start-held', 'done', 'what the hold kept is started');
-      return this.finish(`${updated}.`);
-    }
-    this.steps.record(
-      'start-held',
-      'failed',
-      'some starts the hold kept did not start',
-      failures.join('\n')
-    );
-    this.report.message = `${updated}, and the hold this update set is withdrawn, but some starts it kept did not start: run what the start-held step names.`;
-    return this.report;
-  }
 }
 
 /** The report an update starts from, and the move its install kind makes. */
 function startUpdate(
   flags: UpdateFlags,
-  entry: Exclude<UpdateEntry, { installKind: RefusedKind }>
+  entry: Exclude<UpdateEntry, { installKind: 'docker' }>
 ): { report: UpdateReport; move(deps: UpdateDeps, steps: Steps): Move } {
   if (entry.installKind === 'source') {
     const report: SourceReport = {
@@ -739,16 +528,8 @@ function startUpdate(
   return { report, move: (deps, steps) => new ReleaseMove(entry, flags, deps, steps, report) };
 }
 
-/** Refuse Docker without opening it, naming the pages up to the latest release, or update a source, release or Homebrew install. */
-export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateResult> {
-  if (!('connect' in entry)) {
-    const { installKind, version, lookup } = entry;
-    const versions = async () => ({
-      from: version,
-      to: (await lookup.latestRelease()).replace(/^v/, ''),
-    });
-    return refusal(installKind, await crossedPages(versions, lookup.upgradingPages));
-  }
+export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Promise<UpdateReport> {
+  if (entry.installKind === 'docker') return updateImage(flags, entry);
   const { report, move } = startUpdate(flags, entry);
   const refused = (summary: string): UpdateReport => {
     // Nothing was changed: the install was not opened, or opened only to read.
@@ -766,6 +547,5 @@ export async function updateInstall(flags: UpdateFlags, entry: UpdateEntry): Pro
   } catch (error) {
     return refused(errorText(error));
   }
-  const steps = new Steps(report);
-  return new Update(flags, entry.invokedFrom, deps, report, steps, move(deps, steps)).run();
+  return new Update(flags, entry.invokedFrom, deps, report, move).run();
 }

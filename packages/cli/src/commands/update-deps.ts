@@ -38,8 +38,8 @@ import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
 import { listLiveRuns } from '@archon/core/workflows/live-runs';
 
-/** Who set the hold and when, as the report shows it. */
-const installHold = ({ setBy, setAt }: Hold): InstallHold => ({ setBy, setAt });
+/** Who set the hold, when, and which set of it this is, as the report shows it. */
+const installHold = ({ setBy, setAt, setId }: Hold): InstallHold => ({ setBy, setAt, setId });
 
 async function exec(
   argv: string[],

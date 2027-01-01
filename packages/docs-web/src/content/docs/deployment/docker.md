@@ -167,29 +167,37 @@ On a Mac, a mounted folder cannot be given to that user, and the container stops
 
 ## Update
 
-Let running work finish first: [updating by hand](/getting-started/updating/).
+Run `archon update` before and after you replace the image. The first call lets running work finish and makes a backup, the second checks the new image: [what each does](/getting-started/updating/#docker).
 
 ```bash
-docker compose pull && docker compose up -d      # the published image
+docker compose exec -u appuser app bun run cli update
+```
+
+With PostgreSQL, take a dump first and add `--database-backed-up` to this call.
+
+Then replace the image:
+
+```bash
+docker compose pull && docker compose up -d --wait      # the published image
 ```
 
 ```bash
-git pull                                         # built from the repository
-docker compose --profile with-db --profile cloud up -d --build
+git pull                                                # built from the repository
+docker compose --profile with-db --profile cloud up -d --build --wait
 ```
 
 **With a `Dockerfile.user`, use these instead.** The commands above can start the image without your tools.
 
 ```bash
-docker compose build --pull && docker compose up -d      # the published image
+docker compose build --pull && docker compose up -d --wait      # the published image
 ```
 
 ```bash
-git pull && docker build -t archon .                     # built from the repository
-docker compose --profile with-db --profile cloud up -d --build
+git pull && docker build -t archon .                            # built from the repository
+docker compose --profile with-db --profile cloud up -d --build --wait
 ```
 
-The database is upgraded at the start.
+Then run `archon update` again, as above. The database is upgraded at the start, and `--wait` waits for it.
 
 **The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin. If the container is stopped during the update, its next start puts the old plugin back and updates again. If a failed update cannot be undone, the start fails and names the files; the next start tries again.
 
