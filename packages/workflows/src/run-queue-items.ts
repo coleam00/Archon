@@ -23,7 +23,6 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from './schemas/workflow-run';
-import { operatorPause } from './schemas/operator-pause';
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
 import { limitFields } from './attention-queue-item';
@@ -140,10 +139,7 @@ export function toAttentionQueueItems(
 
 /** When the pause a paused run is in began, or null when its row records no time for it. */
 function pausedSince(run: WorkflowRun): string | null {
-  const released = readSourceRelease(run.metadata)?.releasedAt;
-  // A stored release may carry an offset, which an item's `pausedAt` does not take.
-  if (released !== undefined) return new Date(released).toISOString();
-  return operatorPause(run)?.pausedAt ?? pausedWait(run)?.waitingSince ?? null;
+  return readSourceRelease(run.metadata)?.releasedAt ?? pausedWait(run)?.waitingSince ?? null;
 }
 
 /** The one item a paused run holds. */
