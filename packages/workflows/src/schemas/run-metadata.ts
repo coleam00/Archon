@@ -654,7 +654,7 @@ export const runDispatchMetadataSchema = z.object({
    * Names of the inputs the run was supplied with (`--input`, `runStart`'s `inputs`, a
    * parent's `with:`, the superseded run's), as opposed to the pack settings and declared
    * defaults `inputs` also holds. A re-run and a superseding run restore only these, so an
-   * unsupplied input keeps taking its default. Absent on rows from older builds.
+   * unsupplied input keeps taking its default. Absent when there are none, and on older rows.
    */
   supplied_inputs: z.array(z.string()).optional(),
 });

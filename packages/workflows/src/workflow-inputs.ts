@@ -250,6 +250,7 @@ export function resolveDeclaredInputs(
  *
  * `message` is the child's own message: the node's `input:`, or its fan-out item.
  *
+ * @returns the child's `inputs`, and the names of those the parent `given`, without the defaults.
  * @throws WorkflowInputContractError on a pack-setting name, then as
  *   {@link suppliedWithMessage} and {@link resolveDeclaredInputs}.
  */
@@ -259,7 +260,7 @@ export function resolveCallerInputs(
   context: string,
   calleeLabel: string,
   message: StartMessage | undefined
-): Record<string, JsonValue> {
+): { inputs: Record<string, JsonValue>; given: string[] } {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
   const settings = callee.pack?.settings ?? {};
   const setsSetting = Object.keys(supplied).filter(
@@ -273,7 +274,8 @@ export function resolveCallerInputs(
   }
   const filled = suppliedWithMessage(supplied, callee.inputs, message, context);
   try {
-    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    const inputs = resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    return { inputs, given: Object.keys(filled) };
   } catch (error) {
     if (!(error instanceof WorkflowInputContractError) || error.missingRequired.length === 0)
       throw error;
