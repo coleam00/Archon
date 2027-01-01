@@ -1,5 +1,7 @@
 /** Walks a graph plan node by node: the reach checks every node shares, then its kind's simulator. */
 import { peerAdmissions } from '../interaction-admission';
+import { hasMixedCheckoutGuards } from '../dag/checkout-guard';
+import { settledValuesOrThrow } from '../dag/node-source';
 import {
   checkComposedBlockBoundaries,
   checkTriggerRule,
@@ -7,12 +9,14 @@ import {
 } from '../dag/trigger-rule';
 import { evaluateCondition } from '../condition-evaluator';
 import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
+import type { NodeOutcome } from '../schemas/node-outcomes';
 import {
   DRY_RUN_ID,
+  executesCode,
   firstOperationalFailure,
   recordFailed,
+  recordNodeOutcome,
   recordSkipped,
-  recordsStructuredOutput,
   simulatedNodePath,
   type DryRunContext,
 } from './context';
@@ -143,27 +147,14 @@ async function simulateNode(
     );
     return;
   }
+  const invocationId = randomUUID();
   try {
     const packDir = await nodePackDir(ctx.sourceRoots, ctx.workflow.pack, node);
-    // Released when the simulated node ends, as in a live run, so a dependent that adds a
-    // worktree on the same branch behaves as it would live.
-    const invocationId = randomUUID();
-    try {
-      await runWithNodeScratch(getNodeScratchDir(ctx.artifactsDir, invocationId), () =>
-        runWithPackDir(packDir, async () =>
-          simulateNodeKind(node, outputs, ctx, iteration, execution)
-        )
-      );
-    } finally {
-      if (!ctx.survivingProbeTree)
-        await releaseNodeScratch({
-          artifactsDir: ctx.artifactsDir,
-          invocationId,
-          repoPath: ctx.execWorkspace,
-          execContext: { kind: 'host' },
-          logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
-        });
-    }
+    await runWithNodeScratch(getNodeScratchDir(ctx.artifactsDir, invocationId), () =>
+      runWithPackDir(packDir, async () =>
+        simulateNodeKind(node, outputs, ctx, iteration, execution)
+      )
+    );
   } catch (error) {
     recordFailed(
       node,
@@ -174,6 +165,16 @@ async function simulateNode(
       iteration,
       error instanceof DryRunProbeOperationalError ? { kind: 'operational' } : {}
     );
+  } finally {
+    // Record the result before cleanup, but release the branch before a dependent starts.
+    if (!ctx.survivingProbeTree)
+      await releaseNodeScratch({
+        artifactsDir: ctx.artifactsDir,
+        invocationId,
+        repoPath: ctx.execWorkspace,
+        execContext: { kind: 'host' },
+        logContext: { workflowRunId: DRY_RUN_ID, nodeId: node.id, invocationId },
+      });
   }
 }
 
@@ -184,12 +185,13 @@ export async function simulateNodes(
   iteration?: number
 ): Promise<void> {
   for (const layer of plan.layers) {
+    const parallelCode = ctx.execCode && !hasMixedCheckoutGuards(layer);
     const phases = ctx.interactionAdmission
       ? [layer.filter(node => !canSuspend(node)), layer.filter(canSuspend)]
       : [layer];
     for (const phase of phases) {
       if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-      await simulatePhase(phase, outputs, ctx, iteration);
+      await simulatePhase(phase, outputs, ctx, parallelCode, iteration);
     }
   }
 }
@@ -198,28 +200,148 @@ async function simulatePhase(
   phase: readonly DagNode[],
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
+  parallelCode: boolean,
   iteration?: number
 ): Promise<void> {
   if (ctx.interactionAdmission && phase.some(canSuspend)) {
-    const peers = peerAdmissions(ctx.interactionAdmission, phase.length);
-    await Promise.all(
-      phase.map(async (node, index) => {
-        const nodeCtx = { ...ctx, interactionAdmission: peers[index].admission };
-        try {
-          await simulateLayerNode(node, outputs, nodeCtx, iteration);
-          if (nodeCtx.halted) ctx.halted = nodeCtx.halted;
-          if (nodeCtx.survivingProbeTree) ctx.survivingProbeTree = true;
-        } finally {
-          peers[index].finished();
-        }
-      })
-    );
-  } else {
-    for (const node of phase) {
-      if (ctx.halted || firstOperationalFailure(ctx.trace)) return;
-      await simulateLayerNode(node, outputs, ctx, iteration);
+    await simulateInteractivePhase(phase, outputs, ctx, ctx.interactionAdmission, iteration);
+    return;
+  }
+
+  if (!parallelCode) {
+    await simulateSequential(phase, outputs, ctx, iteration);
+    return;
+  }
+
+  for (const segment of phaseSegments(phase)) {
+    if (shouldStopDryRun(ctx)) return;
+    if (segment.filter(node => runsConcurrentCode(node, ctx)).length <= 1) {
+      await simulateSequential(segment, outputs, ctx, iteration);
+    } else {
+      await simulateParallelSegment(segment, outputs, ctx, iteration);
     }
   }
+}
+
+function shouldStopDryRun(ctx: DryRunContext): boolean {
+  return Boolean(ctx.halted || firstOperationalFailure(ctx.trace));
+}
+
+function runsConcurrentCode(node: DagNode, ctx: DryRunContext): boolean {
+  return node.kind === 'loop_group' || executesCode(node, ctx);
+}
+
+async function simulateInteractivePhase(
+  phase: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  interactionAdmission: NonNullable<DryRunContext['interactionAdmission']>,
+  iteration?: number
+): Promise<void> {
+  const peers = peerAdmissions(interactionAdmission, phase.length);
+  await Promise.all(
+    phase.map(async (node, index) => {
+      const nodeCtx = { ...ctx, interactionAdmission: peers[index].admission };
+      try {
+        await simulateLayerNode(node, outputs, nodeCtx, iteration);
+        if (nodeCtx.halted) ctx.halted = nodeCtx.halted;
+        if (nodeCtx.survivingProbeTree) ctx.survivingProbeTree = true;
+      } finally {
+        peers[index].finished();
+      }
+    })
+  );
+}
+
+async function simulateSequential(
+  nodes: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration?: number
+): Promise<void> {
+  for (const node of nodes) {
+    if (shouldStopDryRun(ctx)) return;
+    await simulateLayerNode(node, outputs, ctx, iteration);
+  }
+}
+
+async function simulateParallelSegment(
+  segment: readonly DagNode[],
+  outputs: Map<string, NodeOutput>,
+  ctx: DryRunContext,
+  iteration?: number
+): Promise<void> {
+  if (ctx.loopGroupPath.length > 0) {
+    for (const node of segment) recordNodeOutcome(node, undefined, ctx);
+  }
+  const existingKeys = new Set(ctx.nodeOutcomes.byInvocation.keys());
+  const guardedLayerSnapshots = new Set<string>();
+  // Each peer runs on its own context copy so loop groups swap scope fields without racing;
+  // loop groups omit `guardedLayerSnapshots` so the enclosing layer's snapshot set does not
+  // leak into their body. `phaseSegments` already isolates any node that can set `halted`.
+  const results = await Promise.allSettled(
+    segment.map(async node => {
+      const peerCtx: DryRunContext =
+        node.kind === 'loop_group' ? { ...ctx } : { ...ctx, guardedLayerSnapshots };
+      try {
+        await simulateLayerNode(node, outputs, peerCtx, iteration);
+      } finally {
+        if (peerCtx.survivingProbeTree) ctx.survivingProbeTree = true;
+      }
+    })
+  );
+  settledValuesOrThrow(results, DRY_RUN_ID);
+  orderParallelOutcomes(
+    ctx.nodeOutcomes.byInvocation,
+    existingKeys,
+    segment,
+    ctx.loopGroupPath.length
+  );
+}
+
+/** Keeps entries added by concurrent peers (such as loop-group bodies) in segment file order. */
+function orderParallelOutcomes(
+  byInvocation: Map<string, NodeOutcome | undefined>,
+  existingKeys: ReadonlySet<string>,
+  segment: readonly DagNode[],
+  depth: number
+): void {
+  const added: [string, NodeOutcome | undefined][] = [];
+  for (const entry of byInvocation) {
+    if (!existingKeys.has(entry[0])) added.push(entry);
+  }
+  if (added.length <= 1) return;
+  const rank = new Map(segment.map((node, index) => [node.id, index]));
+  const ownerRank = (outcome: NodeOutcome | undefined): number => {
+    const id = outcome?.loop_group_path?.[depth]?.groupId ?? outcome?.node_id.split('.')[depth];
+    return (id !== undefined ? rank.get(id) : undefined) ?? segment.length;
+  };
+  added.sort(([, a], [, b]) => ownerRank(a) - ownerRank(b));
+  for (const [key] of added) byInvocation.delete(key);
+  for (const [key, value] of added) byInvocation.set(key, value);
+}
+
+/** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
+function canStopDryRun(node: DagNode): boolean {
+  if (node.kind === 'wait' || node.kind === 'halt') return true;
+  return node.kind === 'loop_group' && node.loop_group.nodes.some(canStopDryRun);
+}
+
+/** Split a phase only at nodes that can halt the dry-run walk; other peers share a segment. */
+function phaseSegments(phase: readonly DagNode[]): DagNode[][] {
+  const segments: DagNode[][] = [];
+  let current: DagNode[] = [];
+  for (const node of phase) {
+    if (canStopDryRun(node)) {
+      if (current.length) segments.push(current);
+      current = [];
+      segments.push([node]);
+    } else {
+      current.push(node);
+    }
+  }
+  if (current.length) segments.push(current);
+  return segments;
 }
 
 async function simulateLayerNode(
@@ -237,7 +359,7 @@ async function simulateLayerNode(
     recordFailed(node, outputs, ctx, (error as Error).message, undefined, iteration);
     result = outputs.get(node.id);
   }
-  if (ctx.execCode && result !== undefined) {
+  if (ctx.execCode && result !== undefined && result.state !== 'failed') {
     if (ctx.generatedOutputs.has(result)) ctx.unlistedNodes.add(simulatedNodePath(node.id, ctx));
     else recordNodeOutcome(node, result, ctx);
   }
@@ -268,21 +390,4 @@ async function publishTypedOutput(
     await writeNodeArtifact(ctx.artifactsDir, { ...artifact, runId: DRY_RUN_ID }, text);
   }
   ctx.typedOutputs.push({ recorded, output: result });
-}
-
-function recordNodeOutcome(node: DagNode, result: NodeOutput, ctx: DryRunContext): void {
-  ctx.nodeOutcomes.push({
-    node_id: simulatedNodePath(node.id, ctx),
-    state: result.state,
-    ...(ctx.loopGroupPath.length > 0 ? { loop_group_path: [...ctx.loopGroupPath] } : {}),
-    ...(result.state === 'failed' ? { error: result.error } : {}),
-    ...(result.state === 'skipped'
-      ? { reason: skipReasonForCause(result.cause), cause: result.cause }
-      : {}),
-    ...(result.state === 'completed' &&
-    recordsStructuredOutput(node) &&
-    'structuredOutput' in result
-      ? { output: result.structuredOutput }
-      : {}),
-  });
 }

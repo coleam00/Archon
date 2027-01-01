@@ -119,6 +119,7 @@ export {
   type NativeTool,
   type NodeConfig,
   type ProviderAdmissionEvent,
+  type TurnProcesses,
   type SendQueryOptions,
   type IAgentProvider,
   type PiExtensionPosture,

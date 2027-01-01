@@ -129,32 +129,20 @@ describe('measureChangeSize', () => {
   });
 
   test('counts a submodule pointer when the repository ignores submodules', async () => {
-    const submodule = repo();
     const { dir, landing } = repo();
-    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', submodule.dir, 'sub');
-    const withSubmodule = commit(dir);
+    // A submodule pointer is an index entry of its own mode, so no submodule repository is needed.
+    const pointTo = (digit: string): string => {
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},sub`);
+      git(dir, 'commit', '-q', '-m', `point to ${digit}`);
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const withSubmodule = pointTo('1');
     git(dir, 'update-ref', 'refs/remotes/origin/main', withSubmodule);
     git(dir, 'config', 'diff.ignoreSubmodules', 'all');
-
-    writeFileSync(join(dir, 'a.txt'), lines(4));
-    const ordinaryChange = commit(dir);
-    expect(await measureChangeSize(run, landing, ordinaryChange)).toEqual({
-      base: withSubmodule,
-      commit: ordinaryChange,
-      files: 1,
-      added: 4,
-      removed: 0,
-    });
-
-    git(dir, 'update-ref', 'refs/remotes/origin/main', ordinaryChange);
-    writeFileSync(join(submodule.dir, 'next.txt'), 'next\n');
-    const submoduleHead = commit(submodule.dir);
-    git(join(dir, 'sub'), 'fetch', '-q', 'origin');
-    git(join(dir, 'sub'), 'checkout', '-q', submoduleHead);
-    const pointerChange = commit(dir);
+    const pointerChange = pointTo('2');
 
     expect(await measureChangeSize(run, landing, pointerChange)).toEqual({
-      base: ordinaryChange,
+      base: withSubmodule,
       commit: pointerChange,
       files: 1,
       added: 1,

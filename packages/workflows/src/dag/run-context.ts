@@ -43,6 +43,7 @@ import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-val
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
 import type { RunChildWorkflowFn } from './child-run';
+import type { CheckoutHold } from './attempt-checkout';
 
 /** Workflow-level provider options. The provider options have node-level
  *  counterparts and are resolved as `node.X ?? workflowLevelOptions.X`. Two do
@@ -130,6 +131,17 @@ export interface RunInputs {
    * that write the same checkout, so neither context carries it.
    */
   guardedScratchCleanup?: boolean;
+  /**
+   * Whether a retried agent attempt may have its checkout put back; absent means
+   * `not_made_for_run`. Computed once per run pass by `executeWorkflow` and narrowed to `shared`
+   * for a fan-out instance.
+   */
+  checkoutHold?: CheckoutHold;
+  /**
+   * Whether another node of this one's phase, or of a phase around it, ran or may still run.
+   * Asked when the answer is needed: it turns false once every other one was skipped.
+   */
+  besideOthers?: () => boolean;
   /**
    * `$STATE_DIR` — the per-PROJECT cross-run state directory (#2200), shared by
    * every workflow in the project and pre-created by the executor. A run-level

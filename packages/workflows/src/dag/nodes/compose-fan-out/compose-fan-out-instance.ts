@@ -32,6 +32,7 @@ import {
   rootFailures,
   type ForwardedFailure,
 } from '../../../executor-shared';
+import { sharedHold } from '../../attempt-checkout';
 import { runLayers } from '../../run-layers';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
@@ -200,6 +201,8 @@ function instanceRunContext(
     platform: ctx.platform,
     conversationId: ctx.conversationId,
     cwd: ctx.cwd,
+    // Instances run beside each other.
+    checkoutHold: sharedHold(ctx.checkoutHold),
     workflowSourceRoots: ctx.workflowSourceRoots,
     runChildWorkflow: ctx.runChildWorkflow,
     execContext: ctx.execContext,

@@ -548,7 +548,7 @@ async function resultAfterExcursion(
   // A run that skips the checkout rule is exposed from its start; one the rule judges is
   // exposed only to a writer that ignores it, after its returns node.
   if (!mutatesCheckout) moveAway();
-  await observeReturnsCheckout(ctx, 'judge', { state: 'completed' }, undefined);
+  await observeReturnsCheckout(ctx, 'judge', { state: 'completed' }, false);
   if (mutatesCheckout) moveAway();
   return { x, held: (await sampleResultCommit(run, 'run-1')).resultCommit };
 }
@@ -603,7 +603,7 @@ test('a result holds at no commit when its checkout moved and came back while th
       { ...run, stepNamePrefix: '' },
       'judge',
       { state: 'completed' },
-      undefined
+      false
     );
     expect((await sampleResultCommit(run, 'run-1')).resultCommit).toEqual({
       held: false,

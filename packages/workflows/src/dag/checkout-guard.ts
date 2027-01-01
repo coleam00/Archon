@@ -389,6 +389,12 @@ export function isCheckoutGuarded(node: DagNode): boolean {
   return node.mutates_checkout === false && (isExecNode(node) || isAgentNode(node));
 }
 
+/** Decide before splitting off waits. An unguarded sibling may write during a guarded step. */
+export function hasMixedCheckoutGuards(layer: readonly DagNode[]): boolean {
+  const guarded = layer.filter(isCheckoutGuarded).length;
+  return guarded > 0 && guarded < layer.length;
+}
+
 /** The paths whose status or content differs; none when either side could not be read. */
 function changedPaths(
   before: CheckoutSnapshot | undefined,

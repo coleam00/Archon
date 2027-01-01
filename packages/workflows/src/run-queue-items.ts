@@ -16,7 +16,8 @@ import {
   attentionRevision,
   pausedAttentionWait,
   pausedEventWait,
-  pausedUsageLimitWait,
+  pausedWait,
+  readSourceRelease,
   SUBRUN_METADATA_KEYS,
   type QueuedRunAttention,
   type WorkflowItem,
@@ -136,6 +137,11 @@ export function toAttentionQueueItems(
     : [pausedRunItem(run, attention, sources)];
 }
 
+/** When the pause a paused run is in began, or null when its row records no time for it. */
+function pausedSince(run: WorkflowRun): string | null {
+  return readSourceRelease(run.metadata)?.releasedAt ?? pausedWait(run)?.waitingSince ?? null;
+}
+
 /** The one item a paused run holds. */
 function pausedRunItem(
   run: WorkflowRun,
@@ -149,7 +155,7 @@ function pausedRunItem(
     priority: sources.priority,
     revision: wait === undefined ? 1 : attentionRevision(wait),
     labels: wait === undefined ? {} : attentionLabels(wait),
-    pausedAt: (wait ?? pausedUsageLimitWait(run))?.waitingSince ?? null,
+    pausedAt: pausedSince(run),
   };
   const held = heldRun(run, sources);
   switch (attention.kind) {
