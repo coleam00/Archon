@@ -16,7 +16,11 @@ import { workflowSourceSchema } from './workflow';
 
 const valuesSchema = z.array(z.string().min(1)).min(1);
 
-/** A run matches when each given field lists its value. An empty filter matches every run. */
+/**
+ * A run matches when each given field lists its value. An empty filter matches every run.
+ * `workflow` lists workflows of the declaring pack by their `name:`, the same in the project
+ * and installed: another pack's run, or one that recorded no pack, never matches it.
+ */
 const runFilterSchema = z.strictObject({
   workflow: valuesSchema.optional(),
   status: z.array(workflowRunStatusSchema).min(1).optional(),
@@ -47,6 +51,10 @@ const timePointSchema = z.union([
 ]);
 export type ItemMetricTimePoint = z.infer<typeof timePointSchema>;
 
+/**
+ * The workflow keys group by the declaring pack's own workflow, by its `name:`. The group is
+ * null when the item's first or last run is another pack's or recorded no pack.
+ */
 export const itemMetricGroupBySchema = z.enum([
   'first_run.workflow',
   'last_run.workflow',

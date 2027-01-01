@@ -11,6 +11,7 @@ const parallelRun: Run = {
   projectId: 'project-parallel',
   projectName: 'Archon',
   cost: null,
+  tokens: null,
   conversationId: null,
   conversationPlatformId: null,
   workerPlatformId: null,
