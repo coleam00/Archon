@@ -36,7 +36,7 @@ All six take the full run id, not the short one. `archon workflow runs --json` l
 
 ## The run failed
 
-Read the error with `workflow get`. Fix the cause, then `resume`. The nodes that completed are not paid for again.
+Read the error with `workflow get`, which also names how to go on. Fix the cause, then `resume`. The nodes that completed are not paid for again.
 
 Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`.
 

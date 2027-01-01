@@ -1744,6 +1744,44 @@ describe('workflow get', () => {
     expect(consoleSpy).toHaveBeenCalledWith('  Start:  (not recorded)');
   });
 
+  it('says under Next how a failed run goes on, and nothing of a completed one', async () => {
+    const next = async (
+      run: Partial<WorkflowRun>,
+      host = createTestWorkflowHost()
+    ): Promise<string[]> => {
+      consoleSpy.mockClear();
+      await queueRun({ id: 'run-next', workflow_name: 'build', started_at: new Date(), ...run });
+      expect(await getRun(host, 'run-next')).toBe(0);
+      const lines: string[] = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0]));
+      const at = lines.findIndex(line => line.startsWith('  Next:'));
+      const rest = at === -1 ? [] : lines.slice(at);
+      const end = rest.findIndex((line, index) => index > 0 && !line.startsWith('    '));
+      return end === -1 ? rest : rest.slice(0, end);
+    };
+    const failed = { status: 'failed', metadata: {} } as const;
+    expect(await next({ ...failed, working_path: null })).toEqual([
+      '  Next:',
+      '    it cannot be resumed: it failed before its checkout was prepared',
+      expect.stringMatching(/^    to clear this, .*archon workflow restart --run run-next$/),
+      expect.stringMatching(/^    or .*archon workflow abandon --run run-next$/),
+    ]);
+    expect(await next({ ...failed, working_path: tmpdir() })).toEqual([
+      '  Next:',
+      expect.stringMatching(/^    to clear this, .*archon workflow resume --run run-next$/),
+      expect.stringMatching(/^    or .*archon workflow restart --run run-next$/),
+      expect.stringMatching(/^    or .*archon workflow abandon --run run-next$/),
+    ]);
+    expect(await next({ status: 'completed', metadata: {} })).toEqual([]);
+
+    const host = createTestWorkflowHost();
+    host.deps.store.readRunRepair = async () => {
+      throw new Error('this read fails');
+    };
+    expect(await next({ ...failed, working_path: tmpdir() }, host)).toEqual([
+      '  Next: (unavailable)',
+    ]);
+  });
+
   const stops: [string, WorkflowRun['status'], Record<string, unknown>, string | null][] = [
     [
       'names an interrupt by the operator',

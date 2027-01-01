@@ -7,6 +7,8 @@
 import { createLogger } from '@archon/paths';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import { observeRunOwners, unfinishedSubRuns } from '@archon/workflows/owner-observation';
+import { readFailedResume } from '@archon/workflows/failed-run-resume';
+import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
 import type { RunRead } from '@archon/workflows/run-document';
 import type { ListedProject } from '@archon/workflows/run-fields';
 import type { ListedRunRow } from '@archon/workflows/run-list';
@@ -156,6 +158,11 @@ export function runReader({ store, isolation, codebases }: RunReadDeps): RunRead
         project: await projectOf(run.codebase_id),
         attentionItems: needs.unread?.what === 'attention' ? undefined : needs.items,
         capacityWait: await readCapacityWaitNow(store, run),
+        wayOn: await optionalFact(run.id, 'way_on', async () =>
+          run.status === 'failed'
+            ? readFailedRunWayOn(store, run, await readFailedResume(store, run, history.events))
+            : null
+        ),
         requestedBy: await optionalFact(run.id, 'requested_by', () =>
           readRequestingRun(store, run)
         ),

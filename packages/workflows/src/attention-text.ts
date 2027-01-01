@@ -17,6 +17,7 @@ import {
   unreadTriggerFilesLines,
 } from './trigger-file-text';
 import {
+  abandonFailedText,
   failedRunAdvice,
   RESTART_REPEATS,
   runFailedLines,
@@ -506,7 +507,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
       ...(item.item
         ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
         : []),
-      `abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+      abandonFailedText(runId),
     ]),
     show,
     readItem,

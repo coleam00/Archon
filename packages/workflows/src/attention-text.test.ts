@@ -198,7 +198,8 @@ describe('how a failed run goes on', () => {
     "start it again with a new request on that pull request, made as the first one was (a comment there, or runStart with pullRequest), which runs every step again, the completed ones too: it ran on a pull request's head, which a restart from its record cannot read";
   const otherInputs =
     'or start over with other inputs, which runs every step again, the completed ones too: archon workflow run --workflow build --project <project> --supersedes run-9 --input <name>=<value>';
-  const abandonIt = 'or abandon it: archon workflow abandon --run run-9';
+  const abandonIt =
+    'or abandon the run, which closes this and removes its worktree if it has one: archon workflow abandon --run run-9';
 
   test('one that can be resumed leads with the resume, and its restart says it repeats steps', () => {
     const failed = { error: 'boom', resumeRefusal: null };
@@ -208,7 +209,7 @@ describe('how a failed run goes on', () => {
       `or ${fromRecord}`,
       otherInputs,
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
-      'or abandon the run, which closes this and removes its worktree: archon workflow abandon --run run-9',
+      abandonIt,
       'show the run: archon workflow get run-9',
       'read the item: archon workflow runs --item-of run-9',
     ]);
@@ -339,7 +340,7 @@ describe('how a failed run goes on', () => {
       "timer nightly started it on no item, so nothing else shows this failure; the timer's next run that completes clears it",
       resume.replace('resume it;', 'resume the newest run;'),
       `or ${fromRecord.replace('start it', 'start the newest run')}`,
-      'or abandon the newest run, which closes all 3 failures: archon workflow abandon --run run-9',
+      'or abandon the newest run, which closes all 3 failures and removes its worktree if it has one: archon workflow abandon --run run-9',
       'show the run: archon workflow get run-9',
     ]);
     const once = attentionItemWithoutRunLines({ ...entry, timer: { ...timer, count: 1 } });

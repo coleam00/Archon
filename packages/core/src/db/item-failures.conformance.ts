@@ -6,13 +6,17 @@
  * share one second.
  */
 import { expect, test } from 'bun:test';
+import { tmpdir } from 'node:os';
 import {
   listAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
 } from '@archon/workflows/attention-queue';
 import { readItemOfRun } from '@archon/workflows/item-read';
-import { readRefusedResume } from '@archon/workflows/refused-resume';
+import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
+import { readFailedRunWayOn, refusedResume } from '@archon/workflows/failed-run-way-on';
+import { failedRunWayOnLines } from '@archon/workflows/run-failed-text';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
@@ -52,7 +56,12 @@ const FAILURES = {
 type FailureKind = keyof typeof FAILURES;
 const KINDS = Object.keys(FAILURES) as FailureKind[];
 
-async function fail(harness: Harness, kind: FailureKind, key: string): Promise<string> {
+async function fail(
+  harness: Harness,
+  kind: FailureKind,
+  key: string,
+  path?: string
+): Promise<string> {
   const { store } = harness;
   const id = await createOnItem(harness, 'build', key, FAILURES[kind].observes);
   if (kind === 'launch') {
@@ -62,7 +71,7 @@ async function fail(harness: Harness, kind: FailureKind, key: string): Promise<s
     });
     return id;
   }
-  await store.claimPendingWorkflowRun(id);
+  await store.claimPendingWorkflowRun(id, path);
   await store.failWorkflowRun(id, 'boom');
   return id;
 }
@@ -100,10 +109,16 @@ export async function listed(harness: Harness, key: string, scope?: Scope): Prom
   );
 }
 
-/** What the page of failed run `runId` says once its resume is refused. */
-async function pageOf({ store }: Harness, runId: string) {
+/** What failed run `runId` says when it is read on its own, and whether its page restarts it. */
+async function saidBy({ store }: Harness, runId: string) {
   const run = await store.getWorkflowRun(runId);
-  return run && readRefusedResume(store, run, { resumeRefusal: 'max_iterations' });
+  if (run === null) throw new Error(`no run ${runId}`);
+  const events = (await store.listEventsForRuns([runId], FAILED_RUN_EVENT_TYPES)).get(runId) ?? [];
+  const wayOn = await readFailedRunWayOn(store, run, await readFailedResume(store, run, events));
+  return {
+    lines: wayOn === null ? [] : failedRunWayOnLines(runId, wayOn),
+    restartable: refusedResume(runId, wayOn, { page: true })?.restartable,
+  };
 }
 
 const standing = async (harness: Harness, runId: string) =>
@@ -237,6 +252,24 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
     }
   );
 
+  withHarness('a listed failure says of itself what its entry says', async harness => {
+    const cases = [
+      ...KINDS.map(kind => ({ kind, path: undefined, goesOnBy: 'restart' })),
+      { kind: 'step' as const, path: tmpdir(), goesOnBy: 'resume' },
+    ];
+    for (const { kind, path, goesOnBy } of cases) {
+      const key = `said-${kind}-${goesOnBy}`;
+      const failed = await fail(harness, kind, key, path);
+      const [entry] = await entriesOn(harness, key);
+      if (entry?.kind !== 'stopped' && entry?.kind !== 'run_failed')
+        throw new Error(`no failure is listed on ${key}`);
+      const { lines } = await saidBy(harness, failed);
+      expect(lines.join('\n')).toContain(`archon workflow ${goesOnBy} --run ${failed}`);
+      expect(lines.join('\n')).toContain(`archon workflow abandon --run ${failed}`);
+      expect(attentionItemWithoutRunLines(entry)).toEqual(expect.arrayContaining(lines));
+    }
+  });
+
   withHarness('of several failures listed, the item stands at the last started', async harness => {
     const first = await fail(harness, 'step', 'several');
     const second = await failOnItem(harness, 'review', 'several');
@@ -285,7 +318,9 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
           const during = async (state: string) => {
             expect(await listed(harness, key), `${key} ${state}`).toEqual([]);
             expect(await listed(harness, key, { shown: [failed], changed: [] })).toEqual([]);
-            expect(await pageOf(harness, failed), state).toMatchObject({ restartable: false });
+            const said = await saidBy(harness, failed);
+            expect(said.restartable, state).toBe(false);
+            expect(said.lines.join('\n'), state).not.toContain('workflow restart');
           };
           const holder = start();
           await store.admitResourceStart({ ...holder, resource: 'plan' });
@@ -322,7 +357,7 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
             await store.cancelWorkflowRun(runId);
             expect(await listed(harness, key), key).toContain(ref);
             expect(await listed(harness, key, scope)).toContain(ref);
-            expect(await pageOf(harness, failed)).toMatchObject({ restartable: true });
+            expect(await saidBy(harness, failed)).toMatchObject({ restartable: true });
           }
         }
       }
@@ -538,12 +573,12 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
   withHarness('a superseding run repairs a failure as a restart does', async harness => {
     const { store } = harness;
     const failed = await fail(harness, 'step', 'superseded');
-    expect(await pageOf(harness, failed)).toMatchObject({ restartable: true });
+    expect(await saidBy(harness, failed)).toMatchObject({ restartable: true });
     const next = await supersede(harness, failed, 'superseded');
     expect(await listed(harness, 'superseded')).toEqual([]);
-    const superseded = await pageOf(harness, failed);
-    expect(superseded?.restartable).toBe(false);
-    expect(superseded?.lines.join('\n')).toContain(next);
+    const superseded = await saidBy(harness, failed);
+    expect(superseded.restartable).toBe(false);
+    expect(superseded.lines.join('\n')).toContain(next);
     await claimAndFail(harness, next);
     expect(await listed(harness, 'superseded')).toEqual([`stopped:${next}`]);
     // A run that adopts the failed one is a step like any other, and hides nothing.

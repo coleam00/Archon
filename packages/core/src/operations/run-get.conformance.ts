@@ -62,25 +62,28 @@ export function runGetConformance(host: ConformanceHost): void {
         .id;
     });
 
-    async function running(input: Partial<NewRun> = {}): Promise<string> {
+    async function running(input: Partial<NewRun> = {}, path?: string): Promise<string> {
       const run = await host.store.createWorkflowRun({
         workflow_name: 'build',
         user_message: 'Fix the login form\nIt fails.',
         codebase_id: projectId,
         ...input,
       });
-      await host.store.claimPendingWorkflowRun(run.id);
+      await host.store.claimPendingWorkflowRun(run.id, path);
       return run.id;
     }
     /** A run whose node `checks` failed, after `plan`, with `publish` never reached. */
-    async function failed(input: Partial<NewRun> = {}): Promise<string> {
-      const id = await running({
-        ...input,
-        metadata: {
-          [RUN_GRAPH_METADATA_KEY]: { node_ids: ['plan', 'checks', 'publish'] },
-          ...input.metadata,
+    async function failed(input: Partial<NewRun> = {}, path?: string): Promise<string> {
+      const id = await running(
+        {
+          ...input,
+          metadata: {
+            [RUN_GRAPH_METADATA_KEY]: { node_ids: ['plan', 'checks', 'publish'] },
+            ...input.metadata,
+          },
         },
-      });
+        path
+      );
       const end = (path: string, lifecycle: Parameters<typeof finishNodeExecution>[1]) =>
         host.store.persistWorkflowEvent(
           serializeNodeStateRecord(
@@ -148,6 +151,24 @@ export function runGetConformance(host: ConformanceHost): void {
         }),
         { nodeId: 'publish', state: 'pending' },
       ]);
+    });
+
+    test('a failed run that cannot be resumed says why and how to go on, and no other run does', async () => {
+      const refused = await failed();
+      expect((await get(refused)).refusedResume).toEqual({
+        lines: [
+          'it cannot be resumed: it failed before its checkout was prepared',
+          expect.stringContaining(`archon workflow restart --run ${refused}`),
+          expect.stringContaining(`archon workflow abandon --run ${refused}`),
+        ],
+        restartable: true,
+      });
+      const completed = await running();
+      await host.store.completeWorkflowRun(completed, { duration_ms: 1 });
+      const checkout = join(host.home, 'failed-checkout');
+      await mkdir(checkout);
+      for (const id of [await failed({}, checkout), completed])
+        expect(await get(id)).toMatchObject({ refusedResume: null, unread: [] });
     });
 
     test('verbose adds what each node gave, and throughput what the agents did', async () => {
