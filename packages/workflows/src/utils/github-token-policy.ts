@@ -1,5 +1,5 @@
 /**
- * Per-user GitHub token policy for workflow subprocesses.
+ * Per-user GitHub token policy for what a run or a chat turn executes.
  *
  * Prevents a workflow run from silently inheriting the shared org (or another
  * user's) GitHub credentials through `process.env`. When per-user GitHub is
@@ -38,26 +38,14 @@ import {
   gitConfigParameter,
 } from '@archon/git/credential-helper-env';
 import {
-  GH_DOTCOM_TOKEN_KEYS,
   GH_ENTERPRISE_TOKEN_KEYS,
+  GITHUB_TOKEN_KEYS,
+  type STORED_LOGIN_KEYS,
   ghTokenKeysForHost,
 } from '@archon/paths/github-token-env';
 
-/**
- * Every env var gh reads a token from: github.com, GitHub Enterprise Server, and
- * Copilot. A per-user run sets each one itself, so none of the host's reaches it.
- */
-const SENSITIVE_KEYS = [
-  ...GH_DOTCOM_TOKEN_KEYS,
-  ...GH_ENTERPRISE_TOKEN_KEYS,
-  'COPILOT_GITHUB_TOKEN',
-] as const;
-
-/** Where the scrub sends gh and git instead of the host's stored logins. */
-const STORED_LOGIN_KEYS = ['GH_CONFIG_DIR', 'GIT_CONFIG_PARAMETERS'] as const;
-
 const clearedTokens = (): Record<string, string> =>
-  Object.fromEntries(SENSITIVE_KEYS.map(key => [key, '']));
+  Object.fromEntries(GITHUB_TOKEN_KEYS.map(key => [key, '']));
 
 export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   const v = env.ARCHON_ALLOW_ORG_GITHUB_TOKEN_FALLBACK;
@@ -65,7 +53,8 @@ export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env):
 }
 
 /**
- * The scrub for a per-user run with no personal token.
+ * The scrub: no GitHub login at all. For a per-user run with no personal token, and a chat turn
+ * that has no project or no identified sender (`withTurnGithubAccess` in `@archon/core`).
  *
  * Emptying the token keys is not enough on its own: `gh` treats an empty GH_TOKEN
  * as unset and falls back to the host's stored login (hosts.yml or the keyring),
@@ -89,7 +78,7 @@ export function isOrgTokenFallbackAllowed(env: NodeJS.ProcessEnv = process.env):
  * codebase env entry for it is replaced: it is git's internal channel, not
  * project configuration.
  */
-function scrubbedGithubEnv(env: NodeJS.ProcessEnv): Record<string, string> {
+export function scrubbedGithubEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   // Typed by STORED_LOGIN_KEYS, so the redirects and the list `loadCliEnv` protects
   // cannot drift apart: a missing or extra key fails to compile.
   const redirects: Record<(typeof STORED_LOGIN_KEYS)[number], string> = {
@@ -173,17 +162,3 @@ export function resolveGithubTokenOverrides(
 
   return { kind: 'scrubbed', env: scrubbedGithubEnv(env) };
 }
-
-/** Exported for tests + audit logging — never inject these as user data. */
-export const GITHUB_TOKEN_KEYS: readonly string[] = SENSITIVE_KEYS;
-
-/**
- * Every key that carries a run's GitHub identity: the tokens and the keys that
- * redirect gh's and git's stored logins (the scrub's, and a connected user's git
- * helper). Inside a run, Archon's env files must not replace any of
- * them (see `loadCliEnv`). Only the token keys are secrets.
- */
-export const RUN_GITHUB_IDENTITY_KEYS: readonly string[] = [
-  ...SENSITIVE_KEYS,
-  ...STORED_LOGIN_KEYS,
-];
