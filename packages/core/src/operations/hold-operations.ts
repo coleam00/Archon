@@ -42,6 +42,7 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   queuedStartDrainFailureSchema,
   queuedStartRefusedSchema,
+  queuedStartRetryingSchema,
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
@@ -234,15 +235,16 @@ export function openedBy(
 /**
  * What a withdrawal or allow left and started: `stillHeld` and `waitingHosts` as `openedBy` reads
  * them at the write, then the hosts the drain after it drained, the starts it refused, which only
- * starting them again answers, the drains that failed, which a later drain can clear, and
- * `undrainedHosts`: the `waitingHosts` that drain did not cover, which wait for their own
- * host's drain.
+ * starting them again answers, those it put back to be prepared again, the drains that failed,
+ * which a later drain can clear, and `undrainedHosts`: the `waitingHosts` that drain did not
+ * cover, which wait for their own host's drain.
  */
 const opened = {
   stillHeld: z.array(heldStartSchema),
   waitingHosts: z.array(z.string()),
   drainedHosts: z.array(z.string()),
   refusedStarts: z.array(queuedStartRefusedSchema),
+  retryingStarts: z.array(queuedStartRetryingSchema),
   failures: z.array(queuedStartDrainFailureSchema),
   undrainedHosts: z.array(z.string()),
 };
@@ -255,6 +257,7 @@ async function startOpened(deps: HoldDeps, before: readonly HeldStart[]) {
     ...left,
     drainedHosts: drained.hostIds,
     refusedStarts: drained.refusedStarts,
+    retryingStarts: drained.retryingStarts,
     failures: drained.failures,
     undrainedHosts: undrainedHosts(left.waitingHosts, drained),
   };

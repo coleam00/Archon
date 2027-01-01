@@ -1068,6 +1068,11 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_i
 -- The project the start is in, so placing it needs no folder. No foreign key: a start outlives
 -- its project's registration. NULL when its folder gave none, and on an older binary's start.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS codebase_id UUID;
+-- How many preparations of a waiting start failed, and before when no next one begins; both NULL
+-- when none failed. Read only while the start is owed. An older binary ignores them: it may prepare
+-- the start before its time, or refuse it at its first failure.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS preparation_attempts INTEGER;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS preparation_retry_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 

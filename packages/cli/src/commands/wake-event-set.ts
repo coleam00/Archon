@@ -10,11 +10,12 @@ import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import type { RecordedStart } from '@archon/workflows/recorded-starts';
 import { startText } from '@archon/workflows/start-commands';
 import { writeNdjsonLine } from '../utils/stdout';
+import type { WebhookAddress } from './wake-webhook-address';
 
 /**
  * Observes open item waits and the bindings' reads through the owned sources that declare
- * `observe`: on each source's interval, and at once when a delivery a server took
- * rings for them. Hands each start it admits to its executor.
+ * `observe`: on each source's interval, and at once when a delivery rings for them, taken by a
+ * server or at a watch's own address. Hands each start it admits to its executor.
  */
 export interface WakeObservation {
   observer: ItemWaitObserver;
@@ -22,7 +23,9 @@ export interface WakeObservation {
   events: Pick<EventSet, 'current'>;
   /** What it says when the process still names the old sources file. */
   notices: readonly TriggerFileReport[];
-  /** Records that this watcher ended on its own. */
+  /** The address a watch takes deliveries on, when the environment switches it on. */
+  webhookAddress?: WebhookAddress;
+  /** Stops taking deliveries, and records that this watcher ended on its own. */
   stop(): Promise<void>;
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
   /** Starts the clock and attention rules. */
@@ -161,11 +164,11 @@ async function announceObserving(
 
 /**
  * Says what changed in the set a wake runs: the sources it observes, for a watch, and each
- * fault or notice, once until it changes. Every fault goes into the pass's `errors`, so the
+ * fault or notice, or why its webhook address is off, once until it changes. Every fault goes into the pass's `errors`, so the
  * job's record keeps showing it, while the pass goes on with what does load.
  */
 export function eventSetReporter(
-  { observer, events, notices }: WakeObservation,
+  { observer, events, notices, webhookAddress }: WakeObservation,
   watch: boolean,
   json: boolean
 ): (errors: string[]) => Promise<boolean> {
@@ -180,7 +183,8 @@ export function eventSetReporter(
     );
     if (now !== observing) await announceObserving(observer, watch, json);
     observing = now;
-    const reports = [...notices, ...events.current.faults];
+    const off = webhookAddress?.state().problem;
+    const reports = [...notices, ...events.current.faults, ...(off ? [off] : [])];
     for (const { file, reason, fix } of reports) {
       errors.push(reason);
       if (told.has(reason)) continue;

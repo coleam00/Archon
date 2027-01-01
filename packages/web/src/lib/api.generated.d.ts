@@ -3475,7 +3475,7 @@ export interface paths {
          *     - `not_retryable`: The refused start cannot be started again: neither it nor its message was kept, the message cannot be mapped now, or the trigger file that made it was removed or changed since. The message says what to do instead.
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the start startId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
-         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
          *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
          */
         409: {
@@ -4484,7 +4484,7 @@ export interface paths {
          *     - `no_start_user`: Neither the caller nor the run names a user to start it as. The message says how to name one.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
-         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
          */
         409: {
           headers: {
@@ -4600,7 +4600,7 @@ export interface paths {
          * @description - `continuation_refused`: The run that adopt or supersedes names cannot be continued by this start. The message says why.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
-         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
          */
         409: {
           headers: {
@@ -5770,7 +5770,7 @@ export interface paths {
          *     - `binding_unusable`: The repository's binding was found, but it cannot start the item. The message says what to fix.
          *     - `refused`: The start was recorded, but preparation or admission did not accept it, so it does not run. reason gives the cause; fix it, then do what the message says.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
-         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again and the command that does now.
+         *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
          */
         409: {
           headers: {
@@ -14987,6 +14987,10 @@ export interface components {
               /** @enum {string} */
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
+              retry: {
+                attempts: number;
+                at: string;
+              } | null;
               retryable: boolean;
               refusal: {
                 reason: string;
@@ -15231,6 +15235,10 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retry: {
+            attempts: number;
+            at: string;
+          } | null;
           retryable: boolean;
           refusal: {
             reason: string;
@@ -15992,6 +16000,10 @@ export interface components {
               /** @enum {string} */
               status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
               error: string | null;
+              retry: {
+                attempts: number;
+                at: string;
+              } | null;
               retryable: boolean;
               refusal: {
                 reason: string;
@@ -16154,6 +16166,10 @@ export interface components {
                 /** @enum {string} */
                 status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
                 error: string | null;
+                retry: {
+                  attempts: number;
+                  at: string;
+                } | null;
                 retryable: boolean;
                 refusal: {
                   reason: string;
@@ -16456,6 +16472,7 @@ export interface components {
             by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
+            notBefore?: string;
           };
         }
       | {
@@ -16661,6 +16678,10 @@ export interface components {
                 /** @enum {string} */
                 status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
                 error: string | null;
+                retry: {
+                  attempts: number;
+                  at: string;
+                } | null;
                 retryable: boolean;
                 refusal: {
                   reason: string;
@@ -16919,6 +16940,9 @@ export interface components {
           observed: boolean | null;
           everySeconds: number | null;
           delivered: boolean | null;
+          /** @enum {string|null} */
+          addressTakes: 'all' | 'some' | 'none' | 'refused' | null;
+          addressNote: string | null;
           keptBy: string[];
           reason: string | null;
           lastRead: string | null;
@@ -17006,6 +17030,14 @@ export interface components {
         at: string;
         record: string;
         differences: string[];
+        webhookAddress: {
+          url?: string;
+          problem?: {
+            file: string;
+            reason: string;
+            fix: string;
+          };
+        } | null;
       }[];
       faults: {
         file: string;
@@ -18352,6 +18384,10 @@ export interface components {
             /** @enum {string} */
             status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
             error: string | null;
+            retry: {
+              attempts: number;
+              at: string;
+            } | null;
             retryable: boolean;
             refusal: {
               reason: string;
@@ -18706,6 +18742,7 @@ export interface components {
             by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
+            notBefore?: string;
           };
         }
       | {
@@ -18745,6 +18782,10 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retry: {
+            attempts: number;
+            at: string;
+          } | null;
           retryable: boolean;
           refusal: {
             reason: string;
@@ -19051,6 +19092,7 @@ export interface components {
             by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
+            notBefore?: string;
           };
         }
       | {
@@ -21164,6 +21206,10 @@ export interface components {
           bindingId: string;
           preparing: boolean;
           problem: string | null;
+          retry: {
+            attempts: number;
+            at: string;
+          } | null;
           holds: {
             id: string;
             target:
@@ -22140,6 +22186,10 @@ export interface components {
           /** @enum {string} */
           status: 'pending' | 'preparing' | 'failed' | 'rejected' | 'unmatched' | 'complete';
           error: string | null;
+          retry: {
+            attempts: number;
+            at: string;
+          } | null;
           retryable: boolean;
           refusal: {
             reason: string;
@@ -22459,6 +22509,7 @@ export interface components {
             by: 'this_server' | 'installed_version' | 'running_process' | 'nothing' | 'unknown';
             command: string;
             wakeWith?: string[];
+            notBefore?: string;
           };
         }
       | {
@@ -23756,6 +23807,19 @@ export interface components {
         retryable: boolean;
         lines: string[];
       }[];
+      retryingStarts: {
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string;
+        workflow: string;
+        problem: string;
+        retry: {
+          attempts: number;
+          at: string;
+        };
+        lines: string[];
+      }[];
       failures: {
         hostId?: string;
         /** @enum {boolean} */
@@ -24810,6 +24874,11 @@ export interface components {
             cwd: string | null;
             itemKey: string | null;
             receivedAt: string;
+            problem: string | null;
+            retry: {
+              attempts: number;
+              at: string;
+            } | null;
           }
         | {
             /** @enum {string} */
@@ -25004,6 +25073,19 @@ export interface components {
         standsAlone?: boolean;
         laterRun?: string;
         retryable: boolean;
+        lines: string[];
+      }[];
+      retryingStarts: {
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        hostId: string;
+        workflow: string;
+        problem: string;
+        retry: {
+          attempts: number;
+          at: string;
+        };
         lines: string[];
       }[];
       failures: {
@@ -25318,6 +25400,11 @@ export interface components {
                 cwd: string | null;
                 itemKey: string | null;
                 receivedAt: string;
+                problem: string | null;
+                retry: {
+                  attempts: number;
+                  at: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -25512,6 +25599,19 @@ export interface components {
             standsAlone?: boolean;
             laterRun?: string;
             retryable: boolean;
+            lines: string[];
+          }[];
+          retryingStarts: {
+            startId: string | null;
+            receiptId: string;
+            bindingId: string;
+            hostId: string;
+            workflow: string;
+            problem: string;
+            retry: {
+              attempts: number;
+              at: string;
+            };
             lines: string[];
           }[];
           failures: {
@@ -25735,6 +25835,11 @@ export interface components {
                 cwd: string | null;
                 itemKey: string | null;
                 receivedAt: string;
+                problem: string | null;
+                retry: {
+                  attempts: number;
+                  at: string;
+                } | null;
               }
             | {
                 /** @enum {string} */
@@ -25929,6 +26034,19 @@ export interface components {
             standsAlone?: boolean;
             laterRun?: string;
             retryable: boolean;
+            lines: string[];
+          }[];
+          retryingStarts: {
+            startId: string | null;
+            receiptId: string;
+            bindingId: string;
+            hostId: string;
+            workflow: string;
+            problem: string;
+            retry: {
+              attempts: number;
+              at: string;
+            };
             lines: string[];
           }[];
           failures: {
@@ -26956,6 +27074,11 @@ export interface components {
         hostId: string | null;
         workflow: string | null;
         receivedAt: string;
+        problem: string | null;
+        retry: {
+          attempts: number;
+          at: string;
+        } | null;
       }[];
       preparing: {
         /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -28087,6 +28210,11 @@ export interface components {
         hostId: string | null;
         workflow: string | null;
         receivedAt: string;
+        problem: string | null;
+        retry: {
+          attempts: number;
+          at: string;
+        } | null;
       }[];
       preparing: {
         /** @description The start's id, which its run has too; null for one an older version recorded */

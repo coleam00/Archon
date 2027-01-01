@@ -91,6 +91,8 @@ export interface LoadedPlugin {
   unservedBindings: readonly UnservedBinding[];
   /** Set when the source's deliveries ring bells; see `WebhookSourcePlugin.bells`. */
   bells?: { readonly remoteAliases: Readonly<Record<string, string>> };
+  /** Why it has none, when its plugin says; see `WebhookSourcePlugin.noBells`. */
+  noBells?: string;
 }
 
 function isWebhookSourcePlugin(value: unknown): value is WebhookSourcePlugin {
@@ -163,12 +165,14 @@ const keptSchema = z.object({
 function loadedPlugin(plugin: WebhookSourcePlugin): LoadedPlugin {
   const described = z.array(sourceBindingDescriptionSchema).safeParse(plugin.bindings ?? []);
   const bells = sourceBellsSchema.optional().safeParse(plugin.bells);
+  const noBells = z.string().min(1).optional().safeParse(plugin.noBells);
   const kept = keptSchema.optional().safeParse(plugin.kept);
-  if (!described.success || !bells.success || !kept.success)
+  if (!described.success || !bells.success || !noBells.success || !kept.success)
     throw new Error(
       `module: the plugin describes itself wrongly: ${[
         ...(described.success ? [] : [problemsText(described.error, 'bindings')]),
         ...(bells.success ? [] : [problemsText(bells.error, 'bells')]),
+        ...(noBells.success ? [] : [problemsText(noBells.error, 'noBells')]),
         ...(kept.success ? [] : [problemsText(kept.error, 'kept')]),
       ].join('; ')}`
     );
@@ -195,5 +199,6 @@ function loadedPlugin(plugin: WebhookSourcePlugin): LoadedPlugin {
       reads.length === 0 ? [{ bindingId, reason: unserved ?? 'its plugin names no read' }] : []
     ),
     ...(bells.data && { bells: bells.data }),
+    ...(noBells.data && { noBells: noBells.data }),
   };
 }

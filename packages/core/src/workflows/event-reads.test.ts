@@ -72,6 +72,7 @@ function install(
     sources: {
       hasSource: () => true,
       receive: async () => 'accepted',
+      ring: async () => 'rung',
       events: { current: set, refresh: async () => set },
       get observing() {
         return [forge];
