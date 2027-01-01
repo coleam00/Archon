@@ -48,6 +48,7 @@ function transition(
     loopPath: [],
     skipReason: null,
     skipExpr: null,
+    binding: null,
     costUsd: null,
     costPartial: false,
     costScope: null,
