@@ -51,7 +51,7 @@ These runs read their files as they are on disk instead: one with `--no-worktree
 
 `archon validate workflows` and `archon workflow test` read the folder you are in as it is, so they can pass on a file that a run would not use. `archon workflow dry-run` reads the two layers, with the uncommitted files of the folder you are in. It does not find a workflow that is committed only on your branch.
 
-`archon workflow get <run-id>` prints the commit and the local files a run took its workflow from.
+`archon workflow get <run-id>` prints the commit and the local files a run took its workflow from. It also prints each Archon version that ran the run.
 
 ## Give a new worktree what git does not have
 

@@ -133,7 +133,7 @@ test('a start and its isolated child each report the worktree left locked', asyn
         origin: { conversationId: conversation.id },
         codebase_id: codebase.id,
         user_message: '',
-        metadata: { workflow_source: preparedWorkflowSourceRecord(source) },
+        metadata: { workflow_source: preparedWorkflowSourceRecord(source, {}) },
       },
       execution: {
         cwd: repo,
