@@ -43,7 +43,7 @@ on:
       - packages/core/src/services/windows-run-job*
 
 env:
-  BUN_VERSION: '1.4.5'
+  BUN_VERSION: '1.5.0'
 
 # Called from test.yml, `github.workflow` and `github.ref` are the caller's, so the caller's own
 # group would match and GitHub would cancel the call as a deadlock; the prefix keeps them apart.

@@ -34,7 +34,7 @@ function runDecision(
   cwd = process.cwd(),
   args: readonly string[] = [],
   env: Record<string, string> = {}
-): { exitCode: number; stdout: string; stderr: string } {
+): { exitCode: number | null; stdout: string; stderr: string } {
   const eventDir = trackTempRoot(mkdtempSync(join(tmpdir(), 'run-suite-event-')));
   const eventPath = join(eventDir, 'event.json');
   writeFileSync(eventPath, JSON.stringify(payload));

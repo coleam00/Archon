@@ -67,8 +67,9 @@ async function bundledDocsSource(): Promise<string> {
  * Bundles `entry` into `<dir>/entry.js` with the module substitutes. The compile itself is
  * a second step (`compileBundle`): on Windows, an executable that `Bun.build({ compile })`
  * writes names its embedded entry without `.exe`, so `import.meta.main` is false and every
- * entry that gates on it (the server, the plugins) exits 0 doing nothing (Bun 1.4.5, probed on
- * windows-latest). The `bun build --compile` CLI keeps the name, so it does the compile.
+ * entry that gates on it (the server, the plugins) exits 0 doing nothing. That was seen on
+ * windows-latest with Bun 1.4.5; on 1.5.0 an executable cross-compiled on macOS still lacks the
+ * suffix, and it was not run. The `bun build --compile` CLI keeps the name, so it does the compile.
  */
 async function bundle(
   entry: string,
@@ -82,6 +83,9 @@ async function bundle(
     naming: 'entry.js',
     // Always minify, for release parity.
     minify: true,
+    // Bun replaces `process.env.NODE_ENV` while bundling, and since 1.5.0 with "production" unless
+    // told otherwise. The logger would then print raw JSON on a terminal, whatever the operator sets.
+    development: true,
     plugins: [
       {
         name: 'archon-bundled-modules',

@@ -112,7 +112,7 @@ function childEnv(
 function capture(
   command: string[],
   options: { cwd?: string; env?: Record<string, string | undefined> } = {}
-): { exitCode: number; output: string } {
+): { exitCode: number | null; output: string } {
   const result = Bun.spawnSync(command, {
     cwd: options.cwd,
     env: options.env ?? childEnv(),
