@@ -460,6 +460,10 @@ jobs:
           bun run --cwd packages/core test src/inspect-plugin.integration.test.ts
           bun run --cwd packages/core test src/providers/process-provider.test.ts
           bun run --cwd packages/providers test src/codex/app-server.test.ts
+      - name: Prove the macOS process table reader
+        run: |
+          bun run --cwd packages/paths test src/process-table.test.ts
+          bun run --cwd packages/core test src/services/leftover-processes.integration.test.ts
       # The compiled probe never skips under GitHub Actions, so it runs, and must pass, here.
       - name: Prove file store lifecycle and primitives, including a compiled binary
         run: bun run --cwd packages/workflows test src/file-store
