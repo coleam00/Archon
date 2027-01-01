@@ -13,7 +13,7 @@ import {
   type PackBindingRefusal,
 } from '@archon/workflows/pack-binding-rule';
 import { nearestPackBindings, packStages, packWorkflowName } from '@archon/workflows/pack-graph';
-import { packBindingKind, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
+import { kindedPackBinding, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { liveFiles } from '@archon/workflows/workflow-files';
@@ -216,9 +216,12 @@ function packStartInputProblems(binding: PackBinding, workflow: ResolvedWorkflow
     else if (workflow.inputs !== undefined || !('repo' in input || 'binding' in input))
       mapped.push(name);
   }
+  const kinded = kindedPackBinding(binding);
+  if (kinded.kind === 'clock' && kinded.binding.clock.input !== undefined)
+    mapped.push(kinded.binding.clock.input);
   return startedWorkflowInputProblems(
     { workflow },
     literals,
-    packBindingKind(binding) === 'fire' ? 'at-fire' : { mapped }
+    kinded.kind === 'fire' ? 'at-fire' : { mapped }
   );
 }

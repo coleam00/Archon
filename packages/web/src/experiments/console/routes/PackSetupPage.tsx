@@ -589,7 +589,7 @@ export function PackSetup({
         <h2 className={heading}>How work gets in</h2>
         {graph.entries.length === 0 ? (
           <p className="mt-1 text-console-12 text-text-tertiary">
-            The pack declares no timer, event or fire binding: a stage is started by hand.
+            The pack declares no timer, clock, event or fire binding: a stage is started by hand.
           </p>
         ) : (
           <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">

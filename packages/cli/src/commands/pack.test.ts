@@ -27,7 +27,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { readOrderBindings } from '@archon/core/workflows/trigger-files';
+import { readOrderBindings, readWatchedBindings } from '@archon/core/workflows/trigger-files';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   readAsksSettledBindings,
@@ -2363,6 +2363,114 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
         rule: `${bindingId ?? ''}.json`,
       },
     ]);
+  });
+});
+
+describe('archon pack bindings --apply: clock rules', () => {
+  const triggers = () => join(root, 'home', 'triggers');
+  const report = (at: string, days: string, mode: string) => `bindings:
+  report:
+    workflow: fixture-sweep
+    resource: report
+    overlap: queue
+    clock: { at: "${at}", days: ${days} }
+    inputs: { mode: ${mode} }
+`;
+  const applied = (extra: Partial<PackBindingsOptions> = {}) =>
+    appliedOf(() =>
+      packCommand('bindings', ['fixture'], options({ apply: true, json: true, ...extra }))
+    );
+  const rule = async () => {
+    const [entry, ...others] = (await readWatchedBindings(triggers())).clock;
+    expect(others).toEqual([]);
+    if (entry === undefined) throw new Error('Expected a clock rule');
+    return entry;
+  };
+  const trigger = async (...words: string[]) => {
+    const { status, output } = await captureCli(['trigger', ...words, '--cwd', cwd]);
+    if (status !== 0) throw new Error(output);
+  };
+  // No machine that runs this is there, so a zone an apply took from the machine would show.
+  const ZONE = 'Pacific/Chatham';
+
+  it('registers it and prints its next time and zone; --time-zone needs a clock binding', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    const { clocks, added } = await applied({ timeZone: ZONE });
+    expect(added).toHaveLength(1);
+    expect((await rule()).clock).toEqual({ at: '08:00', days: 'weekdays', timeZone: ZONE });
+    expect(clocks).toEqual([
+      {
+        bindingId: (await rule()).binding.bindingId,
+        name: 'report',
+        next: expect.stringContaining('T08:00:00+1'),
+        timeZone: ZONE,
+      },
+    ]);
+    logSpy.mockClear();
+    await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    const printed = logSpy.mock.calls.flat().join('\n');
+    for (const said of [clocks[0]?.next ?? '', ZONE, 'archon trigger set'])
+      expect(printed).toContain(said);
+
+    await writePack(RUN_ENDED_DECLARATION);
+    await asKnownUser();
+    await expect(applied({ timeZone: ZONE })).rejects.toThrow('none of the bindings written');
+  });
+
+  it("keeps what the operator chose while the pack's changes arrive, also after a rename", async () => {
+    git(root, 'init', '-q', cwd);
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/widgets');
+    const acme = { repo: 'github.com/acme/widgets', out: undefined };
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ ...acme, timeZone: ZONE });
+    await trigger('set', (await rule()).binding.bindingId, '--at', '07:30');
+
+    await writePack(report('09:00', 'daily', 'slow'));
+    const { edited, replaced } = await applied(acme);
+    expect([edited, replaced.length]).toEqual([[], 1]);
+    const chosen = { at: '07:30', days: 'daily', timeZone: ZONE };
+    const after = await rule();
+    expect(after.clock).toEqual(chosen as typeof after.clock);
+    expect(after.binding.launch.inputs).toEqual({ mode: 'slow' });
+    expect((await applied(acme)).unchanged).toHaveLength(1);
+
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/new-owner/widgets');
+    await applied({ ...acme, repo: 'github.com/new-owner/widgets' });
+    const renamed = await rule();
+    expect(renamed.pack?.repository).toBe('github.com/new-owner/widgets');
+    expect(renamed.clock).toEqual(chosen as typeof renamed.clock);
+  });
+
+  it('writes the chosen time without --apply too, so registering that file loses nothing', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ timeZone: ZONE });
+    await trigger('set', (await rule()).binding.bindingId, '--at', '07:30');
+    await packCommand('bindings', ['fixture'], options({ force: true }));
+    await trigger('add', join(out, await fileFor('report')));
+    expect((await rule()).clock).toMatchObject({ at: '07:30', timeZone: ZONE });
+  });
+
+  it('keeps one the operator removed off, whatever the pack changes', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied();
+    await trigger('remove', (await rule()).binding.bindingId);
+    await writePack(report('09:00', 'daily', 'fast'));
+    const { left, clocks } = await applied();
+    expect([left.length, clocks]).toEqual([1, []]);
+    expect(await readdir(triggers())).toEqual([]);
+  });
+
+  it('refuses a zone for a file someone edited, which it keeps, until trigger set gives it', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ timeZone: ZONE });
+    const { file, binding } = await rule();
+    const document = JSON.parse(await readFile(file, 'utf8')) as { binding: object };
+    await writeFile(file, fileText({ ...document, binding: { ...document.binding, capacity: 3 } }));
+    await writePack(report('09:00', 'weekdays', 'fast'));
+    await expect(applied({ timeZone: 'UTC' })).rejects.toThrow('archon trigger set');
+    await trigger('set', binding.bindingId, '--time-zone', 'UTC');
+    const { edited, clocks } = await applied({ timeZone: 'UTC' });
+    expect([edited.length, clocks[0]?.timeZone]).toEqual([1, 'UTC']);
   });
 });
 

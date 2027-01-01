@@ -32,8 +32,8 @@ export interface Generated {
 export function registeredAs({
   kind,
   order,
-}: Generated): 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
-  if (kind === 'run_ended' || kind === 'asks_settled') return kind;
+}: Generated): 'clock' | 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
+  if (kind === 'clock' || kind === 'run_ended' || kind === 'asks_settled') return kind;
   return order === true ? 'order' : kind === 'fire' ? 'fire' : null;
 }
 
@@ -102,6 +102,11 @@ export function nextSteps(
           `  ${ORDER_COMMAND}`,
         ]
     : [
+        ...triggerAddSteps(
+          generated.filter(g => registeredAs(g) === 'clock'),
+          'Clock bindings',
+          'at its times of day, while a server or the wake job runs'
+        ),
         ...triggerAddSteps(
           generated.filter(g => registeredAs(g) === 'run_ended'),
           'Run-ended bindings',

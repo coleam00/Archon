@@ -2,7 +2,7 @@
  * `archon pack bindings --apply`: bring every file and timer one pack produces for one
  * repository in step with the pack.
  *
- * - The triggers directory holds the pack's run-ended, asks-settled and fire-only files
+ * - The triggers directory holds the pack's clock, run-ended, asks-settled and fire-only files
  *   (`registeredAs`), and the owned event files its event bindings (`pack-apply-events`).
  * - `--out` holds the pack's files of every kind and loses those of bindings it dropped.
  * - An installed timer whose binding the pack dropped is unscheduled, one whose job records
@@ -50,6 +50,13 @@ import {
   planEvents,
   removeCommand,
 } from './pack-apply-events';
+import {
+  clockLine,
+  type RegisteredClock,
+  registeredClocks,
+  withHeldSettings,
+  zoneRefusals,
+} from './pack-apply-clocks';
 import { readInstalled, type TimerJobs } from './pack-apply-installed';
 import { editedFormerRefusals } from './pack-apply-former';
 import { formerRules, type WaitingUnderOldRule, waitingUnder } from './pack-apply-waiting';
@@ -57,6 +64,7 @@ import {
   type ApplyPlan,
   type ApplyScope,
   type DesiredFile,
+  filesByName,
   ownName,
   planApply,
   type RegisteredFile,
@@ -151,7 +159,7 @@ const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
 
 /** Everything one `pack bindings --apply` changes, planned before anything is written. */
 export interface PackApplyPlan {
-  triggers: SetPlan & { left: LeftOut[] };
+  triggers: SetPlan & { left: LeftOut[]; clocks: readonly RegisteredClock[] };
   /**
    * `--out`, where every file is written; its `remove` is this pack's dropped files. `turnedOn`
    * names those of trigger bindings this apply registers.
@@ -358,6 +366,8 @@ export interface ApplyRequest {
   runChecksSkipped: boolean;
   /** `--labellers`, `--source` and the source a first event binding brings (`planEvents`). */
   labellers: string[] | undefined;
+  /** `--time-zone`, for every clock binding; without it each keeps the zone its file has. */
+  timeZone: string | undefined;
   source: string | undefined;
   defaultSource: EventSourceEntry;
 }
@@ -382,10 +392,14 @@ async function planPackApply(
   schedules: NativeScheduleOptions,
   assertKnownRunAsUser: ((config: TriggerConfig) => Promise<void>) | undefined
 ): Promise<PackApplyPlan> {
-  const { generated, scope, outDir, force, scheduleNew } = request;
+  const { scope, outDir, force, scheduleNew, timeZone } = request;
   const triggersDirectory = getTriggersPath();
   const { outBefore, copies, triggersBefore, jobs, eventsRequest, eventsRead, standing, notes } =
     await readInstalled(request, triggersDirectory, schedules);
+  const held = new Map([...filesByName(outBefore), ...filesByName(triggersBefore)]);
+  const generated = request.generated.map(item =>
+    withHeldSettings(item, held.get(basename(item.path)), timeZone)
+  );
   const isLeft = (item: Generated) => standing(item) === 'left';
   const triggerItems = generated.filter(item => registeredAs(item) !== null);
   const timerItems = generated.filter(({ kind }) => kind === 'timer');
@@ -434,6 +448,7 @@ async function planPackApply(
     scope,
     [
       ...triggers.refused,
+      ...zoneRefusals(triggers, timeZone),
       ...editedFormerRefusals(
         triggers,
         present => `archon trigger remove ${shellWord(basename(ownName(present), '.json'))}`,
@@ -476,6 +491,7 @@ async function planPackApply(
       directory: triggersDirectory,
       plan: triggers,
       edits: edits.triggers,
+      clocks: registeredClocks(triggers, new Date()),
       ...off.triggers,
     },
     out: { directory: outDir, plan: out, edits: edits.out, turnedOn },
@@ -679,6 +695,7 @@ export function planLines(plan: PackApplyPlan): string[] {
   return [
     ...plan.notes.map(note => `  ${note}`),
     ...fileLines(plan.triggers, ''),
+    ...plan.triggers.clocks.map(clockLine),
     ...plan.triggers.left.map(leftLine),
     ...fileLines(plan.out, 'out'),
     ...eventLines(plan.events),
@@ -734,6 +751,7 @@ export function appliedJson(plan: PackApplyPlan, dryRun: boolean) {
     directory: plan.triggers.directory,
     ...fileChanges(plan.triggers),
     new: newNames(plan.triggers.plan),
+    clocks: plan.triggers.clocks,
     left: plan.triggers.left,
     out: { directory: plan.out.directory, ...fileChanges(plan.out) },
     timers: {

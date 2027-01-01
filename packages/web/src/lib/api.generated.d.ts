@@ -30816,7 +30816,7 @@ export interface components {
       entries: {
         binding: string;
         /** @enum {string} */
-        kind: 'timer' | 'event' | 'fire';
+        kind: 'timer' | 'clock' | 'event' | 'fire';
         stage: string;
       }[];
       document: {
