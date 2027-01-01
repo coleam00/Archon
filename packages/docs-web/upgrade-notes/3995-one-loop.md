@@ -2,13 +2,16 @@
 
 **Before you update: every unfinished run of a workflow with a loop must have ended.** That
 covers `loop:` and `loop_group:`, and every such run, not only one that stopped inside the loop.
-A run keeps the workflow file it started with, and this version no longer loads that file.
+A run keeps the workflow file it started with, and this version no longer loads that file. A start
+that waits, in a queue or under a hold, may have read its file already, so it must run or be
+withdrawn too.
 
 List what is unfinished, in all projects:
 
 ```bash
 archon workflow runs --all --limit 500 --status running --status pending --status paused
 archon workflow runs --all --limit 500 --open      # failed runs that nobody took over
+archon trigger list --limit 1000                   # starts: look for queued, pending and holds
 ```
 
 Find the workflows with a loop. Run this in each project; the second folder holds the workflows
@@ -22,12 +25,15 @@ grep -rnE --include='*.yaml' --include='*.yml' '(^|[[:space:]{,-])(loop|loop_gro
 A workflow that includes one of these has the loop too. Let its runs finish: answer the paused
 ones, and resume the failed ones you still want. End the others with
 `archon workflow abandon --run <run-id>`, which also deletes the uncommitted files in the run's
-worktree.
+worktree. `archon start inspect <start-id>` names a waiting start's workflow, and
+`archon start withdraw --start <start-id>` withdraws it.
 
-A run that is left over does not go on. Resuming it is refused with `workflow_not_loadable` and the
-load error. An answer to a question it waits at is still recorded, but the run stays paused, and
-`archon workflow attention` then shows the reason and offers only to abandon it. Abandon the run,
-change the workflow, and start it again.
+A run that is left over does not go on. `archon workflow attention`, `archon workflow get` and the
+run's page in the console say that this version no longer loads its workflow. A paused run offers
+only to abandon it, and an answer to its question is refused. A failed run is abandoned too, or
+started again with `archon workflow restart --run <run-id>` once the workflow is changed. Resuming
+either is refused with `workflow_not_loadable` and the load error. A start that was still waiting
+fails with the same error when its turn comes.
 
 **What breaks.** There were two loops: `loop:` repeated one prompt, `loop_group:` a list of nodes.
 Now there is one, `loop:`, and it always has `nodes:`. `loop_group:`, `loop.prompt`, `loop.command`

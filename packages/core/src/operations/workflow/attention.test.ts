@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -11,6 +11,7 @@ import {
   type WorkflowAttentionWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { validateStructuredOutput } from '@archon/workflows/structured-output';
+import { captureWorkflowSource } from '@archon/workflows/workflow-source';
 import { CallingRunUnknownError } from '../item-act';
 import {
   ResumeRefusedError,
@@ -155,6 +156,28 @@ describe('answering an attention wait', () => {
       expect(await storedWait(id)).not.toHaveProperty('answer');
     });
   }
+
+  test('a run whose captured workflow no longer loads takes no answer', async () => {
+    await setup();
+    const id = await paused('approval');
+    const sourceRoot = roots(await mkdtemp(join(tmpdir(), 'older-source-')));
+    await mkdir(join(sourceRoot, '.archon', 'workflows'), { recursive: true });
+    const nodes = [{ id: 'rounds', loop_group: { max_iterations: 1, nodes: [] } }];
+    await writeFile(
+      join(sourceRoot, '.archon', 'workflows', 'ask.yaml'),
+      JSON.stringify({ name: 'ask', description: 'ask', nodes })
+    );
+    const captureRoot = join(sourceRoot, 'capture');
+    const { manifest } = await captureWorkflowSource({ sourceRoot, captureRoot });
+    await store.updateWorkflowRun(id, {
+      metadata: { workflow_source: { ...manifest, root: captureRoot } },
+    });
+
+    await expect(
+      operations.answerWorkflow(id, { choose: ['approve'] }, operator, cli)
+    ).rejects.toThrow('no longer loads');
+    expect(await storedWait(id)).not.toHaveProperty('answer');
+  });
 
   test('a stale occurrence is refused before the answer is judged', async () => {
     await setup();

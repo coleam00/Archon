@@ -85,7 +85,11 @@ export {
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
 } from './workflow-source/integrity';
-export type { WorkflowSourceCapture, WorkflowSourceManifest } from './workflow-source/manifest';
+export {
+  readManifest,
+  type WorkflowSourceCapture,
+  type WorkflowSourceManifest,
+} from './workflow-source/manifest';
 export {
   AmbiguousSourcePackError,
   loadablePackFolder,

@@ -1,7 +1,7 @@
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import type { ExecNode } from '../../../schemas';
 import { writeInvocationListings } from '../../../invocation-listings';
-import { currentAdoptedRunDir, substituteWorkflowVariables } from '../../../workflow-variables';
+import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { type RunLayersContext } from '../../run-context';
 import { nodeTemplateReferences } from '../../references';
 import { buildNodeShellEnvironment } from '../../../env-delivery';
@@ -53,7 +53,6 @@ export async function executeBashNode(
       baseBranch,
       userMessage: workflowRun.user_message,
       loopPrevOutput: '',
-      adoptedRunDir: currentAdoptedRunDir(),
       ...listings,
       nodeExecution: execution,
     });

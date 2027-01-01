@@ -23,6 +23,7 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$STATE_DIR` | The project's directory for files that outlive a run; see [state](/reference/state/) |
 | `$PACK_DIR` | The folder of the pack this workflow file is in, as the run copied it. Read only. An error outside a pack |
 | `$BASE_BRANCH` | The branch the work goes back to |
+| `$RUN_START_COMMIT` | The commit the run started from; see [below](#run_start_commit) |
 | `$DOCS_DIR` | `docs.path` from the config, or `docs/` |
 | `$WORKFLOW_ID` | The run's id |
 | `$ADOPTED_RUN_DIR` | The files of the run this one continues with `--adopt`. An error otherwise |
@@ -39,6 +40,19 @@ Three things to know:
 ### `$BASE_BRANCH` fail fast
 
 A node that uses `$BASE_BRANCH` fails when the run has no base branch: in a folder project, or when Git detection finds none. Start a new run with `--base <branch>`, or set `worktree.baseBranch` in `.archon/config.yaml`. A resumed run keeps the base it started with.
+
+### `$RUN_START_COMMIT`
+
+The commit the run's checkout stood at before the first node. It is the value `archon workflow get <run-id> --json` shows as `checkout.baseline.commit`, and it stays the same when nodes commit and when the run is resumed. A sub-run has its own. Use it to see what changed since then. `git diff` leaves out new files that were never added to Git, so list those too:
+
+```bash
+git diff "$RUN_START_COMMIT"               # committed or not, in files Git tracks
+git ls-files --others --exclude-standard   # new files not added to Git
+```
+
+- **Some runs have no such commit:** the checkout is not a Git repository or has no commit yet, it is a Git checkout in a container, or Archon could not read it. A prompt or body that names `$RUN_START_COMMIT` then fails the node, and the environment variable is empty. To handle that case yourself, read the environment: `${RUN_START_COMMIT}` in `bash:`, `process.env.RUN_START_COMMIT` in a script.
+- **It marks where this run started, not where the branch left its base.** In a reused or adopted worktree, commits of earlier runs come before it. It also does not say whether the checkout had uncommitted changes then.
+- **An agent gets it from its prompt or command file,** not from its shell's environment.
 
 ## Read another node's output
 

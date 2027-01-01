@@ -11,6 +11,7 @@ import type {
   WorkflowAttentionWaitContext,
   WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { callingRun } from '../item-act';
 import { answererOf, type RunActor, type RunAction } from '../run-authorization';
 import type { OperationContext } from './context';
@@ -146,7 +147,8 @@ export async function answerRun(
 ): Promise<AttentionAnswerOperationResult> {
   await ctx.assertMayAct(run, actor, action);
   assertAnswerAdmissible(run, origin);
-  const wait = assertAnswerable(run);
+  // A run that could never go on takes none, whatever its row still asks.
+  const wait = assertAnswerable(await withLoadRefusal(run));
   const answer = attentionAnswerFor(run, wait, request);
   const recorded = answererOf(actor);
   if (recorded !== undefined && !attentionAnswererSchema.safeParse(recorded.by).success)

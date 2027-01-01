@@ -161,7 +161,7 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | `tools` | Scripts the agent can call as tools |
 | `agents` | Sub-agents the agent can start. Claude only |
 | `hooks` | Fixed answers to Claude's hook events |
-| `settingSources` | Which Claude settings load: `project`, `user`, or `[]` for none |
+| `settingSources` | Which Claude settings load: a list of `project`, `user` and `local`, or `[]` for none |
 | `idle_timeout` | Milliseconds of silence before the node counts as hung. Default 30 minutes |
 | `maxBudgetUsd` | A cost cap for this node. Claude only |
 | `fallbackModel`, `betas`, `sandbox` | Passed to Claude |

@@ -6,7 +6,7 @@ import { writeInvocationListings } from '../invocation-listings';
 import type { LoopGroupNode } from '../schemas';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { hostSpawnFailure, isSubprocessTimeout, type RawSubprocessRejection } from '../subprocess';
-import { currentAdoptedRunDir, substituteWorkflowVariables } from '../workflow-variables';
+import { substituteWorkflowVariables } from '../workflow-variables';
 import { getLog } from './log';
 import { nodeTemplateReferences, type TemplateSources } from './references';
 import { buildNodeShellEnvironment } from '../env-delivery';
@@ -134,7 +134,6 @@ export async function runUntilBash(
             baseBranch,
             userMessage: workflowRun.user_message,
             loopPrevOutput: check.loopPrevOutput,
-            adoptedRunDir: currentAdoptedRunDir(),
             ...listings,
             nodeExecution: check.execution,
           }

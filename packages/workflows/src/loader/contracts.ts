@@ -1,3 +1,4 @@
+import { authoredNodeWord } from '../node-type-name';
 import { observesItem } from '../schemas/item-role';
 import type { AuthoredDagNode, AuthoredNode, WorkflowDefinition, DagNode } from '../schemas';
 import {
@@ -368,11 +369,7 @@ export function validateRunBudgetShape(
   const node = workflow.nodes.find(n => !RUN_BUDGET_SUPPORTS_KIND[n.kind]);
   if (node === undefined) return null;
   const shape =
-    node.kind === 'compose_fan_out'
-      ? 'include with fan_out'
-      : isLoopGroupNode(node)
-        ? 'loop'
-        : node.kind;
+    node.kind === 'compose_fan_out' ? 'include with fan_out' : authoredNodeWord(node.kind);
   return `Workflow declares budget: but node '${node.id}' is a ${shape} node, whose work and spend the run budget does not count yet (${RUN_BUDGET_LIMITS}). Remove budget: or restructure the workflow without that node.`;
 }
 

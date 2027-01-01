@@ -1,5 +1,6 @@
 import { stat } from 'fs/promises';
 import { sep } from 'path';
+import { RunPreflightRefusedError } from '../run-preflight-refusal';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '../deps';
 import { findWorkflowLoadError, type WorkflowLoadError } from '../schemas/workflow';
 import type { WorkflowRun } from '../schemas/workflow-run';
@@ -43,10 +44,10 @@ export class WorkflowSourceGoneError extends WorkflowSourceIntegrityError {
 /**
  * The workflow a run started from is intact, and this version refuses to load it: its YAML uses
  * a form that was removed since. Not an integrity fault, and it does not clear by itself, so the
- * run is refused with what an operator can do. `problem` is the cause alone, for a reader of a
+ * run is refused with what an operator can do, its launch as well as a resume. `problem` is the cause alone, for a reader of a
  * run that already ended.
  */
-export class CapturedWorkflowLoadError extends Error {
+export class CapturedWorkflowLoadError extends RunPreflightRefusedError {
   constructor(
     readonly runId: string,
     readonly problem: string

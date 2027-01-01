@@ -11,29 +11,37 @@ import {
 } from './output-ref';
 
 /**
- * Scope holding the current run's adopted artifact directory (#2747), entered by
- * the executor around DAG execution. A scoped context rather than another
- * positional parameter because the value is RUN-level (like `artifactsDir`) but
- * is consumed at every substitution site several layers down; a child sub-run's
- * `executeWorkflow` re-enters with its own (absent) scope, correctly shadowing
- * the parent's adoption.
+ * The run-level values nodes receive while the run's DAG executes. Scoped rather than
+ * passed down, because they are consumed at every substitution site and exec environment
+ * several layers below the executor.
  */
-const adoptedRunDirContext = new AsyncLocalStorage<string | undefined>();
-
-export function runWithAdoptedRunDir<T>(
-  adoptedRunDir: string | undefined,
-  fn: () => Promise<T>
-): Promise<T> {
-  return adoptedRunDirContext.run(adoptedRunDir, fn);
+export interface RunScope {
+  /** The adopted run's artifact directory (#2747); undefined when this run adopted none. */
+  adoptedRunDir: string | undefined;
+  /** `ARCHON_RUN_REPOSITORY`: a `RunRepositorySource` as JSON, or `''` in a container. */
+  repository: string;
+  /** The commit of the run's `checkout_baseline`; null when it recorded none. */
+  startCommit: string | null;
 }
 
-export function currentAdoptedRunDir(): string | undefined {
-  return adoptedRunDirContext.getStore();
+const runScopeContext = new AsyncLocalStorage<RunScope>();
+
+/**
+ * Entered around DAG execution. A child sub-run's `executeWorkflow` enters its own, which
+ * shadows every value of the parent's.
+ */
+export function runWithRunScope<T>(scope: RunScope, fn: () => Promise<T>): Promise<T> {
+  return runScopeContext.run(scope, fn);
+}
+
+/** The executing run's values; undefined outside a run. */
+export function currentRunScope(): RunScope | undefined {
+  return runScopeContext.getStore();
 }
 
 /**
  * Scope holding `$PACK_DIR`: the directory, inside the run's source roots, of the pack
- * whose workflow file authored the executing node. Scoped like the adopted run dir, for
+ * whose workflow file authored the executing node. Scoped like the run's values, for
  * the same reason, but entered per node at dispatch (`nodePackDir`), so an included
  * block reads its own pack, never its includer's. `undefined` is a node outside any pack.
  */
@@ -64,23 +72,6 @@ export function currentNodeScratchDir(): string | undefined {
   return nodeScratchContext.getStore();
 }
 
-/**
- * Scope holding the run's `ARCHON_RUN_REPOSITORY` value (a `RunRepositorySource` as JSON, or
- * `''` in a container), entered by the executor around DAG execution like the adopted run
- * dir: it is run-level and read where an exec node's environment is built, and a child
- * sub-run re-enters with its own.
- */
-const runRepositoryContext = new AsyncLocalStorage<string>();
-
-export function runWithRunRepository<T>(value: string, fn: () => Promise<T>): Promise<T> {
-  return runRepositoryContext.run(value, fn);
-}
-
-/** The run's `ARCHON_RUN_REPOSITORY`; undefined outside a run the executor entered. */
-export function currentRunRepository(): string | undefined {
-  return runRepositoryContext.getStore();
-}
-
 /** Matches what the substitution below replaces as `$PACK_DIR`. */
 export const PACK_DIR_REFERENCE = /\$PACK_DIR/;
 
@@ -98,6 +89,7 @@ export const ENGINE_CONTROLLED_VARIABLES = [
   'TYPED_ARTIFACTS_FILE',
   'NODE_OUTCOMES_FILE',
   'BASE_BRANCH',
+  'RUN_START_COMMIT',
   'DOCS_DIR',
 ] as const;
 type EngineControlledVariable = (typeof ENGINE_CONTROLLED_VARIABLES)[number];
@@ -234,6 +226,8 @@ export interface TemplateReferences {
  * - $NODE_OUTCOMES_FILE - The consumer's node-outcome observation (JSON), delivered with
  *   the typed-artifact listing and throwing under the same rule.
  * - $BASE_BRANCH - The base branch (from config or auto-detected)
+ * - $RUN_START_COMMIT - The commit of the run's `checkout_baseline` (see {@link RunScope}).
+ *   Throws when the run recorded none.
  * - $DOCS_DIR - Documentation directory path (configured or default 'docs/')
  * - $INPUTS.<name> - Named sub-run inputs (#2470), supplied by a caller's `with:` on a
  *   `workflow:` node. Resolved from `options.inputs` in the non-shell branch only; a
@@ -253,8 +247,6 @@ export function substituteWorkflowVariables(
     shellSafe?: boolean;
     stateDir?: string;
     inputs?: InputScope;
-    /** Adopted run's artifact directory (#2747). Undefined = no adoption active. */
-    adoptedRunDir?: string;
     /**
      * The consumer's typed-artifact observation path. Undefined means the caller never
      * supplied one (a coordination node, or a wiring bug) and a prompt that references
@@ -274,14 +266,15 @@ export function substituteWorkflowVariables(
     // because a literal or empty substitution would silently point work at
     // nothing instead of telling the author the run was never started with --adopt.
     ADOPTED_RUN_DIR: () => {
-      if (!options?.adoptedRunDir && !currentAdoptedRunDir()) {
+      const dir = currentRunScope()?.adoptedRunDir;
+      if (!dir) {
         throw new Error(
           '$ADOPTED_RUN_DIR is referenced but this run did not adopt a prior run. ' +
             'Start it with `workflow run --workflow <name> --project <project> --adopt <run-id>` (adopt on runStart) ' +
             "to read an earlier run's artifacts by reference."
         );
       }
-      return options?.adoptedRunDir ?? currentAdoptedRunDir() ?? '';
+      return dir;
     },
     // Engine-controlled like $ARTIFACTS_DIR, so substituted under shellSafe too. A node
     // with no pack directory fails: an empty path would point a read at the checkout.
@@ -338,6 +331,19 @@ export function substituteWorkflowVariables(
         );
       }
       return baseBranch;
+    },
+    // An empty lower bound makes `git diff $RUN_START_COMMIT..HEAD` compare HEAD with itself
+    // and report no changes, so a run without the commit fails the node instead.
+    RUN_START_COMMIT: () => {
+      const commit = currentRunScope()?.startCommit;
+      if (!commit) {
+        throw new Error(
+          '$RUN_START_COMMIT is referenced but no starting commit was recorded for this run. ' +
+            'Its checkout is not a Git repository, has no commit yet, or could not be read by Archon, as in a container. ' +
+            'See https://archon.diy/reference/variables/#run_start_commit'
+        );
+      }
+      return commit;
     },
     // Defensive: ensure docsDir always has a value (callers should resolve, but guard here)
     DOCS_DIR: () => docsDir || 'docs/',

@@ -5,6 +5,8 @@ import {
   retiredVariableProblem,
   runWithNodeScratch,
   runWithPackDir,
+  runWithRunScope,
+  type RunScope,
 } from './workflow-variables';
 import { OUTPUT_REF_SOURCE, templateToken } from './output-ref';
 import { makeInputScope } from './test-utils';
@@ -13,6 +15,13 @@ import {
   USER_CONTROLLED_VARIABLES,
   type UserControlledVariableContext,
 } from './user-controlled-variables';
+
+const runScope = (values: Partial<RunScope>): RunScope => ({
+  adoptedRunDir: undefined,
+  repository: '',
+  startCommit: null,
+  ...values,
+});
 
 describe('user-controlled runtime variable delivery', () => {
   for (const populated of [true, false]) {
@@ -70,6 +79,7 @@ describe('user-controlled runtime variable delivery', () => {
         NODE_SCRATCH_DIR: '',
         WORKFLOW_ID: 'run-1',
         BASE_BRANCH: 'dev',
+        RUN_START_COMMIT: '',
         USER_MESSAGE: value('message'),
         ARGUMENTS: value('message'),
         LOOP_PREV_OUTPUT: value('previous'),
@@ -164,15 +174,18 @@ describe('substituteWorkflowVariables', () => {
 
   // $ADOPTED_RUN_DIR (#2747): resolves only under an explicit adoption; a run
   // that references it without one throws instead of substituting empty.
-  it('replaces $ADOPTED_RUN_DIR with the adopted run artifact directory', () => {
-    const prompt = substituteWorkflowVariables(
-      'Read $ADOPTED_RUN_DIR/report.md',
-      'run-2',
-      'msg',
-      '/tmp/artifacts',
-      'main',
-      'docs/',
-      { adoptedRunDir: '/root/artifacts/runs/run-1' }
+  it('replaces $ADOPTED_RUN_DIR with the adopted run artifact directory', async () => {
+    const prompt = await runWithRunScope(
+      runScope({ adoptedRunDir: '/root/artifacts/runs/run-1' }),
+      async () =>
+        substituteWorkflowVariables(
+          'Read $ADOPTED_RUN_DIR/report.md',
+          'run-2',
+          'msg',
+          '/tmp/artifacts',
+          'main',
+          'docs/'
+        )
     );
     expect(prompt).toBe('Read /root/artifacts/runs/run-1/report.md');
   });
@@ -216,6 +229,45 @@ describe('substituteWorkflowVariables', () => {
         'docs/'
       )
     ).toThrow(/did not adopt a prior run/);
+  });
+
+  it("delivers the run's start commit to prompts, shell bodies and the exec environment", async () => {
+    const substitute = (shellSafe: boolean): string =>
+      substituteWorkflowVariables(
+        'git diff "$RUN_START_COMMIT"',
+        'run-1',
+        'msg',
+        '/tmp/artifacts',
+        'main',
+        'docs/',
+        { shellSafe }
+      );
+    const envValue = (): string | undefined =>
+      buildExecNodeEnvironment({
+        artifactsDir: '',
+        stateDir: '',
+        logDir: '',
+        workflowId: '',
+        baseBranch: '',
+        userMessage: '',
+        loopPrevOutput: '',
+        typedArtifactsFile: '',
+        nodeOutcomesFile: '',
+        nodeExecution: null,
+        inputEnvKeys: [],
+      }).RUN_START_COMMIT;
+    const startCommit = 'a'.repeat(40);
+
+    await runWithRunScope(runScope({ startCommit }), async () => {
+      expect(substitute(false)).toBe(`git diff "${startCommit}"`);
+      expect(substitute(true)).toBe(`git diff "${startCommit}"`);
+      expect(envValue()).toBe(startCommit);
+    });
+    await runWithRunScope(runScope({ startCommit: null }), async () => {
+      expect(() => substitute(false)).toThrow();
+      expect(() => substitute(true)).toThrow();
+      expect(envValue()).toBe('');
+    });
   });
 
   it("replaces $TYPED_ARTIFACTS_FILE with this invocation's listing", () => {

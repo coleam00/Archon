@@ -1172,6 +1172,53 @@ describe('workflow get', () => {
     }
   );
 
+  it('names every sub-run of a run at any level, finished or not, and says nothing for a run without any', async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const started = async (parent?: string, metadata: Record<string, unknown> = {}) => {
+      const run = await store.createWorkflowRun({
+        workflow_name: 'part',
+        user_message: '',
+        metadata,
+        ...(parent === undefined ? {} : { parent_run_id: parent }),
+      });
+      await store.claimPendingWorkflowRun(run.id, '/tmp/wt');
+      return run.id;
+    };
+    const root = await started();
+    const parent = await started(root);
+    const completed = await started(parent, { parent_node_id: 'each', child_index: 7 });
+    await store.completeWorkflowRun(completed, { duration_ms: 1 });
+    const running = await started(parent);
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    const textOf = async (id: string): Promise<string> => {
+      consoleSpy.mockClear();
+      expect(await getRun(host, id)).toBe(0);
+      return consoleSpy.mock.calls.flat().join('\n');
+    };
+    expect(await textOf(root)).toContain(parent);
+    const text = await textOf(parent);
+    expect(text).toContain(running);
+    const line = text.split('\n').find(said => said.includes(completed));
+    for (const said of ['part', 'completed', 'each', '7'])
+      expect(line?.replace(completed, '')).toContain(said);
+    await store.pauseWorkflowRunForWait(
+      running,
+      {
+        owner: 'node',
+        nodeId: 'sleep',
+        kind: 'time',
+        pauseId: 'p',
+        waitingSince: '2026-12-30T00:00:00.000Z',
+        resumeAt: '2026-12-31T00:00:00.000Z',
+      },
+      { kind: 'started', stepName: 'sleep' }
+    );
+    expect(await textOf(parent)).toContain(running);
+    expect(await textOf(completed)).not.toContain('Sub-runs');
+  });
+
   const mockFailedGet = async (
     node: TerminalRecord['nodes'][number],
     error: string

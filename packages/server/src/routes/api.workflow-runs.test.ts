@@ -2008,6 +2008,33 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
   });
 });
 
+describe('GET /api/workflows/runs/:runId sub-runs', () => {
+  test('names the runs it started, and still answers when they do not read', async () => {
+    const { mockFindChildRuns } = await import('../test/api-workflow-runs-harness');
+    const { app } = makeApp();
+    const subRuns = async (): Promise<unknown> => {
+      mockGetWorkflowRun.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
+      mockListWorkflowEvents.mockResolvedValueOnce([]);
+      const response = await app.request('/api/workflows/runs/run-1');
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { run: { sub_runs: unknown } }).run.sub_runs;
+    };
+    mockFindChildRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'part-run',
+        workflow_name: 'part',
+        metadata: { parent_node_id: 'parts', child_index: 0 },
+      },
+    ]);
+    expect(await subRuns()).toEqual([
+      { id: 'part-run', workflow: 'part', status: 'completed', nodeId: 'parts', index: 0 },
+    ]);
+    mockFindChildRuns.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await subRuns()).toBeNull();
+  });
+});
+
 describe('removed run routes', () => {
   test('the by-worker lookup and single-run delete are not in the published API', async () => {
     const { app } = makeApp();

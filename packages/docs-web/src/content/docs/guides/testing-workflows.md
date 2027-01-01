@@ -215,3 +215,5 @@ A fixture that never failed proves little. Break the workflow once, for example 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
 To test a fan-out for free, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+
+To keep a try out of your install's lists and attention, for example a stage that asks questions, give it a home of its own: set `ARCHON_HOME` to a new folder, register the project there with `archon project add`, and install the agent plugins it needs. Logins stored in your usual home do not come along: without one of its own, an agent uses the login of its own CLI. Its runs, items and questions are then only in that home. `archon forge` still writes to the real forge.

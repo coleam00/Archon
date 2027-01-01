@@ -1,3 +1,4 @@
+import { authoredNodeWord } from '../node-type-name';
 import { RESUME_EXPORT_MARKER } from '../dag/resume-lineage';
 import type { AuthoredDagNode, AuthoredNode, AgentNode, WaitNode, WorkflowNode } from '../schemas';
 import {
@@ -370,7 +371,7 @@ function checkoutStartError(
     return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but no node '${producerId}' exists in this workflow`;
   }
   if (!isIncludeDirective(producer) && !isAgentNode(producer) && !isExecNode(producer)) {
-    return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${producer.kind} node, which does not execute against the checkout and records no checkout start`;
+    return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${authoredNodeWord(producer.kind)} node, which does not execute against the checkout and records no checkout start`;
   }
   const reference = `$${authoredProducerId(producerId, scope)}.execution.checkoutStart`;
   return referenceOrderError(node, `with.${name}`, reference, producerId, scope);

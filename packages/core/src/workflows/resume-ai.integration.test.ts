@@ -284,6 +284,15 @@ test('a run whose captured workflow this version no longer loads is refused for 
   });
 
   const cause = expect.stringContaining("'loop_group' is now 'loop'");
+  const needsAbandon = async (read: WorkflowRun): Promise<void> => {
+    const [item] = await h.attention(read);
+    expect(item).toMatchObject({ kind: 'unreadable', reason: 'workflow_not_loadable', cause });
+    expect(item?.kind === 'unreadable' && item.moves?.map(({ action }) => action)).toEqual([
+      'abandon',
+    ]);
+  };
+  // Before anything tried to continue it.
+  await needsAbandon(await h.read(run.id));
   for (const minutes of [1, 3, 5, 7])
     expect(await h.wake(due(minutes))).toMatchObject([
       { kind: 'workflow_not_loadable', message: cause },
@@ -291,11 +300,7 @@ test('a run whose captured workflow this version no longer loads is refused for 
   const refused = await h.read(run.id);
   expect(refused.status).toBe('paused');
   // The recorded refusal is the load error, never that the intact source cannot be used.
-  const [item] = await h.attention(refused);
-  expect(item).toMatchObject({ kind: 'unreadable', reason: 'workflow_not_loadable', cause });
-  expect(item?.kind === 'unreadable' && item.moves?.map(({ action }) => action)).toEqual([
-    'abandon',
-  ]);
+  await needsAbandon(refused);
   expect(await h.resume(refused)).toMatchObject({
     kind: 'refused',
     refusal: { kind: 'workflow_not_loadable', message: cause },

@@ -5,6 +5,7 @@
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
 import { createLogger } from '@archon/paths';
+import { capturedWorkflowLoadError } from './captured-workflow-load';
 import { failuresNoJoinTook } from './fan-out-failures';
 import { readNodeRow } from './node-record-reader';
 import { readTerminalRecord } from './run-failure-reason';
@@ -72,16 +73,6 @@ function usedUpLimit(
       metadata.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
   );
   return outOfRounds ? 'max_iterations' : undefined;
-}
-
-/**
- * Whether a single-prompt loop of an older version failed in `run` (stored kind `loop`): this
- * version no longer loads the workflow the run started with. A run that holds one and failed
- * elsewhere says so when it is resumed (`CapturedWorkflowLoadError`): finding it here would
- * load the captured workflow of every failed run on each attention read.
- */
-function failedInRemovedLoop(run: WorkflowRun, events: readonly WorkflowEventRow[]): boolean {
-  return nodeFailures(run, events).some(({ metadata }) => metadata.node.kind === 'loop');
 }
 
 /**
@@ -177,8 +168,8 @@ function childLimitsOf(run: WorkflowRun, limited: readonly LimitedChild[]): Chil
 /**
  * Whether failed run `run` can be resumed, and the limits its children used up, which a resume
  * and a restart both meet again until they are raised. `events` are the run's
- * `FAILED_RUN_EVENT_TYPES`. A used-up limit is the first reason: a restart meets it too, unless
- * the workflow changes.
+ * `FAILED_RUN_EVENT_TYPES`. A workflow that no longer loads is the first reason, then a used-up
+ * limit: a restart meets both too, unless the workflow changes.
  */
 export async function readFailedResume(
   store: FailedResumeStore,
@@ -187,7 +178,7 @@ export async function readFailedResume(
 ): Promise<{ resumeRefusal: FailedResumeRefusal | null; childLimits?: ChildLimit[] }> {
   const { limited, cancelled } = await readChildFailures(store, run, events);
   const childLimits = limited.length === 0 ? {} : { childLimits: childLimitsOf(run, limited) };
-  if (failedInRemovedLoop(run, events))
+  if ((await capturedWorkflowLoadError(run)) !== undefined)
     return { resumeRefusal: 'workflow_not_loadable', ...childLimits };
   const own = usedUpLimit(run, events);
   if (own !== undefined) return { resumeRefusal: own, ...childLimits };

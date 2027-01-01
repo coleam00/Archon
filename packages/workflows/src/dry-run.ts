@@ -1,4 +1,5 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
+import { authoredNodeWord } from './node-type-name';
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath, getRunArtifactsDirForRoot } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
@@ -22,7 +23,8 @@ import { resolveRunStartInputs, type PackSettingsSource, type SettingFiles } fro
 import { inputDeclaration } from './workflow-inputs';
 import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
-import { runWithRunRepository } from './workflow-variables';
+import { readHead } from './checkout-observation';
+import { runWithRunScope } from './workflow-variables';
 import {
   isExecNode,
   isAgentNode,
@@ -324,9 +326,16 @@ export async function simulateWorkflow(options: DryRunOptions): Promise<DryRunSi
     const repository = JSON.stringify(
       runRepositorySource(options.workflow, ctx.inputs.values, null)
     );
+    // Executed code can diff against the commit, so it gets the one its workspace stands at.
+    // A preview starts no Git process.
+    const startCommit = ctx.execCode
+      ? ((await readHead(ctx.execWorkspace))?.commit ?? null)
+      : 'dry-run-start-commit';
     const secrets = ctx.execCode ? configCredentialValues(ctx) : [];
     await runWithSecrets(secrets, () =>
-      runWithRunRepository(repository, () => simulateNodes(options.workflow.plan, outputs, ctx))
+      runWithRunScope({ adoptedRunDir: undefined, repository, startCommit }, () =>
+        simulateNodes(options.workflow.plan, outputs, ctx)
+      )
     );
     notices = await ctx.store.notices();
     fires = await ctx.store.fires();
@@ -443,7 +452,7 @@ export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const attempts = entry.attempts
     ? ` [${String(entry.attempts)} attempt${entry.attempts === 1 ? '' : 's'}]`
     : '';
-  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${attempts}${suffix}`;
+  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${authoredNodeWord(entry.nodeType)})${iteration}${attempts}${suffix}`;
 }
 
 function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {

@@ -43,8 +43,9 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
     why: 'a sub-run was cancelled, and a resume takes it as it ended and fails again',
   },
   workflow_not_loadable: {
-    why: 'this version of Archon no longer loads the workflow it started with, which has a loop in a form that was removed',
-    first: 'write its loops in the new form, which `archon validate workflows` shows, then ',
+    why: 'this version of Archon no longer loads the workflow it started with',
+    first:
+      'change the workflow until it loads (`archon validate workflows` shows how, a loop in an old form included), then ',
   },
 };
 

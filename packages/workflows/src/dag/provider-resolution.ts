@@ -14,6 +14,7 @@ import {
   findInstalledSkillNames,
   parseSettingSources,
   resolveSkillDirectoriesFromRoots,
+  type SettingSource,
   skillSearchRoots,
 } from '@archon/paths/skills';
 import {
@@ -161,7 +162,7 @@ export interface SkillResolutionScope {
   cwd: string;
   discovery: SkillDiscovery | undefined;
   env: Record<string, string | undefined> | undefined;
-  sources: readonly ('project' | 'user')[] | undefined;
+  sources: readonly SettingSource[] | undefined;
 }
 
 /** Skill directories the provider searches for this node. Same roots validation checks. */
@@ -185,7 +186,7 @@ export function nodeSkillSources(
   node: DagNode,
   capabilities: Pick<ProviderCapabilities, 'settingSources'>,
   assistant: unknown
-): readonly ('project' | 'user')[] | undefined {
+): readonly SettingSource[] | undefined {
   if (!capabilities.settingSources) return undefined;
   const configured =
     assistant !== null && typeof assistant === 'object' && 'settingSources' in assistant

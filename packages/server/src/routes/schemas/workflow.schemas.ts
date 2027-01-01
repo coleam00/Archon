@@ -29,6 +29,7 @@ import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
+import { subRunSchema } from '@archon/workflows/sub-runs';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -302,6 +303,10 @@ export const workflowRunDetailSchema = z
       adopted_by: z.array(z.string()).openapi({
         description:
           'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
+      }),
+      sub_runs: z.array(subRunSchema).nullable().openapi({
+        description:
+          'Every run this one started directly, finished or not, oldest first. Null when they could not be read.',
       }),
       current_item: runCurrentItemSchema.nullable().openapi({
         description:

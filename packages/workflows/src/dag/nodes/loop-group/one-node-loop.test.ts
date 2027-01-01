@@ -1,19 +1,19 @@
 // @archon-test-isolated
 /** A loop of one agent node: what the removed single-prompt loop could not do, or did itself. */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
-import { readFailedResume } from '../../../failed-run-resume';
 import { createFileWorkflowStore } from '../../../file-store/store';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeStateRecord } from '../../../node-record-serialization';
 import { hydrateResumableRun } from '../../../run-resume';
 import { dagNodeSchema } from '../../../schemas';
 import { startStoredLoop } from '../../../test-utils';
+import * as runControl from '../../run-control';
 import {
   createMockDeps,
   dagOptions,
@@ -111,17 +111,23 @@ test('continues a named session, and a later node continues the last round only 
 });
 
 test('leaves its session also when a resume completes it without another turn', async () => {
-  const gate = join(root, 'open');
-  const played = await play([
-    oneNode({}, { until_bash: `test -f '${gate}' || kill -TERM $$`, max_iterations: 1 }),
-    { id: 'named', prompt: 'named', depends_on: ['work'], context: { resume: 'work' } },
-  ]);
-  expect((await played.run())?.status).toBe('failed');
-  await writeFile(gate, '');
-  await played.resume();
+  // The check of the first run cannot run; the resume owes the round only that check.
+  const check = spyOn(runControl, 'runSubprocessUntilRunStops').mockRejectedValueOnce(
+    new Error('spawn failed')
+  );
+  try {
+    const played = await play([
+      oneNode({}, { until_bash: 'true', max_iterations: 1 }),
+      { id: 'named', prompt: 'named', depends_on: ['work'], context: { resume: 'work' } },
+    ]);
+    expect((await played.run())?.status).toBe('failed');
+    await played.resume();
 
-  expect((await played.run())?.status).toBe('completed');
-  expect(played.resumedSessions()).toEqual([undefined, 's1']);
+    expect((await played.run())?.status).toBe('completed');
+    expect(played.resumedSessions()).toEqual([undefined, 's1']);
+  } finally {
+    check.mockRestore();
+  }
 });
 
 test("gives each round's turn the node's MCP servers, skills and hooks", async () => {
@@ -158,13 +164,15 @@ const endsOf = (events: readonly { event_type: string; data: Record<string, unkn
     .map(({ event_type, data }) => [event_type, data.iteration]);
 
 test.each([
-  ['a failed node', { bash: 'echo refused; exit 3' }, 'exit 1', 'exit 3'],
-  ['a check that cannot run', { bash: 'true' }, 'kill -TERM $$', 'SIGTERM'],
+  ['a failed node that others follow', 'echo refused; exit 3', 'exit 1', 'exit 3'],
+  ['a check that cannot run', 'echo text', 'x=$step.output.done; [ "$x" = true ]', 'step'],
 ])(
   'a round that ends in %s is recorded and sent as failed',
-  async (_case, step, until_bash, error) => {
-    const { id, loop } = oneNode({}, { until_bash });
-    const played = await play([{ id, loop: { ...loop, nodes: [{ id: 'step', ...step }] } }]);
+  async (_case, bash, until_bash, error) => {
+    const cleanup = { id: 'cleanup', depends_on: ['step'], trigger_rule: 'all_done', bash: 'true' };
+    const played = await play([
+      oneNode({}, { until_bash, nodes: [{ id: 'step', bash }, cleanup] }),
+    ]);
 
     const events = await played.events();
     expect(endsOf(events)).toEqual([['loop_iteration_failed', 1]]);
@@ -206,12 +214,6 @@ test('a run stopped inside the removed single-prompt loop does not go on as this
       const record = finishNodeExecution({ ...startStoredLoop('work'), runId }, failed, {});
       await store.persistWorkflowEvent(serializeNodeStateRecord(record));
       await store.failWorkflowRun(runId, 'Auth error');
-      const run = await store.getWorkflowRun(runId);
-      if (!run) throw new Error('Missing run');
-      const events = await store.listWorkflowEvents(runId);
-      expect((await readFailedResume(store, run, events)).resumeRefusal).toBe(
-        'workflow_not_loadable'
-      );
     },
   });
   await played.resume();

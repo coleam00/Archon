@@ -236,7 +236,7 @@ nodes:
 |---|---|
 | `effort` | How hard the model thinks: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`. A level the provider lacks becomes the nearest weaker one. Also a workflow field |
 | `systemPrompt` | Your system instructions. On Claude they replace the Claude Code prompt |
-| `settingSources` | Which Claude settings load: `[project, user]` by default. `[]` loads no `CLAUDE.md`, settings, hooks or installed skills, for a small and fast node |
+| `settingSources` | Which [Claude settings](/getting-started/agents/#settings) load: `[project, user, local]` by default. `[]` loads no `CLAUDE.md`, settings, hooks or installed skills, for a small and fast node |
 | `maxBudgetUsd` | Fails the node when it has cost this much. Claude only |
 | `sandbox` | Claude's own [sandbox settings](https://code.claude.com/docs/en/sandboxing), passed on as written. Archon does not catch a misspelled key in them. Also a workflow field |
 | `fallbackModel`, `betas` | Passed to Claude. Also workflow fields |
