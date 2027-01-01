@@ -59,6 +59,7 @@ export function itemOn(
     answers: [],
     links: [],
     merged: null,
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,

@@ -35,7 +35,10 @@ test('the failed list says why each run failed, what it does not show and what i
   expect(
     await text({
       runs: [
-        run({ item: { key: 'issue-7', title: 'Dark mode' }, reason: ['exit 2: tsc\nline two'] }),
+        run({
+          item: { key: 'issue-7', title: 'Dark mode', pullRequest: null },
+          reason: ['exit 2: tsc\nline two'],
+        }),
         run({ id: 'run-2', parentRunId: 'run-1', reason: [], completedAt: null, project: null }),
       ],
       degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'run-3' }],

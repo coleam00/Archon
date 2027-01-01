@@ -19,7 +19,7 @@ test('a pull request’s checks are read for the pull request and commit asked a
     join(root, 'config.yaml'),
     `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n`
   );
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader(undefined, { HOME: root, ARCHON_HOME: root, PATH: '' });
   const checks = await reader.prChecks({
     remote: 'https://forge.example/a/b.git',
     number: 7,
@@ -38,7 +38,7 @@ test("a branch's checks are read at that branch's head as it is at each read", a
     join(root, 'config.yaml'),
     `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "branch-heads", "--heads", ${JSON.stringify(heads)}]\n`
   );
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader(undefined, { HOME: root, ARCHON_HOME: root, PATH: '' });
   const read = async () => {
     const { branch, revision } = await reader.branchChecks({
       remote: 'https://forge.example/a/b.git',
@@ -61,7 +61,7 @@ test('a forge plugin older than the opened-issue read names the operation and ho
     join(root, 'config.yaml'),
     `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "token"]\n`
   );
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader(undefined, { HOME: root, ARCHON_HOME: root, PATH: '' });
   const read = reader.issuesOpened({
     repo: { host: 'forge.example', path: 'owner/repo' },
     since: '2026-11-24T00:00:00Z',
@@ -82,7 +82,7 @@ test('one reader picks up a forge config fixed after a failed read, and then kee
     );
   };
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
-  const reader = hostSourceForgeReader({
+  const reader = hostSourceForgeReader(undefined, {
     HOME: root,
     ARCHON_HOME: root,
     PATH: '',
@@ -109,7 +109,7 @@ test('a remote no plugin claimed is read with a plugin added for it, without a r
   roots.push(root);
   const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  scanPath: false\n  plugins: []\n');
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader(undefined, { HOME: root, ARCHON_HOME: root, PATH: '' });
   const ask = { remote: 'https://forge.example/a/b.git', number: 7, revision: 'waited-commit' };
   await expect(reader.prChecks(ask)).rejects.toMatchObject({ kind: 'no_plugin_for_host' });
   writeFileSync(
@@ -130,7 +130,7 @@ test('a fresh config whose resolve works but whose credentialed read is refused 
       `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n      token_env: ${tokenEnv}\n`
     );
   };
-  const reader = hostSourceForgeReader({
+  const reader = hostSourceForgeReader(undefined, {
     HOME: root,
     ARCHON_HOME: root,
     PATH: '',
@@ -160,7 +160,7 @@ test('a credentialed read the forge refuses logs neither the credential nor the 
   );
   // The fixture's refusal carries `vendor-text-sentinel` and repeats the credential.
   const credential = 'credential-sentinel';
-  const reader = hostSourceForgeReader({
+  const reader = hostSourceForgeReader(undefined, {
     HOME: root,
     ARCHON_HOME: root,
     PATH: '',
@@ -201,7 +201,7 @@ test('observe reads let the plugin keep answers in its own directory under the A
     `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "cache-dir"]\n`
   );
   // The fixture refuses every operation with the directory it was given.
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader(undefined, { HOME: root, ARCHON_HOME: root, PATH: '' });
   await expect(
     reader.prReviews({ remote: 'https://forge.example/a/b.git', number: 7 })
   ).rejects.toThrow(join(root, 'cache', 'forge', 'test'));

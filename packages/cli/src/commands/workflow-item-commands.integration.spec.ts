@@ -1024,7 +1024,11 @@ test.serial(
     // the node as its recorder.
     let changed: Awaited<ReturnType<typeof recordRunChange>> | undefined;
     const create = await invoke(async () => {
-      changed = await recordRunChange(onItem.id, facts.change, nodeEnv(onItem.id));
+      changed = await recordRunChange(
+        onItem.id,
+        { url: facts.change, number: 7 },
+        nodeEnv(onItem.id)
+      );
     });
     expect(create.exitCode, create.stderr).toBe(0);
     expect(changed).toBe('recorded');

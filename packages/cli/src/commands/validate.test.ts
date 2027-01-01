@@ -1478,6 +1478,7 @@ describe('validateWorkflowsCommand', () => {
         expect(write.mock.calls).toEqual([
           [
             `${JSON.stringify({
+              checked: { checkout: validationCwd, commit: null, uncommitted: null },
               results: [
                 {
                   workflowName: 'broken',

@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { invalidate, set } from './console/store/cache';
-import { K } from './console/store/keys';
+import { ALL_SCOPE, K } from './console/store/keys';
 import { toMessage } from './console/primitives/message';
 import { ChatPage } from './console/routes/ChatPage';
 
@@ -74,9 +74,7 @@ beforeEach(() => {
     lastSyncedAt: null,
     kind: 'folder',
   });
-  set(K.conversations('project-1'), [
-    { id: CONV, title: 'Chat', platformType: 'web', lastActivityAt: null },
-  ]);
+  set(K.conversations('project-1'), [{ id: CONV, title: 'Chat', lastActivityAt: null }]);
   // A reply that has started: the trailing message is the agent's, so only the
   // server's lock says the turn is still running.
   set(
@@ -294,4 +292,62 @@ test('with no word from the server, a trailing operator message means a reply is
   requests.length = 0;
   await act(async () => jest.advanceTimersByTime(3_000));
   expect(requests.filter(r => r.includes('/messages'))).toHaveLength(1);
+});
+
+test('the chat of no project is there again after a reload, and not in a project', async () => {
+  const conversation = (id: string): object => ({
+    id: `db-${id}`,
+    platform_conversation_id: id,
+    title: id,
+    last_activity_at: null,
+  });
+  // Newest first: another tab's chat is newer than the one this browser writes in.
+  const listed = [conversation('web-other-tab')];
+  const created: unknown[] = [];
+  const lists: URLSearchParams[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== '/api/conversations') return Response.json([]);
+      if (init?.method === 'POST') {
+        created.push(JSON.parse(String(init.body)));
+        listed.push(conversation('web-mine'));
+        return Response.json({ conversationId: 'web-mine', id: 'db-web-mine', turnId: 'turn-1' });
+      }
+      lists.push(url.searchParams);
+      return Response.json(listed);
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  const picker = (): HTMLSelectElement | null => container.querySelector('select');
+  const routes = ['/console/chat', '/console/p/:projectId/chat'].map(path => ({
+    path,
+    element: <ChatPage />,
+  }));
+  const load = async (): Promise<void> => {
+    invalidate(K.conversations(ALL_SCOPE));
+    router = createMemoryRouter(routes, { initialEntries: ['/console/chat'] });
+    root = createRoot(container);
+    await act(async () => root?.render(<RouterProvider router={router} />));
+  };
+  await load();
+  expect(picker()?.value).toBe('web-other-tab');
+
+  await act(async () => {
+    const select = picker();
+    if (select === null) throw new Error('Missing picker');
+    select.value = '';
+    select.dispatchEvent(event('change'));
+  });
+  await send('What is running?');
+  expect(created).toEqual([{ message: 'What is running?' }]);
+
+  await act(async () => root?.unmount());
+  router.dispose();
+  await load();
+  expect(picker()?.value).toBe('web-mine');
+  expect(lists.every(query => query.get('withoutProject') === 'true')).toBe(true);
+
+  await act(async () => router.navigate('/console/p/project-1/chat'));
+  expect(picker()?.value).toBe(CONV);
 });

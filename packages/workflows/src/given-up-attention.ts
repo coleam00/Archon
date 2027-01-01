@@ -1,4 +1,5 @@
 import { readContinuationGiveUp, type ContinuationGiveUp } from './schemas/continuation-give-up';
+import type { RunRecord } from './schemas/restart-from';
 import { runStopRequest } from './schemas/run-stop-request';
 import {
   queuedRunAttention,
@@ -13,17 +14,19 @@ import { CLI_WORKFLOW_SURFACE, spellRunCommand, type WorkflowCommandSurface } fr
  * A paused run a continuation host stopped resuming: for a checkout that is gone, until a
  * resume clears the record; for an unreadable source, while it is still at the continuation
  * the host gave up on (`readContinuationGiveUp`), since a later pause makes that record inert.
- * The queue's item is spelled for the CLI; a view of the run passes its own `surface`.
+ * The queue's item is spelled for the CLI; a view of the run passes its own `surface`, which
+ * changes only the text of an unreadable source. `parent` as `startAgainAdvice` takes it.
  */
 export function givenUpAttention(
   run: WorkflowRun,
+  parent: RunRecord | undefined,
   surface: WorkflowCommandSurface = CLI_WORKFLOW_SURFACE
 ): Extract<QueuedRunAttention, { kind: 'unreadable' }> | undefined {
   const givenUp = openGiveUp(run);
   if (givenUp === undefined) return undefined;
   const advice =
     givenUp.reason === 'checkout_gone'
-      ? checkoutGoneAdvice(run)
+      ? checkoutGoneAdvice(run, parent).text
       : `${RESUME_WHERE_READABLE} with ${spellRunCommand(surface, 'resume', run.id)}, or abandon it with ${spellRunCommand(surface, 'abandon', run.id)}.`;
   return {
     kind: 'unreadable',
@@ -37,21 +40,24 @@ export function givenUpAttention(
  * What the row of `run` puts in the attention queue, without a store: that a host gave up on it,
  * else its pause or its stalls. Undefined for a run asked to stop, whose waits are withdrawn. A
  * new fact a row records about what its run needs joins here, for the queue, every view and
- * `workflow wait`.
+ * `workflow wait`. `parent` as `startAgainAdvice` takes it.
  */
-export function rowQueuedAttention(run: WorkflowRun): QueuedRunAttention | undefined {
+export function rowQueuedAttention(
+  run: WorkflowRun,
+  parent: RunRecord | undefined
+): QueuedRunAttention | undefined {
   return runStopRequest(run) === undefined
-    ? (givenUpAttention(run) ?? queuedRunAttention(run))
+    ? (givenUpAttention(run, parent) ?? queuedRunAttention(run))
     : undefined;
 }
 
 /** What `givenUpAttention` says of `run`, without commands; undefined when it says nothing. */
-export function givenUpCause(run: WorkflowRun): string | undefined {
+export function givenUpCause(run: WorkflowRun, parent: RunRecord | undefined): string | undefined {
   const givenUp = openGiveUp(run);
   if (givenUp === undefined) return undefined;
   const advice =
     givenUp.reason === 'checkout_gone'
-      ? checkoutGoneAdvice(run, { commands: false })
+      ? checkoutGoneAdvice(run, parent, { commands: false }).text
       : RESUME_WHERE_READABLE;
   return `${givenUpFact(givenUp)}. ${advice}`;
 }

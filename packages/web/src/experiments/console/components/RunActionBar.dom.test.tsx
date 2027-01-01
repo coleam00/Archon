@@ -299,6 +299,7 @@ test('a running run whose pause is already requested offers no Pause', async () 
           fromRun: null,
         },
         pausedAt: null,
+        who: 'web',
       },
     })
   );
@@ -514,6 +515,7 @@ test.each([
           fromRun: null,
         },
         pausedAt: '2026-12-07T10:05:00.000Z',
+        who: 'web',
       },
     }),
     ['Cancel'],

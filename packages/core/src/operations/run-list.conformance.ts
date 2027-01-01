@@ -147,6 +147,22 @@ export function runListConformance(host: ConformanceHost): void {
       expect(ids((await list({ status: ['cancelled'] })).runs)).toContain(started);
     });
 
+    test("a listed run names its item's recorded pull request", async () => {
+      const id = await running({ item_key: 'proposed' });
+      // Out of the current second, which the paging test below needs for itself.
+      await startedAt([id], '2026-01-01 00:00:00');
+      const url = 'https://forge.test/o/r/pull/12';
+      const target = { project: project.id, item: 'proposed', change: url };
+      const pullRequest = async () =>
+        (await list({ limit: 500 })).runs.find(run => run.id === id)?.item?.pullRequest;
+      expect(await pullRequest()).toBeNull();
+      expect((await host.call('itemChangeRecord', { ...target, number: 12 })).ok).toBe(true);
+      expect(await pullRequest()).toEqual({ url, number: 12, merged: false });
+      const merge = { ...target, at: '2026-12-01T10:00:00Z' };
+      expect((await host.call('itemMergeRecord', merge)).ok).toBe(true);
+      expect(await pullRequest()).toEqual({ url, number: 12, merged: true });
+    });
+
     test('every surface answers with the document core returns', async () => {
       for (const input of [
         { project: project.id, limit: 3 },

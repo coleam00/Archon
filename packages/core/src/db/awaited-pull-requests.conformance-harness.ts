@@ -81,7 +81,7 @@ async function site(store: IWorkflowStore, db: IDatabase, name = 'awaits') {
       });
     },
     change: (key: string, address: string) =>
-      store.recordItemChange({ projectKey, key, change: address, fromRun: null }),
+      store.recordItemChange({ projectKey, key, change: address, number: null, fromRun: null }),
     part: (from: string, to: string) =>
       store.recordItemLink({ projectKey, fromKey: from, toKey: to, kind: 'part_of', ...byCli }),
     /** What the holds that keep `key` last found; empty when it may start. */
