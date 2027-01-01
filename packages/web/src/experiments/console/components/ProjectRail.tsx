@@ -11,16 +11,20 @@ import { readPreference, writePreference } from '../lib/browser-preference';
 import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
+import type { RemovedProject } from '../skills/projects';
 import type { Project } from '../primitives/project';
 import { projectPath } from '../primitives/run';
 import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
   onAddProject: () => void;
+  /** Takes what a removal left on disk; the project's row is gone by then. */
+  onProjectRemoved: (removed: RemovedProject) => void;
 }
 
 interface ProjectRemovalActions {
-  remove: (projectId: string) => Promise<void>;
+  remove: (projectId: string) => Promise<RemovedProject>;
+  showRemoved: (removed: RemovedProject) => void;
   invalidateProjects: () => void;
   navigateToOverview: () => void;
 }
@@ -30,7 +34,7 @@ export async function removeProjectFromRail(
   selectedProjectId: string | null,
   actions: ProjectRemovalActions
 ): Promise<void> {
-  await actions.remove(projectId);
+  actions.showRemoved(await actions.remove(projectId));
   actions.invalidateProjects();
   if (selectedProjectId === projectId) actions.navigateToOverview();
 }
@@ -163,7 +167,7 @@ export function NeedsYouLink(): ReactElement {
  * <main> that hosts them), so `useParams()` returns `{}` here even on a
  * project URL. We extract the project id from the pathname directly.
  */
-export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
+export function ProjectRail({ onAddProject, onProjectRemoved }: ProjectRailProps): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const scope = extractProjectId(location.pathname) ?? 'all';
@@ -189,6 +193,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
     async (projectId: string): Promise<void> => {
       await removeProjectFromRail(projectId, extractProjectId(location.pathname), {
         remove: skill.removeProject,
+        showRemoved: onProjectRemoved,
         invalidateProjects: () => {
           invalidate(K.projects);
         },
@@ -197,7 +202,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
         },
       });
     },
-    [location.pathname, navigate]
+    [location.pathname, navigate, onProjectRemoved]
   );
 
   const renameProject = useCallback(async (projectId: string, name: string): Promise<void> => {

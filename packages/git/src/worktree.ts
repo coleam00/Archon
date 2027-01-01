@@ -344,7 +344,9 @@ export async function worktreeRemovalBlocker(
       ? {
           kind: 'absent_but_registered',
           message:
-            'it is missing from disk but Git still registers it; its storage may be unmounted',
+            'it is missing from disk but Git still registers it. If its disk is only unmounted, ' +
+            'mount it again. Only if the folder is gone for good, drop its registration: run ' +
+            `\`git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}\``,
         }
       : null;
   }

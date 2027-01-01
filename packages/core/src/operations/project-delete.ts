@@ -571,7 +571,7 @@ async function removalRefusal(
   try {
     const blocker = await worktreeRemovalBlocker(repo, toWorktreePath(path));
     if (!blocker) return null;
-    const reason = `Git will not remove the checkout: ${blocker.message}`;
+    const reason = `Git will not remove the checkout at ${path}: ${blocker.message}`;
     return blocker.kind === 'unregistered'
       ? { ...failed(new Error(`${reason}. ${leftoverAdvice(path)}`)), partlyRemoved: path }
       : failed(new Error(reason));
