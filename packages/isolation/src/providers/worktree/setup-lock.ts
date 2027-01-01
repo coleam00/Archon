@@ -8,7 +8,6 @@ import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { shellWord } from '@archon/paths/shell-word';
 
 import {
   execFileAsync,
@@ -18,6 +17,7 @@ import {
   readIndexHiding,
   readWorktreeLock,
   readWorktreeRegistration,
+  removeWorktreeCommand,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
@@ -132,7 +132,7 @@ async function registeredPathFailure(
     lockReason === null
       ? `${missing}. If it is on a disk that is not mounted, mount the disk and retry. Only if the ` +
         'directory is gone for good, clear this one entry, which keeps the branch and its commits, ' +
-        `then retry: \`git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}\``
+        `then retry: \`${removeWorktreeCommand(toRepoPath(repoPath), toWorktreePath(worktreePath))}\``
       : `${missing}, and the entry is locked (${lockReason || 'no reason given'}). Another start or ` +
         'a removal may still be using it, or someone locked it to protect a directory on a disk ' +
         'that is not always mounted. Find out who holds the lock before you change the entry.';

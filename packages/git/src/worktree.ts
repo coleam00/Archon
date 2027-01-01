@@ -258,6 +258,14 @@ export function unlockWorktreeCommand(worktreePath: WorktreePath): string {
 }
 
 /**
+ * The command an operator runs, from any directory, to clear the entry of a worktree whose
+ * directory is gone. It keeps the branch. Git refuses it while the entry is locked.
+ */
+export function removeWorktreeCommand(repoPath: RepoPath, worktreePath: WorktreePath): string {
+  return `git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}`;
+}
+
+/**
  * Read a worktree's lock, or `null` when it is not locked.
  *
  * Reads the `locked` file in the worktree's administrative directory, which
@@ -318,7 +326,7 @@ export async function worktreeRemovalBlocker(
           message:
             'it is missing from disk but Git still registers it. If its disk is only unmounted, ' +
             'mount it again. Only if the folder is gone for good, drop its registration: run ' +
-            `\`git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}\``,
+            `\`${removeWorktreeCommand(repoPath, worktreePath)}\``,
         }
       : null;
   }
