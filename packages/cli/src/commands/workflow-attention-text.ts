@@ -1,8 +1,9 @@
 /**
  * The text of the attention queue for a reader at a terminal, person or agent: one owner
- * for what an item and a stream line say, shared by the list, the single read and the
- * watch. An item's text is enough to act on by itself: what is asked, what is recommended
- * and why, what each option does, and the exact command that answers this occurrence.
+ * for what an item says in the list and the single read, and for the one line the watch
+ * prints for each change. An item's text is enough to act on by itself: what is asked, what
+ * is recommended and why, what each option does, and the exact command that answers this
+ * occurrence. A watch line only names the item, by the ref its single read takes.
  * `--json` remains the complete machine form. What an item no run holds says under its
  * heading comes from `@archon/workflows/attention-text`, which the server also serves to
  * the Web UI, and what an item a run holds says from `@archon/workflows/run-needs-text`, which
@@ -14,9 +15,14 @@ import {
   type AttentionQueueItemWithoutRun,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { ownerLostMovesText } from '@archon/workflows/owner-lost-text';
 import { type AttentionQueueScope, isInstallWide } from '@archon/workflows/attention-query';
-import { usageLimitItemName } from '@archon/workflows/attention-brief';
+import {
+  attentionItemBrief,
+  briefLine,
+  usageLimitItemName,
+} from '@archon/workflows/attention-brief';
+import type { ClassifiedAttentionStreamLine } from '@archon/workflows/attention-needs';
+import { oneLine } from '@archon/workflows/one-line';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import {
   limitMovesLine,
@@ -34,10 +40,10 @@ import { claimHolderText, claimText } from '@archon/workflows/schemas/attention-
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
 
 /**
- * How much of a paused run's item its text carries. The list and the watch print a `brief`:
- * the question's first line and a pointer to the rest. The single read prints the `full`
- * message. Both carry the recommendation, the options and the answer commands. An ask no
- * run holds always prints whole, since no single read exists for it.
+ * How much of a paused run's item its text carries. The list prints a `brief`: the question's
+ * first line and a pointer to the rest. The single read prints the `full` message. Both carry
+ * the recommendation, the options and the answer commands. An ask no run holds prints whole in
+ * both.
  */
 export type AttentionItemDetail = 'brief' | 'full';
 
@@ -199,35 +205,6 @@ function usageLimitLines(group: LimitGroup): string[] {
   return lines;
 }
 
-/** How a line names the item that closed: by the run that held it, else by its ref. */
-function closedItemName(line: { ref: string; runId?: string }): string {
-  return line.runId === undefined ? `Item ${line.ref}` : `Run ${line.runId}`;
-}
-
-type RunContext = Pick<Extract<AttentionStreamLine, { runId: string }>, 'workflow' | 'parentRunId'>;
-
-/** What the run is part of, as a trailing sentence; empty when the stream has no run to read. */
-function runContextText(line: RunContext): string {
-  if (line.workflow === null) return '';
-  return line.parentRunId === null
-    ? ` Workflow ${line.workflow}.`
-    : ` Workflow ${line.workflow}, child of run ${line.parentRunId}.`;
-}
-
-/** A run that ended; one that needs a look also says which command shows more. */
-function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>): string {
-  const outcome = line.outcome === null ? '' : ` (${line.outcome})`;
-  const cause =
-    line.cause === null
-      ? ''
-      : `: node ${line.cause.node} (${line.cause.errorClass ?? 'error class not recorded'})`;
-  const more =
-    line.status === 'failed' || line.outcome === 'failed'
-      ? ` Show more with ${command(`get ${line.runId}`)}.`
-      : '';
-  return `Run ${line.runId} ${line.status}${outcome}${cause}.${runContextText(line)}${more}`;
-}
-
 /** Who answered and how their name was established, as a trailing clause. */
 export function answererText(
   answeredBy: AttentionAnswerer | null,
@@ -244,71 +221,97 @@ export function noticeText(notice: Pick<WorkflowNotice, 'at' | 'labels' | 'text'
   return [at, notice.text, ...(labels.length > 0 ? [labels.join(' ')] : [])].join('  ');
 }
 
-/** How an item closed, as the rest of the sentence that names it. */
+/** How an entry closed. */
 function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): string {
   switch (line.reason) {
     case 'answered':
-      return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
+      return `answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy, line.answeredByProof)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}`;
     case 'withdrawn':
-      // A run can hold another item still: a second stall, or the owner that was lost.
-      return line.runId === undefined
-        ? 'no longer needs attention.'
-        : 'had an attention item close without an answer.';
+      return 'no longer needs attention';
     case 'replaced':
-      return `was replaced by the asks of run ${line.replacedByRunId}.`;
+      return `replaced by the asks of run ${line.replacedByRunId}`;
     case 'no_longer_listed':
-      return 'is no longer listed.';
+      return 'no longer listed';
   }
 }
 
-/** The text for one stream line; none for a bookmark. */
-export function attentionStreamText(
-  line: Exclude<AttentionStreamLine, { type: 'error' }>,
-  scope: AttentionQueueScope
-): string[] {
+/** How a run ended: its outcome, where it failed, and the reasons the stream carries, cut to fit. */
+function terminalText(line: Extract<AttentionStreamLine, { type: 'terminal' }>): string {
+  const outcome = line.outcome === null ? '' : ` (${line.outcome})`;
+  const cause =
+    line.cause === null
+      ? ''
+      : ` at ${line.cause.node} (${line.cause.errorClass ?? 'error class not recorded'})`;
+  const reasons =
+    line.reason === undefined ? '' : `: ${briefLine(line.reason.map(oneLine).join('; '))}`;
+  return `${line.workflow ?? 'run'} ${line.status}${outcome}${cause}${reasons}`;
+}
+
+/** What a stream line says after its `needs`. */
+interface WatchFields {
+  /** The ref `workflow attention --ref` takes, or the run id for a line about a run. Never cut. */
+  name?: string;
+  /** The key of the work item. Absent also when the line cannot know it, as a close cannot. */
+  item?: string | null;
+  text: string;
+}
+
+function watchFields(
+  line: Exclude<AttentionStreamLine, { type: 'error' | 'ready' | 'bookmark' }>
+): WatchFields {
   switch (line.type) {
     case 'attention':
-      return [
-        line.snapshot ? 'Needs attention:' : 'Needs attention now:',
-        ...attentionItemLines(line.item, 'brief'),
-      ];
+      return {
+        name: line.item.ref,
+        item: line.item.item?.key,
+        text: attentionItemBrief(line.item),
+      };
     case 'resolved':
-      return [`${closedItemName(line)} ${closedText(line)}${runContextText(line)}`];
+      return { name: line.ref, text: `closed: ${closedText(line)}` };
     case 'unmatched':
-      return [`${closedItemName(line)} no longer matches the label filter.${runContextText(line)}`];
+      return { name: line.ref, text: 'closed: no longer matches the label filter' };
     case 'terminal':
-      return [terminalText(line), ...(line.reason ?? []).map(reason => `  ${reason}`)];
+      return { name: line.runId, text: terminalText(line) };
     case 'resumed':
-      return [`Run ${line.runId} resumed (${line.status}).${runContextText(line)}`];
+      return { name: line.runId, text: `${line.workflow ?? 'run'} resumed` };
     case 'notice':
-      return [noticeText(line)];
-    case 'owner_lost': {
-      // It still holds what it took: its item, and the slot of a resource it runs under.
-      const held = line.item == null ? '' : ` It still holds item ${line.item}.`;
-      const moves = ownerLostMovesText({
-        id: line.runId,
-        status: line.observedStatus,
-        stopRequested: line.stopRequested,
-      });
-      return [
-        `Run ${line.runId} is ${line.observedStatus} but its owner is gone.${runContextText(line)}${held} Show more with ${command(`get ${line.runId}`)}; ${moves}.`,
-      ];
-    }
-    case 'ready':
-      return [
-        `Watching ${scope.kind === 'all' ? 'this install' : `project ${scope.project.name}`} for attention. Ctrl-C stops.`,
-      ];
+      return { name: line.runId, text: noticeText(line) };
+    case 'owner_lost':
+      return {
+        name: line.runId,
+        item: line.item,
+        text: `${line.workflow ?? 'run'} is ${line.observedStatus} but its owner is gone`,
+      };
     case 'degraded':
-      if (line.reason === 'not_reading')
-        return [
-          'This watch cannot read the store and shows nothing new until it can. It keeps trying, and says when it reads again.',
-        ];
-      return [
-        'Attention stream coverage may be incomplete because a run could not be read. Check the operator log; reconnect after repairing the read failure.',
-      ];
+      return {
+        text:
+          line.reason === 'not_reading'
+            ? 'This watch cannot read the store and shows nothing new until it can. It keeps trying, and says when it reads again.'
+            : 'Attention stream coverage may be incomplete because a run could not be read. Check the operator log; reconnect after repairing the read failure.',
+      };
     case 'reading':
-      return ['This watch reads again. Nothing was lost: a change not shown yet follows.'];
-    case 'bookmark':
-      return [];
+      return { text: 'This watch reads again. Nothing was lost: a change not shown yet follows.' };
   }
+}
+
+/**
+ * One stream line as one line of text: what it asks of its reader (`needs`), which entry or run,
+ * its work item and what it is about, two spaces between them. No field holds a line break or
+ * two spaces, whoever wrote it. None for a bookmark.
+ */
+export function attentionStreamText(
+  line: Exclude<ClassifiedAttentionStreamLine, { type: 'error' | 'ready' }>
+): string | undefined {
+  if (line.type === 'bookmark') return undefined;
+  const { name, item, text } = watchFields(line);
+  return [line.needs, name, item, text]
+    .filter(field => field != null)
+    .map(oneLine)
+    .join('  ');
+}
+
+/** What a text watch says once, when it has started: its scope, and what shows more than a line. */
+export function watchStartText(scope: AttentionQueueScope): string {
+  const where = scope.kind === 'all' ? 'this install' : `project ${scope.project.name}`;
+  return `Watching ${where} for attention. Ctrl-C stops. An entry in full: ${command('attention --ref <ref>')}. A run: ${command('get <run-id>')}.`;
 }
