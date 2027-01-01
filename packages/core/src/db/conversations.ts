@@ -239,14 +239,15 @@ function assignments(
 /**
  * List the conversations `visibility` lets the caller reach, ordered by recent activity.
  * `userId` is a narrowing filter on every platform, unlike `visibility`, which
- * leaves chat and forge rows reachable by everyone.
+ * leaves chat and forge rows reachable by everyone. `codebaseId` null lists only
+ * conversations without a project; left out, it does not filter.
  */
 export async function listConversations(
   visibility: ConversationVisibility,
   filter: {
     limit?: number;
     platformType?: string;
-    codebaseId?: string;
+    codebaseId?: string | null;
     excludeEmpty?: boolean;
     userId?: string;
   } = {}
@@ -266,7 +267,9 @@ export async function listConversations(
     sql += ` AND platform_type = $${String(params.length)}`;
   }
 
-  if (codebaseId) {
+  if (codebaseId === null) {
+    sql += ' AND codebase_id IS NULL';
+  } else if (codebaseId) {
     params.push(codebaseId);
     sql += ` AND codebase_id = $${String(params.length)}`;
   }

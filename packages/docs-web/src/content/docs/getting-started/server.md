@@ -42,13 +42,13 @@ Share it only with people you trust: runs act as one user of the machine, and ev
 |---|---|
 | Runs | Each run's steps, log, files, questions and cost |
 | Needs you | Everything that waits for a decision |
-| Chat | Talk about a project, start and steer runs |
+| Chat | Talk about one project or all of them, start and steer runs |
 | Factory | A pack's stages and what moves through them |
 | Metrics | What workflows [recorded](/guides/metrics/) |
 | Plugins | What is installed, what an update would change, and the marketplace. It gives you the command to run and changes nothing |
 | Settings | Agents, credentials, model tiers, alerts |
 
-A project's variables for its runs are under **Environment variables** on its row. Put secrets there. Only the operator and admins can change them, and the install's credentials and model tiers.
+A project's variables for its runs are under **Environment variables** on its row. Put secrets there. **Base branch** in the row's menu shows which branch new worktrees start from and which setting names it, and changes or clears the one saved with the project. Only the operator and admins can change either, and the install's credentials and model tiers.
 
 ## Keep it running
 

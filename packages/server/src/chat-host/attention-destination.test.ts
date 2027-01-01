@@ -71,7 +71,7 @@ const wait = {
   message: 'Pick a base',
 };
 
-test("the reserved 'other' option is a CLI answer, never a control", () => {
+test("the reserved 'other' option is sent apart from the options, which need no text", () => {
   const projected = chatAttentionNotice(
     notice('attention', 'paused', {
       wait: {
@@ -80,19 +80,28 @@ test("the reserved 'other' option is a CLI answer, never a control", () => {
         form: 'select',
         options: [{ id: 'use-main' }, { id: 'other', label: 'Other' }],
         other: true,
-        artifacts: [{ type: 'archon_artifact', run_id: 'run', path: 'plan.md' }],
       },
     })
   );
   expect(projected).toMatchObject({
     options: [{ id: 'use-main' }],
+    other: { id: 'other', label: 'Other' },
     message: 'Pick a base',
-    cliAnswer: { artifacts: [expect.stringContaining('artifacts run plan.md')] },
   });
   expect(projected.type === 'attention' && projected.cliAnswer?.choices).toContainEqual({
     label: 'Other (other)',
     command: 'archon workflow answer --ref run:p2 --choose other --text <text>',
   });
+});
+
+test("an author's own option with the id 'other' stays an option", () => {
+  const projected = chatAttentionNotice(
+    notice('attention', 'paused', {
+      wait: { ...wait, pauseId: 'p4', form: 'select', options: [{ id: 'other' }] },
+    })
+  );
+  expect(projected).toMatchObject({ options: [{ id: 'other' }] });
+  expect(projected).not.toHaveProperty('other');
 });
 
 function fixtureNotice(run: WorkflowRun): ChatAttentionNotice {
@@ -108,7 +117,12 @@ const answerText = (projected: ChatAttentionNotice): string => {
   const answer = projected.type === 'attention' ? projected.cliAnswer : undefined;
   return answer === undefined
     ? ''
-    : [answer.command, ...answer.choices.map(choice => choice.command), answer.see].join('\n');
+    : [
+        answer.command,
+        ...(answer.artifacts ?? []),
+        ...answer.choices.map(choice => choice.command),
+        answer.see,
+      ].join('\n');
 };
 
 test.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as const))(

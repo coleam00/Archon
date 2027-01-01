@@ -193,8 +193,9 @@ test('a file the question names opens beside the answer buttons, and only when a
   const reads: string[] = [];
   globalThis.fetch = Object.assign(
     async (input: Parameters<typeof fetch>[0]) => {
-      reads.push(input instanceof Request ? input.url : String(input));
-      return new Response('# The plan', {
+      const url = input instanceof Request ? input.url : String(input);
+      reads.push(url);
+      return new Response(url.endsWith('/page.html') ? '<h1>Page</h1>' : '# The plan', {
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
       });
     },
@@ -237,7 +238,7 @@ test('a file the question names opens beside the answer buttons, and only when a
 
     await open('page.html');
     expect(container.querySelector('h1')).toBeNull();
-    expect(container.querySelector('pre')?.textContent).toBe('# The plan');
+    expect(container.querySelector('pre')?.textContent).toBe('<h1>Page</h1>');
   } finally {
     globalThis.fetch = originalFetch;
     await act(async () => root.unmount());

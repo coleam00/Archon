@@ -7,6 +7,7 @@ import type { ResolvedWorkflowPolicy } from '@archon/workflows/schemas/run-confi
  * - Repository: .archon/config.yaml (project settings)
  */
 import { z } from '@hono/zod-openapi';
+import type { SettingsBase } from '@archon/isolation/worktree-config';
 import { identityPlatformSchema } from '../schemas/user';
 import type {
   containerConfigSchema,
@@ -321,4 +322,9 @@ export interface SafeConfig {
 export interface SafeProjectConfig {
   config: SafeConfig;
   envKeys: string[];
+  /**
+   * The base branch in effect for new worktrees and the setting that named it. Absent when
+   * none is set, and for a folder project.
+   */
+  baseBranch?: SettingsBase;
 }

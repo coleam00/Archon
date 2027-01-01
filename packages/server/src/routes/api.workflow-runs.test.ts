@@ -48,6 +48,7 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
+import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
 import { tmpdir } from 'os';
@@ -166,6 +167,52 @@ describe('workflow run API event wait ref', () => {
     for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
     for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
   });
+});
+
+describe('workflow run API operator pause', () => {
+  const at = '2026-10-15T09:00:00.000Z';
+  test.each([
+    {
+      state: 'requested',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        metadata: {
+          operator_pause: {
+            requested: { by: { declared: 'alice' }, byProof: 'token', via: 'cli', at },
+          },
+        },
+      },
+      names: ['alice', 'token', 'cli'],
+    },
+    {
+      state: 'paused',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        status: 'paused',
+        metadata: {
+          pause_cause: 'operator',
+          operator_pause: { requested: { via: 'web', at }, pausedAt: '2026-10-15T09:01:00.000Z' },
+        },
+      },
+      names: ['web'],
+    },
+  ] as const)(
+    'the run API serves who asked for a $state pause as the engine describes it',
+    ({ state, run, names }) => {
+      const pause = operatorPause(run);
+      if (pause === null) throw new Error('the fixture is not in an operator pause');
+      const dashboardRun = makeDashboardWorkflowRun(run);
+      for (const wire of [
+        apiWorkflowRunSchema.parse(toApiWorkflowRun(run)),
+        apiDashboardWorkflowRunSchema.parse(toApiDashboardWorkflowRun(dashboardRun, null, null)),
+      ]) {
+        expect(wire.operator_pause?.state).toBe(state);
+        const who = wire.operator_pause?.who ?? '';
+        for (const name of names) expect(who).toContain(name);
+        expect(describeOperatorPause(pause)).toContain(who);
+      }
+    }
+  );
 });
 
 describe('workflow run API displayed outcome', () => {
@@ -2005,6 +2052,33 @@ describe('GET /api/workflows/runs/:runId adoption lineage', () => {
     expect(body.run.adopted_by).toEqual([]);
     // The predecessor is never read: a null project proves no lineage by itself.
     expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+  });
+});
+
+describe('GET /api/workflows/runs/:runId sub-runs', () => {
+  test('names the runs it started, and still answers when they do not read', async () => {
+    const { mockFindChildRuns } = await import('../test/api-workflow-runs-harness');
+    const { app } = makeApp();
+    const subRuns = async (): Promise<unknown> => {
+      mockGetWorkflowRun.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
+      mockListWorkflowEvents.mockResolvedValueOnce([]);
+      const response = await app.request('/api/workflows/runs/run-1');
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { run: { sub_runs: unknown } }).run.sub_runs;
+    };
+    mockFindChildRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'part-run',
+        workflow_name: 'part',
+        metadata: { parent_node_id: 'parts', child_index: 0 },
+      },
+    ]);
+    expect(await subRuns()).toEqual([
+      { id: 'part-run', workflow: 'part', status: 'completed', nodeId: 'parts', index: 0 },
+    ]);
+    mockFindChildRuns.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await subRuns()).toBeNull();
   });
 });
 

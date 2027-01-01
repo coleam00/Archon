@@ -112,26 +112,30 @@ describe('dagNodeSchema — durable wait', () => {
 
   describe('the files a question names', () => {
     const file = { type: 'archon_artifact', run_id: '$WORKFLOW_ID', path: 'plan.md' };
-    const accepts = (artifacts: unknown): boolean =>
-      dagNodeSchema.safeParse({ id: 'ask', wait: { attention: 'Ok?', artifacts } }).success;
+    const refusedAt = (artifacts: unknown): string[] =>
+      dagNodeSchema
+        .safeParse({ id: 'ask', wait: { attention: 'Ok?', artifacts } })
+        .error?.issues.map(issue => issue.path.join('.')) ?? [];
 
     test.each([
       ['a literal list', [file, { ...file, path: 'reports/$plan.output.name' }]],
       ['one whole field reference', '$plan.output.files'],
     ])('%s loads', (_name, artifacts) => {
-      expect(accepts(artifacts)).toBe(true);
+      expect(refusedAt(artifacts)).toEqual([]);
     });
 
     test.each([
-      ['no path', [{ type: file.type, run_id: file.run_id }]],
-      ['another run', [{ ...file, run_id: 'run-b' }]],
-      ['an absolute path', [{ ...file, path: '/etc/passwd' }]],
-      ["a '..' segment", [{ ...file, path: 'notes/../../plan.md' }]],
-      ['a path under $ARTIFACTS_DIR', [{ ...file, path: '$ARTIFACTS_DIR/plan.md' }]],
-      ['an unknown key', [{ ...file, label: 'The plan' }]],
-      ['a reference inside other text', 'see $plan.output.files'],
-    ])('%s is refused', (_name, artifacts) => {
-      expect(accepts(artifacts)).toBe(false);
+      ['no path', [{ type: file.type, run_id: file.run_id }], '.0.path'],
+      ['no type', [{ run_id: file.run_id, path: file.path }], '.0.type'],
+      ['another run', [file, { ...file, run_id: 'run-b' }], '.1.run_id'],
+      ['an absolute path', [{ ...file, path: '/etc/passwd' }], '.0.path'],
+      ["a '..' segment", [{ ...file, path: 'notes/../../plan.md' }], '.0.path'],
+      ['a path under $ARTIFACTS_DIR', [{ ...file, path: '$ARTIFACTS_DIR/plan.md' }], '.0.path'],
+      ['an unknown key', [{ ...file, label: 'The plan' }], '.0'],
+      ['a plain file name', ['plan.md'], '.0'],
+      ['a reference inside other text', 'see $plan.output.files', ''],
+    ])('%s is refused where it is', (_name, artifacts, at) => {
+      expect(refusedAt(artifacts)).toEqual([`wait.artifacts${at}`]);
     });
   });
 

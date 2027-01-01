@@ -1,6 +1,6 @@
 /**
  * The `display` issues `archon validate` adds to each workflow's result: what a workflow's own
- * display declarations get wrong, and, from `validate.ts`, what a pack's stages leave a reader
+ * display declarations get wrong, and, from `check.ts`, what a pack's stages leave a reader
  * without (`packDisplayIssues`).
  */
 import { displayDeclarationFindings } from '@archon/workflows/display-declarations';

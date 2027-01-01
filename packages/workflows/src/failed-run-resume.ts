@@ -16,7 +16,7 @@ import {
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ChildLimit, FailedResumeRefusal, WorkflowRun } from './schemas/workflow-run';
 import { recordedResumeRefusal } from './schemas/workflow-run';
-import { isRecoverableFanOutCancel, missingResumeCheckout, type IWorkflowStore } from './store';
+import { isRecoverableFanOutCancel, isResumeCheckoutMissing, type IWorkflowStore } from './store';
 import { recordedSourceGone } from './workflow-source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -205,7 +205,7 @@ async function readResumeRefusal(
   if (await store.readCheckoutRefusal(run.id)) return 'checkout_released';
   if (await recordedSourceGone(run.metadata)) return 'source_unavailable';
   try {
-    return missingResumeCheckout(run) ? 'checkout_missing' : null;
+    return isResumeCheckoutMissing(run) ? 'checkout_missing' : null;
   } catch (err) {
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.

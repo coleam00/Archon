@@ -63,7 +63,10 @@ test('registration posts to the add operation, omitting a default branch, and re
       })
     );
   }) as typeof fetch;
-  expect(await addProjectByUrl('https://example.com/repo')).toEqual(project);
+  expect(await addProjectByUrl('https://example.com/repo')).toEqual({
+    project,
+    registered: true,
+  });
   await addProjectByPath('/repo', 'release');
   await addProjectByPath('/git-root', null, true);
   expect(requests).toEqual(

@@ -537,6 +537,7 @@ export function holdConformance(host: ConformanceHost): void {
         projectKey: key,
         key: 'waiting',
         change: until('9'),
+        number: null,
         fromRun: null,
       });
       expect(await set(until('9'))).toEqual(refused('waits_on_itself'));

@@ -6,6 +6,15 @@ const absolutePathSchema = z
   .string()
   .refine(p => isAbsolute(p), { message: 'must be an absolute path' });
 
+/** The definition files one layer takes from a checkout, relative to the project's root. */
+export const definitionFilesSchema = z.array(
+  z.object({
+    path: z.string().min(1),
+    change: z.enum(['modified', 'added', 'deleted', 'ignored']),
+  })
+);
+export type DefinitionFiles = z.infer<typeof definitionFilesSchema>;
+
 /**
  * Where a run's project definitions (workflows, commands, scripts, an in-repository pack,
  * `.archon/config.yaml`) came from. Its pack settings have a record of their own
@@ -18,13 +27,6 @@ const absolutePathSchema = z
  * - `checkout`: an in-place run reads its checkout as it is; the checkout is its one commit.
  * - `source`: an explicit source (`--workflow-source`, `launch.discoveryCwd`), read as it is.
  */
-const definitionFilesSchema = z.array(
-  z.object({
-    path: z.string().min(1),
-    change: z.enum(['modified', 'added', 'deleted', 'ignored']),
-  })
-);
-
 export const runDefinitionsSchema = z.discriminatedUnion('from', [
   z.object({
     from: z.literal('base'),

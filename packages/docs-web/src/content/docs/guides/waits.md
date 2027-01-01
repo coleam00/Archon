@@ -133,7 +133,7 @@ The console opens each file beside the answer buttons: Markdown as a document, a
 
 - Every form takes `artifacts`. Only files of the run itself can be named, so `run_id` is always `$WORKFLOW_ID`.
 - `path` is relative to `$ARTIFACTS_DIR` and can hold a reference, such as `reports/$plan.output.name`. The whole list can come from an earlier node: `artifacts: $plan.output.files`.
-- If a file is missing, empty or not readable when the run pauses, the question is still asked and says so.
+- If a file is missing, empty or not readable when the run pauses, the question is still asked and says so. Pointers that an earlier node returns are [checked when that node ends](/guides/results/#return-a-large-file), so a missing file there fails that node and the question is not asked.
 - A path that leads out of the folder, also through a link, fails the node.
 - An older Archon on the same database does not show the files, and drops them when it changes a label on the question.
 
@@ -251,6 +251,8 @@ Answering or signalling only records the fact. Something must then continue the 
 - `archon serve` does, unless it was started with `--no-wake`.
 - Without a server, `archon workflow wake schedule install` installs a job that does. `archon workflow wake --watch` does it in a terminal, for as long as that is open.
 - By hand: `archon workflow resume --run <run-id>`.
+
+The process that continues a run uses its own environment, not the one the run started with. That can also be the one that sends a signal. So put what a run needs in the project's variables. To keep runs in your own shell, start the server with `--no-wake`, and signal and resume from that shell.
 
 If the run's AI login no longer works when the wait is over, the run stays paused and `archon workflow attention` says why. Once the login works, the next wake continues it.
 

@@ -3,7 +3,8 @@
  * `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
  *
  * `item list` prints the states read, each listed item as its state, key and title over the run
- * it stands at and what it waits on, then how many items of the project stand in each state.
+ * it stands at, its pull request and what it waits on, then how many items of the project stand
+ * in each state.
  */
 import type { itemListOperationEntries } from '@archon/core/operations/item-list-operations';
 import type { itemOperationEntries } from '@archon/core/operations/item-operations';
@@ -12,7 +13,12 @@ import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { inspectStartCommand, startText } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
-import { minute, openConditionText, prioritySourceText } from './workflow-item-text';
+import {
+  minute,
+  openConditionText,
+  prioritySourceText,
+  pullRequestText,
+} from './workflow-item-text';
 
 type ItemEntries = typeof itemOperationEntries & typeof itemListOperationEntries;
 
@@ -67,8 +73,9 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
   }
 }
 
-/** An item in the list: its state first, then the run it stands at and what it waits on. */
-function entryLines({ item, standing, run, waitsOn, degraded }: ItemListEntry): string[] {
+/** An item in the list: its state first, then its run, its pull request and what it waits on. */
+function entryLines(entry: ItemListEntry): string[] {
+  const { item, standing, run, pullRequest, waitsOn, degraded } = entry;
   const title = item.title == null ? '' : `: ${item.title}`;
   const lines = [`${standing.state.padEnd(7)}  ${item.key}${title}`];
   if (run !== null) {
@@ -78,6 +85,7 @@ function entryLines({ item, standing, run, waitsOn, degraded }: ItemListEntry): 
       `  run ${run.id}  ${run.workflow}  ${run.status}${outcome}, ${run.completedAt === null ? 'started' : 'ended'} ${minute(at)}`
     );
   }
+  if (pullRequest !== null) lines.push(`  pull request ${pullRequestText(pullRequest)}`);
   lines.push(...waitsOn.map(wait => `  ${waitsOnText(wait)}`));
   if (degraded.length > 0)
     lines.push(

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import { useParams } from 'react-router';
 import { ChatStream } from '../components/ChatStream';
 import { ChatComposer } from '../components/ChatComposer';
@@ -13,7 +21,7 @@ import { followTail } from '../lib/follow-tail';
 import { relativeTime } from '../lib/format';
 import { readPreference, writePreference } from '../lib/browser-preference';
 import { useEntity, invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import { ALL_SCOPE, K, type Scope } from '../store/keys';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
 import type { Message } from '../primitives/message';
@@ -34,39 +42,39 @@ const MAX_WAIT_MS = 300_000;
 // — drives both auto-scroll stickiness and the jump-to-bottom button's visibility.
 const NEAR_BOTTOM_PX = 120;
 
-// The chat a person last had open in a project. Starting a run from the draft card
-// creates a web conversation of its own, so "the most recent web conversation" alone
-// would replace the person's chat with that run's after a reload.
-const chatKey = (projectId: string): string => `archon.console.chat.${projectId}`;
+// The chat a person last had open in a scope: a project, or none. Starting a run from the
+// draft card creates a web conversation of its own, so "the most recent web conversation"
+// alone would replace the person's chat with that run's after a reload.
+const chatKey = (scope: Scope): string => `archon.console.chat.${scope}`;
 
 /**
- * Project-scoped agent chat. A tab peer of the runs view under a project.
+ * `/console/chat`, the chat that belongs to no project, and `/console/p/:projectId/chat`, a tab
+ * of its project. Keyed by scope, so that going from one to another starts the page over
+ * instead of keeping the other's conversation.
+ */
+export function ChatPage(): ReactElement {
+  const { projectId } = useParams<{ projectId?: string }>();
+  return <ScopedChat key={projectId ?? ALL_SCOPE} projectId={projectId} />;
+}
+
+/**
+ * The chat of one scope: a project, or none.
  *
  * Conversation model: one active conversation at a time, the one this browser last
- * had open in the project, else the most-recent web conversation, else created lazily
- * on first send. The header's picker switches between the project's web conversations
+ * had open in the scope, else the most-recent web conversation, else created lazily
+ * on first send. The header's picker switches between the scope's web conversations
  * or starts a new one.
  *
  * Data flow mirrors RunDetailPage: load messages via useEntity(K.messages),
  * keep live via useConversationSSE (invalidate → refetch), render with the
  * shared MessageItem/ToolCallItem cards inside a StreamContextProvider.
  */
-export function ChatPage(): ReactElement {
-  const { projectId } = useParams<{ projectId: string }>();
-
-  const { data: project } = useEntity<Project | null>(
-    projectId !== undefined ? K.project(projectId) : 'noop:no-project',
-    () => (projectId !== undefined ? skill.getProject(projectId) : Promise.resolve(null))
-  );
+function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElement {
+  const scope: Scope = projectId ?? ALL_SCOPE;
 
   const { data: conversations, error: conversationsError } = useEntity<ConversationSummary[]>(
-    projectId !== undefined ? K.conversations(projectId) : 'noop:no-project-convs',
-    () => (projectId !== undefined ? skill.listConversations(projectId) : Promise.resolve([]))
-  );
-
-  const webConversations = useMemo(
-    () => (conversations ?? []).filter(c => c.platformType === 'web'),
-    [conversations]
+    K.conversations(scope),
+    () => skill.listConversations(projectId)
   );
 
   // Active conversation: null until one is picked, created by the first send, or
@@ -74,11 +82,11 @@ export function ChatPage(): ReactElement {
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [newChat, setNewChat] = useState(false);
   useEffect(() => {
-    if (activeConvId !== null || newChat || projectId === undefined) return;
-    const stored = readPreference(chatKey(projectId));
-    const pick = webConversations.find(c => c.id === stored) ?? webConversations[0];
+    if (activeConvId !== null || newChat) return;
+    const stored = readPreference(chatKey(scope));
+    const pick = conversations?.find(c => c.id === stored) ?? conversations?.[0];
     if (pick !== undefined) setActiveConvId(pick.id);
-  }, [webConversations, activeConvId, newChat, projectId]);
+  }, [conversations, activeConvId, newChat, scope]);
 
   const { data: messages, error: messagesError } = useEntity<Message[]>(
     activeConvId !== null ? K.messages(activeConvId) : 'noop:no-conv',
@@ -196,7 +204,6 @@ export function ChatPage(): ReactElement {
   const [showTools, setShowTools] = useState(false);
 
   const onSend = (text: string, files?: File[]): void => {
-    if (projectId === undefined) return;
     setError(null);
     setNotice(null);
     setBusy(true); // optimistic: disable the composer immediately
@@ -211,8 +218,8 @@ export function ChatPage(): ReactElement {
           turnIdRef.current = conv.turnId;
           setActiveConvId(conv.conversationId);
           setNewChat(false);
-          writePreference(chatKey(projectId), conv.conversationId);
-          invalidate(K.conversations(projectId));
+          writePreference(chatKey(scope), conv.conversationId);
+          invalidate(K.conversations(scope));
           invalidate(K.messages(conv.conversationId));
           // createConversation is JSON-only — files can't ride the first message.
           // Surface it as a non-error notice (not silently dropped); phrased so
@@ -225,7 +232,7 @@ export function ChatPage(): ReactElement {
           }
         } else {
           turnIdRef.current = await skill.sendMessage(activeConvId, text, files);
-          writePreference(chatKey(projectId), activeConvId);
+          writePreference(chatKey(scope), activeConvId);
           invalidate(K.messages(activeConvId));
         }
       } catch (e: unknown) {
@@ -253,10 +260,9 @@ export function ChatPage(): ReactElement {
   };
 
   const selectConversation = (conversationId: string | null): void => {
-    if (projectId === undefined) return;
     setActiveConvId(conversationId);
     setNewChat(conversationId === null);
-    writePreference(chatKey(projectId), conversationId);
+    writePreference(chatKey(scope), conversationId);
     setError(null);
     setNotice(null);
     serverTurnRef.current = 'unknown';
@@ -298,10 +304,6 @@ export function ChatPage(): ReactElement {
     followTail(el, true);
   }, []);
 
-  if (projectId === undefined) {
-    return <EmptyState title="No project selected." />;
-  }
-
   const messageList = messages ?? [];
 
   // Surface a failed (re)load of the conversation list or message history — a
@@ -325,22 +327,13 @@ export function ChatPage(): ReactElement {
 
   return (
     <section className="flex h-full flex-col">
-      <header className="flex flex-col gap-3 border-b border-border px-6 py-4">
-        <div className="flex items-baseline justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-medium text-text-primary">
-              {project?.name ?? 'Project'}
-            </h1>
-            <p className="text-xs text-text-tertiary">{project?.path ?? 'Loading…'}</p>
-          </div>
-          <ConversationPicker
-            conversations={webConversations}
-            active={activeConvId}
-            onSelect={selectConversation}
-          />
-        </div>
-        <ProjectViewTabs projectId={projectId} active="chat" />
-      </header>
+      <ChatHeader projectId={projectId}>
+        <ConversationPicker
+          conversations={conversations ?? []}
+          active={activeConvId}
+          onSelect={selectConversation}
+        />
+      </ChatHeader>
 
       <div className="relative min-h-0 flex-1">
         <div
@@ -353,7 +346,11 @@ export function ChatPage(): ReactElement {
             {messageList.length === 0 && !busy ? (
               <EmptyState
                 title="No messages yet."
-                hint="Ask the agent about this project, or tell it what to run."
+                hint={
+                  projectId === undefined
+                    ? 'Ask what is running or what needs you in any project, or name a project and tell it what to run.'
+                    : 'Ask the agent about this project, or tell it what to run.'
+                }
               />
             ) : (
               <StreamContextProvider value={{ runStartedAt: null }}>
@@ -403,6 +400,37 @@ export function ChatPage(): ReactElement {
   );
 }
 
+/** Names the chat's scope: the project with its tabs, or all projects. */
+function ChatHeader({
+  projectId,
+  children,
+}: {
+  projectId: string | undefined;
+  children: ReactNode;
+}): ReactElement {
+  const { data: project } = useEntity<Project | null>(
+    projectId !== undefined ? K.project(projectId) : 'noop:scope-all',
+    () => (projectId !== undefined ? skill.getProject(projectId) : Promise.resolve(null))
+  );
+
+  return (
+    <header className="flex flex-col gap-3 border-b border-border px-6 py-4">
+      <div className="flex items-baseline justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-medium text-text-primary">
+            {projectId === undefined ? 'Chat' : (project?.name ?? 'Project')}
+          </h1>
+          <p className="text-xs text-text-tertiary">
+            {projectId === undefined ? 'All projects' : (project?.path ?? 'Loading…')}
+          </p>
+        </div>
+        {children}
+      </div>
+      {projectId === undefined ? null : <ProjectViewTabs projectId={projectId} active="chat" />}
+    </header>
+  );
+}
+
 function ChatError({
   error,
   loadError,
@@ -417,7 +445,7 @@ function ChatError({
   ) : null;
 }
 
-/** Switches between the project's web conversations, or to a new one. */
+/** Switches between the web conversations of the chat's scope, or to a new one. */
 function ConversationPicker({
   conversations,
   active,

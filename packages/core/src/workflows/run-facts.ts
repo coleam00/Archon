@@ -1,7 +1,8 @@
 /**
- * The facts about one run that its row does not hold: which runs took it over, where its checkout
- * is and on which branch, and which run asked for it. Every surface that shows one run reads them
- * here. Each throws when its read fails, and the surface decides what that costs its view.
+ * The facts about one run that its row does not hold: which runs took it over, which it started,
+ * where its checkout is and on which branch, and which run asked for it. Every surface that shows
+ * one run reads them here. Each throws when its read fails, and the surface decides what that costs
+ * its view.
  */
 import { existsSync } from 'node:fs';
 import { withObservedOwners } from '@archon/workflows/attention-queue';
@@ -15,6 +16,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
+import { type SubRun, subRunsOf } from '@archon/workflows/sub-runs';
 import { attentionQueueSource } from '../operations/attention-queue';
 import type { WorkflowHostRecordsReader } from './host-store';
 
@@ -24,6 +26,14 @@ export function readContinuingRuns(
   run: Pick<WorkflowRun, 'id'>
 ): Promise<WorkflowRun[]> {
   return store.findAdoptingRuns(run.id);
+}
+
+/** Every run that `run` started directly, finished or not. */
+export async function readSubRuns(
+  store: Pick<IWorkflowStore, 'findChildRuns'>,
+  run: Pick<WorkflowRun, 'id'>
+): Promise<SubRun[]> {
+  return subRunsOf(await store.findChildRuns(run.id));
 }
 
 /** Where `run` works, and whether that directory is there now. */

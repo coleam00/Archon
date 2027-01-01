@@ -296,10 +296,14 @@ describe('the worktree cut for a start', () => {
       lane,
       landing,
       remoteIdentity,
-      startCommit: await definitionsStartCommit({ ...run, parent_run_id: null }, managed, {
-        baseOverride,
-        remoteIdentity,
-      }),
+      startCommit: await definitionsStartCommit(
+        { ...run, parent_run_id: null, codebase_id: null },
+        managed,
+        {
+          baseOverride,
+          remoteIdentity,
+        }
+      ),
       codebase: managed,
       cwd: clone,
       platformType: 'cli',

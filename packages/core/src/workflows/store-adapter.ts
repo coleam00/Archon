@@ -471,6 +471,7 @@ export function createWorkflowStore(): IWorkflowStore {
     getItemRunConfig: itemRunConfigsDb.getItemRunConfig,
     recordItemRunConfigs: itemRunConfigsDb.recordItemRunConfigs,
     getItemChange: itemChangesDb.getItemChange,
+    listItemPullRequests: itemChangesDb.listItemPullRequests,
     recordItemChange: itemChangesDb.recordItemChange,
     recordItemTitle: itemsDb.recordItemTitle,
     getItemPriority: itemPrioritiesDb.getItemPriority,

@@ -15,7 +15,8 @@ An agent in a run can read, write and execute whatever your operating system use
 
 - **A worktree is not a sandbox.** It separates files, so that runs do not overwrite each other. Commands still run on your machine, with its network and logins.
 - **A tool list is not a sandbox either.** `allowed_tools` and `denied_tools` remove tools. An agent that keeps a shell can still reach the network and any file. On Pi they do not cover the tools of extensions.
-- **Real limits:** a [container run](/guides/container-isolation/) for a folder project, with `network: none` if you want no network; Claude's own `sandbox:` option on a node; or a machine or user account of its own for Archon.
+- **Real limits:** Claude's own `sandbox:` option on a node, or a machine or user account of its own for Archon.
+- **A [container run](/guides/container-isolation/)** of a folder project keeps a well-behaved agent's changes out of your files. It is not always a limit for a hostile one, and on a Mac it can [reach an Archon server without web login](/guides/container-isolation/#what-it-does-not-protect-against).
 
 Before you run a workflow on a repository you do not trust, read what it brings along: `.archon/`, `.claude/` (its settings can define hooks), `.codex/`, `.pi/`, and the setup commands in its config. All of it runs as you. So does a plugin or pack you install.
 
@@ -110,7 +111,7 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
 - **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.

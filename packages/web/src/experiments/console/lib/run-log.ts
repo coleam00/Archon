@@ -14,24 +14,24 @@ import { isSystemCategory } from '../primitives/message';
 import { foldNodeRuns, slotWaitText } from '../primitives/event';
 import type {
   ArtifactEvent,
+  LoopRound,
   NodeRun,
+  RoundPath,
   RunEvent,
   RunNodeState,
   SystemEvent,
   TextEvent,
 } from '../primitives/event';
-import type { ProviderEvent, ProviderEventRecord, RunProviderEvents } from './provider-events';
-import { ensureUtc } from './format';
+import {
+  stepHasText,
+  type ProviderEvent,
+  type ProviderEventRecord,
+  type RunProviderEvents,
+} from './provider-events';
+import { toUtcMs } from './format';
+import { narrowToRound } from './run-log-round';
+import type { SubRun } from '../skills/runs';
 import { stripWorktreeCd, type KnownPath } from './run-paths';
-
-/**
- * Epoch ms for any time the log compares. Messages and workflow events arrive as naive
- * SQLite strings that mean UTC, provider events as ISO with `Z`; a bare `Date.parse` would
- * read the naive ones in the viewer's timezone and misorder them against the others.
- */
-function timeOf(timestamp: string): number {
-  return Date.parse(ensureUtc(timestamp));
-}
 
 interface PairedToolCall {
   record: ProviderEventRecord;
@@ -110,7 +110,7 @@ function completedToolCall(
     // A translated legacy row's time is its row's `created_at`, 1 s apart on
     // SQLite, so it cannot time a call.
     ...(record.attemptId !== null
-      ? { durationMs: timeOf(record.observedAt) - timeOf(entry.timestamp) }
+      ? { durationMs: toUtcMs(record.observedAt) - toUtcMs(entry.timestamp) }
       : {}),
   };
 }
@@ -152,10 +152,12 @@ export function runToolCalls(
   return {
     fromProviderEvents,
     showInline,
-    count: showInline
-      ? messages.reduce((acc, m) => acc + m.toolCalls.length, 0)
-      : fromProviderEvents.length,
+    count: showInline ? inlineCallCount(messages) : fromProviderEvents.length,
   };
+}
+
+function inlineCallCount(messages: readonly Message[]): number {
+  return messages.reduce((acc, m) => acc + m.toolCalls.length, 0);
 }
 
 /** What a turn did, in the order it did it. */
@@ -281,6 +283,8 @@ export interface LogSection {
   toolCallCount: number;
   /** A call of this node starts with `cd <worktree> && `. */
   inWorktree: boolean;
+  /** The runs this step started. */
+  subRuns: SubRun[];
   at: number;
 }
 
@@ -307,6 +311,11 @@ export interface RunLog {
   /** Agent text the log draws: turns with text and message cards, before any filter. */
   messageCount: number;
   toolCallCount: number;
+  /**
+   * The sub-runs no section shows, so none is left out; empty while one node or round is selected. Null
+   * when the run's sub-runs could not be read.
+   */
+  otherSubRuns: SubRun[] | null;
 }
 
 export interface RunLogInput {
@@ -314,6 +323,12 @@ export interface RunLogInput {
   events: RunEvent[];
   /** The engine's node states (`run.nodes`); the only source of node status. */
   nodes: readonly RunNodeState[];
+  /** Every round of every loop (`run.loop_rounds`), which `round` is one of. */
+  loopRounds: readonly LoopRound[];
+  /** null shows the whole run; otherwise one round of a loop, with the rounds inside it. */
+  round: RoundPath | null;
+  /** Every run this one started directly; null when they could not be read. */
+  subRuns: readonly SubRun[] | null;
   providerEvents: RunProviderEvents;
   knownPaths: readonly KnownPath[];
   /** null shows every node; otherwise one node's section and what falls in its window. */
@@ -324,12 +339,12 @@ export interface RunLogInput {
   waitingNodeId: string | null;
 }
 
-/** A node that did no work worth a section of its own: skipped, or done in under 5 s. */
+/** A node with nothing worth a section of its own: no sub-runs, and skipped or done in under 5 s. */
 export const TRIVIAL_NODE_MS = 5000;
 
 function isTrivial(section: LogSection): boolean {
   const node = section.node;
-  if (node === null) return false;
+  if (node === null || section.subRuns.length > 0) return false;
   if (node.status === 'skipped') return true;
   return (
     node.status === 'completed' && node.durationMs !== null && node.durationMs < TRIVIAL_NODE_MS
@@ -389,6 +404,7 @@ function section(
     turns,
     toolCallCount,
     inWorktree,
+    subRuns: input.subRuns?.filter(subRun => subRun.nodeId === stepName) ?? [],
     at,
   };
 }
@@ -413,7 +429,7 @@ function systemRow(m: Message, at: number): LogEntry {
 function runEventEntries(events: RunEvent[]): LogEntry[] {
   const entries: LogEntry[] = [];
   for (const e of events) {
-    const at = timeOf(e.timestamp);
+    const at = toUtcMs(e.timestamp);
     if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
     else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
     else if (e.kind === 'slot_wait') {
@@ -442,17 +458,23 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
  * be an unmarked relay draws its events too, as a run with no conversation does: there is
  * no copy to draw twice. Otherwise the run is an older engine's, which relayed its text
  * unmarked: its turns draw no text from events, since drawing both would show its text
- * twice. Its agent messages and calls show side by side in recorded order, with no call
+ * twice.
+ */
+function drawsProviderText(messages: readonly Message[]): boolean {
+  return messages.some(isEngineMarked) || !messages.some(couldBeUnmarkedRelay);
+}
+
+/**
+ * An older run's agent messages and calls show side by side in recorded order, with no call
  * nested under a message: a message's time is when it was stored, after the calls it made
  * finished, so time cannot tell which message a call served.
  */
 function sectionsAndMessages(
   input: RunLogInput,
   nodeRuns: readonly NodeRun[],
-  showInline: boolean
+  showInline: boolean,
+  providerText: boolean
 ): { sections: LogSection[]; messages: LogEntry[] } {
-  const providerText =
-    input.messages.some(isEngineMarked) || !input.messages.some(couldBeUnmarkedRelay);
   const { messageTurns, messages } = placeMessages(input, nodeRuns, showInline, providerText);
   const turnsOf = (step: string, finished: boolean): Turn[] => {
     const turns = nodeTurns(step, input.providerEvents.get(step) ?? [], finished);
@@ -464,7 +486,7 @@ function sectionsAndMessages(
       node.nodeId,
       node,
       turnsOf(node.nodeId, node.status !== 'running'),
-      timeOf(node.startedAt),
+      toUtcMs(node.startedAt),
       input
     )
   );
@@ -474,7 +496,7 @@ function sectionsAndMessages(
     const turns = turnsOf(step, false);
     if (turns.length === 0) continue;
     const first = records[0]?.observedAt ?? turns[0]?.timestamp ?? '';
-    sections.push(section(step, null, turns, timeOf(first), input));
+    sections.push(section(step, null, turns, toUtcMs(first), input));
   }
   return { sections, messages };
 }
@@ -524,13 +546,13 @@ function relayStep(m: Message, steps: ReadonlySet<string>): string | undefined {
  */
 function olderRelayStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
   if (!couldBeUnmarkedRelay(m) || m.error !== null) return callsOnlyStep(m, nodeRuns);
-  return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
+  return nodeAt(nodeRuns, toUtcMs(m.timestamp))?.nodeId;
 }
 
 /** The node whose window holds a record of only stored calls. */
 function callsOnlyStep(m: Message, nodeRuns: readonly NodeRun[]): string | undefined {
   if (!isStoredCallsOnly(m) || m.error !== null) return undefined;
-  return nodeAt(nodeRuns, timeOf(m.timestamp))?.nodeId;
+  return nodeAt(nodeRuns, toUtcMs(m.timestamp))?.nodeId;
 }
 
 /** An unmarked agent record with calls and no text: web persistence opened it with a call. */
@@ -542,10 +564,6 @@ function isStoredCallsOnly(m: Message): boolean {
     !hasProse(m) &&
     m.toolCalls.length > 0
   );
-}
-
-function stepHasText(providerEvents: RunProviderEvents, step: string): boolean {
-  return (providerEvents.get(step) ?? []).some(r => r.event.type === 'agent_message_chunk');
 }
 
 /** A message's inline calls, drawn only for a run that recorded no tool events. */
@@ -593,7 +611,7 @@ function olderMessageTurns(m: Message, showInline: boolean): Turn[] {
  * is not a message.
  */
 function messageEntry(m: Message, showInline: boolean): LogEntry[] {
-  const at = timeOf(m.timestamp);
+  const at = toUtcMs(m.timestamp);
   if (isSystemCategory(m.category)) return [systemRow(m, at)];
   const items = inlineItems(m, showInline);
   if (hasProse(m) || m.error !== null) {
@@ -611,12 +629,12 @@ function messageEntry(m: Message, showInline: boolean): LogEntry[] {
  * stamped at the same instant as a call follows it, since it was stored after its calls.
  */
 function sideBySide(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
-  const messages = [...said].sort((a, b) => timeOf(a.timestamp) - timeOf(b.timestamp));
+  const messages = [...said].sort((a, b) => toUtcMs(a.timestamp) - toUtcMs(b.timestamp));
   const shown: Turn[] = [];
   let next = 0;
   for (const item of turns.flatMap(turn => turn.items)) {
-    const at = timeOf(item.timestamp);
-    while (next < messages.length && timeOf(messages[next].timestamp) < at) {
+    const at = toUtcMs(item.timestamp);
+    while (next < messages.length && toUtcMs(messages[next].timestamp) < at) {
       shown.push(messages[next]);
       next += 1;
     }
@@ -637,8 +655,8 @@ function sideBySide(turns: readonly Turn[], said: readonly Turn[]): Turn[] {
 function nodeWindow(nodeRuns: readonly NodeRun[], idx: number): { start: number; end: number } {
   const next = nodeRuns[idx + 1];
   return {
-    start: timeOf(nodeRuns[idx].startedAt),
-    end: next !== undefined ? timeOf(next.startedAt) : Infinity,
+    start: toUtcMs(nodeRuns[idx].startedAt),
+    end: next !== undefined ? toUtcMs(next.startedAt) : Infinity,
   };
 }
 
@@ -651,7 +669,7 @@ function nodeWindow(nodeRuns: readonly NodeRun[], idx: number): { start: number;
 function nodeAt(nodeRuns: readonly NodeRun[], at: number): NodeRun | undefined {
   let owner: NodeRun | undefined;
   for (const node of nodeRuns) {
-    if (timeOf(node.startedAt) >= at) break;
+    if (toUtcMs(node.startedAt) >= at) break;
     if (node.status !== 'skipped') owner = node;
   }
   return owner;
@@ -678,10 +696,25 @@ function foldTrivial(entries: LogEntry[]): LogEntry[] {
   return out;
 }
 
-export function buildRunLog(input: RunLogInput): RunLog {
+function otherSubRuns(
+  { subRuns, selectedNodeId, round }: RunLogInput,
+  sections: readonly LogSection[]
+): SubRun[] | null {
+  if (subRuns === null) return null;
+  // The engine refuses a `workflow:` step in a loop, so no round started one.
+  if (selectedNodeId !== null || round !== null) return [];
+  const steps = new Set(sections.map(({ stepName }) => stepName));
+  return subRuns.filter(({ nodeId }) => nodeId === null || !steps.has(nodeId));
+}
+
+export function buildRunLog(run: RunLogInput): RunLog {
+  // Where text and calls are drawn from is decided by the whole run: one quiet round says nothing
+  // about it, and would draw them a second time.
+  const { showInline } = runToolCalls(run.messages, run.providerEvents);
+  const providerText = drawsProviderText(run.messages);
+  const input = run.round === null ? run : narrowToRound(run, run.round);
   const nodeRuns = foldNodeRuns(input.events, input.nodes);
-  const tools = runToolCalls(input.messages, input.providerEvents);
-  const { sections, messages } = sectionsAndMessages(input, nodeRuns, tools.showInline);
+  const { sections, messages } = sectionsAndMessages(input, nodeRuns, showInline, providerText);
 
   // Sections first, so a card at the same instant as a node's start follows its section.
   const all: LogEntry[] = [...sections, ...messages, ...runEventEntries(input.events)];
@@ -712,10 +745,14 @@ export function buildRunLog(input: RunLogInput): RunLog {
     return [e];
   });
 
+  const whole = input.selectedNodeId === null && input.round === null;
   return {
-    entries: input.selectedNodeId === null ? foldTrivial(visible) : visible,
+    entries: whole ? foldTrivial(visible) : visible,
     messageCount,
-    toolCallCount: tools.count,
+    toolCallCount: showInline
+      ? inlineCallCount(input.messages)
+      : pairProviderToolCalls(input.providerEvents).length,
+    otherSubRuns: otherSubRuns(input, sections),
   };
 }
 

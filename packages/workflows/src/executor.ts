@@ -40,7 +40,7 @@ import { type CheckoutHold, runCheckoutHold } from './dag/attempt-checkout';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
-import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
+import { runWithRunScope } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
 import { withOwnRun } from './own-run';
@@ -169,10 +169,12 @@ export type ExecuteWorkflowOptions = ResumePayload &
       branchName?: string;
     };
     /**
-     * Discovery source of the workflow (bundled / global / project). Used only
-     * for anonymous telemetry — bundled workflows report their real name, custom
-     * ones report `"custom"`. Optional: defaults to the `"custom"`/project
-     * treatment when a caller doesn't thread it through.
+     * Where the workflow was discovered (bundled, project, global or installed). Both
+     * callers that start a run fresh, the admitted start and a `workflow:` child's start,
+     * pass the source of the definition the run froze. The run records it as
+     * `dispatch.source`, which telemetry and the failed-child limit report read. On a
+     * resume the run's own record wins (`resolveRunDispatch`). Optional because a resumed
+     * run's record may hold no source.
      */
     source?: WorkflowSource;
     /**
@@ -380,11 +382,14 @@ export async function executeWorkflow(
       paths
     );
 
-    // The adopted-dir scope (#2747) encloses only the DAG: a child sub-run spawned
-    // from a node re-enters
-    // `executeWorkflow` and scopes its own (absent) adoption.
-    const dagResult = await runWithAdoptedRunDir(adoptedRunDir, () =>
-      runWithRunRepository(runRepository, () =>
+    const baseline = workflowRun.checkout_baseline;
+    const dagResult = await runWithRunScope(
+      {
+        adoptedRunDir,
+        repository: runRepository,
+        startCommit: baseline?.kind === 'git' ? baseline.commit : null,
+      },
+      () =>
         withArtifactWrites(() =>
           executeDagWorkflow(
             dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
@@ -397,7 +402,6 @@ export async function executeWorkflow(
             })
           )
         )
-      )
     );
     // Before the outcome is read, so a stopped sub-run's parent sees it ended. A DAG that
     // handed the run to a successor (an object result) leaves the stop to that successor.

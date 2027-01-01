@@ -74,4 +74,3 @@ Based on this implementation, what should change for next time?
 - Plan command improvements: [suggestions]
 - Execute command improvements: [suggestions]
 - AGENTS.md additions: [suggestions]
-- `.claude/rules/` updates: [suggestions]

@@ -91,6 +91,7 @@
     "./run-ended-list": "./src/run-ended-list.ts",
     "./run-list": "./src/run-list.ts",
     "./run-summary": "./src/run-summary.ts",
+    "./sub-runs": "./src/sub-runs.ts",
     "./run-fields": "./src/run-fields.ts",
     "./item-standing": "./src/item-standing.ts",
     "./item-end": "./src/item-end.ts",

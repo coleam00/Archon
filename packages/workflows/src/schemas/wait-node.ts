@@ -77,16 +77,48 @@ export const attentionOptionsSchema = z
  * One file an author names on an attention wait for its operator to read. Its run is always
  * the run that asks; its path may hold references and is checked again once they are filled.
  */
-const attentionArtifactSchema = z.strictObject({
-  ...artifactPointerSchema.shape,
-  run_id: z.literal('$WORKFLOW_ID', "must be '$WORKFLOW_ID': a question names its own run's files"),
-  path: artifactPointerSchema.shape.path.superRefine((path, ctx) => {
-    const message = path.startsWith('$ARTIFACTS_DIR')
-      ? "must leave out '$ARTIFACTS_DIR': the path is relative to it"
-      : artifactPathProblem(path);
-    if (message !== undefined) ctx.addIssue({ code: 'custom', message });
-  }),
-});
+const attentionArtifactSchema = z.strictObject(
+  {
+    ...artifactPointerSchema.shape,
+    run_id: z.literal(
+      '$WORKFLOW_ID',
+      "must be '$WORKFLOW_ID': a question names its own run's files"
+    ),
+    path: artifactPointerSchema.shape.path.superRefine((path, ctx) => {
+      const message = path.startsWith('$ARTIFACTS_DIR')
+        ? "must leave out '$ARTIFACTS_DIR': the path is relative to it"
+        : artifactPathProblem(path);
+      if (message !== undefined) ctx.addIssue({ code: 'custom', message });
+    }),
+  },
+  {
+    error: issue =>
+      issue.code === 'invalid_type'
+        ? 'must be an artifact pointer: { type: archon_artifact, run_id: $WORKFLOW_ID, path: <path inside $ARTIFACTS_DIR> }'
+        : undefined,
+  }
+);
+
+const ARTIFACTS_SHAPE =
+  "must be a list of artifact pointers or one whole '$node.output.<field>' reference";
+const attentionArtifactListSchema = z.array(attentionArtifactSchema, ARTIFACTS_SHAPE);
+const attentionArtifactsReferenceSchema = z
+  .string()
+  .refine(value => parseWholeOutputRef(value)?.field !== undefined, ARTIFACTS_SHAPE);
+
+/**
+ * The files an attention wait names. Not a union: a union reports a broken entry as a bare
+ * "Invalid input", and so does the union of wait variants around it, unless the issue is a
+ * custom one. So the value's own type picks the schema, and each of its issues is passed on.
+ */
+const attentionArtifactsSchema = z
+  .custom<z.infer<typeof attentionArtifactListSchema> | string>()
+  .superRefine((value, ctx) => {
+    const schema =
+      typeof value === 'string' ? attentionArtifactsReferenceSchema : attentionArtifactListSchema;
+    for (const { path, message } of schema.safeParse(value).error?.issues ?? [])
+      ctx.addIssue({ code: 'custom', path, message });
+  });
 
 const PROTO_KEY_ISSUE = "'__proto__' cannot be a label key";
 
@@ -295,17 +327,7 @@ const waitConfigVariantSchemas = [
         ])
         .optional(),
       /** The files the operator should read first, shown with the question on every surface. */
-      artifacts: z
-        .union([
-          z.array(attentionArtifactSchema),
-          z
-            .string()
-            .refine(
-              value => parseWholeOutputRef(value)?.field !== undefined,
-              "must be a list of artifact pointers or one whole '$node.output.<field>' reference"
-            ),
-        ])
-        .optional(),
+      artifacts: attentionArtifactsSchema.optional(),
       /** Values may hold runtime references, resolved when the wait pauses. */
       labels: attentionLabelsSchema.optional(),
       /** `select` only: also offer `OTHER_ATTENTION_OPTION`, answered with text. */

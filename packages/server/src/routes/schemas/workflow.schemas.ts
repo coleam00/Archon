@@ -29,6 +29,7 @@ import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
+import { subRunSchema } from '@archon/workflows/sub-runs';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -162,10 +163,18 @@ const eventWaitRefFieldSchema = z.string().nullable().openapi({
     'The ref of the event wait the run is paused at: what `POST /api/wait/signal` and `archon workflow signal --ref` take. Null when the run is not paused at an event wait. Derived from the run row.',
 });
 
-const operatorPauseFieldSchema = operatorPauseSchema.nullable().openapi({
-  description:
-    "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
-});
+const operatorPauseFieldSchema = operatorPauseSchema
+  .extend({
+    who: z.string().openapi({
+      description:
+        'Who asked and through which surface, in the words every Archon surface uses; the surface alone when nobody is named. For display: `requested` holds the fields.',
+    }),
+  })
+  .nullable()
+  .openapi({
+    description:
+      "An operator's pause (`archon workflow pause`): `requested` while the run still runs the nodes, loop rounds and list items it had started and pauses once they finish, `paused` once it stopped, with who asked, through which surface and when. Null when the run is in neither. Derived from the run row; a resume ends it.",
+  });
 
 const stopRequestFieldSchema = runStopRequestSchema.nullable().openapi({
   description:
@@ -302,6 +311,10 @@ export const workflowRunDetailSchema = z
       adopted_by: z.array(z.string()).openapi({
         description:
           'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
+      }),
+      sub_runs: z.array(subRunSchema).nullable().openapi({
+        description:
+          'Every run this one started directly, finished or not, oldest first. Null when they could not be read.',
       }),
       current_item: runCurrentItemSchema.nullable().openapi({
         description:

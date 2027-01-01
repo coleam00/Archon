@@ -102,7 +102,13 @@ export function describeSqlStartProjectConformance(makeHarness: () => Promise<Ha
         folder
       );
       // A start being prepared has an item only once something else has written the item.
-      await store.recordItemChange({ projectKey, key: 'issue-8', change: 'x', fromRun: null });
+      await store.recordItemChange({
+        projectKey,
+        key: 'issue-8',
+        change: 'x',
+        number: null,
+        fromRun: null,
+      });
       const preparing = await starts(harness).claimed('issue-8', { cwd: folder }, null);
       // Attention lists it once its preparer is provably gone: a process of this host that exited.
       const preparer = Bun.spawn(['true']);

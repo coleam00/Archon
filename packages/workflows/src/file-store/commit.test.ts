@@ -112,6 +112,26 @@ test('a cancelled fan-out child on a released checkout is not recovered', async 
   );
   expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
 });
+test("a sub-run's released checkout names its parent's restart only when the record of the parent allows one", async () => {
+  const root = roots(await mkdtemp(join(tmpdir(), 'file-commit-')));
+  const store = await createFileWorkflowStore({ root, isCheckoutReleased: async () => true });
+  const named = async (metadata: Record<string, unknown>) => {
+    const parent = await store.createWorkflowRun({
+      workflow_name: 'parent',
+      user_message: '',
+      metadata,
+    });
+    const child = await store.createWorkflowRun({
+      workflow_name: 'child',
+      user_message: '',
+      parent_run_id: parent.id,
+    });
+    const refusal = await store.readCheckoutRefusal(child.id);
+    return refusal?.restartCommand?.replace(parent.id, 'parent');
+  };
+  expect(await named({})).toBe('archon workflow restart --run parent');
+  expect(await named({ pr_head: { pr: { number: 7 } } })).toBeUndefined();
+});
 test('retraction hides only cancelled fan-out events without rewriting the log', async () => {
   const { store, run, dir } = await fixture();
   await store.claimPendingWorkflowRun(run.id);

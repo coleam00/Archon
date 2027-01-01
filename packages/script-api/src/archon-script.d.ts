@@ -3766,7 +3766,7 @@ declare module 'archon:script' {
       };
       readonly cancelled?: true;
       readonly restartable?: true;
-      readonly restart: 'record' | 'binding' | 'operator';
+      readonly restart?: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3806,7 +3806,7 @@ declare module 'archon:script' {
         readonly firstFailedAt: string;
         readonly lastFailedAt: string;
       };
-      readonly restart: 'record' | 'binding' | 'operator';
+      readonly restart?: 'record' | 'binding' | 'operator';
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4494,6 +4494,11 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly nodePath: string;
       } | null;
+    } | null;
+    readonly pullRequest: {
+      readonly url: string;
+      readonly number: number | null;
+      readonly merged: boolean;
     } | null;
     readonly landing: {
       readonly branch: string;
@@ -5648,7 +5653,7 @@ declare module 'archon:script' {
         };
         readonly cancelled?: true;
         readonly restartable?: true;
-        readonly restart: 'record' | 'binding' | 'operator';
+        readonly restart?: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -5688,7 +5693,7 @@ declare module 'archon:script' {
           readonly firstFailedAt: string;
           readonly lastFailedAt: string;
         };
-        readonly restart: 'record' | 'binding' | 'operator';
+        readonly restart?: 'record' | 'binding' | 'operator';
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
@@ -6377,6 +6382,11 @@ declare module 'archon:script' {
           readonly nodePath: string;
         } | null;
       } | null;
+      readonly pullRequest: {
+        readonly url: string;
+        readonly number: number | null;
+        readonly merged: boolean;
+      } | null;
       readonly landing: {
         readonly branch: string;
         readonly from: {
@@ -6626,6 +6636,7 @@ declare module 'archon:script' {
   /** The change proposed for an item, such as its pull request URL. */
   export type ItemChange = {
     readonly change: string;
+    readonly number: number | null;
     readonly recordedAt: string;
     readonly fromRun: {
       readonly runId: string;
@@ -6873,7 +6884,8 @@ declare module 'archon:script' {
    * Record that this run's own item's change merged (`archon item merge-record`), as the forge
    * reported it: `change` names the change, such as a pull request URL, `at` is an ISO time
    * with an offset, `commit` the full merge commit when the forge gave one. Recorded once:
-   * `recorded` is false when the item already carried a merge, and `merge` is then that one.
+   * `recorded` is false when the item already carried a merge, and `merge` is then that one; the
+   * item's current pull request reads as merged when `change` names it, first merge or not.
    * Throws {@link ItemWriteError} on a refusal (`no_item` when the run is on no item), and
    * {@link HostCommandError} when the host gives no answer, in which case the merge may or
    * may not have been recorded. A container run cannot call it, as it has no host CLI.
@@ -6902,7 +6914,8 @@ declare module 'archon:script' {
   export function recordLanding(branch: string): ItemLanding;
   /**
    * Record the change proposed for this run's own item, such as its pull request URL
-   * (`archon item change-record`); recording again replaces it. When a run on the item ends and
+   * (`archon item change-record`), with the forge's `number` for it, which the reads of runs and
+   * items show beside it; recording again replaces both. When a run on the item ends and
    * the item has no merge on record, the engine reads the forge through the change and
    * records a merge it reports, with its landing branch, however the change was merged.
    * A `pr.create` through {@link forge} on a run with an item records the pull request by
@@ -6910,7 +6923,9 @@ declare module 'archon:script' {
    * and {@link HostCommandError} when the host gives no answer, in which case the change may
    * or may not have been recorded. A container run cannot call it, as it has no host CLI.
    */
-  export function recordChange(change: string): ItemChange;
+  export function recordChange(change: string, { number }?: {
+      readonly number?: number;
+  }): ItemChange;
   /**
    * Set what this run's own item, the one {@link item} reads, is called (`archon item
    * title-set`); setting it again replaces it. Every read of the item returns it beside the
