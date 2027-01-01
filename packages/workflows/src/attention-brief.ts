@@ -1,7 +1,7 @@
 /**
  * What an attention queue item says first, on one line: the lead the CLI's list and single read
- * print over how to act on it (`run-needs-text.ts`), and all a list of items says of it beside
- * its ref (`item-list.ts`).
+ * print over how to act on it (`run-needs-text.ts`), and all that a list of items (`item-list.ts`)
+ * and the CLI's watch say of it beside its ref.
  */
 import {
   isHeldByRun,
@@ -10,17 +10,24 @@ import {
 } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { attentionItemWithoutRunLines, stalledLines } from './attention-text';
+import { oneLine } from './one-line';
 import { ownerElsewhereLines } from './owner-elsewhere-text';
 import { ownerLostReason } from './owner-lost-text';
 import { unreadableLead } from './stuck-run';
 
 const BRIEF_LENGTH = 200;
 
-/** The first line of a message that says anything, cut to a length a block can carry. */
+/**
+ * The first line of a message that says anything, cut to a length one line can carry. It ends in
+ * `…` whenever it leaves something out: the rest of that line, or lines after it.
+ */
 export function briefLine(message: string): string {
-  const line = message.split('\n').find(candidate => candidate.trim() !== '') ?? '';
-  const text = line.trim();
-  return text.length > BRIEF_LENGTH ? `${text.slice(0, BRIEF_LENGTH - 1)}…` : text;
+  const [first = '', ...rest] = message
+    .split('\n')
+    .map(oneLine)
+    .filter(line => line !== '');
+  if (first.length > BRIEF_LENGTH) return `${first.slice(0, BRIEF_LENGTH - 1)}…`;
+  return rest.length > 0 ? `${first} …` : first;
 }
 
 /**

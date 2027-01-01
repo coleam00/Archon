@@ -149,10 +149,7 @@ describe('CommandHandler', () => {
             {
               id: 'env-1',
               branchName: 'unknown-branch',
-              errors: [
-                'Ancestry: ancestry unavailable',
-                'Patch equivalence: patch comparison unavailable',
-              ],
+              errors: ['Git operation timed out'],
             },
           ],
         });
@@ -166,8 +163,7 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('unknown-branch: merge inspection failed');
-        expect(result.message).toContain('Ancestry: ancestry unavailable');
-        expect(result.message).toContain('Patch equivalence: patch comparison unavailable');
+        expect(result.message).toContain('Git operation timed out');
         expect(result.message).not.toContain('stale (');
       });
 

@@ -10,6 +10,7 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
+import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 import {
   buildProviderSubprocessEnv,
   providerCredentialInputSchema,
@@ -133,9 +134,12 @@ function startProcess(
   // A container turn's request env is for the container, not this host process, except an
   // agent node's home handoff (agentArchonHomeEnv): the plugin is the agent's provider, so
   // it must not see the install's ARCHON_HOME either.
-  const env = buildProviderSubprocessEnv(
-    options.execContext?.kind === 'container' ? { env: agentHomeHandoff(options.env) } : options
-  );
+  // The host's own Archon git credential reaches any repository the App does, so no provider
+  // process inherits it: it is empty unless the request delivers a run's or a chat turn's, as
+  // in a node's subprocess (`hostSubprocessEnv` in `@archon/workflows`).
+  const requestEnv =
+    options.execContext?.kind === 'container' ? agentHomeHandoff(options.env) : options.env;
+  const env = buildProviderSubprocessEnv({ env: { [GIT_CREDENTIAL_ENV_KEY]: '', ...requestEnv } });
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
     ...collectCredentialValues(

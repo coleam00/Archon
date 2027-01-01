@@ -165,7 +165,6 @@ export function createCodebaseChildResolver(
       try {
         const created = await createRegisteredWorktree(isolation, {
           request: {
-            workflowType: 'task',
             identifier,
             baseBranch: surface.baseBranch ? git.toBranchName(surface.baseBranch) : undefined,
             codebaseId: codebase.id,

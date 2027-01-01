@@ -123,7 +123,8 @@ async function twoHomes(makeHarness: () => Promise<Harness>) {
       use('a');
       const prepared = await prepareWorkflowSource(deps, { sourceRoot: project });
       const { home_id: home, ...record } = preparedWorkflowSourceRecord(
-        await finalizeWorkflowSource(deps, prepared, { cwd: project })
+        await finalizeWorkflowSource(deps, prepared, { cwd: project }),
+        {}
       );
       const { id } = await store.createWorkflowRun({
         id: prepared.runId,

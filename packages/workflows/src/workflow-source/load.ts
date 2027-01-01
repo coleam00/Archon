@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'path';
-import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import {
   readWorkflowSourceState,
   workflowSourceMetadataSchema,
@@ -109,14 +108,6 @@ export async function loadWorkflowSource(
         captureRoot
       );
     }
-  }
-  if (manifest.engine_version !== BUNDLED_VERSION) {
-    // Recorded, never enforced: the verified captured bytes remain authoritative across
-    // an upgrade; the version is provenance for diagnostics, not source identity.
-    getLog().warn(
-      { captureRoot, capturedBy: manifest.engine_version, runningOn: BUNDLED_VERSION },
-      'workflow.source_engine_version_changed'
-    );
   }
   return {
     verifiedFiles: new Set(entries.map(entry => join(captureRoot, entry.relPath))),

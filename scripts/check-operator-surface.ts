@@ -3,9 +3,16 @@ import { resolve } from 'node:path';
 import ts from 'typescript';
 import { operatorDeclarations } from '../packages/core/src/operations/operator-declarations';
 import { SQL_COMPOSITION } from './check-workflow-persistence';
+import { databaseFiles, databaseWrites } from './database-writes';
 import { operatorSurfacePaths, type OperatorSurfacePath } from './operator-surface-paths';
 import { sourceFiles } from './source-files';
-import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from './ts-programs';
+import {
+  checkedFiles,
+  moduleLevelValue,
+  repositoryPath,
+  resolvedModule,
+  type CheckedFile,
+} from './ts-programs';
 
 /**
  * `bun run lint`: the surfaces reach an operator operation only through the operator table.
@@ -14,9 +21,10 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  *   module the table takes its entries from (`TABLE`'s value imports: the handler modules), at
  *   runtime.
  * - Each surface's reader modules (`READER_SURFACES`) hold the store as a reader: they may not
- *   import what builds that surface's full store, nor reach a function its named writers wrap
- *   other than through them, nor one an operation runs through its deps (a handler module
- *   declares it as `deleteProject: typeof deleteProject`). A surface's engine-host modules,
+ *   import what builds that surface's full store, nor reach a function its named writers wrap or
+ *   any other function of `packages/core/src/db` that writes, other than through those writers,
+ *   nor one an operation runs through its deps (a handler module declares it as
+ *   `deleteProject: typeof deleteProject`). A surface's engine-host modules,
  *   which run the engine in-process or are the table's own path, keep the full store and are
  *   exempt.
  * - The Web client may not call a non-GET API route the table does not generate.
@@ -24,8 +32,9 @@ import { checkedFiles, repositoryPath, resolvedModule, type CheckedFile } from '
  * What remains is on one closed list, `operator-surface-paths.ts`, each out of scope under a
  * lane rule. A path with no entry fails, and so does an entry whose path is gone.
  *
- * Everything is derived from the code's imports, types and declarations: the protected modules
- * from the table's own imports, the operations from its entries' types, the injected functions
+ * Everything is derived from the code's imports, types and declarations: the database writes from
+ * the SQL and the references in `core/src/db` (`database-writes.ts`), the protected modules from the
+ * table's own imports, the operations from its entries' types, the injected functions
  * from the members the handler modules type as one, the table's routes from `operatorDeclarations`,
  * each surface's writers from its writers exports' properties and the values they reference.
  */
@@ -145,7 +154,7 @@ export interface SurfaceLayout {
   /** Every file checked for handler-module imports. */
   surfaces: readonly string[];
   /**
-   * The surfaces whose reader modules are also checked for full-store builders, wrapped writes
+   * The surfaces whose reader modules are also checked for full-store builders, database writes
    * and injected functions.
    */
   readerSurfaces: readonly ReaderSurface[];
@@ -172,8 +181,8 @@ export interface SurfaceSite {
   module: string;
   /** The values reached in `module`; `*` for the module loaded whole. */
   names: readonly string[];
-  rule: 'handler' | 'store' | 'writer' | 'injected';
-  /** For `store`: the reader surface the file belongs to. */
+  rule: 'handler' | 'store' | 'writer' | 'write' | 'injected';
+  /** For `store` and `write`: the reader surface the file belongs to. */
   surface?: ReaderSurface;
   /** For `writer`: the writers that wrap the reached values, as `export.key`. */
   writers?: readonly string[];
@@ -193,12 +202,6 @@ function lineOf(source: ts.SourceFile, node: ts.Node, file: string): string {
   return `${file}:${line + 1}:${character + 1}`;
 }
 
-/** A module's own top-level declaration, not a member, a parameter or the module itself. */
-function isModuleLevel(declaration: ts.Declaration): boolean {
-  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
-  return !ts.isSourceFile(statement) && ts.isSourceFile(statement.parent);
-}
-
 /** A runtime value a file reaches, with the file it is declared in; `*` for a whole module. */
 interface Reached {
   node: ts.Node;
@@ -215,13 +218,9 @@ function reacher(root: string, checked: CheckedFile, reached: Reached[]) {
     checker,
     /** The module-level value `symbol` resolves to, when another repository file declares it. */
     symbol(node: ts.Node, symbol: ts.Symbol | undefined): void {
-      const target =
-        symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-      const declaration = target && target.flags & ts.SymbolFlags.Value && target.declarations?.[0];
-      if (!target || !declaration || !isModuleLevel(declaration)) return;
-      const module = repositoryPath(root, declaration.getSourceFile().fileName);
-      if (module !== file && module.startsWith('packages/'))
-        reached.push({ node, module, name: target.name });
+      const value = moduleLevelValue(root, checker, symbol);
+      if (value && value.module !== file && value.module.startsWith('packages/'))
+        reached.push({ node, ...value });
     },
     /** A module loaded whole. */
     module(specifier: ts.Expression | undefined): void {
@@ -266,23 +265,51 @@ function reachExport(reach: Reacher, node: ts.ExportDeclaration): void {
   else reach.module(node.moduleSpecifier);
 }
 
-/** `ns.x` on a namespace import reads export `x`. */
-function reachNamespaceRead(reach: Reacher, node: ts.PropertyAccessExpression): void {
-  if (!ts.isIdentifier(node.expression)) return;
-  const namespace = reach.checker.getSymbolAtLocation(node.expression);
-  if (namespace?.declarations?.some(ts.isNamespaceImport))
+/** The variable declaration a name or a binding pattern belongs to. */
+function variableOf(node: ts.Node | undefined): ts.VariableDeclaration | undefined {
+  if (!node || ts.isVariableDeclaration(node)) return node;
+  return ts.isBindingElement(node) || ts.isBindingName(node) ? variableOf(node.parent) : undefined;
+}
+
+/**
+ * Whether `expression` is a module, a value read off one, or a list of them: a namespace, a
+ * dynamic import, or a variable either of them fills. Read from the syntax and the names alone,
+ * because typing every receiver makes the check run for minutes.
+ */
+function holdsModule(checker: ts.TypeChecker, expression: ts.Expression): boolean {
+  if (
+    ts.isAwaitExpression(expression) ||
+    ts.isParenthesizedExpression(expression) ||
+    ts.isPropertyAccessExpression(expression)
+  )
+    return holdsModule(checker, expression.expression);
+  if (isDynamicImport(expression)) return true;
+  // `Promise.all([import(a), import(b)])`
+  if (ts.isCallExpression(expression))
+    return expression.arguments.some(argument => holdsModule(checker, argument));
+  if (ts.isArrayLiteralExpression(expression))
+    return expression.elements.some(element => holdsModule(checker, element));
+  if (!ts.isIdentifier(expression)) return false;
+  const symbol = checker.getSymbolAtLocation(expression);
+  if (!symbol) return false;
+  if (symbol.flags & ts.SymbolFlags.Alias)
+    return (checker.getAliasedSymbol(symbol).flags & ts.SymbolFlags.ValueModule) !== 0;
+  const initializer = variableOf(symbol.valueDeclaration)?.initializer;
+  return initializer !== undefined && holdsModule(checker, initializer);
+}
+
+/** `ns.x` on a module reads export `x`. */
+function reachModuleRead(reach: Reacher, node: ts.PropertyAccessExpression): void {
+  if (holdsModule(reach.checker, node.expression))
     reach.symbol(node.name, reach.checker.getSymbolAtLocation(node.name));
 }
 
-/** `const { x } = await import(m)` reads export `x`, which no identifier names. */
-function reachDestructuredImport(reach: Reacher, node: ts.VariableDeclaration): void {
-  const { initializer } = node;
-  const call =
-    initializer && ts.isAwaitExpression(initializer) ? initializer.expression : initializer;
-  if (!ts.isObjectBindingPattern(node.name) || !call || !isDynamicImport(call)) return;
-  const loaded = reach.checker.getTypeAtLocation(call);
-  const module = reach.checker.getAwaitedType(loaded) ?? loaded;
-  for (const element of node.name.elements) {
+/** `const { x } = ns` on a module reads export `x`, which no identifier names. */
+function reachDestructured(reach: Reacher, node: ts.ObjectBindingPattern): void {
+  const initializer = variableOf(node)?.initializer;
+  if (!initializer || !holdsModule(reach.checker, initializer)) return;
+  const module = reach.checker.getTypeAtLocation(node);
+  for (const element of node.elements) {
     const key = element.propertyName ?? element.name;
     if (ts.isIdentifier(key)) reach.symbol(key, module.getProperty(key.text));
   }
@@ -291,9 +318,9 @@ function reachDestructuredImport(reach: Reacher, node: ts.VariableDeclaration): 
 /**
  * What `checked` loads at runtime: every value it imports by name (`import { x }`, a default
  * import, `export { x } from`), each through barrels to the module that declares it; every
- * module it loads whole (a side-effect, namespace or dynamic import, `require`, `export *`); the
- * values it reads off a namespace import (`ns.x`); and the exports it destructures from a dynamic
- * import. Type-only imports and type positions are erased, so they reach nothing.
+ * module it loads whole (a side-effect, namespace or dynamic import, `require`, `export *`); and
+ * the exports it reads (`ns.x`) or destructures from a module it holds (`holdsModule`). Type-only
+ * imports and type positions are erased, so they reach nothing.
  */
 function reachedValues(root: string, checked: CheckedFile): Reached[] {
   const reached: Reached[] = [];
@@ -303,8 +330,8 @@ function reachedValues(root: string, checked: CheckedFile): Reached[] {
     if (ts.isImportDeclaration(node)) return reachImport(reach, node);
     if (ts.isExportDeclaration(node)) return reachExport(reach, node);
     if (isDynamicImport(node)) reach.module(node.arguments[0]);
-    else if (ts.isPropertyAccessExpression(node)) reachNamespaceRead(reach, node);
-    else if (ts.isVariableDeclaration(node)) reachDestructuredImport(reach, node);
+    else if (ts.isPropertyAccessExpression(node)) reachModuleRead(reach, node);
+    else if (ts.isObjectBindingPattern(node)) reachDestructured(reach, node);
     ts.forEachChild(node, visit);
   };
   visit(checked.source);
@@ -443,13 +470,16 @@ interface SurfaceRules {
   operations: Map<string, string[]>;
   /** Per reader surface, the module-level values its writers wrap. */
   wrapped: Map<ReaderSurface, Map<string, string[]>>;
+  /** The database functions that write, as `module#name`. */
+  writes: ReadonlySet<string>;
   /** The functions operations run through their deps, each with its handler module. */
   injected: Map<string, string>;
 }
 
 /**
  * The rule `value` breaks in a file: a handler module, then for a reader module of `surface` a
- * full-store builder, a wrapped write, then an injected function.
+ * full-store builder, a write its writers wrap, any other database write, then an injected
+ * function.
  */
 function ruleBroken(
   value: Reached,
@@ -462,6 +492,7 @@ function ruleBroken(
   const id = `${value.module}#${value.name}`;
   const writers = rules.wrapped.get(surface)?.get(id);
   if (writers) return { rule: 'writer', writers };
+  if (rules.writes.has(id)) return { rule: 'write', surface };
   const handler = rules.injected.get(id);
   return handler === undefined ? undefined : { rule: 'injected', handler };
 }
@@ -509,9 +540,10 @@ export function findSurfaceSites(
   const writerFiles = layout.readerSurfaces.flatMap(surface =>
     surface.writers.map(writers => writers.file)
   );
+  const database = databaseFiles(root);
   const checked = checkedFiles(
     root,
-    [...new Set([layout.table, ...writerFiles, ...layout.surfaces])],
+    [...new Set([layout.table, ...writerFiles, ...layout.surfaces, ...database])],
     file => `Operator surface file does not exist: ${file}`
   );
   const loaded = (file: string): CheckedFile => {
@@ -522,7 +554,8 @@ export function findSurfaceSites(
   const operations = protectedModules(root, loaded(layout.table));
   const { writers, wrapped } = surfaceWriters(root, layout, loaded);
   const injected = injectedFunctions(root, loaded(layout.table), operations);
-  const rules: SurfaceRules = { operations, wrapped, injected };
+  const writes = databaseWrites(root, database.map(loaded));
+  const rules: SurfaceRules = { operations, wrapped, writes, injected };
   const sites = new Map<string, SurfaceSite>();
   for (const file of layout.surfaces) {
     const checkedFile = loaded(file);
@@ -601,6 +634,8 @@ function describeSite(site: SurfaceSite, operations: Map<string, string[]>): str
       return `${site.at} imports ${site.module}, which builds the full store; ${site.surface?.instead}.`;
     case 'writer':
       return `${site.at} reaches ${site.names.join(', ')} in ${site.module} directly; use ${(site.writers ?? []).join(' or ')}.`;
+    case 'write':
+      return `${site.at} reaches ${site.names.join(', ')} in ${site.module}, which writes to the database; go through operatorOperations or a named writer (${(site.surface?.writers ?? []).map(writers => `${writers.export} in ${writers.file}`).join(', ')}).`;
     case 'injected':
       return `${site.at} reaches ${site.names.join(', ')} in ${site.module}, which ${site.handler} runs through its deps; go through operatorOperations.`;
   }

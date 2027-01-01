@@ -69,6 +69,8 @@ function renderFeed(runs: Run[], expanded: boolean, view: RunsView = 'cards'): s
     <MemoryRouter>
       <RunsFeed
         runs={runs}
+        waiting={[]}
+        refused={[]}
         showProject={false}
         draftProject={null}
         selectedRunId={null}
