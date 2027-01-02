@@ -1,8 +1,5 @@
 /** How the health of the install reads as CLI text: `archon doctor` and `archon home doctor`. */
 import type { DoctorReport, DoctorRow } from '@archon/core/doctor/report';
-import type { installHealthOperationEntries } from '@archon/core/operations/install-health-operation';
-import { OPERATION_EXITS } from '../utils/exit-codes';
-import type { OperationText } from './operator-operations';
 
 const ICONS: Record<DoctorRow['status'], string> = {
   pass: '✓',
@@ -31,15 +28,3 @@ export function doctorText({ checks }: Pick<DoctorReport, 'checks'>): string {
     notChecked > 0 ? `${verdict} ${notChecked} not checked (?).` : verdict,
   ].join('\n');
 }
-
-type InstallHealthEntries = typeof installHealthOperationEntries;
-
-/** The text of the checks as an operation. */
-export const INSTALL_HEALTH_TEXT: {
-  [Name in keyof InstallHealthEntries]: OperationText<InstallHealthEntries[Name], Name>;
-} = {
-  installHealth: {
-    text: async report => `Archon ${report.version}\n\n${doctorText(report)}`,
-    exitCode: ({ healthy }) => (healthy ? 0 : OPERATION_EXITS.installHealth.unhealthy.code),
-  },
-};

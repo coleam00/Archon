@@ -109,7 +109,6 @@ import { LANDING_OPERATION_TEXT } from './landing-operation-text';
 import { OPERATOR_TOKEN_OPERATION_TEXT } from './operator-token-operation-text';
 import { OAUTH_GRANT_OPERATION_TEXT } from './oauth-grant-operation-text';
 import { WORKFLOW_VALIDATE_TEXT } from './workflow-validate-text';
-import { INSTALL_HEALTH_TEXT } from './doctor-text';
 import { HOME_OPERATION_TEXT } from './home-operation-text';
 import { WHOAMI_OPERATION_TEXT } from './whoami-operation-text';
 import { readArchonVersion } from '@archon/git/archon-build';
@@ -225,7 +224,6 @@ export const OPERATOR_TEXT: Omit<OperationTexts<OperatorOperations>, 'runGet'> =
   ...OPERATOR_TOKEN_OPERATION_TEXT,
   ...OAUTH_GRANT_OPERATION_TEXT,
   ...WORKFLOW_VALIDATE_TEXT,
-  ...INSTALL_HEALTH_TEXT,
   ...HOME_OPERATION_TEXT,
   ...WHOAMI_OPERATION_TEXT,
 };
