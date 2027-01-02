@@ -17,7 +17,7 @@ import {
 } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 import type { ResultChunk, TokenUsage } from '../types';
-import { classifyClaudeApiError, classifyClaudeErrorResult } from './failure';
+import { classifyClaudeApiError, classifyClaudeErrorResult, failureOf } from './failure';
 import { advanceBaseline, spendSince, type QuerySpend, type SpendBaseline } from './session-spend';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -97,7 +97,8 @@ export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage
 export function judgeResult(
   resultMsg: SDKResultMessage,
   syntheticError: SyntheticError | undefined,
-  lastRateLimit: SDKRateLimitInfo | undefined
+  lastRateLimit: SDKRateLimitInfo | undefined,
+  structuredOutputRequested: boolean
 ): ResultVerdict {
   const sdkErrors = 'errors' in resultMsg ? resultMsg.errors : undefined;
 
@@ -140,8 +141,30 @@ export function judgeResult(
     );
   } else if (isRealError) {
     failure = classifyErrorResult(resultMsg, apiErrorStatus, sdkErrors);
+  } else if (structuredOutputRequested) {
+    failure = proseFailure(resultMsg);
   }
   return { failure, isRealError, isSuccessWithErrorFlag, apiErrorStatus, resultText, sdkErrors };
+}
+
+/**
+ * The failure of a turn that ended in text alone: a refusal, or an agent that gave no structured
+ * answer although Claude Code itself asks for one at every turn end. Reported as a failure, so
+ * the engine does not ask again in the session. A reply cut off at the output limit and a
+ * blank one are left to the engine, which has its own failure for each.
+ */
+function proseFailure(resultMsg: SDKResultMessage): ProviderFailure | undefined {
+  const endedInProse =
+    resultMsg.subtype === 'success' &&
+    resultMsg.structured_output === undefined &&
+    resultMsg.stop_reason !== 'max_tokens' &&
+    resultMsg.result.trim() !== '';
+  if (!endedInProse) return undefined;
+  const stopReason = resultMsg.stop_reason ?? 'not reported';
+  return failureOf(
+    'schema_unmet',
+    `Claude ended its turn without a structured answer (stop reason ${stopReason})`
+  );
 }
 
 function classifyErrorResult(

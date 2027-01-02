@@ -5,7 +5,7 @@
  * mocks a sweep's module still loads these.
  */
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
-import { RUN_FILES_KEPT_REASONS } from '@archon/workflows/store';
+import { RUN_FILES_KEPT_REASONS, type RunEventRetention } from '@archon/workflows/store';
 import { z } from 'zod';
 
 export const failedRunReleaseReasonSchema = z.enum(['merged', 'PR closed', 'stale']);
@@ -135,12 +135,12 @@ export const orphanRunFilesSchema = z.object({
   /**
    * Paths that are not where their names say (`containment`), never followed or removed:
    * owner directories, project roots and run directories left unscanned, and run-id paths,
-   * with or without a row, that are or hold links out of the workspace (`removalCandidate`).
+   * owned or not, that are or hold links out of the workspace (`removalCandidate`).
    */
   linked: z.array(linkedPathSchema),
   /**
-   * Paths with no row that changed within `ORPHAN_MIN_AGE_MS`, left for now, and when (an
-   * ISO time) the last of them is old enough to list. A removal that failed part way changes
+   * Paths no run or waiting start owns that changed within `ORPHAN_MIN_AGE_MS`, left for now,
+   * and when (an ISO time) the last of them is old enough to list. A removal that failed part way changes
    * its path, so its leftovers land here first.
    */
   deferred: z.object({
@@ -149,8 +149,9 @@ export const orphanRunFilesSchema = z.object({
   }),
   /**
    * Run-id paths that could not be classified (`removalCandidate` failed, such as a link
-   * cycle), with the error. Nothing is listed for them, so nothing removes them, and the
-   * scan goes on with the other runs, as retention does per run.
+   * cycle, or a folder that a run which may still be live has locked), with the error.
+   * Nothing is listed for them, so nothing removes them, and the scan goes on with the other
+   * runs, as retention does per run.
    */
   failed: z.array(z.object({ path: z.string(), file: runFileKindSchema, error: z.string() })),
 });
@@ -182,7 +183,8 @@ export const retentionReportSchema = z.object({
   /**
    * False for a dry run: the bytes are what the pass would free, and nothing was removed. A
    * dry run checks each path can be removed, so a path removal would refuse is in `failed`
-   * and its bytes are not counted.
+   * and its bytes are not counted. To look inside a folder the run locked, it opens the folder
+   * and puts its mode back.
    */
   applied: z.boolean(),
   /**
@@ -197,6 +199,8 @@ export const retentionReportSchema = z.object({
       runs: z.number(),
       bytes: z.number(),
       byKind: z.record(runFileKindSchema, z.number()),
+      /** The run paths that are (or would be) gone after the pass; `byKind` counts their bytes. */
+      runPaths: z.array(z.string()),
       /**
        * In a dry run, the shared source store entries the sweep of this project would free.
        * An applied pass lists none: its sweep renames each entry aside before removing it.
@@ -231,3 +235,10 @@ export const retentionReportSchema = z.object({
   ]),
 });
 export type RetentionReport = z.infer<typeof retentionReportSchema>;
+
+/** Convert a store event-retention result into the public cleanup report shape. */
+export function eventRetentionReport(counted: RunEventRetention): RetentionReport['events'] {
+  return counted.kind === 'append_only'
+    ? { kept: 'append_only_store' }
+    : { removed: counted.events };
+}

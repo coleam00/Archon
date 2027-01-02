@@ -3,9 +3,9 @@
  *
  * The role is one recorded fact: `observes_item` in the run metadata preparation writes
  * (`observesItemMetadata`). A run reads it from its row (`stepRun`). A queued request reads it
- * from its prepared launch (`launchRunsStep`, through `queuedItemStarts`). An unprepared
- * binding has no record yet, so its role is `unprepared` (`ItemStart`); nothing reads its
- * target's definition to guess it. The consumers decide from the role:
+ * from its prepared launch (`launchRunsStep`). An unprepared binding has no record yet, so its
+ * role is `unprepared` (`ItemStart`); nothing reads its target's definition to guess it. The
+ * consumers decide from the role:
  * - End: only a step opens an end or refuses `item end`. An unprepared start opens it once
  *   it is prepared and queued as a step, or once its run exists.
  * - Stop: a queued start on the item holds the stop back while it is a step, whoever caused
@@ -18,6 +18,7 @@ import {
   OBSERVES_ITEM_METADATA_KEY,
   observesItemRecorded,
 } from '@archon/workflows/schemas/item-role';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import {
   sourceReceiptInputSchema,
   startCause,
@@ -51,12 +52,26 @@ export function liveStepOn(itemIdSql: string): string {
                      AND ${liveRunCondition('p')})`;
 }
 
+/** SQL true when start request `alias` is queued on the item `itemIdSql` names, whatever its role. */
+export function queuedOnItem(alias: string, itemIdSql: string): string {
+  return `${alias}.item_id = ${itemIdSql} AND ${alias}.status = 'queued'`;
+}
+
 /** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
 export function recordedText(column: string, key: string): string {
   const value = getDialect().jsonText(column, key);
   return getDatabaseType() === 'sqlite'
     ? `CASE WHEN json_valid(${column}) THEN ${value} END`
     : value;
+}
+
+/**
+ * SQL true when run `alias` was claimed for execution at least once: the claim records an
+ * execution owner in the update that makes the run running, and nothing removes it. A run
+ * admitted to a resource and ended while still pending has none.
+ */
+export function claimedRun(alias: string): string {
+  return `${recordedText(`${alias}.metadata`, EXECUTION_OWNER_METADATA_KEY)} IS NOT NULL`;
 }
 
 /**
@@ -123,7 +138,7 @@ export async function queuedItemStarts(
             r.received_at, r.source_instance_id, r.source_actor
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_start_receipts r ON r.id = q.receipt_id
-      WHERE q.item_id = $1 AND q.status = 'queued'
+      WHERE ${queuedOnItem('q', '$1')}
       ORDER BY q.created_at`,
     [itemId]
   );

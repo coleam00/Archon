@@ -13,6 +13,7 @@ import {
   workflowWaitDue,
   type WorkflowRun,
 } from '../schemas/workflow-run';
+import { isTerminalRunStatus } from '../schemas/run-status';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import type { DashboardWorkflowRun, ListedWorkflowRun } from '../schemas/workflow-run-listing';
@@ -36,7 +37,7 @@ type TransactionReads = Pick<
   | 'listEventsForRuns'
   | 'listUsageHistories'
   | 'listMetricRecords'
-  | 'listAttentionWaitStarts'
+  | 'listWaitStarts'
   | 'listWorkflowNoticeRows'
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
@@ -45,7 +46,6 @@ type TransactionReads = Pick<
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
   | 'listUnfinishedRuns'
-  | 'findOpenWorkRuns'
   | 'listStoppedItemRuns'
   | 'listWorkflowRuns'
   | 'listEndedRuns'
@@ -53,6 +53,10 @@ type TransactionReads = Pick<
   | 'getCodebaseEnvVars'
   | 'listProviderEvents'
 >;
+
+/** Not `toLowerCase()`: it folds letters SQLite's `lower()` leaves, and the stores would differ. */
+const foldAsciiCase = (text: string): string =>
+  text.replace(/[A-Z]+/g, letters => letters.toLowerCase());
 
 /** A run's events, only `types` when given; filtered before the clone, so an unread row costs no copy. */
 export const listRunEvents = (
@@ -117,12 +121,36 @@ function readMetrics(event: WorkflowEventRow): unknown {
   return (structured as { metrics?: unknown }).metrics ?? undefined;
 }
 
+const holdsMetric = (metrics: unknown, name: string): boolean =>
+  Array.isArray(metrics) &&
+  metrics.some((entry: { name?: unknown } | null) => entry?.name === name);
+
 /** `structured_output.metric_dimensions`, when the output has one. */
 function readMetricDimensions(event: WorkflowEventRow): Pick<MetricRecordRow, 'metricDimensions'> {
   const structured = event.data.structured_output as { metric_dimensions?: unknown };
   return structured.metric_dimensions === undefined
     ? {}
     : { metricDimensions: structuredClone(structured.metric_dimensions) };
+}
+
+/** A run as the joined reads list it, with what this store does not hold as null. */
+export async function joinedRun(
+  run: WorkflowRun,
+  getCodebase: IWorkflowStore['getCodebase']
+): Promise<DashboardWorkflowRun> {
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  return {
+    ...structuredClone(run),
+    codebase_name: codebase?.name ?? null,
+    // This store holds no items, so no run in it is on one.
+    item_key: null,
+    item_title: null,
+    platform_type: null,
+    worker_platform_id: null,
+    parent_platform_id: null,
+    active_nodes: [],
+    queued_nodes: [],
+  };
 }
 
 /** The read side of a transaction view: queries over the transaction's runs and events. */
@@ -133,22 +161,10 @@ export function createTransactionReads(
 ): TransactionReads {
   const listEvents = (id: string, types?: readonly string[]): WorkflowEventRow[] =>
     listRunEvents(events, id, types);
-  /** A run as the joined reads list it, with what this store does not hold as null. */
-  const dashboardRun = async (run: WorkflowRun): Promise<DashboardWorkflowRun> => {
-    const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
-    return {
-      ...structuredClone(run),
-      codebase_name: codebase?.name ?? null,
-      // This store holds no items, so no run in it is on one.
-      item_key: null,
-      item_title: null,
-      platform_type: null,
-      worker_platform_id: null,
-      parent_platform_id: null,
-      active_nodes: [],
-      queued_nodes: [],
-    };
-  };
+  const dashboardRun = (run: WorkflowRun): Promise<DashboardWorkflowRun> =>
+    joinedRun(run, getCodebase);
+  const namedRuns = (ids?: readonly string[]): WorkflowRun[] =>
+    [...runs.values()].filter(run => ids?.includes(run.id) ?? true);
   return {
     // Every one: the store leaves out those kept from their slot before it takes a page.
     listDueWorkflowContinuations: async now =>
@@ -186,20 +202,23 @@ export function createTransactionReads(
     listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     // File-store event data is always a parsed object, so the general read returns it as stored.
     listUsageHistories: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
-    listAttentionWaitStarts: async () =>
+    listWaitStarts: async ({ kind, codebaseId }) =>
       events
-        .filter(
-          event =>
-            event.event_type === 'wait_started' &&
-            event.data.kind === 'attention' &&
-            runs.has(event.workflow_run_id)
-        )
+        .filter(event => event.event_type === 'wait_started' && event.data.kind === kind)
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-        .map(event => ({
-          runId: event.workflow_run_id,
-          startedAt: event.created_at,
-          data: structuredClone(event.data),
-        })),
+        .flatMap(event => {
+          const run = runs.get(event.workflow_run_id);
+          if (!run || (codebaseId !== undefined && run.codebase_id !== codebaseId)) return [];
+          return [
+            {
+              runId: run.id,
+              workflowName: run.workflow_name,
+              codebaseId: run.codebase_id,
+              startedAt: event.created_at,
+              data: structuredClone(event.data),
+            },
+          ];
+        }),
     listWorkflowNoticeRows: async () =>
       events
         .filter(event => event.event_type === 'workflow_notice' && runs.has(event.workflow_run_id))
@@ -215,7 +234,7 @@ export function createTransactionReads(
           at: event.created_at,
           data: structuredClone(event.data),
         })),
-    listMetricRecords: async () =>
+    listMetricRecords: async ({ name } = {}) =>
       // event_order counts within one run's log here, so only time orders across runs.
       [...events]
         .sort(
@@ -229,6 +248,7 @@ export function createTransactionReads(
           const metrics = readMetrics(event);
           if (
             metrics === undefined ||
+            (name !== undefined && !holdsMetric(metrics, name)) ||
             event.event_type !== 'node_completed' ||
             event.step_name === null ||
             !run
@@ -283,12 +303,12 @@ export function createTransactionReads(
       structuredClone(
         newestFirst([...runs.values()].filter(run => run.adopted_from_run_id === id))
       ),
-    listAttentionQueueRows: async () =>
-      structuredClone(newestFirst([...runs.values()].filter(isAttentionQueueRow))),
-    listUnfinishedRuns: async () =>
+    listAttentionQueueRows: async runIds =>
+      structuredClone(newestFirst(namedRuns(runIds).filter(isAttentionQueueRow))),
+    listUnfinishedRuns: async runIds =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
+          namedRuns(runIds).filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
@@ -304,19 +324,6 @@ export function createTransactionReads(
             (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
           )
       ),
-    findOpenWorkRuns: async options => {
-      const candidates = newestFirst(
-        [...runs.values()].filter(
-          run =>
-            (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
-            run.status === 'failed' &&
-            ![...runs.values()].some(other => other.adopted_from_run_id === run.id)
-        )
-      );
-      return structuredClone(
-        options?.limit === null ? candidates : candidates.slice(0, options?.limit ?? 50)
-      );
-    },
     listWorkflowRuns: async (options): ReturnType<IWorkflowStore['listWorkflowRuns']> => {
       const parents =
         options?.parentRunIds === undefined ? undefined : new Set(options.parentRunIds);
@@ -324,17 +331,27 @@ export function createTransactionReads(
       const nonLeaves = new Set(
         excludedLeafStatuses.size > 0 ? [...runs.values()].map(run => run.parent_run_id) : []
       );
+      const search = foldAsciiCase(options?.search ?? '');
+      const projectNames = new Map<string, string>();
+      if (search !== '')
+        for (const id of new Set([...runs.values()].flatMap(run => run.codebase_id ?? [])))
+          projectNames.set(id, foldAsciiCase((await getCodebase(id))?.name ?? ''));
       const scoped = [...runs.values()].filter(
         run =>
           (!options?.codebaseId || run.codebase_id === options.codebaseId) &&
           (parents === undefined ||
             (run.parent_run_id !== null && parents.has(run.parent_run_id))) &&
           (!excludedLeafStatuses.has(run.status) || nonLeaves.has(run.id)) &&
-          (!options?.search ||
-            run.workflow_name.includes(options.search) ||
-            run.user_message.includes(options.search)) &&
-          (!options?.after || run.started_at >= new Date(options.after)) &&
-          (!options?.before || run.started_at < new Date(options.before))
+          // This store holds no items, so there is no item key or title to search.
+          (search === '' ||
+            foldAsciiCase(run.workflow_name).includes(search) ||
+            foldAsciiCase(run.user_message).includes(search) ||
+            foldAsciiCase(run.id).startsWith(search) ||
+            projectNames.get(run.codebase_id ?? '')?.includes(search)) &&
+          (!options?.after || run.started_at >= options.after) &&
+          (!options?.before || run.started_at < options.before) &&
+          (!options?.endedAfter ||
+            (isTerminalRunStatus(run.status) && endedAt(run) >= options.endedAfter.getTime()))
       );
       const counts = {
         all: scoped.length,
@@ -379,7 +396,11 @@ export function createTransactionReads(
         )
         .sort((a, b) => endedAt(b) - endedAt(a) || (a.id < b.id ? -1 : 1));
       return {
-        runs: await Promise.all(matching.slice(0, limit).map(dashboardRun)),
+        runs: await Promise.all(
+          matching
+            .slice(0, limit)
+            .map(async run => ({ ...(await dashboardRun(run)), item_pull_request: null }))
+        ),
         total: matching.length,
         namedOutcomes: [...named]
           .map(([outcome, count]) => ({ outcome, runs: count }))

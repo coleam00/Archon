@@ -60,7 +60,7 @@ export async function skipNode(
       {
         output: { text: '' },
         diagnostics: {
-          iteration: ctx.loopGroupPath.at(-1)?.iteration,
+          iteration: ctx.loopPath.at(-1)?.iteration,
           expr: 'expr' in cause ? cause.expr : undefined,
         },
       }

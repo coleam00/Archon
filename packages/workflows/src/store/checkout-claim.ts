@@ -26,12 +26,6 @@ export interface CheckoutUse {
    * first (`CheckoutPath`, `resolveCheckoutPath`). Absent means that path alone.
    */
   spellings?: readonly string[];
-  /**
-   * The run whose node started this one in the foreground. A claim whose checkout that run,
-   * or one of its ancestors, holds is refused (`CheckoutHeldError.heldByCaller`): the start
-   * would wait for the run that waits for it.
-   */
-  callerRunId?: string;
 }
 
 /** The checkout a claim or resume names: `path` with the spellings `use` resolved for it. */

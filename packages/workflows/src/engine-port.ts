@@ -1,6 +1,7 @@
 import type { IWorkflowPlatform } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import type { ResumeClaimCursor, WorkflowEventCursor } from './store';
+import type { RerunRequest } from './schemas/run-rerun';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ResolvedWorkflow, WorkflowRun, WorkflowExecutionResult } from './schemas';
 import type { AttentionLabels } from './schemas/wait-node';
@@ -42,6 +43,7 @@ export const RESUME_FORBIDDEN_OPTIONS = [
   'continuationMode',
   'cutFromCommit',
   'creationWarnings',
+  'parseWarnings',
 ] as const satisfies readonly (keyof ExecuteWorkflowOptions)[];
 
 type WithoutOptions<Key extends keyof ExecuteWorkflowOptions> = Omit<ExecuteWorkflowOptions, Key> &
@@ -79,6 +81,11 @@ export interface WorkflowResumeInput extends WorkflowEngineCallBase {
    * caller opened for it (`leasedResumeCursor`).
    */
   cursor?: ResumeClaimCursor;
+  /**
+   * Finished steps an operator asks to do again, with everything that depends on them. Refused
+   * with `RerunRefusedError` before the run is claimed when that would not repeat the work.
+   */
+  rerun?: RerunRequest;
   options?: WorkflowResumeOptions;
   /**
    * Runs after committed admission; rejection fails the admitted run.
@@ -162,9 +169,11 @@ export interface IWorkflowEngine {
    * Unreadable deliveries may be omitted after an independent fresh projection succeeds;
    * outages affecting all projections retain the cursor and retry. Reconnect after repair
    * for a fresh open set, or replay from before the gap for history. Later bookmarks do
-   * not restore coverage. Readable delivery is at least once and one line at a time;
-   * the listener's promise is awaited before the next line. Observes only: no run state
-   * is written. Startup resolves after the listener accepts the snapshot and `ready`;
+   * not restore coverage. A watch that completes no read for a while, whether reads fail or
+   * hang, sends one `degraded` line with reason `not_reading`, also before `ready`, and one
+   * `reading` line once it has caught up; nothing is lost in between. Readable delivery is at
+   * least once and one line at a time; the listener's promise is awaited before the next line.
+   * Observes only: no run state is written. Startup resolves after the listener accepts the snapshot and `ready`;
    * an initial listener failure rejects with its cause before background watches start. Rejects with
    * `WorkflowEventCursorError`, before any line, when `after` cannot be read; a tail that
    * later cannot read its own cursor sends an `error` line and stops.

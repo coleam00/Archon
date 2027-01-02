@@ -23,12 +23,12 @@ import {
 import tierDefaults from './defaults/tier-defaults.json';
 import { effortNotOfferedMessage, type EffortNotOfferedIssue } from './effort-binding';
 import { RunPreflightRefusedError } from './run-preflight-refusal';
-import { EFFORT_LEVELS } from './schemas/dag-node';
-import type { EffortLevel } from './schemas/dag-node';
+import { EFFORT_LEVELS, effortLevelSchema, type EffortLevel } from './schemas/effort';
 import {
   runModelBindingsMetadataSchema,
   TIER_NAMES,
   type ModelAliasPreset,
+  type ModelBindingLayer,
   type WorkflowModelRef,
   type RawAliasEntry,
   type RawAliasesConfig,
@@ -45,6 +45,7 @@ import {
   findPreset,
   findTierPreset,
   isTierName,
+  ModelBindingError,
   resolveTierWithFallback,
   TierResolutionError,
 } from './model-tiers';
@@ -70,11 +71,9 @@ export type {
   ResolvedAiProfile,
   ResolvedRunModelOverrides,
   RunModelBindingsMetadata,
+  RunModelOverrides,
   TierName,
 };
-
-/** Sparse transport shape accepted by one workflow invocation. */
-export type { RunModelOverrides };
 
 export const RUN_MODEL_BINDINGS_METADATA_KEY = 'model_bindings';
 
@@ -88,7 +87,7 @@ const TIER_DEFAULTS = tierDefaults as Record<
 
 function assertAliasName(name: string): void {
   const error = aliasNameError(name);
-  if (error !== null) throw new Error(error);
+  if (error !== null) throw new ModelBindingError(error);
 }
 
 function assertValidEntry(name: string, entry: RawAliasEntry): void {
@@ -238,37 +237,43 @@ function toModelAliasPreset(entry: RawAliasEntry): ModelAliasPreset {
   };
 }
 
-const TIER_LAYERS = [
+/** Each tier layer and the name a report gives it, lowest first. */
+const TIER_LAYERS = {
   /** Tier overrides from ~/.archon/config.yaml. */
-  'globalTiers',
+  globalTiers: 'install',
   /** Repository overrides from .archon/config.yaml, above global tiers. */
-  'repoTiers',
+  repoTiers: 'project',
   /** Per-user overrides from the database, above repository tiers. */
-  'userTiers',
+  userTiers: 'user',
   /** One invocation's sparse rebindings, above user tiers. */
-  'runTiers',
-] as const;
+  runTiers: 'run',
+} as const satisfies Record<string, ModelBindingLayer>;
 
-const ALIAS_LAYERS = [
+/** Each alias layer and the name a report gives it, lowest first. */
+const ALIAS_LAYERS = {
   /** Aliases from ~/.archon/config.yaml. */
-  'globalAliases',
+  globalAliases: 'install',
   /** Repository aliases from .archon/config.yaml, above global aliases. */
-  'repoAliases',
+  repoAliases: 'project',
   /** Per-user aliases from the database, above repository aliases. */
-  'userAliases',
+  userAliases: 'user',
   /** One invocation's sparse rebindings, above user aliases. */
-  'runAliases',
-] as const;
+  runAliases: 'run',
+} as const satisfies Record<string, ModelBindingLayer>;
 
 export type BuildAiProfileOptions = {
-  [Layer in (typeof TIER_LAYERS)[number]]?: RawTiersConfig;
+  [Layer in keyof typeof TIER_LAYERS]?: RawTiersConfig;
 } & {
-  [Layer in (typeof ALIAS_LAYERS)[number]]?: RawAliasesConfig;
+  [Layer in keyof typeof ALIAS_LAYERS]?: RawAliasesConfig;
 };
+
+const layerKeys = <Layers extends object>(layers: Layers): (keyof Layers)[] =>
+  Object.keys(layers) as (keyof Layers)[];
 
 /**
  * Build a ResolvedAiProfile by layering tier defaults → global tiers → repo tiers
- * → per-user tiers → run tiers → global aliases → repo aliases → per-user aliases → run aliases.
+ * → per-user tiers → run tiers → global aliases → repo aliases → per-user aliases → run aliases,
+ * recording in `setBy` the layer that bound each name last.
  * Throws if any alias name collides with a reserved tier name, or if an alias
  * entry has an empty provider or model string, or if an alias key lacks the `@` prefix.
  */
@@ -277,17 +282,27 @@ export function buildAiProfile(
   options: BuildAiProfileOptions = {}
 ): ResolvedAiProfile {
   const aliases = defaultTierAliases(defaultProvider);
-  applyTierLayers(
-    aliases,
-    TIER_LAYERS.map(key => options[key])
+  const setBy: Record<string, ModelBindingLayer> = Object.fromEntries(
+    Object.keys(aliases).map(tier => [tier, 'built-in'])
   );
-  applyAliasLayers(
-    aliases,
-    ALIAS_LAYERS.map(key => options[key])
-  );
+  const bind = (
+    layer: ModelBindingLayer,
+    bindings: RawTiersConfig | RawAliasesConfig | undefined,
+    assertName: (name: string) => void
+  ): void => {
+    for (const [name, entry] of Object.entries(bindings ?? {})) {
+      assertName(name);
+      assertValidEntry(name, entry);
+      aliases[name] = toModelAliasPreset(entry);
+      setBy[name] = layer;
+    }
+  };
+  for (const key of layerKeys(TIER_LAYERS))
+    bind(TIER_LAYERS[key], options[key], assertValidTierName);
+  for (const key of layerKeys(ALIAS_LAYERS)) bind(ALIAS_LAYERS[key], options[key], assertAliasName);
 
   // Profiles are persisted in JSON run metadata, where `undefined` is invalid.
-  return { ...(defaultProvider !== undefined ? { defaultProvider } : {}), aliases };
+  return { ...(defaultProvider !== undefined ? { defaultProvider } : {}), aliases, setBy };
 }
 
 function defaultTierAliases(defaultProvider: string | undefined): Record<string, ModelAliasPreset> {
@@ -309,40 +324,12 @@ function defaultTierAliases(defaultProvider: string | undefined): Record<string,
   return aliases;
 }
 
-function applyTierLayers(
-  aliases: Record<string, ModelAliasPreset>,
-  layers: readonly (RawTiersConfig | undefined)[]
-): void {
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const [name, entry] of Object.entries(layer)) {
-      assertValidTierName(name);
-      assertValidEntry(name, entry);
-      aliases[name] = toModelAliasPreset(entry);
-    }
-  }
-}
-
-function applyAliasLayers(
-  aliases: Record<string, ModelAliasPreset>,
-  layers: readonly (RawAliasesConfig | undefined)[]
-): void {
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const [name, entry] of Object.entries(layer)) {
-      assertAliasName(name);
-      assertValidEntry(name, entry);
-      aliases[name] = toModelAliasPreset(entry);
-    }
-  }
-}
-
 function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): ModelAliasPreset {
   if (isTierName(name)) return resolveTierWithFallback(profile, name).preset;
   assertAliasName(name);
   const preset = findPreset(profile, name);
   if (!preset) {
-    throw new Error(
+    throw new ModelBindingError(
       `Alias '${name}' is not configured, so a bare model id has no provider to keep. Use <provider>/<model>, a tier, or another @alias.`
     );
   }
@@ -358,7 +345,7 @@ function normalizeRunOverridePreset(
     return normalizeStrictRunModelPreset(providers, preset);
   } catch (error) {
     if (!(error instanceof RunModelPresetValidationError)) throw error;
-    throw new Error(`Model override '${targetName}' ${error.message}.`);
+    throw new ModelBindingError(`Model override '${targetName}' ${error.message}.`);
   }
 }
 
@@ -369,12 +356,12 @@ function resolveRunOverrideSpec(
   rawSpec: string
 ): RawAliasEntry {
   const spec = rawSpec.trim();
-  if (spec.length === 0) throw new Error(`Model override '${targetName}' has an empty spec.`);
+  if (!spec) throw new ModelBindingError(`Model override '${targetName}' has an empty spec.`);
 
   if (isTierName(spec) || spec.startsWith('@')) {
     const resolved = resolveModelSpec(profile, spec);
     if (isLiteralSpec(resolved)) {
-      throw new Error(`Model override '${targetName}' could not resolve '${spec}'.`);
+      throw new ModelBindingError(`Model override '${targetName}' could not resolve '${spec}'.`);
     }
     return normalizeRunOverridePreset(providers, targetName, { ...resolved });
   }
@@ -392,7 +379,7 @@ function resolveRunOverrideSpec(
   const remainder = spec.slice(slash + 1);
   if (providers.get(prefix) || isMaintainedProvider(prefix)) {
     if (remainder.length === 0) {
-      throw new Error(`Model override '${targetName}' has an empty model id.`);
+      throw new ModelBindingError(`Model override '${targetName}' has an empty model id.`);
     }
     return normalizeRunOverridePreset(providers, targetName, {
       provider: prefix,
@@ -402,7 +389,7 @@ function resolveRunOverrideSpec(
 
   const owners = providers.list().filter(provider => provider.ownsUnprefixedModelRefs);
   if (owners.length > 1) {
-    throw new Error(
+    throw new ModelBindingError(
       `Model override '${targetName}' has ambiguous unprefixed model ownership: ${owners
         .map(provider => provider.id)
         .sort()
@@ -411,11 +398,11 @@ function resolveRunOverrideSpec(
   }
   const owner = owners[0];
   const invalid = `Model override '${targetName}' has invalid model '${spec}'. Expected <agent>/<model> or <vendor>/<model>.`;
-  if (!owner) throw new Error(invalid);
+  if (!owner) throw new ModelBindingError(invalid);
   try {
     parseProviderRunModel(owner, spec);
   } catch (cause) {
-    throw new Error(invalid, { cause });
+    throw new ModelBindingError(invalid, { cause });
   }
   return normalizeRunOverridePreset(providers, targetName, { provider: owner.id, model: spec });
 }
@@ -471,6 +458,12 @@ export function applyResolvedRunModelOverrides(
     ...profile,
     ...unusableExcept(profile.unusableUserBindings, bound),
     aliases: { ...profile.aliases, ...bound },
+    ...(profile.setBy && {
+      setBy: {
+        ...profile.setBy,
+        ...Object.fromEntries(Object.keys(bound).map(name => [name, 'run' as const])),
+      },
+    }),
   };
 }
 
@@ -725,21 +718,38 @@ export function isLiteralSpec(spec: ResolvedModelSpec): spec is { literal: strin
 }
 
 /**
- * The reasoning-depth vocabulary a provider accepts, or `null` when it has no
- * reasoning control at all.
+ * The efforts a provider accepts, or `null` when it has no reasoning control at all.
  *
- * There is one vocabulary now, not one per provider (#2556): every provider
- * with `effortControl` takes the whole ladder and clamps any rung its SDK lacks
- * to the nearest one it has. So this answers "does effort reach this provider",
- * and the ladder answers "is this a rung" — which is what the tier-config write
- * paths (`PATCH /api/config/tiers`, `archon ai tier set --effort`) need to
- * reject `--effort extreme` up front instead of accepting a no-op.
+ * Every provider with `effortControl` takes the whole ladder and clamps any rung its SDK
+ * lacks to the nearest one it has (#2556), so this answers only whether effort reaches this
+ * provider. `checkPresetEntry` decides which effort may be stored.
  */
 export function validEffortsForProvider(
   providers: ProviderRegistry,
   provider: string
 ): readonly EffortLevel[] | null {
   return providers.get(provider)?.capabilities.effortControl ? EFFORT_LEVELS : null;
+}
+
+/**
+ * Whether a tier or alias entry may be stored, for `archon ai tier|alias set` and the settings
+ * routes: the entry with only its own fields, or the refusal, in which `label` names the entry
+ * (`tier 'large'`). A wrong effort is refused in the effort schema's own words, which a route's
+ * body schema answers with.
+ */
+export function checkPresetEntry(
+  providers: ProviderRegistry,
+  label: string,
+  { provider, model, effort }: { provider: string; model: string; effort?: string }
+): { ok: true; entry: ModelAliasPreset } | { ok: false; error: string } {
+  if (providers.get(provider) === undefined)
+    return { ok: false, error: `${label}: ${missingProviderMessage(providers, provider)}` };
+  const parsed = effortLevelSchema.optional().safeParse(effort);
+  if (!parsed.success)
+    return { ok: false, error: `${label}: effort: ${parsed.error.issues[0]?.message}` };
+  if (parsed.data !== undefined && validEffortsForProvider(providers, provider) === null)
+    return { ok: false, error: `Provider '${provider}' does not support effort (${label}).` };
+  return { ok: true, entry: toModelAliasPreset({ provider, model, effort: parsed.data }) };
 }
 
 /**

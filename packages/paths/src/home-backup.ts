@@ -79,7 +79,13 @@ export const HOME_ENTRIES = {
     secret: true,
   },
   // Kept for the home's life, so a restored home answers with the same id.
-  'store-id': { holds: "this home's own id", backup: 'copy', kind: 'file', secret: false },
+  'store-id': {
+    holds:
+      "this home's own id, which its runs record; keep it when you move the home, and never copy it to a second machine",
+    backup: 'copy',
+    kind: 'file',
+    secret: false,
+  },
   // Kept for the home's life, so a restored home records on and drains the same hosts.
   'trigger-host.json': {
     holds: 'the host whose starts this install runs',
@@ -150,9 +156,10 @@ export const HOME_ENTRIES = {
     reason: 'installed plugins and packs, added again with archon plugin add',
   },
   artifacts: {
-    holds: 'files uploaded in the console',
+    holds:
+      'files sent with a console or Slack message, until the reply ends; a run started from it keeps its own copies',
     backup: 'skip',
-    reason: 'web UI uploads, ephemeral',
+    reason: 'files sent with a chat message, ephemeral',
   },
   'server.json': {
     holds: 'where the running server listens',
@@ -169,6 +176,11 @@ export const HOME_ENTRIES = {
     backup: 'skip',
     reason: 'live watcher records, rewritten by each watcher',
   },
+  'leftover-processes.json': {
+    holds: 'the processes that ended runs left running, as Archon last found them',
+    backup: 'skip',
+    reason: 'a listing of live processes, rewritten by each search',
+  },
   schedules: {
     holds: 'timer definitions on Windows',
     backup: 'skip',
@@ -184,11 +196,20 @@ export const HOME_ENTRIES = {
     backup: 'skip',
     reason: 'telemetry state',
   },
-  'tier-notice.json': { holds: 'which notices were shown', backup: 'skip', reason: 'notice state' },
+  'tier-notice.json': {
+    holds: 'which notices an earlier version showed',
+    backup: 'skip',
+    reason: 'notice state',
+  },
   'update-check.json': {
     holds: 'the last look for a newer release',
     backup: 'skip',
     reason: 'update check cache',
+  },
+  'prepared-update.json': {
+    holds: 'on Docker, the update whose first `archon update` ran and whose second did not yet',
+    backup: 'skip',
+    reason: 'the state of one update, written and removed by archon update',
   },
   restores: {
     holds: 'what `archon home restore` replaced; delete it when you no longer need it',

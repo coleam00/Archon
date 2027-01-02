@@ -3,11 +3,19 @@ import { mkdir, readFile, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import {
+  assertReadsAsRegistered,
   getTriggersPath,
   isTriggerFileName,
   readTriggerJson,
 } from '@archon/core/workflows/trigger-files';
 import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
+import { nextClockTime } from '@archon/core/workflows/clock-times';
+import { isRecord } from '@archon/paths/record';
+import type { ClockSettings } from '@archon/workflows/schemas/clock-trigger';
+import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import { recordSettings } from '../commands/pack-apply-clocks';
+import { fileText } from '../commands/pack-generated';
+import { refused } from '../utils/print-refusal';
 
 /** Files to place, by name and text, and names in the directory to remove. */
 export interface TriggerFileChange {
@@ -36,7 +44,8 @@ export interface TriggerFileChange {
  * old file or the whole new one, never part of one, and overlapping adds of one name never
  * share a staged copy. A file that already holds the text is left as it is, because a clock rule
  * counts from its file's last change: a container that adds its files at every start would
- * otherwise drop the time it missed while it was down. The file's contents are left to the loader and `archon trigger check`.
+ * otherwise drop the time it missed while it was down. The contents are the caller's to check
+ * (`addTriggerFile`).
  */
 export async function changeTriggerFiles(
   store: RecordedHostsStore,
@@ -67,19 +76,88 @@ async function holds(target: string, text: string): Promise<boolean> {
   }
 }
 
-/** Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went. */
+/**
+ * Places one trigger file under its own name (`changeTriggerFiles`) and returns where it went.
+ * A file that would not read once there (`assertReadsAsRegistered`) is refused and nothing
+ * changes. Whether a file that reads can start is `archon trigger check`'s to say.
+ */
 export async function addTriggerFile(store: RecordedHostsStore, file: string): Promise<string> {
   const name = basename(file);
-  await changeTriggerFiles(store, { place: [{ name, text: await readFile(file, 'utf8') }] });
+  const text = await readFile(file, 'utf8');
+  // A name the engine never reads is `changeTriggerFiles`' to refuse, whatever the file holds.
+  if (isTriggerFileName(name)) await assertReadsAsRegistered(file, name, text);
+  await changeTriggerFiles(store, { place: [{ name, text }] });
   return join(getTriggersPath(), name);
 }
 
 /**
- * Removes the one registered trigger file whose `binding.bindingId` is exactly `id`
- * (`changeTriggerFiles`), and returns its path. Files are read as every reader of the
- * directory reads them (`readTriggerJson`), and the id without the schema, so a file that no
- * longer validates can still be removed, and a neighbour that cannot be opened or is not JSON
- * names no id and stops nothing. No match, or more than one, refuses and removes nothing.
+ * The one registered trigger file whose `binding.bindingId` is exactly `id`, for `command`. Files
+ * are read as every reader of the directory reads them (`readTriggerJson`), and the id without the
+ * schema, so a file that no longer validates is still found, and a neighbour that cannot be opened
+ * or is not JSON names no id and stops nothing. No match, or more than one, refuses.
+ */
+async function registeredFile(
+  command: 'trigger remove' | 'trigger set',
+  id: string
+): Promise<{ file: string; value: unknown }> {
+  const directory = getTriggersPath();
+  const matches = (await readTriggerJson(directory)).filter(
+    ({ value }) => bindingIdOf(value) === id
+  );
+  const [only, ...others] = matches;
+  if (only === undefined)
+    throw refused(command, {
+      code: 'unknown_binding',
+      message: `No trigger file in ${directory} has binding id '${id}'. \`archon trigger check\` lists each registered file with its bindingId.`,
+    });
+  if (others.length > 0)
+    throw refused(command, {
+      code: 'binding_ambiguous',
+      message: `${String(matches.length)} trigger files in ${directory} have binding id '${id}': ${matches.map(({ file }) => file).join(', ')}. Nothing was changed; move the one you do not want out of the directory.`,
+    });
+  return only;
+}
+
+/**
+ * Sets what this install chose for the clock rule `id`, in the `settings` of its file, over what it
+ * chose before. The file's own `clock` stays, so a pack's file is not an edited one. The `--out`
+ * copy of a pack's rule gets the choice too (`recordSettings`).
+ */
+export async function setTriggerClock(
+  store: RecordedHostsStore,
+  id: string,
+  chosen: ClockSettings
+): Promise<{
+  set: string;
+  settings: ClockSettings;
+  clock: ReturnType<typeof nextClockTime>;
+}> {
+  const { file, value } = await registeredFile('trigger set', id);
+  if (!isRecord(value) || value.clock === undefined)
+    throw refused('trigger set', {
+      code: 'no_clock',
+      message:
+        isRecord(value) && value.schedule !== undefined
+          ? `Binding '${id}' runs on an interval timer (schedule), which has no time of day to set.`
+          : `Binding '${id}' has no clock, so no time starts it.`,
+    });
+  const document = {
+    ...value,
+    settings: { ...(isRecord(value.settings) ? value.settings : {}), ...chosen },
+  };
+  const text = fileText(document);
+  const name = basename(file);
+  await assertReadsAsRegistered(file, name, text);
+  const { clock } = triggerConfigSchema.parse(document);
+  if (clock === undefined) throw new Error(`${file} has a clock and reads as having none`);
+  await changeTriggerFiles(store, { place: [{ name, text }] });
+  await recordSettings(value, document.settings);
+  return { set: file, settings: document.settings, clock: nextClockTime(clock, new Date()) };
+}
+
+/**
+ * Removes the one registered trigger file with binding id `id` (`registeredFile`,
+ * `changeTriggerFiles`), and returns its path.
  *
  * The removal is a single unlink: a completing run reads the whole file or does not find it,
  * and a file listed but gone by its read counts as never listed (`readListedFile`). An
@@ -89,26 +167,12 @@ export async function addTriggerFile(store: RecordedHostsStore, file: string): P
  * receipt recorded.
  */
 export async function removeTriggerFile(store: RecordedHostsStore, id: string): Promise<string> {
-  const directory = getTriggersPath();
-  const matches = (await readTriggerJson(directory)).flatMap(({ file, value }) =>
-    bindingIdOf(value) === id ? [file] : []
-  );
-  const [only, ...others] = matches;
-  if (only === undefined)
-    throw new Error(
-      `No trigger file in ${directory} has binding id '${id}'. \`archon trigger check\` lists each registered file with its bindingId.`
-    );
-  if (others.length > 0)
-    throw new Error(
-      `${String(matches.length)} trigger files in ${directory} have binding id '${id}': ${matches.join(', ')}. Nothing was removed; move the one you mean out of the directory.`
-    );
-  await changeTriggerFiles(store, { remove: [basename(only)] });
-  return only;
+  const { file } = await registeredFile('trigger remove', id);
+  await changeTriggerFiles(store, { remove: [basename(file)] });
+  return file;
 }
 
 function bindingIdOf(value: unknown): unknown {
-  if (value === null || typeof value !== 'object') return undefined;
-  const binding = (value as { binding?: unknown }).binding;
-  if (binding === null || typeof binding !== 'object') return undefined;
-  return (binding as { bindingId?: unknown }).bindingId;
+  const binding = isRecord(value) ? value.binding : undefined;
+  return isRecord(binding) ? binding.bindingId : undefined;
 }

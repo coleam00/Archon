@@ -7,14 +7,19 @@
   "exports": {
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
+    "./archon-build": "./src/archon-build.ts",
     "./archon-commit": "./src/archon-commit.ts",
+    "./checkout-state": "./src/checkout-state.ts",
+    "./content-landing": "./src/content-landing.ts",
     "./credential-helper-env": "./src/credential-helper-env.ts",
     "./delete-branch": "./src/delete-branch.ts",
     "./exec": "./src/exec.ts",
     "./git-timeouts": "./src/git-timeouts.ts",
     "./lock-wait": "./src/lock-wait.ts",
+    "./push-commit": "./src/push-commit.ts",
     "./remote-urls": "./src/remote-urls.ts",
-    "./worktree-command": "./src/worktree-command.ts"
+    "./worktree-command": "./src/worktree-command.ts",
+    "./worktree-link": "./src/worktree-link.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -67,6 +72,9 @@
       "src/remote-branches.test.ts"
     ],
     [
+      "src/push-commit.test.ts"
+    ],
+    [
       "src/copy-record.test.ts"
     ],
     [
@@ -82,6 +90,9 @@
       "src/repository.test.ts"
     ],
     [
+      "src/pack-table.test.ts"
+    ],
+    [
       "src/safe-directory.test.ts"
     ],
     [
@@ -91,10 +102,22 @@
       "src/branch-history.test.ts"
     ],
     [
+      "src/checkout-state.test.ts"
+    ],
+    [
+      "src/checkout-state-kept.test.ts"
+    ],
+    [
       "src/archon-commit.test.ts"
     ],
     [
       "src/archon-commit.binary.test.ts"
+    ],
+    [
+      "src/archon-build.test.ts"
+    ],
+    [
+      "src/archon-build.binary.test.ts"
     ]
   ]
 }

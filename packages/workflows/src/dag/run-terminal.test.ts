@@ -264,6 +264,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
         kind: 'agent',
         source: { kind: 'inline', prompt: 'Classify.' },
         output_format: { type: 'object', properties: { kind: { type: 'string' } } },
+        retry: { max_attempts: 1, on_error: 'transient' },
       },
     ]);
     expect(failureKinds).toEqual({ classify: 'schema_unmet' });
@@ -367,8 +368,13 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
     const { failureKinds } = await runDag([
       {
         id: 'my-loop',
-        kind: 'loop',
-        loop: { fresh_context: false, prompt: 'Do task.', until_bash: 'false', max_iterations: 2 },
+        kind: 'loop_group',
+        loop: {
+          fresh_context: false,
+          until_bash: 'false',
+          max_iterations: 2,
+          nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Do task.' } }],
+        },
       },
     ]);
     expect(failureKinds).toEqual({ 'my-loop': 'max_iterations' });
@@ -508,7 +514,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('propagates a loop_group body halt write failure after paid work', async () => {
+  it('propagates a loop body halt write failure after paid work', async () => {
     const store = createMockStore();
     const cause = new Error('cancel record failed');
     store.cancelWorkflowRun = mock(async () => {
@@ -539,7 +545,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
           {
             id: 'grp',
             kind: 'loop_group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 2,
               fresh_context: false,
@@ -600,7 +606,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     expect(emitted).not.toContain('node_completed');
   });
 
-  it.each(['agent', 'script', 'loop'] as const)(
+  it.each(['agent', 'script'] as const)(
     'does not retry successful %s work when its completion write rejects',
     async kind => {
       const store = createMockStore();
@@ -630,26 +636,14 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       const node: DagNode =
         kind === 'agent'
           ? { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'finish once' }, retry }
-          : kind === 'loop'
-            ? {
-                id: 'work',
-                kind: 'loop',
-                loop: {
-                  prompt: 'finish once',
-                  until_bash: 'true',
-                  max_iterations: 3,
-                  fresh_context: false,
-                },
-                retry: { max_attempts: 2, delay_ms: 1 },
-              }
-            : {
-                id: 'work',
-                kind: 'exec',
-                runtime: 'bun',
-                script:
-                  'import { appendFileSync } from "node:fs"; appendFileSync("workload-count", "x"); console.log("done");',
-                retry,
-              };
+          : {
+              id: 'work',
+              kind: 'exec',
+              runtime: 'bun',
+              script:
+                'import { appendFileSync } from "node:fs"; appendFileSync("workload-count", "x"); console.log("done");',
+              retry,
+            };
       const emitted: string[] = [];
       await expect(run(store, createMockPlatform(), [node], emitted)).rejects.toMatchObject({
         name: 'NodeEventWriteError',
@@ -765,7 +759,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
 });
 
 describe('executeDagWorkflow -- completed run worktree release', () => {
-  const proof = { envId: 'env-release', creationId: 'creation-release' };
+  const proof = { envId: 'env-release', creationId: '00000000-0000-4000-8000-000000000001' };
   let testDir: string;
 
   beforeEach(async () => {
@@ -784,7 +778,8 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     disposition: WorktreeDisposition | null,
     release: () => Promise<void> = async () => {},
     readRun: (id: string) => Promise<WorkflowRun | null> = async id =>
-      makeWorkflowRun(id, { working_path: '/wt', metadata: { owned_worktree: proof } })
+      makeWorkflowRun(id, { working_path: '/wt', metadata: { owned_worktree: proof } }),
+    releaseChild?: () => Promise<void>
   ): Promise<{
     order: string[];
     store: MockWorkflowStore;
@@ -811,9 +806,25 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     });
     // The in-memory run predates the proof a pre-created run's row receives later.
     mockDeps.store.getWorkflowRun.mockImplementation(readRun);
+    if (releaseChild) {
+      mockDeps.store.findChildRuns.mockResolvedValue([
+        makeWorkflowRun('child', { status: 'completed', metadata: { owned_worktree: proof } }),
+      ]);
+    }
     const deps: MockWorkflowDeps<MockWorkflowStore> = {
       ...mockDeps,
       completedRunWorktree: {
+        assessChildren: async (_parent, children) => {
+          order.push('assess children');
+          return children.map(() => ({
+            path: '/wt-child',
+            disposition: { disposition: 'release' },
+            release: async () => {
+              order.push('release child');
+              await releaseChild?.();
+            },
+          }));
+        },
         assess: async run => {
           order.push('assess');
           seen.push(run);
@@ -908,6 +919,22 @@ describe('executeDagWorkflow -- completed run worktree release', () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain('Kept worktree /wt');
     expect(notices[0]).toContain('no longer releasable: uncommitted_changes');
+  });
+
+  it("releases a child's worktree after the write and before its own, and a failure stops neither", async () => {
+    const { order, store, warnings } = await complete(
+      { disposition: 'release' },
+      undefined,
+      undefined,
+      async () => {
+        throw new Error('child is in use');
+      }
+    );
+
+    expect(order).toEqual(['assess', 'assess children', 'complete', 'release child', 'release']);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('/wt-child');
   });
 
   it('completes the run without a disposition when the run cannot be re-read', async () => {

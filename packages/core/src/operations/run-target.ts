@@ -1,9 +1,9 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
- * resume, restart and end-turn) takes this input and resolves it here, so the
+ * resume, restart, end-turn and steer) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
+ * Restart, end-turn and steer take the same target without `all` (`runTargetByRunSchema`,
  * `runTargetByItemSchema`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
@@ -11,9 +11,9 @@
  *
  * This module also owns the refusals for a project or item an operator names, for every
  * operation that names one (projects, holds, item config and the attention feed too): their
- * schemas, their kinds and meanings, and the unknown- and ambiguous-project refusal values. Each operation
- * resolves the spec by its own rule and refuses with these, so one decision has one code, one
- * shape and one message.
+ * schemas, their kinds and meanings, and the unknown- and ambiguous-project refusal values, and
+ * the one lookup that answers with them (`resolveProjectClaim`), so one decision has one code,
+ * one shape and one message.
  *
  * The engine never chooses between runs: an item with no matching run, or several without
  * `all`, is refused with its runs listed.
@@ -25,13 +25,19 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { projectFlag } from '@archon/workflows/schemas/registered-project';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
 import type { IWorkflowHostStore } from '../workflows/host-store';
-import { startNamed } from '../workflows/start-state';
-import { ambiguousProjectNameMessage, unknownProjectMessage } from '../services/project-reference';
-import { projectRefOf, type RegisteredProjectRef } from './attention-queue';
+import { readNamedRun } from '../workflows/start-state';
+import {
+  ambiguousProjectNameMessage,
+  resolveProjectReference,
+  unknownProjectMessage,
+} from '../services/project-reference';
+import type { Codebase } from '../schemas/codebase';
+import { projectRefForCodebase, type RegisteredProjectRef } from './attention-queue';
 import type { DeclaredRefusal } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 
@@ -65,9 +71,12 @@ export const runTargetByItemSchema = itemTargetSchema.extend({
     .describe("With item: act on each of the item's matching runs, not only one"),
 });
 
+/** Why an input that is no run target is refused, for each operation that takes one. */
+export const RUN_TARGET_NEEDED =
+  'Name one run with run, or one item with project and item, and all: true for each of its runs.';
+
 export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
-  error:
-    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+  error: RUN_TARGET_NEEDED,
 });
 export type RunTarget = z.infer<typeof runTargetSchema>;
 
@@ -120,18 +129,12 @@ export const itemTargetRefusals = {
   unknown_item: { kind: 'unknown', meaning: 'The project has no item with this key.' },
 } as const satisfies Record<z.infer<typeof unknownItemRefusalSchema>['code'], DeclaredRefusal>;
 
-/**
- * The refusal for a project spec that names no project. `accepts.byKey` is whether the
- * operation's selector takes a project key (see {@link unknownProjectMessage}).
- */
-export function unknownProjectRefusal(
-  spec: string,
-  accepts: { byKey: boolean }
-): z.infer<typeof unknownProjectRefusalSchema> {
-  return { code: 'unknown_project', message: unknownProjectMessage(spec, accepts) };
+/** The refusal for a project spec that names no project. */
+export function unknownProjectRefusal(spec: string): z.infer<typeof unknownProjectRefusalSchema> {
+  return { code: 'unknown_project', message: unknownProjectMessage(spec) };
 }
 
-/** The refusal for a project name `candidates` all share. */
+/** The refusal for a project spec that `candidates` all match, by name or key. */
 export function projectAmbiguousRefusal(
   spec: string,
   candidates: readonly { id: string; name: string }[]
@@ -217,8 +220,24 @@ export function targetRun(run: WorkflowRun): TargetRun {
 }
 
 /**
+ * The registered project `spec` names by id, name or key ({@link resolveProjectReference}), as
+ * its row is stored: a project whose stored path is broken, or that has no key, is still found,
+ * so that it can be moved or removed.
+ */
+export async function resolveProjectClaim(
+  codebases: RunTargetDeps['runTargets']['codebases'],
+  spec: string
+): Promise<{ ok: true; project: Codebase } | Refused<'unknown_project' | 'project_ambiguous'>> {
+  const reference = resolveProjectReference(await codebases.listCodebaseClaims(), spec);
+  if (reference.kind === 'not_found') return { ok: false, refusal: unknownProjectRefusal(spec) };
+  if (reference.kind === 'ambiguous')
+    return { ok: false, refusal: projectAmbiguousRefusal(spec, reference.candidates) };
+  return { ok: true, project: reference.project };
+}
+
+/**
  * The project a target names by project id, project name or project key: always a
- * registered one ({@link projectRefOf}). Admission registers a project before it writes an
+ * registered one ({@link resolveProjectClaim}). Admission registers a project before it writes an
  * item, so an item is only ever in a registered project, and a hold keeps starts in one; a key
  * with no codebase is a mistake, and acting on it would read as "no item", list attention as
  * empty, or write an item or hold nothing ever reads. Item operations, holds, attention and
@@ -231,12 +250,8 @@ export async function resolveTargetProject(
 ): Promise<
   { ok: true; project: RegisteredProjectRef } | Refused<'unknown_project' | 'project_ambiguous'>
 > {
-  const project = await projectRefOf(codebases, spec);
-  if (project.kind === 'not_found')
-    return { ok: false, refusal: unknownProjectRefusal(spec, { byKey: true }) };
-  if (project.kind === 'ambiguous')
-    return { ok: false, refusal: projectAmbiguousRefusal(spec, project.candidates) };
-  return { ok: true, project: project.project };
+  const claim = await resolveProjectClaim(codebases, spec);
+  return claim.ok ? { ok: true, project: projectRefForCodebase(claim.project) } : claim;
 }
 
 /** The refusal for a key that names no item in `project`. */
@@ -244,11 +259,17 @@ export function unknownItemRefusal(
   project: ProjectRef,
   key: string
 ): z.infer<typeof unknownItemRefusalSchema> {
+  const { itemList, runList } = operatorDeclarations;
+  const inProject = projectFlag({ item: { projectKey: project.key }, project });
+  const spell = ({ cli }: typeof itemList | typeof runList): string =>
+    `\`archon ${cli.command.join(' ')} ${inProject}\``;
   return {
     code: 'unknown_item',
     message:
-      `No item '${key}' in project ${project.name}. Check the item key and the project ` +
-      "(on the CLI: `archon workflow items` lists the project's items, and `archon workflow runs` the items its runs are on).",
+      `No item '${key}' in project ${project.name}. Check the item key and the project: ` +
+      `${itemList.name} lists the project's items in flight, and ` +
+      `${runList.name} its runs with the item each is on ` +
+      `(on the CLI: ${spell(itemList)} and ${spell(runList)}).`,
   };
 }
 
@@ -331,6 +352,12 @@ async function selectTargetRuns(
   return { ok: true, runs: matching };
 }
 
+/** Why `id` names no run, and which read lists the ids. */
+export const unknownRunMessage = (id: string): string =>
+  `No run has id '${id}'. Give the run's full id, not a prefix: ` +
+  `${operatorDeclarations.runList.name} lists each run with it ` +
+  '(on the CLI: `archon workflow runs`).';
+
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what
  * withdraws it. That refusal comes before any permission check, so it says only where the start
@@ -344,24 +371,20 @@ async function resolveRunById(
     ok: false,
     refusal: { code: 'unknown_run', message },
   });
-  const run = await store.getWorkflowRun(id);
-  if (run) return { ok: true, runs: [run] };
-  const start = (await startNamed(store, id))?.start;
-  if (start?.status === 'queued' || start?.status === 'pending')
-    return unknown(
-      `Start '${id}' ${start.status === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
-        'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
-        `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
-    );
-  if (start?.status === 'admitted') {
-    // Admitted since the first read, or by an older binary, which ran it under an id of its own.
-    const admitted = await store.getWorkflowRun(start.runId);
-    if (admitted) return { ok: true, runs: [admitted] };
+  const named = await readNamedRun(store, id);
+  switch (named.kind) {
+    case 'run':
+      return { ok: true, runs: [named.run] };
+    case 'queued':
+    case 'pending':
+      return unknown(
+        `Start '${id}' ${named.kind === 'queued' ? 'is queued' : 'waits to be prepared'} ` +
+          'and has no run yet, so there is no run to act on. To keep it from running, withdraw it ' +
+          `with ${operatorDeclarations.startWithdraw.name} (on the CLI: \`${withdrawCommand({ startId: id })}\`).`
+      );
+    case 'missing':
+      return unknown(unknownRunMessage(id));
   }
-  return unknown(
-    `No run has id '${id}'. Give the run's full id, not a prefix ` +
-      '(on the CLI: `archon workflow runs --json` lists each run with its full id).'
-  );
 }
 
 /**

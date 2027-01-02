@@ -82,7 +82,7 @@ nodes:
     readArchonDb(home, database =>
       database
         .query<{ id: string; status: string }, []>(
-          'SELECT id, status FROM remote_agent_workflow_runs ORDER BY started_at'
+          'SELECT id, status FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
         )
         .all()
     );

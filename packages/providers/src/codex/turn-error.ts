@@ -33,6 +33,8 @@ export const CLASS_BY_VARIANT = {
   apiKeySpendLimitExceeded: 'quota_exhausted',
   projectSpendLimitExceeded: 'quota_exhausted',
   organizationSpendLimitExceeded: 'quota_exhausted',
+  // The same, for a spend cap a managed gateway enforces.
+  gatewaySpendLimitExceeded: 'quota_exhausted',
   rateLimitExceeded: 'rate_limited',
   serverOverloaded: 'overloaded',
   internalServerError: 'transient',
@@ -135,7 +137,7 @@ export function describeErrorInfo(info: unknown): string | undefined {
  * The reset is the latest one among the windows that are full. With no full window the
  * reset is unknown, and the run fails for the operator to resume. Only `usageLimitExceeded`
  * reads it: these are ChatGPT usage windows, and they say nothing about when an API key,
- * project or organization spend cap reopens, so a spend-limit stop carries no reset.
+ * project, organization or gateway spend cap reopens, so a spend-limit stop carries no reset.
  */
 function exhaustedWindowReset(rateLimits: RateLimitSnapshot | undefined): string | undefined {
   const resets = [rateLimits?.primary, rateLimits?.secondary].flatMap(window =>
@@ -241,11 +243,11 @@ const MISCONFIGURED_SPAWN_ERRNOS: ReadonlySet<string> = new Set([
  * unknown variant ..."), `thread/resume` of a missing thread ("no rollout found for
  * thread id ..."), a malformed thread id ("invalid session id: ..."), and `thread/start`
  * with an unparseable config.toml ("failed to load configuration: ...").
+ * A missing thread is told apart by `thread/list`, in `continue-thread.ts`, not here.
  */
 export function failureClassOfStop(error: unknown): ProviderFailureClass {
   if (!(error instanceof ConnectionClosedError)) return failureClassOfThrown(error);
   const { end } = error;
-  if (end.kind === 'cleanup_failed') return 'unknown';
   if (end.kind === 'spawn_failed') {
     return end.error.code !== undefined && MISCONFIGURED_SPAWN_ERRNOS.has(end.error.code)
       ? 'misconfigured'

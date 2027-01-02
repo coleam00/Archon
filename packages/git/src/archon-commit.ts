@@ -1,6 +1,8 @@
-import { existsSync } from 'fs';
+import { tellOperator } from '@archon/paths/operator-warning';
+import { existsSync, realpathSync } from 'fs';
 import { join } from 'path';
-import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY } from '@archon/paths/bundled-build';
 import { execFileAsync } from './exec';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -11,7 +13,12 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /** The Archon checkout this package runs from, when Archon runs from source. */
-const ARCHON_SOURCE_ROOT = join(import.meta.dir, '../../..');
+export const ARCHON_SOURCE_ROOT = join(import.meta.dir, '../../..');
+
+/** That checkout at its real path, so `archon` on PATH, which resolves through links, compares with it. */
+export function runningCheckout(): string {
+  return realpathSync(ARCHON_SOURCE_ROOT);
+}
 
 /** Git variables that select a repository other than the one at git's working directory. */
 const REPOSITORY_SELECTORS = new Set([
@@ -44,9 +51,8 @@ export interface ArchonCommit {
 /**
  * The commit the running Archon came from: the build-time hash in a binary, the source
  * checkout's HEAD in source. Never the caller's working directory, which is usually some
- * other repository. A long-lived process should read it once at startup: the checkout can
- * move after the process loaded its code, and a later read would name code that is not
- * running. Undefined when there is no commit to name, such as a binary built without one or
+ * other repository. Each call reads it again; `archonBuild` keeps the process's own.
+ * Undefined when there is no commit to name, such as a binary built without one or
  * a source tree without git metadata.
  */
 export async function readArchonCommit(
@@ -81,6 +87,7 @@ export async function readArchonCommit(
     // checkout owned by another user, a corrupt repository). Callers still answer without
     // a commit; the warning is the only place the reason surfaces.
     getLog().warn({ err, sourceRoot }, 'archon_commit.read_failed');
+    tellOperator(`The commit Archon runs from could not be read: ${(err as Error).message}`);
     return undefined;
   }
 }

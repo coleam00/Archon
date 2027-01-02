@@ -4,6 +4,7 @@ import { PathText, ToolCallItem } from './ToolCallItem';
 import { HookEventItem } from './HookEventItem';
 import { NodeDivider } from './NodeDivider';
 import { ArtifactItem } from './ArtifactItem';
+import { StepSubRuns } from './StepSubRuns';
 import { StreamCard } from './StreamCard';
 import type { ArtifactEvent, TextEvent } from '../primitives/event';
 import type { LogEntry, LogFilter, LogSection, Turn, TurnItem } from '../lib/run-log';
@@ -20,6 +21,8 @@ interface RunStreamProps {
   /** Show commands exactly as recorded, without path tokens. */
   fullPaths: boolean;
   knownPaths: readonly KnownPath[];
+  /** The run's project, which its sub-runs share. */
+  projectId: string | null;
   /** The run is running or paused, so more entries can still arrive. */
   live: boolean;
 }
@@ -39,6 +42,7 @@ export function RunStream({
   showSystem,
   fullPaths,
   knownPaths,
+  projectId,
   live,
 }: RunStreamProps): ReactElement | null {
   if (entries.length === 0) {
@@ -54,7 +58,7 @@ export function RunStream({
       </div>
     );
   }
-  const view: LogView = { filter, showSystem, fullPaths, knownPaths };
+  const view: LogView = { filter, showSystem, fullPaths, knownPaths, projectId };
   return <div className="flex flex-col">{entries.map(entry => renderEntry(entry, view))}</div>;
 }
 
@@ -63,6 +67,7 @@ interface LogView {
   showSystem: boolean;
   fullPaths: boolean;
   knownPaths: readonly KnownPath[];
+  projectId: string | null;
 }
 
 function renderEntry(entry: LogEntry, view: LogView): ReactElement {
@@ -141,7 +146,11 @@ function CompactRow({
 
 function ContentEventItem({ event }: { event: TextEvent | ArtifactEvent }): ReactElement {
   return event.kind === 'text' ? (
-    <div className="whitespace-pre-wrap py-4 text-sm text-text-primary">{event.content}</div>
+    <div className="py-3">
+      <GutterRow timestamp={event.timestamp}>
+        <div className="whitespace-pre-wrap text-sm text-text-primary">{event.content}</div>
+      </GutterRow>
+    </div>
   ) : (
     <ArtifactItem event={event} />
   );
@@ -163,7 +172,7 @@ function RelativeTime({ timestamp }: { timestamp: string }): ReactElement {
 function SectionHeader({ section, view }: { section: LogSection; view: LogView }): ReactElement {
   const node = section.node;
   if (node === null) {
-    // A step with recorded events and no node of that id (a loop group's or fan-out's
+    // A step with recorded events and no node of that id (a loop's or fan-out's
     // prefixed step): it has no engine state to show.
     return (
       <div className="flex items-center gap-4 border-b border-border/60 py-2.75">
@@ -186,6 +195,7 @@ function SectionHeader({ section, view }: { section: LogSection; view: LogView }
       status={node.status}
       durationMs={node.durationMs}
       timestamp={node.startedAt}
+      binding={node.binding}
       costUsd={node.costUsd}
       costPartial={node.costPartial}
       costScope={node.costScope}
@@ -213,6 +223,7 @@ function SectionView({ section, view }: { section: LogSection; view: LogView }):
   return (
     <div className="flex flex-col">
       <SectionHeader section={section} view={view} />
+      <StepSubRuns subRuns={section.subRuns} projectId={view.projectId} />
       {section.inWorktree && !view.fullPaths && worktree !== undefined ? (
         <p className="ml-18 py-1.5 text-console-12 text-text-tertiary">
           Commands run in <PathText text={worktree.path} knownPaths={[worktree]} /> unless they say

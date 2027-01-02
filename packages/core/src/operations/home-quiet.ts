@@ -16,7 +16,11 @@
 import { readLiveServerRecord } from '@archon/paths/server-discovery';
 import { INSTALL_HOLD_ID } from '@archon/workflows/schemas/hold';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
-import { archonCommand, WAKE_SCHEDULE_REMOVE_ARGS } from '@archon/workflows/wake-schedule-commands';
+import {
+  archonCommand,
+  WAKE_ONCE_ARGS,
+  WAKE_SCHEDULE_REMOVE_ARGS,
+} from '@archon/workflows/wake-schedule-commands';
 import { DatabaseAbsentError, DatabaseAlreadyOpenError } from '../db/adapters/read-only';
 import { closeDatabase, getDatabase, getSqliteDbPath } from '../db/connection';
 import { listLiveRuns, readHeldStarts, type HeldStartsReader } from '../workflows/live-runs';
@@ -26,7 +30,7 @@ import {
   wakerStanding,
   type WakerNotAbsent,
 } from '../workflows/wake-last-pass';
-import { refuse } from './home-backup';
+import { refuse } from './home-backup-refusal';
 import { recordedActorName, type RunActor } from './run-authorization';
 import { isSqliteStoreOpen } from './sqlite-backup';
 
@@ -59,7 +63,7 @@ function wakerAdvice(op: QuietOperation, verdict: WakerNotAbsent): string {
     case 'job':
       return `The installed wake job may run: remove the installed wake schedule (on the CLI: \`${archonCommand(WAKE_SCHEDULE_REMOVE_ARGS)}\`), and install it again after the ${op}.`;
     case 'once':
-      return `A one-shot wake (on the CLI: \`archon workflow wake --once\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
+      return `A one-shot wake (on the CLI: \`${archonCommand(WAKE_ONCE_ARGS)}\` without \`--watch\`) has run and may run again. Once no cron or person runs it, delete ${verdict.path}.`;
     case 'watch':
       return `A wake watcher or the Archon server passed at ${verdict.lastPass}. ${watchAdvice(op, verdict)}`;
     case 'unreadable':

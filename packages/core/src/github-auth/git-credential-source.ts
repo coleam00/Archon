@@ -1,25 +1,32 @@
 /**
- * The git credential source: a loopback-only HTTP listener that hands a run's git and `gh`
- * (`git-credential-archon.sh`, `gh-archon.sh`) GitHub App tokens.
+ * The git credential source: a loopback-only HTTP listener that hands the git, `gh` and
+ * `archon forge` of a run or a chat turn (`git-credential-archon.sh`, `gh-archon.sh`,
+ * `run-app-token.ts` in `@archon/forge`) GitHub App tokens.
  *
  * Hands out installation tokens only to a caller that presents a credential (see
  * `run-git-credential-binding.ts`), and only for a repository that caller's project reaches:
- * the engine reaches the requested repository's own project, a run its project's (a
- * repository project's own repository and listed reach, a folder project's listed reach),
- * and a run's credential stops working when the run ends. This binds requests, it does not
+ * the engine has the reach of the project it names, or else of the requested repository's own, a
+ * run or a chat turn its project's
+ * (a repository project's own repository and listed reach, a folder project's listed reach),
+ * and their credential stops working when the run or the turn ends. This binds requests, it does not
  * isolate same-user processes.
  *
  * SECURITY: the source binds 127.0.0.1 itself, on a port the OS chooses, so no deployment
  * setting (HOST, a reverse proxy, a published container port) can expose it. Processes find
  * it through `ARCHON_GIT_CREDENTIAL_PORT`, which only the process that started it publishes.
  */
-import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { parseOwnerRepo } from '@archon/paths/archon-paths';
+import {
+  GIT_CREDENTIAL_PATH,
+  type GitCredentialAnswer,
+  gitCredentialRequestSchema,
+} from '@archon/paths/git-credential-request';
 import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { type GitHubHost, resolveGitHubHost } from '@archon/git';
 import { githubAppProject } from '@archon/workflows/run-credential-env';
 import {
+  type GitCredential,
   type GitHubTokenProject,
   ENGINE_GIT_CREDENTIAL_HOLDER,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
@@ -33,6 +40,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { installCredentialHelperScript } from './credential-helper-install';
 import { OutsideTokenReachError } from './errors';
+import { heldTurn, isTurnHolder } from './turn-git-credentials';
 import type { IGitHubAppAuthProvider } from './types';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -40,14 +48,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('github-auth.git-credential-source');
   return cachedLog;
 }
-
-/** What git asks about (protocol, host, path), plus the caller's credential. */
-const gitCredentialRequestSchema = z.object({
-  protocol: z.string(),
-  host: z.string(),
-  path: z.string().optional(),
-  credential: z.string().optional(),
-});
 
 /** What the source needs to know about a run that presents a credential. */
 export interface GitCredentialRun {
@@ -57,12 +57,21 @@ export interface GitCredentialRun {
   project: GitHubTokenProject | null;
 }
 
+/** What the source needs to know about a chat turn that presents a credential. */
+export interface GitCredentialTurn {
+  credentialHash: string;
+  /** The turn's GitHub project (`githubAppProject`), or null when it has none. */
+  project: GitHubTokenProject | null;
+}
+
 export interface GitCredentialHandlerDeps {
   getProjectToken: IGitHubAppAuthProvider['getProjectToken'];
   /** The only GitHub host the source answers for. */
   github: GitHubHost;
   /** The run with this id, or null when there is none. */
   readRun(runId: string): Promise<GitCredentialRun | null>;
+  /** The chat turn this holder names, or null once it has ended. */
+  readTurn(holder: string): Promise<GitCredentialTurn | null>;
   /** Hash of the engine credential published by `startGitCredentialSource`. */
   engineCredentialHash: string;
 }
@@ -83,20 +92,43 @@ export function parseGitCredentialPath(pathStr: string): GitHubRepository | null
   return parseOwnerRepo(pathStr.endsWith('.git') ? pathStr.slice(0, -4) : pathStr);
 }
 
+type HolderProject = { project: GitHubTokenProject } | { refused: string };
+
 /**
- * The project whose token reach a credential's holder has, or why it has none: the engine
- * reaches the requested repository's own project, a run its own project while it runs.
+ * The project whose token reach a credential's holder has, or why it has none: the engine has
+ * `engineProject`, a run or a chat turn its own project while it lasts, whatever the request
+ * names.
  */
 async function credentialProject(
-  credential: ReturnType<typeof parseGitCredential>,
-  requested: GitHubRepository,
+  credential: GitCredential | null,
+  engineProject: GitHubRepository,
   deps: GitCredentialHandlerDeps
-): Promise<{ project: GitHubTokenProject } | { refused: string }> {
+): Promise<HolderProject> {
   if (!credential) return { refused: 'no_credential' };
   if (credential.holder === ENGINE_GIT_CREDENTIAL_HOLDER)
     return gitCredentialMatches(credential.secret, deps.engineCredentialHash)
-      ? { project: { kind: 'repository', ...requested } }
+      ? { project: { kind: 'repository', ...engineProject } }
       : { refused: 'wrong_secret' };
+  return isTurnHolder(credential.holder)
+    ? await turnProject(credential, deps)
+    : await runProject(credential, deps);
+}
+
+async function turnProject(
+  credential: GitCredential,
+  deps: GitCredentialHandlerDeps
+): Promise<HolderProject> {
+  const turn = await deps.readTurn(credential.holder);
+  if (!turn) return { refused: 'turn_ended' };
+  if (!gitCredentialMatches(credential.secret, turn.credentialHash))
+    return { refused: 'wrong_secret' };
+  return turn.project ? { project: turn.project } : { refused: 'no_github_project' };
+}
+
+async function runProject(
+  credential: GitCredential,
+  deps: GitCredentialHandlerDeps
+): Promise<HolderProject> {
   // Run ids are UUIDs; anything else names no run and must not reach a uuid column.
   if (!RUN_ID_PATTERN.test(credential.holder)) return { refused: 'unknown_run' };
   const run = await deps.readRun(credential.holder);
@@ -116,27 +148,31 @@ function refuse(
 ): Response {
   // Only a holder Archon could have issued is logged: anything else may be a mistyped secret.
   const named =
-    holder === ENGINE_GIT_CREDENTIAL_HOLDER || (holder && RUN_ID_PATTERN.test(holder))
+    holder &&
+    (holder === ENGINE_GIT_CREDENTIAL_HOLDER || isTurnHolder(holder) || RUN_ID_PATTERN.test(holder))
       ? holder
       : undefined;
   getLog().warn(
     { reason, holder: named, requested: `${requested.owner}/${requested.repo}` },
     'git_credential.refused'
   );
-  return Response.json(
+  return answer(
     outsideReach
       ? { error: 'credential refused', refused: 'outside_reach', project: outsideReach.project }
       : { error: 'credential refused' },
-    { status: 403 }
+    403
   );
 }
+
+const answer = (body: GitCredentialAnswer, status = 200): Response =>
+  Response.json(body, { status });
 
 /** The source's request handler: `POST /git-credential`, anything else 404. */
 export function createGitCredentialHandler(
   deps: GitCredentialHandlerDeps
 ): (req: Request) => Promise<Response> {
   return async req => {
-    if (req.method !== 'POST' || new URL(req.url).pathname !== '/git-credential') {
+    if (req.method !== 'POST' || new URL(req.url).pathname !== GIT_CREDENTIAL_PATH) {
       return new Response(null, { status: 404 });
     }
     try {
@@ -148,17 +184,18 @@ export function createGitCredentialHandler(
         `${parseResult.data.protocol}://${parseResult.data.host}`.toLowerCase() !==
           deps.github.webUrl
       ) {
-        return Response.json({ error: 'unsupported host' }, { status: 400 });
+        return answer({ error: 'unsupported host' }, 400);
       }
       const requested = parseGitCredentialPath(parseResult.data.path ?? '');
-      if (!requested) {
-        return Response.json({ error: 'unparseable path' }, { status: 400 });
-      }
+      if (!requested) return answer({ error: 'unparseable path' }, 400);
+      const { project } = parseResult.data;
+      const engineProject = project === undefined ? requested : parseGitCredentialPath(project);
+      if (!engineProject) return answer({ error: 'unparseable project' }, 400);
       const credential = parseGitCredential(parseResult.data.credential ?? '');
-      const holder = await credentialProject(credential, requested, deps);
+      const holder = await credentialProject(credential, engineProject, deps);
       if ('refused' in holder) return refuse(holder.refused, requested, credential?.holder);
       try {
-        return Response.json({ token: await deps.getProjectToken(holder.project, requested) });
+        return answer({ token: await deps.getProjectToken(holder.project, requested) });
       } catch (err) {
         if (err instanceof OutsideTokenReachError) {
           // The caller holds a credential of this project, so naming its key tells it nothing
@@ -172,17 +209,35 @@ export function createGitCredentialHandler(
       // can't issue a token, every workflow `git push` and `gh` call against
       // that repo will start failing — operators need this surfaced loudly.
       getLog().error({ err }, 'git_credential.resolve_failed');
-      return Response.json({ error: 'resolution failed' }, { status: 500 });
+      return answer({ error: 'resolution failed' }, 500);
     }
   };
 }
 
-/** Where the source reads runs: the store of the host whose runs it serves. */
+/** Where the source reads runs and projects: the store of the host whose runs it serves. */
 export interface GitCredentialRunStore {
   getWorkflowRun(
     id: string
   ): Promise<Pick<WorkflowRun, 'status' | 'metadata' | 'codebase_id'> | null>;
   getCodebase: IWorkflowStore['getCodebase'];
+}
+
+/** A codebase's GitHub project, or null when it names none the source can serve. */
+async function projectOfCodebase(
+  store: Pick<GitCredentialRunStore, 'getCodebase'>,
+  codebaseId: string | null,
+  holder: string
+): Promise<GitHubTokenProject | null> {
+  const codebase = codebaseId ? await store.getCodebase(codebaseId) : null;
+  if (!codebase) return null;
+  try {
+    return githubAppProject(codebase);
+  } catch (err) {
+    // The remote is on the GitHub host but names no owner/repo, so there is no project
+    // to reach. The error never carries the remote, which may embed a credential.
+    getLog().warn({ err, holder, codebaseId }, 'git_credential.project_unreadable');
+    return null;
+  }
 }
 
 /** A run as the source checks it: its status, metadata and GitHub project. */
@@ -192,18 +247,20 @@ function gitCredentialRunReader(
   return async runId => {
     const run = await store.getWorkflowRun(runId);
     if (!run) return null;
-    const codebase = run.codebase_id ? await store.getCodebase(run.codebase_id) : null;
-    let project: GitCredentialRun['project'] = null;
-    if (codebase) {
-      try {
-        project = githubAppProject(codebase);
-      } catch (err) {
-        // The remote is on the GitHub host but names no owner/repo, so the run has no project
-        // to reach. The error never carries the remote, which may embed a credential.
-        getLog().warn({ err, runId, codebaseId: codebase.id }, 'git_credential.project_unreadable');
-      }
-    }
+    const project = await projectOfCodebase(store, run.codebase_id, runId);
     return { status: run.status, metadata: run.metadata, project };
+  };
+}
+
+/** A chat turn as the source checks it, while this process answers it. */
+function gitCredentialTurnReader(
+  store: GitCredentialRunStore
+): (holder: string) => Promise<GitCredentialTurn | null> {
+  return async holder => {
+    const turn = heldTurn(holder);
+    if (!turn) return null;
+    const project = await projectOfCodebase(store, turn.codebaseId, holder);
+    return { credentialHash: turn.credentialHash, project };
   };
 }
 
@@ -215,8 +272,9 @@ export interface GitCredentialSource {
 /**
  * Start this process's git credential source and publish it to the processes it starts:
  * install the helper script, mint the engine credential (new at each start, its hash kept
- * only in memory, its value in `ARCHON_GIT_CREDENTIAL` for this process's own git; a run
- * replaces it with its own in `run-credential-env.ts`), bind 127.0.0.1 on an OS-chosen port
+ * only in memory, its value in `ARCHON_GIT_CREDENTIAL` for this process's own git; no node or
+ * provider process inherits it: a run brings its own, `run-credential-env.ts`, and a chat turn
+ * its own, `turn-github-access.ts`), bind 127.0.0.1 on an OS-chosen port
  * and publish that port in `ARCHON_GIT_CREDENTIAL_PORT`. Runs are read through `store`, the
  * store the runs this process executes write their credential binding to.
  */
@@ -230,6 +288,7 @@ export function startGitCredentialSource(
     getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
     github: resolveGitHubHost(),
     readRun: gitCredentialRunReader(store),
+    readTurn: gitCredentialTurnReader(store),
     engineCredentialHash: hashGitCredentialSecret(engine.secret),
   });
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: handler });

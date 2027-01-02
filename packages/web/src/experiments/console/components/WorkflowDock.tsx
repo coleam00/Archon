@@ -1,28 +1,22 @@
 import { useState, type ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { useEntity } from '../store/cache';
-import { K } from '../store/keys';
+import { ALL_SCOPE, K } from '../store/keys';
 import * as skill from '../skills';
 import { runDetailPath, type Run } from '../primitives/run';
-import type { RunCounts } from '../skills/runs';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { nodeLabel } from '../lib/run-view';
 
-interface FeedData {
-  runs: Run[];
-  counts: RunCounts;
-  total: number;
-}
-
 interface WorkflowDockProps {
-  projectId: string;
+  /** Left out, the tray holds every project's runs and names the project of each. */
+  projectId?: string;
 }
 
 /**
- * Pinned tray of the project's in-progress workflow runs, docked below the chat
+ * Pinned tray of the in-progress workflow runs of the chat's scope, docked below the chat
  * stream (above the composer) so it persists while messages scroll.
  *
  * Active runs follow a 1-vs-N collapse:
@@ -32,19 +26,17 @@ interface WorkflowDockProps {
  *   2+        → collapsed "Active workflows (N) ▸"; the chevron expands. "Active", as
  *               in the runs feed, because the tray also holds runs paused at a wait.
  *
- * Live via the dashboard SSE (which invalidates the shared runs cache).
+ * Live via the dashboard SSE (which invalidates every run list).
  */
 export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | null {
   const [expanded, setExpanded] = useState(false);
 
-  const { data } = useEntity<FeedData>(K.runs(projectId), () =>
-    skill.listRuns({ codebaseId: projectId })
+  const { data } = useEntity(K.activeRuns(projectId ?? ALL_SCOPE), () =>
+    skill.listActiveRuns(projectId)
   );
 
   const withQuiet = useWithQuietElsewhere();
-  const active = (data?.runs ?? [])
-    .filter(r => r.status === 'running' || r.status === 'paused')
-    .map(withQuiet);
+  const active = (data?.runs ?? []).map(withQuiet);
   if (active.length === 0) return null;
 
   const single = active.length === 1;
@@ -86,7 +78,7 @@ export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | n
       {showCards ? (
         <div className="flex flex-col gap-1.5">
           {active.map(run => (
-            <DockCard key={run.id} run={run} />
+            <DockCard key={run.id} run={run} showProject={projectId === undefined} />
           ))}
         </div>
       ) : null}
@@ -95,7 +87,7 @@ export function WorkflowDock({ projectId }: WorkflowDockProps): ReactElement | n
 }
 
 /** Plain running run — links to the run-detail logs. */
-function DockCard({ run }: { run: Run }): ReactElement {
+function DockCard({ run, showProject }: { run: Run; showProject: boolean }): ReactElement {
   const navigate = useNavigate();
   const elapsed = formatElapsed(elapsedSince(run.startedAt));
   const activeNodes = run.activeNodes;
@@ -119,6 +111,9 @@ function DockCard({ run }: { run: Run }): ReactElement {
             {run.workflow}
           </span>
           <span className="font-mono text-console-10 text-text-tertiary">{shortRunId(run.id)}</span>
+          {showProject && run.projectName !== null ? (
+            <span className="truncate text-console-11 text-text-tertiary">{run.projectName}</span>
+          ) : null}
         </span>
         <span className="mt-0.5 flex items-center gap-2 font-mono text-console-11 text-text-tertiary">
           <span className="text-text-secondary">{runStatusLabel(run)}</span>

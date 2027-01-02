@@ -6,12 +6,11 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { JsonValue } from '@archon/workflows/output-ref';
+import { START_AGAIN_WITH, supersedingStart } from '@archon/workflows/run-failed-text';
 import {
   type CheckoutHandoffRunMetadata,
   readCheckoutHandoff,
-  restartFrom,
   RESTART_BINDING_ID,
   RESTART_SOURCE_ACTOR,
   type PreparedWorkflowLaunch,
@@ -19,20 +18,19 @@ import {
   type SourceReceiptAcceptance,
   type SourceReceiptInput,
 } from '@archon/workflows/schemas/resource-start';
+import { startAgainOf, type RunRecord } from '@archon/workflows/schemas/restart-from';
 import type { RunDefinitions } from '@archon/workflows/schemas/run-definitions';
-import {
-  readSubrunMetadata,
-  readWorkflowSourceState,
-} from '@archon/workflows/schemas/run-metadata';
+import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {
   isContainerRun,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
-import type { IWorkflowStore } from '@archon/workflows/store';
-import { isSubrun } from '../operations/workflow/teardown';
+import { parentStartAgain, type IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from './host-store';
+import { givenToRun } from './start-files';
 
 /** Why a run cannot be started again from its record. */
 export type RestartRefusal = {
@@ -51,11 +49,14 @@ export type RestartRefusal = {
 export interface RunRestart {
   run: WorkflowRun;
   /**
-   * The run's logical input values (`readSubrunMetadata`), so a number or boolean a binding
+   * The logical input values the run was given (`givenToRun`), so a number or boolean a binding
    * started it with stays one. A row that recorded only the text map gives its text, which
    * is what its first run saw.
    */
   inputs: Record<string, JsonValue>;
+  /** The run's message, and the files sent with it, which the new run gets copies of. */
+  message: string;
+  files: StartOverrides['files'];
   /** Where the run read its definitions, when it recorded that. */
   definitions: RunDefinitions | undefined;
   /** The checkout another run handed the run, which the restart is handed again. */
@@ -63,43 +64,54 @@ export interface RunRestart {
 }
 
 /**
- * Why the record of `run` cannot describe a restart, whatever its status. A `workflow:`
- * sub-run restarted alone would run outside its parent, so the parent is the run to restart.
- * A run started on a pull request's head has no lane here that fetches the head, so it would
- * run on the base branch instead. A record whose source cannot be read cannot say where the
- * run was meant to start.
+ * Why the record of `run` refuses a restart, whatever its status: the code and the words for what
+ * `startAgainOf` decides. `parent` is the record of a sub-run's parent (`readParentRecord`), which
+ * decides how the parent is started again, never the code.
  */
 export function restartRefusalOf(
-  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
+  run: RunRecord,
+  parent: RunRecord | undefined
 ): RestartRefusal | undefined {
-  if (isSubrun(run))
-    return {
-      code: 'sub_run',
-      message:
-        `Run ${run.id} is a workflow: sub-run, and restarted alone it would run outside its parent. ` +
-        (run.parent_run_id === null
-          ? 'Restart its top run instead.'
-          : `Restart its parent instead with runRestart; if the parent is a sub-run too, restart the top run (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.parent_run_id)}\`).`),
-    };
-  if (restartFrom(run) === 'binding')
-    return {
-      code: 'pr_head',
-      message:
-        `Run ${run.id} was started on a pull request's head, which a restart from its record cannot fetch. ` +
-        'Start it again from its binding, which reads the head again.',
-    };
-  const source = readWorkflowSourceState(run.metadata);
-  if (source.kind === 'unreadable')
-    return {
-      code: 'source_unreadable',
-      message: `Run ${run.id}'s recorded workflow source cannot be read (${source.detail}), so where it was meant to start is not known.`,
-    };
-  return undefined;
+  const again = startAgainOf(run);
+  switch (again.from) {
+    case 'record':
+      return undefined;
+    case 'parent': {
+      const { text, restartCommand } = parentStartAgain(again.parentRunId, parent);
+      return {
+        code: 'sub_run',
+        message:
+          `Run ${run.id} is a workflow: sub-run, and restarted alone it would run outside its parent. ` +
+          (restartCommand === undefined
+            ? `Instead, ${text}.`
+            : `Restart its parent instead with runRestart; if the parent is a sub-run too, restart the top run (on the CLI: \`${restartCommand}\`).`),
+      };
+    }
+    case 'binding':
+    case 'operator':
+      return {
+        code: 'pr_head',
+        message:
+          `Run ${run.id} was started on a pull request's head, which a restart from its record cannot fetch. ` +
+          `Start it again ${again.from === 'binding' ? 'from its binding' : `with ${START_AGAIN_WITH[again.from]}`}, which reads the head again.`,
+      };
+    case 'superseding_run':
+      return {
+        code: 'source_unreadable',
+        message:
+          `Run ${run.id}'s recorded workflow source cannot be read (${again.detail}), so where it was meant to start is not known. ` +
+          `Start its work again with ${supersedingStart(run)}.`,
+      };
+  }
 }
 
-/** The start `run`'s record describes, or why it cannot be started again from it. */
+/**
+ * The start `run`'s record describes, or why it cannot be started again from it. `parent` as
+ * `restartRefusalOf` takes it.
+ */
 export function restartOfRun(
-  run: WorkflowRun
+  run: WorkflowRun,
+  parent: RunRecord | undefined
 ): { ok: true; restart: RunRestart } | { ok: false; refusal: RestartRefusal } {
   // The same test `resolveRunContinuation` puts to a run another one supersedes.
   if (!TERMINAL_WORKFLOW_STATUSES.includes(run.status))
@@ -110,14 +122,17 @@ export function restartOfRun(
         message: `Run ${run.id} is ${run.status}, not ended. Resume it, or abandon it before starting it again.`,
       },
     };
-  const refusal = restartRefusalOf(run);
+  const refusal = restartRefusalOf(run, parent);
   if (refusal !== undefined) return { ok: false, refusal };
   const source = readWorkflowSourceState(run.metadata);
+  const given = givenToRun(run);
   return {
     ok: true,
     restart: {
       run,
-      inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+      inputs: given.inputs,
+      message: given.message,
+      files: given.files,
       definitions: source.kind === 'recorded' ? source.record.definitions : undefined,
       handoff: readCheckoutHandoff(run),
     },
@@ -177,7 +192,8 @@ export async function restartStart(
       : { checkoutFrom: { runId: handoff.runId, branch: handoff.branch, commit: handoff.commit } }),
     startOverrides: {
       restart: { runId: run.id },
-      message: run.user_message ?? '',
+      message: restart.message,
+      ...(restart.files && { files: restart.files }),
       // A `continue` hand-off continues the checkout it was given; anything else replaces
       // the run, on a copy of the hand-off's commit when it was given one.
       continuation:

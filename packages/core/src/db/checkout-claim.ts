@@ -24,7 +24,7 @@ import { sqlInList } from './sql-in-list';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
 export type CheckoutClaim =
-  | { heldBy: { runId: string; path: string; heldByCaller: boolean } }
+  | { heldBy: { runId: string; path: string } }
   | ({ heldBy?: undefined } & Pick<CheckoutClaimedRun, 'checkoutShared'>);
 
 /**
@@ -55,8 +55,7 @@ export async function claimCheckout(
   if (!run || !path) return {};
   const at = claimedCheckout(path, use);
   const holders = await readStartHolders(query, at);
-  const caller = use.callerRunId === undefined ? [] : [use.callerRunId];
-  const runs = await withAncestors(query, [id, ...holders, ...caller]);
+  const runs = await withAncestors(query, [id, ...holders]);
   const own = runs.get(id);
   if (own) runs.set(id, { ...own, working_path: path });
   const decision = decideCheckout({
@@ -71,11 +70,10 @@ export async function claimCheckout(
         admitted: run.request_id !== null,
         held: Boolean(run.held),
       }),
-    ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path, heldByCaller: decision.heldByCaller } };
+    : { heldBy: { runId: decision.heldBy, path } };
 }
 
 /**
@@ -93,7 +91,7 @@ export async function placeClaimedRun(
 ): Promise<CheckoutClaimedRun> {
   const moved = movedCheckoutRefusal(run, workingPath, use);
   if (moved) throw moved;
-  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path);
   if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
   await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
     run.id,

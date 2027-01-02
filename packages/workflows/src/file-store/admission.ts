@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   queuedRequestSchema,
   requestSchema,
@@ -21,6 +22,7 @@ import {
   admittedStarts,
   drainableStarts,
   drainDecision,
+  runHeldStarts,
   usageLimitedStarts,
   type HostStartVerdict,
 } from '../host-start-decision';
@@ -58,6 +60,47 @@ import {
 } from './run-holds';
 
 const log = createLogger('file-store.admission');
+
+async function inspectRequest(root: string, row: Request): Promise<ResourceStartRequestInspection> {
+  return {
+    id: row.id,
+    resource: row.resource,
+    hostId: row.hostId,
+    overlap: row.overlap,
+    status: row.status,
+    blocker: row.blocker,
+    launch: row.launch,
+    runStatus: (await readSnapshot(root, row.id))?.status ?? null,
+    blockerRunStatus:
+      row.blocker?.kind === 'run'
+        ? ((await readSnapshot(root, row.blocker.id))?.status ?? null)
+        : null,
+  };
+}
+
+const requestReader =
+  (root: string, query: AdmissionQuery): IResourceStartStore['getResourceStartRequest'] =>
+  id =>
+    query(async tx => {
+      const row = await tx.request(id);
+      return row ? inspectRequest(root, row) : null;
+    });
+
+export type FileStartReads = Pick<
+  IResourceStartStore,
+  'findStart' | 'getStartReceipt' | 'getResourceStartRequest'
+>;
+
+/** The reads of a start by its id over the store as it is on disk: no lock and no recovery. */
+export function fileStartReads(root: string): FileStartReads {
+  const query: AdmissionQuery = call =>
+    call(createAdmissionTransaction(root, undefined, async () => undefined));
+  const write: AdmissionWrite = async () => {
+    throw new Error('This store was opened for inspection; it writes nothing');
+  };
+  const { findStart, getStartReceipt } = createReceiptOperations(root, write, query);
+  return { findStart, getStartReceipt, getResourceStartRequest: requestReader(root, query) };
+}
 
 export function createFileAdmissionStore(
   root: string,
@@ -132,6 +175,8 @@ export function createFileAdmissionStore(
         requestId: id,
         hostId: request.hostId,
         workflowName: request.launch.run.workflow_name,
+        // This store holds no items, so every start is new.
+        rank: 'new',
       });
     }
     return {
@@ -141,6 +186,7 @@ export function createFileAdmissionStore(
       holders: holders.flatMap(({ kind, id }) => (kind === 'run' ? [inspectRun(id)] : [])),
       waiters: waiters.map(({ id, since }) => ({ ...inspectRun(id), since })),
       queued,
+      items: null,
     };
   }
   async function receiptIdForRequest(id: string): Promise<string | undefined> {
@@ -154,6 +200,7 @@ export function createFileAdmissionStore(
       const receipt = await queueCandidate(path, schema);
       if ('error' in receipt) {
         log.error({ document: path }, 'queued_start_receipt_invalid_attribution_unknown');
+        tellOperator(`${path} cannot be read, so the starts it holds are not found.`);
         continue;
       }
       if (receipt.data.bindings.some(binding => binding.requestIds.includes(id)))
@@ -170,7 +217,7 @@ export function createFileAdmissionStore(
     const path = pathFor('requests', id);
     try {
       const row = queuedRequestSchema(id, slotPath).parse(await readJson(join(root, path)));
-      return { inspection: await inspect(row), position: row.position };
+      return { inspection: await inspectRequest(root, row), position: row.position };
     } catch (error) {
       return {
         inspection: {
@@ -185,22 +232,6 @@ export function createFileAdmissionStore(
         position,
       };
     }
-  }
-  async function inspect(row: Request): Promise<ResourceStartRequestInspection> {
-    return {
-      id: row.id,
-      resource: row.resource,
-      hostId: row.hostId,
-      overlap: row.overlap,
-      status: row.status,
-      blocker: row.blocker,
-      launch: row.launch,
-      runStatus: (await readSnapshot(root, row.id))?.status ?? null,
-      blockerRunStatus:
-        row.blocker?.kind === 'run'
-          ? ((await readSnapshot(root, row.blocker.id))?.status ?? null)
-          : null,
-    };
   }
   /**
    * What the next drain of each queued request decides. Each resource drains on its own here, so
@@ -262,6 +293,9 @@ export function createFileAdmissionStore(
       }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
+    listStartsWithoutRun: async () => {
+      throw new FileStoreUnsupportedError('a list of the starts without a run');
+    },
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listItemStarts: async () => [],
@@ -272,11 +306,23 @@ export function createFileAdmissionStore(
     // It lists no refused start, so nothing would read what a caller is owed.
     recordAnswerOwed: async () => undefined,
     refusedStartStanding: async () => null,
+    // The lists of this store hold no failure back.
+    readRunRepair: async () => null,
+    // Nor does this store end a failure for a later run of the same work.
+    readFailureCarrier: async () => null,
     countItemStartReceipts: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     acceptStartReceiptIfUnmoved: async () => {
       throw new FileStoreUnsupportedError('items');
+    },
+    // Nor what an attention rule was told, so no such rule starts anything here.
+    readAttentionRule: async () => null,
+    saveAttentionRule: async () => {
+      throw new FileStoreUnsupportedError('attention rules');
+    },
+    acceptAttentionStart: async () => {
+      throw new FileStoreUnsupportedError('attention rules');
     },
     // Nor start limits, so no start is refused at one for an operator to grant past.
     acceptGrantedRetry: async () => {
@@ -289,6 +335,9 @@ export function createFileAdmissionStore(
       query(async tx =>
         usageLimitedStarts(await drainVerdicts(tx)).map(start => ({ ...start, queuedAt: null }))
       ),
+    // No item, so no items limit: `assertFileStoreConfiguration` refuses the key.
+    listItemsLimitedStarts: async () => [],
+    listRunHeldStarts: () => query(async tx => runHeldStarts(await drainVerdicts(tx))),
     listDrainableStarts: () =>
       query(async tx => admittedStarts(await drainVerdicts(tx)).map(start => start.id)),
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),
@@ -299,7 +348,8 @@ export function createFileAdmissionStore(
     drainResourceStarts: options =>
       write(async (tx, runs) => {
         const admitted: ResourceStartDisposition[] = [];
-        for (const start of drainableStarts(await tx.occupancy(options.resource), options.hostId)) {
+        const slot = await tx.occupancy(options.resource);
+        for (const start of drainableStarts(slot, options.hostId, options.only)) {
           const row = await tx.request(start.id);
           if (!row) throw new Error('Queued resource request missing');
           admitted.push(await tx.admitExisting(row, runs));
@@ -312,11 +362,7 @@ export function createFileAdmissionStore(
     refusedMessagesUpTo: async () => null,
     keptMessage: async () => null,
     readItemStartLimits: async () => ({ limits: [], countedUnder: {} }),
-    getResourceStartRequest: id =>
-      query(async tx => {
-        const row = await tx.request(id);
-        return row ? inspect(row) : null;
-      }),
+    getResourceStartRequest: requestReader(root, query),
     // The file store refuses items, so no start on it names one.
     listQueuedItemStarts: async () => {
       throw new FileStoreUnsupportedError('items');

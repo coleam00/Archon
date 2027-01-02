@@ -22,6 +22,7 @@ import {
   placeClockFile,
 } from '../workflows/clock-rules.test-fixture';
 import { createWorkflowHostStore } from '../workflows/sql-host';
+import { getTriggersPath, readWatchedBindings } from '../workflows/trigger-files';
 import type { Harness } from './item-asks.conformance';
 
 const everyHost = () => true;
@@ -47,7 +48,13 @@ export function describeSqlClockRuleConformance(makeHarness: () => Promise<Harne
       const host = { deps: { store: harness.store }, records } as Parameters<
         typeof startOwedClockTimes
       >[0];
-      const pass = (now: Date) => startOwedClockTimes(host, everyHost, now);
+      const pass = async (now: Date) =>
+        startOwedClockTimes(
+          host,
+          everyHost,
+          (await readWatchedBindings(getTriggersPath())).clock,
+          now
+        );
       await body({ harness, home, runAsUserId: user.id, pass });
     } finally {
       if (saved === undefined) delete process.env.ARCHON_HOME;

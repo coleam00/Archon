@@ -1,4 +1,5 @@
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
+import { STATUS_PAGE } from '../utils/status-page';
 import { inputFlagRows, OPERATION_FLAG_ROWS, operationEntry } from './options';
 import type { HelpGroup } from './types';
 
@@ -62,53 +63,39 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'status',
       spec: 'workflow status [--json]',
       description: 'Show running/paused workflows for this project',
-      prints:
-        'each active run with its owner and what it waits for, after any holds and the starts they keep;\nwith --json, { runs, ownerFilter, scopeFallback, holds, heldStarts }',
+      prints: `each active run with its owner and what it waits for, after any holds and the starts they keep:
+the newest ${String(STATUS_PAGE)}, or with --lost every lost one;
+with --json, the document of \`workflow runs --json\` for these runs, with ownerFilter, holds and
+heldStarts, and on each run notice, attentionItems, waits and unread. When there are more runs,
+total counts them, next is not null, and the rest, with the same project or --all, is
+\`workflow runs --status running --status paused --after <next> --json\``,
       scopedFlags: [{ spec: '--verbose, -v', description: "Add each run's per-node summary" }],
     },
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs [--json]',
-      description:
-        'List recent runs (all statuses) for this project; to ask what failed since a time, use --since',
-      prints:
-        "one line per run; with --item or --item-of, the item's runs, questions, answers and merge;\nwith --json, { runs, total, scopeFallback, ... }, or the item as one JSON document",
-      scopedFlags: [
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per run and model across listed runs',
-        },
-        {
-          spec: '--verbose, -v',
-          description: "With --json: add each run's per-node state and attention",
-        },
-        {
-          spec: '--item-of <run-id>',
-          description: "Read the item a run belongs to (its root run's item), as --item reads it",
-        },
-      ],
-    },
+    operationEntry(
+      'runList',
+      "List this project's runs, newest start first; to ask what failed since a time, use --since"
+    ),
     operationEntry(
       'runListEnded',
       'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
+    ),
+    operationEntry(
+      'runListLimitWaits',
+      "List the waits for a provider's limit in a window, over or not: how often and how long runs\nwaited, and for which provider. The time counts only the part inside the window, and runs that\nwaited side by side add up. Starts that a limit held back are not listed"
+    ),
+    operationEntry(
+      'runGet',
+      "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
     ),
     {
       kind: 'command',
       command: 'workflow',
       subcommand: 'get',
-      spec: 'workflow get <run-id> [--json]',
-      description: 'Show detail for a single run (any status)',
+      spec: 'workflow get <run-id> --events [--json]',
+      description: "Read one run's raw events",
       prints:
-        "the run's status, usage, attention, outcome and what it leaves behind;\nwith --json, the run's record with the same facts as one JSON document",
-      scopedFlags: [
-        { spec: '--verbose, -v', description: 'Add the per-node summary and each loop round' },
-        {
-          spec: '--throughput',
-          description: 'Show effective output tok/s per recorded agent attempt and run',
-        },
-      ],
+        'with --json, { ok, runId, events }: every event row as stored;\nwithout it, what workflow get prints',
+      scopedFlags: [{ spec: '--events', description: "With --json: the run's raw event rows" }],
     },
     {
       kind: 'command',
@@ -146,7 +133,7 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'attention',
       spec: 'workflow attention [<run-id>] [--json]',
       description:
-        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project)',
+        'List, count or stream the attention queue, wait for it to change, or read the item one\nrun stands for (defaults to the current project; outside a registered one the whole\ninstall, except that --wait refuses)',
       prints:
         "the items, the counts, or one run's item; with --watch, each change as it happens;\nwith --json, { ok, action, ... } as one JSON document, or with --watch one per line",
       scopedFlags: [
@@ -171,7 +158,9 @@ export const workflowHelp: HelpGroup = {
           description:
             'Stream what needs someone until stopped: open items first, then items that\n' +
             'open, change or close, and runs that fail or lose their owner\n' +
-            'A degraded warning means coverage may have gaps:\n' +
+            'Prints one line per change; --ref <ref> reads the entry it names in full\n' +
+            'It says when it cannot read, and when it reads again. Any other degraded\n' +
+            'warning means coverage may have gaps:\n' +
             'https://archon.diy/getting-started/operate/#stream-the-queue',
         },
         {
@@ -196,7 +185,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'runResume',
-      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
+      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nWith --rerun: does a finished agent, bash or script step again, and everything that\ndepends on it, when what it recorded is out of date; every other result is kept\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
     ),
     operationEntry(
       'runRestart',
@@ -218,7 +207,9 @@ export const workflowHelp: HelpGroup = {
           description:
             'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
             'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
-            'watch you ran by hand stays stopped until you start it',
+            'watch you ran by hand stays stopped until you start it.\n' +
+            'With ARCHON_WEBHOOK_PORT and ARCHON_WEBHOOK_KEY set, also listen for signed\n' +
+            'webhooks that only make it read at once',
         },
         {
           spec: '--sources <file>',
@@ -258,6 +249,10 @@ export const workflowHelp: HelpGroup = {
       "Remove again an ended container run's managed container that its own teardown left behind,\nas a container_leaked attention item names it"
     ),
     operationEntry(
+      'runEndProcesses',
+      'End processes an ended run left running, as a processes_left attention item lists them;\none whose process id now belongs to another process is left alone\nCheck the list first: the run id is inherited, so a window or process someone opened later\nfrom one of these is listed too'
+    ),
+    operationEntry(
       'runDeleteOld',
       'List runs that ended more than n days ago (default: 7), and state revisions older than that;\nwith --yes, delete them with their artifacts, logs and frozen sources'
     ),
@@ -273,6 +268,10 @@ export const workflowHelp: HelpGroup = {
       'runEndTurn',
       "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since"
     ),
+    operationEntry(
+      'runSteer',
+      "Send a message to a running step's agent while it works; the step goes on\nThe run's owner hands it over at its next check, and the run's events say whether it was\nRefused when the run or the step is not running, or the step's agent takes no messages\nWith --item: the item's running run; --as records who sends it"
+    ),
     operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
       'attentionWithdraw',
@@ -280,11 +279,11 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'attentionClaim',
-      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it. --as names who holds it: answer and release with the same --as,\nor your own claim refuses you"
     ),
     operationEntry(
       'attentionRelease',
-      'Release your claim on an attention item by its ref, so another operator can claim it'
+      'Release your claim on an attention item by its ref, so another operator can claim it; use the\n--as you claimed with'
     ),
     operationEntry(
       'attentionLabel',
@@ -318,6 +317,10 @@ export const workflowHelp: HelpGroup = {
     operationEntry(
       'linkWithdraw',
       'Withdraw a link by its id; the record stays and says who withdrew it and when'
+    ),
+    operationEntry(
+      'itemGet',
+      'Read one item whole, by its project and key or by a run on it: its runs, questions, answers,\nrulings and links with their ids, pull request and merge'
     ),
     operationEntry(
       'itemList',
@@ -359,11 +362,11 @@ export const workflowHelp: HelpGroup = {
     },
     operationEntry(
       'itemMergeRecord',
-      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first; never creates the item"
+      "Record that an item's change merged, as the forge reported it. Recorded once: a second\nreport keeps the first. A report that names the item's current pull request makes that\nread as merged, first or not. Never creates the item"
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
+      "Record the branch an item's change lands on. Fresh runs on the item, and on an item\npart_of it that records none, get it as $BASE_BRANCH, and their worktrees are cut from it.\nA run in the project's own checkout is refused, unless its workflow declares\nmutates_checkout: false; the files it reads are then that checkout's, not the branch's.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',
@@ -375,7 +378,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain; a held\nslot is never taken'
     ),
     operationEntry(
       'itemPriorityWithdraw',
@@ -383,7 +386,7 @@ export const workflowHelp: HelpGroup = {
     ),
     operationEntry(
       'itemChangeRecord',
-      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it"
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. So does a\nwaker while the item has no merge, no active run and no end. Once the item has a\nmerge, that of a later pull request needs a run's end or item merge-record.\nRecording again replaces it"
     ),
     {
       kind: 'command',

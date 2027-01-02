@@ -15,11 +15,8 @@ import { disposeWorkflowSource } from '@archon/workflows/run-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { Codebase } from '../schemas/codebase';
 import { captureBindingDefinitions } from './binding-definitions';
-import {
-  DefinitionSourceError,
-  discoverBindingWorkflows,
-  withOneDefinitionsRead,
-} from './definition-source';
+import { discoverBindingWorkflows } from './checked-binding-workflows';
+import { DefinitionSourceError, withOneDefinitionsRead } from './definition-source';
 import type { WorkflowHost } from './host-store';
 
 const track = trackTempRoots();
@@ -295,8 +292,10 @@ describe('a binding start fired from a scrubbed node', () => {
     const hostOnly = privateProject('ghu_host');
     process.env.GH_TOKEN = 'ghu_host';
     const [refused] = await check(hostOnly.checkout, ['unconnected']);
-    const problem = refused?.problems.join() ?? '';
-    expect(problem).toBe(await refusal(hostOnly.checkout, 'unconnected'));
+    const problem = refused?.problem ?? '';
+    // The same failure; only the check knows its binding, so its fix names the run-as user.
+    const [failure = ''] = (await refusal(hostOnly.checkout, 'unconnected')).split('. Fix: ');
+    expect(problem).toStartWith(failure);
     expect(problem).toContain('`archon auth github`');
     expect(problem).toContain('Web UI Settings page');
     expect(refused?.fix).toContain('`archon auth github`');
@@ -353,10 +352,7 @@ describe('a binding start fired from a scrubbed node', () => {
 
     const [refused] = await check(checkout, ['connected'], failing);
 
-    expect(refused?.problems).toEqual([
-      expect.stringContaining('the App is not installed on acme/project'),
-    ]);
-    expect(refused?.fix).toBeDefined();
+    expect(refused?.problem).toContain('the App is not installed on acme/project');
     expect(reads()).toEqual([]);
   }, 30_000);
 

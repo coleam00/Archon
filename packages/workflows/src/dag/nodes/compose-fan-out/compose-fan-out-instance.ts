@@ -18,8 +18,7 @@ import {
   serializeNodeStateRecord,
   serializeNodeTranscript,
 } from '../../../node-record-serialization';
-import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { type ProviderFailure } from '@archon/provider-contract';
+import type { FanOutFrame, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import type { DagResumeSnapshot, DagUsageEventRow, PersistedNodeOutput } from '../../../store';
@@ -27,12 +26,19 @@ import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { logWorkflowEvent } from '../../../logger';
-import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
+import {
+  aggregateProviderFailure,
+  forwardedFailure,
+  rootFailures,
+  type ForwardedFailure,
+} from '../../../executor-shared';
+import { sharedHold } from '../../attempt-checkout';
 import { runLayers } from '../../run-layers';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
 import { planReplay } from '../../replay-plan';
+import { restoredNodeOutput } from '../../resume-state';
 import type { FanOutPass } from '../fan-out-shared';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
@@ -42,13 +48,11 @@ type InstanceUsage = Pick<
 >;
 
 /** One composed fan-out instance's execution outcome, reduced into the aggregate (#2512). */
-export interface ComposeInstanceOutcome extends InstanceUsage {
+export interface ComposeInstanceOutcome extends InstanceUsage, ForwardedFailure {
   status: 'completed' | 'failed' | 'cancelled' | 'ambiguous';
   output: string;
   structuredOutput?: unknown;
   error?: string;
-  /** The failed instance's typed provider failure, from {@link aggregateProviderFailure}. */
-  providerFailure?: ProviderFailure;
 }
 
 /** What every instance of one composed fan-out pass shares. */
@@ -102,16 +106,17 @@ function threadCompletedInnerNodes(
     const persisted = priorOutputs.get(stepNamePrefix + innerNode.id);
     if (persisted === undefined) continue;
     priorNodes.set(innerNode.id, persisted);
-    nodeOutputs.set(innerNode.id, {
-      state: 'completed',
-      output: persisted.output,
-      ...(persisted.structuredOutput !== undefined
-        ? { structuredOutput: persisted.structuredOutput }
-        : {}),
-      ...(persisted.execution !== undefined ? { execution: persisted.execution } : {}),
-    });
+    nodeOutputs.set(innerNode.id, restoredNodeOutput(innerNode, persisted));
   }
   return { priorNodes, nodeOutputs };
+}
+
+/** The composed fan-outs around an instance, its own included. */
+function instanceFanOutPath(
+  { ctx, fanOutScopeName }: ComposeInstanceScope,
+  { identity }: FanOutInstanceSnapshot
+): FanOutFrame[] {
+  return [...ctx.fanOutPath, { scope: fanOutScopeName, identity }];
 }
 
 function startInstanceExecution(
@@ -125,9 +130,12 @@ function startInstanceExecution(
       runId: ctx.workflowRun.id,
       path: scopeName,
       node: { kind: 'compose_fan_out_instance', id: scopeName },
-      invocation:
-        resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopGroupPath))
-          ?.invocation ?? newNodeInvocation(ctx.loopGroupPath),
+      // Set on a resumed invocation too: an earlier version may have recorded it without.
+      invocation: {
+        ...(resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopPath))
+          ?.invocation ?? newNodeInvocation(ctx.loopPath)),
+        fanOutPath: instanceFanOutPath(scope, snapshot),
+      },
     }),
     diagnostics: { identity: snapshot.identity, ordinal: snapshot.ordinal },
   };
@@ -192,15 +200,19 @@ function instanceRunContext(
     platform: ctx.platform,
     conversationId: ctx.conversationId,
     cwd: ctx.cwd,
+    // Instances run beside each other.
+    checkoutHold: sharedHold(ctx.checkoutHold),
     workflowSourceRoots: ctx.workflowSourceRoots,
     runChildWorkflow: ctx.runChildWorkflow,
     execContext: ctx.execContext,
     workflowRun: ctx.workflowRun,
+    inputs: ctx.inputs,
     workflowName: ctx.workflowName,
     config: ctx.config,
     workflowProvider: ctx.workflowProvider,
     workflowModel: ctx.workflowModel,
     workflowLevelOptions: ctx.workflowLevelOptions,
+    mutatesCheckout: ctx.mutatesCheckout,
     workflowPack: ctx.workflowPack,
     aiProfile: ctx.aiProfile,
     workflowPreset: ctx.workflowPreset,
@@ -209,8 +221,6 @@ function instanceRunContext(
     logDir: ctx.logDir,
     baseBranch: ctx.baseBranch,
     docsDir: ctx.docsDir,
-    configuredCommandFolder: ctx.configuredCommandFolder,
-    issueContext: ctx.issueContext,
     persistScope: ctx.persistScope,
     itemScope: ctx.itemScope,
     workflowPersistSessions: ctx.workflowPersistSessions,
@@ -233,11 +243,8 @@ function instanceRunContext(
     totalTokens: undefined,
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
-    loopGroupPath: ctx.loopGroupPath,
-    fanOutPath: [
-      ...ctx.fanOutPath,
-      { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
-    ],
+    loopPath: ctx.loopPath,
+    fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
     loopBodyScopes: [],
@@ -350,11 +357,15 @@ function blockingBoundaryError(primarySink: string, ctx: RunLayersContext): stri
   return undefined;
 }
 
-/** Reduce a finished body run to the instance outcome, storing its terminal record. */
+/**
+ * Reduce a body walk to the instance outcome, storing its terminal record. `finished` is
+ * what `runLayers` returned for that walk.
+ */
 async function settleInstance(
   instance: InstanceRun,
   instanceCtx: RunLayersContext,
-  primarySink: string
+  primarySink: string,
+  finished: boolean
 ): Promise<ComposeInstanceOutcome> {
   // Every instance exit carries the work it already paid for.
   const instanceUsage: InstanceUsage = {
@@ -365,9 +376,9 @@ async function settleInstance(
   };
   const failed = [...instanceCtx.nodeOutputs.values()].filter(o => o.state === 'failed');
   if (failed.length > 0) {
-    const providerFailure = aggregateProviderFailure(
-      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(
-        ({ output }) => output.providerFailure
+    const forwarded = aggregateProviderFailure(
+      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(({ output }) =>
+        forwardedFailure(output)
       ),
       Date.now(),
       instanceCtx.providerLimitDeadline
@@ -376,7 +387,7 @@ async function settleInstance(
       status: 'failed',
       output: '',
       error: failed[0].error ?? 'composed instance node failed',
-      ...(providerFailure !== undefined ? { providerFailure } : {}),
+      ...forwarded,
       ...instanceUsage,
     };
     return recordInstanceTerminal(
@@ -386,15 +397,11 @@ async function settleInstance(
         status: 'failed',
         error: outcome.error ?? 'composed instance node failed',
         failureKind: 'child_failed',
-        ...(providerFailure !== undefined ? { providerFailure } : {}),
+        ...forwarded,
       },
       'failed and its terminal state could not be stored'
     );
   }
-  // Cancellation or another terminal status can stop runLayers early. A claimed
-  // deterministic instance finishes through a sibling's pause and reaches its sink.
-  // Surface any remaining incompleteness rather than treating absent output as success.
-  const terminal = instanceCtx.nodeOutputs.get(primarySink);
   const error = blockingBoundaryError(primarySink, instanceCtx);
   if (error !== undefined) {
     return recordInstanceTerminal(
@@ -404,7 +411,11 @@ async function settleInstance(
       'failed and its terminal state could not be stored'
     );
   }
-  if (terminal?.state !== 'completed') {
+  // The instance is finished when its walk ended, whatever its result step says: a skipped
+  // one leaves empty text, and one that completed before a cancellation stopped the walk
+  // leaves the instance open, so a resume runs the steps that are left.
+  const terminal = instanceCtx.nodeOutputs.get(primarySink);
+  if (!finished || terminal === undefined) {
     return {
       status: 'ambiguous',
       output: '',
@@ -417,7 +428,7 @@ async function settleInstance(
   const outcome: ComposeInstanceOutcome = {
     status: 'completed',
     output: terminal.output,
-    ...(terminal.structuredOutput !== undefined
+    ...(terminal.state === 'completed' && terminal.structuredOutput !== undefined
       ? { structuredOutput: terminal.structuredOutput }
       : {}),
     ...instanceUsage,
@@ -468,15 +479,17 @@ function keptFailure(
   ordinal: number
 ): ComposeInstanceOutcome | undefined {
   const lifecycle = scope.resumeSnapshot.unfinishedInvocations?.get(
-    nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
+    nodeInvocationKey(scopeName, scope.ctx.loopPath)
   )?.lifecycle;
   if (lifecycle?.status !== 'failed' || !scope.pass.keepsFailure(ordinal)) return undefined;
-  const { error, providerFailure } = lifecycle;
+  const { error, providerFailure, failureProvider, failureCredential } = lifecycle;
   return {
     status: 'failed',
     output: '',
     error,
-    ...(providerFailure !== undefined ? { providerFailure } : {}),
+    providerFailure,
+    failureProvider,
+    failureCredential,
   };
 }
 
@@ -494,7 +507,7 @@ export async function runComposeInstance(
   try {
     const boundaryScope = [
       boundaryIdComponent(scope.ctx.stepNamePrefix),
-      scope.ctx.loopGroupPath.map(frame => boundaryIdComponent(frame.groupId)).join('.'),
+      scope.ctx.loopPath.map(frame => boundaryIdComponent(frame.groupId)).join('.'),
       boundaryIdComponent(scope.node.id),
       boundaryIdComponent(snapshot.identity),
     ].join('/');
@@ -553,6 +566,6 @@ export async function runComposeInstance(
   if (notStarted !== undefined) return notStarted;
 
   const instanceCtx = instanceRunContext(instance, expanded.nodes, threaded);
-  await runLayers(instanceCtx);
-  return settleInstance(instance, instanceCtx, expanded.primarySink);
+  const finished = await runLayers(instanceCtx);
+  return settleInstance(instance, instanceCtx, expanded.primarySink, finished);
 }

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { downloadVerifiedAsset, latestReleaseTag, type Release } from './github-release';
+import {
+  downloadVerifiedAsset,
+  githubRelease,
+  latestReleaseTag,
+  type Release,
+} from './github-release';
 
 const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (value: string): Uint8Array => new TextEncoder().encode(value);
@@ -36,6 +41,56 @@ describe('downloadVerifiedAsset', () => {
     await expect(downloadVerifiedAsset(release({ [asset]: bytes }), asset)).rejects.toThrow(
       'has no checksums.txt'
     );
+  });
+});
+
+describe('githubRelease', () => {
+  /** Downloads a file sent as `chunks` bytes, one every `gapMs`, after which nothing more comes. */
+  async function download(
+    { chunks, gapMs, ends }: { chunks: number; gapMs: number; ends: boolean },
+    stallMs: number
+  ): Promise<number | undefined> {
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              for (let sent = 0; sent < chunks; sent++) {
+                controller.enqueue(text('x'));
+                await Bun.sleep(gapMs);
+              }
+              if (ends) controller.close();
+            },
+          })
+        ),
+    });
+    try {
+      const release = githubRelease('o/r', 'v1', server.url.origin, stallMs);
+      return (await release.file('asset'))?.length;
+    } finally {
+      await server.stop(true);
+    }
+  }
+
+  it('gives up on a download that stops arriving', async () => {
+    await expect(download({ chunks: 1, gapMs: 0, ends: false }, 100)).rejects.toThrow(
+      '/o/r/releases/download/v1/asset'
+    );
+  });
+
+  it('names the file when the connection is refused', async () => {
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+    const { origin } = server.url;
+    await server.stop(true);
+    await expect(githubRelease('o/r', 'v1', origin).file('asset')).rejects.toThrow(
+      `${origin}/o/r/releases/download/v1/asset: `
+    );
+  });
+
+  it('does not cut off a slow download that still moves', async () => {
+    expect(await download({ chunks: 8, gapMs: 100, ends: true }, 500)).toBe(8);
   });
 });
 

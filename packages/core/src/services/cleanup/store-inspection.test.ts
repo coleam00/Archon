@@ -82,7 +82,9 @@ test("a file store is inspected with its size and every committed event row, pla
     run.completed_at = run.started_at;
     return { result: undefined, changes: { runs: [{ run }] } };
   });
-  expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([c.id]);
+  expect((await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)).toEqual([
+    c.id,
+  ]);
   expect(eventsC).toBeGreaterThan(0);
 
   const inspection = await openStoreForInspection();

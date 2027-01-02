@@ -1,20 +1,16 @@
 /**
- * How the CLI describes one start that waits, its id the one its run will have: queued
- * (`queuedStartLines`) or to be prepared (`describeUnpreparedStart`). `workflow restart`,
- * `workflow run`, the by-id reads (`run-target`) and `workflow wait --item` all read it here, so
- * they say the same.
- * What holds the resource and which holds stand are read now; the blocker the request recorded
- * when it queued is never refreshed, so it is only what the start queued behind. The text names
- * what it finds and never concludes that nothing keeps the start: only admission decides that.
- *
- * How a full slot, its holders and their run holds are worded and printed as JSON is shared
- * with a paused run that waits for one (`capacity-wait-text`).
+ * How the CLI words one start that waits, its id the one its run will have: queued
+ * (`queuedStartLines`) or to be prepared (`waitingStartLines` words either). `workflow restart`,
+ * `workflow run`, the by-id reads (`run-target`) and `workflow wait --item` all take it from here,
+ * so they say the same. What the start waits for is core's text (`waitLines`), which the console
+ * prints too; the lines here name the start and the commands that act on it.
  */
-import { fullSlotRuns, readSlot } from '@archon/workflows/capacity-wait';
-import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
-import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
-import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import type {
+  HeldUnpreparedStart,
+  QueuedStart,
+  WaitingStartRead,
+} from '@archon/core/workflows/waiting-start-read';
+import { namedId, waitLines } from '@archon/core/workflows/waiting-start-text';
 import {
   inspectStartCommand,
   type StartName,
@@ -22,165 +18,30 @@ import {
   startText,
   withdrawCommand,
 } from '@archon/workflows/start-commands';
-import type { UnpreparedStart, WaitingStart } from './run-target';
-
-/** The store reads that find a queued start and what it waits for. */
-export type QueuedStartRead =
-  | 'getResourceStartRequest'
-  | 'listResourceSlots'
-  | 'listHeldStarts'
-  | 'listHolds';
-
-export interface QueuedStart {
-  request: ResourceStartRequestInspection;
-  /** Null when the store lists no such slot, as for the engine's own `start:` slots. */
-  slot: ResourceSlotInspection | null;
-  /** The holds that keep it out of every drain while they stand; empty when none does. */
-  holds: readonly Hold[];
-  /**
-   * The run holds on a full slot's holders and on the run it queued behind: each keeps what
-   * that run occupied, its slots and checkout, after the run ended.
-   */
-  runHolds: readonly Hold[];
-}
-
-/** The queued start `request` with its resource's slot and its holds, as admission sees them now. */
-export async function readQueuedStart(
-  store: Pick<IWorkflowStore, Exclude<QueuedStartRead, 'getResourceStartRequest'>>,
-  request: ResourceStartRequestInspection
-): Promise<QueuedStart> {
-  const { slot, runHolds } = await readSlot(store, request.resource, request.blocker?.id);
-  const held = (await store.listHeldStarts()).find(
-    start => start.kind === 'queued' && start.requestId === request.id
-  );
-  return { request, slot, holds: held?.holds ?? [], runHolds };
-}
-
-/** A run or start id with its workflow, when that is known. */
-export const namedId = (id: string, workflow: string | null): string =>
-  workflow === null ? id : `${id} (${workflow})`;
-
-export function fullSlotLines(slot: ResourceSlotInspection | null): string[] {
-  if (slot === null || fullSlotRuns(slot).length === 0) return [];
-  return [
-    `Waiting for resource '${slot.resource}': ${String(slot.holders.length)} of ${String(slot.limit)} held by`,
-    ...slot.holders.map(holder => `  run ${namedId(holder.runId, holder.workflowName)}`),
-  ];
-}
-
-/**
- * What it queued behind, unless the full slot's holders already name it: a run that holds its
- * checkout or item or fills the run limit, or a start ahead. An ended run is named too: whether
- * it still keeps anything is admission's to decide (`holdsCheckout`), not this text's.
- */
-function queuedBehindLines({ request, slot }: QueuedStart): string[] {
-  const { blocker, blockerRunStatus } = request;
-  if (blocker === null || fullSlotRuns(slot).includes(blocker.id)) return [];
-  if (blocker.kind === 'request') return [`It queued behind queued start ${blocker.id}.`];
-  const status = blockerRunStatus === null ? '' : `, which is ${blockerRunStatus}`;
-  return [`It queued behind run ${blocker.id}${status}.`];
-}
-
-const holdLine = (held: string, hold: Hold): string =>
-  `${held} ${describeHold(hold)}. Withdraw only this hold with: ${withdrawHoldCommand(hold)}`;
-
-/** The run holds `readSlot` found, on runs the lines before these name. */
-export const runHoldLines = (runHolds: readonly Hold[]): string[] =>
-  runHolds.map(hold => holdLine('A run named above still occupies what it held, under', hold));
 
 export function queuedStartLines(queued: QueuedStart): string[] {
-  const { request, holds, runHolds } = queued;
+  const { request } = queued;
   return [
     `Workflow run ${namedId(request.id, request.launch.run.workflow_name)} is queued and has not started.`,
-    ...fullSlotLines(queued.slot),
-    ...queuedBehindLines(queued),
-    ...runHoldLines(runHolds),
-    ...holds.map(hold => holdLine('Held by', hold)),
-    `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as a provider's usage limit, can keep it too.`,
+    ...waitLines({ kind: 'queued', ...queued }),
     `Withdraw this start: ${withdrawCommand({ startId: request.id })}`,
   ];
 }
 
-/** A paused run waiting for a slot as `workflow get --json` prints it. */
-export const waiterJson = ({
-  runId,
-  workflowName,
-  since,
-}: ResourceSlotInspection['waiters'][number]) => ({
-  run_id: runId,
-  workflow_name: workflowName,
-  since,
-});
-
-/** A resource's slot as `workflow get --json` prints it. */
-export function slotJson(slot: ResourceSlotInspection) {
-  return {
-    limit: slot.limit,
-    source: slot.source,
-    holders: slot.holders.map(holder => ({
-      run_id: holder.runId,
-      workflow_name: holder.workflowName,
-    })),
-    waiters: slot.waiters.map(waiterJson),
-  };
+function unpreparedStartLines(unprepared: HeldUnpreparedStart): string[] {
+  const { startId, workflow, start } = unprepared;
+  const name = { startId, receiptId: start.receiptId, bindingId: start.bindingId };
+  return [
+    `${startSubject(name)} (${workflow ?? 'an unreadable workflow'}) waits to be prepared and has not started.`,
+    ...waitLines({ kind: 'pending', ...unprepared }),
+    `Read where it stands: ${inspectStartCommand(name)}`,
+    `Withdraw this start: ${withdrawCommand(name)}`,
+  ];
 }
 
-/** The queued start as `workflow get --json` prints it. */
-export function queuedStartJson({ request, slot, holds, runHolds }: QueuedStart) {
-  return {
-    id: request.id,
-    status: 'queued' as const,
-    workflow_name: request.launch.run.workflow_name,
-    codebase_id: request.launch.run.codebase_id,
-    host_id: request.hostId,
-    resource: request.resource,
-    slot: slot === null ? null : slotJson(slot),
-    blocker:
-      request.blocker === null
-        ? null
-        : { ...request.blocker, run_status: request.blockerRunStatus },
-    holds,
-    run_holds: runHolds,
-  };
-}
-
-/** A start that waits to be prepared, in words and as `workflow get --json` prints it. */
-export function describeUnpreparedStart(waiting: UnpreparedStart) {
-  const { startId, workflow, hostId, codebaseId, start } = waiting;
-  const { receiptId, bindingId, preparing, problem } = start;
-  const name = { startId, receiptId, bindingId };
-  return {
-    lines: [
-      `${startSubject(name)} (${workflow ?? 'an unreadable workflow'}) waits to be prepared and has not started.`,
-      ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
-      preparing
-        ? 'A process is preparing it now.'
-        : `A drain of ${hostId === null ? 'its host' : `host ${hostId}`} prepares it once no hold keeps it.`,
-      `Read where it stands: ${inspectStartCommand(name)}`,
-      `Withdraw this start: ${withdrawCommand(name)}`,
-    ],
-    json: {
-      id: startId,
-      status: 'pending' as const,
-      workflow_name: workflow,
-      codebase_id: codebaseId,
-      host_id: hostId,
-      receipt_id: receiptId,
-      binding_id: bindingId,
-      problem,
-    },
-  };
-}
-
-/** A start that waits, in words and as `workflow get --json` prints it. */
-export async function describeWaitingStart(
-  store: Parameters<typeof readQueuedStart>[0],
-  target: WaitingStart
-) {
-  if (target.kind === 'pending') return describeUnpreparedStart(target);
-  const queued = await readQueuedStart(store, target.request);
-  return { lines: queuedStartLines(queued), json: queuedStartJson(queued) };
-}
+/** A start that waits, as it was read, in words. Its JSON is core's (`waitingStartDocument`). */
+export const waitingStartLines = (start: WaitingStartRead): string[] =>
+  start.kind === 'pending' ? unpreparedStartLines(start) : queuedStartLines(start);
 
 /** A start as text names it (`startText`), with the workflow it starts. */
 export const startLabel = (workflow: string | null, start: StartName): string =>

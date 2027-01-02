@@ -1,8 +1,9 @@
 /**
  * When a failed run's failure is open, and what ends it: the one owner of the stored end
- * (`run_failed: false`, `RUN_FAILED_METADATA_KEY`). The reads of `item-stops.ts` list the
- * failures these predicates hold open, and the writes that end a run end them here. It also owns
- * which step an item stands at (`standingStep`), since an ended failure can give up that place.
+ * (`run_failed: false`, `RUN_FAILED_METADATA_KEY`). The reads of `item-stops.ts` list the failures
+ * these predicates hold open, and the writes that end a run end them here, with the refused
+ * restarts that were to repair them. It also owns which step an item stands at (`standingStep`),
+ * since an ended failure can give up that place.
  */
 import {
   observesItemRecorded,
@@ -12,13 +13,17 @@ import {
   RUN_TIMER_METADATA_KEY,
   type RunTimer,
 } from '@archon/workflows/schemas/item-role';
+import { RESTART_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { RUN_STOP_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
-import { getDatabaseType, getDialect } from './connection';
-import { recordedText, stepRun } from './item-step';
+import { getDatabase, getDatabaseType, getDialect } from './connection';
+import { recordedText, stepRun, storedStartCause } from './item-step';
 import { mergeMetadata } from './metadata-merge';
 import type { TransactionQuery as Query } from './resource-slots';
+import { retryingReceiptSql } from './retry-chain';
 import { runsOfOneFailure } from './run-repairs';
 import { sqlInList } from './sql-in-list';
+import { takeRefusedStartTurn } from './take-turn';
+import { closeWithdrawnBinding } from './withdraw-binding';
 import { normalizeMetadata } from './workflow-run-normalization';
 
 /** The stored `run_failed` value that says a failure ended, as `recordedText` reads it. */
@@ -110,6 +115,13 @@ function unendedFailure(alias: string, item: 'IS NULL' | 'IS NOT NULL'): string 
 export const stopReason = (alias: string): string =>
   recordedText(`${alias}.metadata`, `${RUN_STOP_REASON_METADATA_KEY}.reason`);
 
+/**
+ * SQL true when run `alias` failed with an unknown outcome. The predicate of
+ * `idx_workflow_runs_outcome_unknown`, term for term, as for `unendedItemFailure`.
+ */
+export const unknownOutcome = (alias: string): string =>
+  `${alias}.status = 'failed' AND ${stopReason(alias)} = 'outcome_unknown'`;
+
 /** SQL true when run `alias` failed at launch, before its first node. */
 export const failedAtLaunch = (alias: string): string =>
   `COALESCE(${stopReason(alias)}, '') = 'launch_failed'`;
@@ -151,16 +163,95 @@ export function timerColumns(alias: string): [sourceInstanceId: string, bindingI
   return [column('sourceInstanceId'), column('bindingId')];
 }
 
+/** A refused restart nothing answered, with the runs of the failure it was to repair. */
+interface RefusedRestart {
+  receiptId: string;
+  bindingId: string;
+  repairs: ReadonlySet<string>;
+}
+
+/** Every refused restart nothing answered, each with the runs that are one failure with its run. */
+async function refusedRestarts(query: Query): Promise<RefusedRestart[]> {
+  // People restart runs, so these are few; the actor is JSON text that only its reader reads.
+  const { rows } = await query<{ receipt_id: string; binding_id: string; source_actor: unknown }>(
+    `SELECT CAST(b.receipt_id AS TEXT) AS receipt_id, b.binding_id, r.source_actor
+       FROM remote_agent_start_receipt_bindings b
+       JOIN remote_agent_start_receipts r ON r.id = b.receipt_id
+      WHERE b.preparation_status = 'rejected' AND r.source_instance_id = $1
+        AND NOT EXISTS (${retryingReceiptSql})
+      ORDER BY b.receipt_id, b.binding_id`,
+    [RESTART_SOURCE_ACTOR]
+  );
+  const restarts = rows.flatMap(row => {
+    const cause = storedStartCause({
+      id: row.receipt_id,
+      sourceInstanceId: RESTART_SOURCE_ACTOR,
+      sourceActor: row.source_actor,
+    });
+    return cause?.kind === 'restart'
+      ? [{ receiptId: row.receipt_id, bindingId: row.binding_id, of: cause.runId }]
+      : [];
+  });
+  const failures = await runsOfOneFailure(query, [...new Set(restarts.map(({ of }) => of))]);
+  return restarts.map(({ of, ...start }) => ({
+    ...start,
+    repairs: failures.get(of) ?? new Set([of]),
+  }));
+}
+
 /**
- * Record on the failed top-level runs `which` matches that their failure ended: the one writer
- * of `run_failed: false`. `which` numbers its parameters from $1, and `params` are exactly those
- * it names, so the statement that reads the rows names every parameter it is given (PostgreSQL
- * rejects an unreferenced one).
+ * Take the turns of the refused restarts that ending the failures of `runs` closes. A write that
+ * locks those runs before it ends their failures calls this first: a retry and a withdrawal take
+ * the turn and then lock the run the start restarts, so this keeps their order.
+ */
+export async function takeRefusedRestartTurns(
+  query: Query,
+  runs: readonly { id: string }[]
+): Promise<void> {
+  if (runs.length === 0) return;
+  for (const { repairs, ...start } of await refusedRestarts(query))
+    if (runs.some(({ id }) => repairs.has(id))) await takeRefusedStartTurn(query, start);
+}
+
+/**
+ * Close the refused restarts of the failed runs `where` matches, whose failures are about to end: a
+ * restart repairs a failure, so it is no missing step once that failure is closed. Any other start
+ * such a run caused that was refused is one, and stays. They are recorded as withdrawn with nobody
+ * named, since what closed them is the end of the failure. The runs are looked up among those the
+ * few refused restarts name, never by listing every failure that ends.
+ */
+async function closeRefusedRestarts(
+  query: Query,
+  where: string,
+  params: readonly unknown[]
+): Promise<void> {
+  const restarts = await refusedRestarts(query);
+  if (restarts.length === 0) return;
+  const all: unknown[] = [...params];
+  const named = sqlInList(all, [...new Set(restarts.flatMap(({ repairs }) => [...repairs]))]);
+  const { rows } = await query<{ id: string }>(
+    `SELECT CAST(id AS TEXT) AS id FROM remote_agent_workflow_runs
+      WHERE ${where} AND remote_agent_workflow_runs.id IN (${named})`,
+    all
+  );
+  const closing = restarts.filter(({ repairs }) => rows.some(({ id }) => repairs.has(id)));
+  // Every turn before the first withdrawal, which locks the failed run (`takeRefusedRestartTurns`).
+  for (const start of closing) await takeRefusedStartTurn(query, start);
+  for (const { receiptId, bindingId } of closing)
+    await closeWithdrawnBinding(query, { receiptId, bindingId, from: 'refused', act: null });
+}
+
+/**
+ * Record on the failed top-level runs `which` matches that their failure ended, and close their
+ * refused restarts first (`closeRefusedRestarts`): the one writer of `run_failed: false`. `which`
+ * numbers its parameters from $1, and `params` are exactly those it names, so the statement that
+ * reads the rows names every parameter it is given (PostgreSQL rejects an unreferenced one).
  */
 async function endFailures(query: Query, which: string, params: readonly unknown[]): Promise<void> {
   const runs = 'remote_agent_workflow_runs';
   const where = `${runs}.status = 'failed' AND ${runs}.parent_run_id IS NULL
         AND NOT (${failureEnded(runs)}) AND ${which}`;
+  await closeRefusedRestarts(query, where, params);
   const patch = JSON.stringify({ [RUN_FAILED_METADATA_KEY]: false });
   await mergeMetadata(
     { table: runs, where, params },
@@ -221,6 +312,32 @@ export async function endFailuresAfter(
     await endTimerFailures(query, timer, `${unendedNoItemFailure(runs)} AND ${outcomeKnown(runs)}`);
 }
 
+/**
+ * See `IStartAcceptanceStore.readFailureCarrier`. A completed run that was created after run
+ * `runId` did its work again, and decides: one that failed with an unknown outcome stays open then,
+ * so an open failure alone does not show that work is left. One created before it is work that
+ * run `runId` was itself doing again, and says nothing.
+ */
+export async function readFailureCarrier(runId: string): Promise<string | null> {
+  const query: Query = (sql, params) => getDatabase().query(sql, params);
+  const same = (await runsOfOneFailure(query, [runId])).get(runId) ?? [];
+  const others = [...same].filter(id => id !== runId);
+  if (others.length === 0) return null;
+  const tie = getDialect().rowOrderTieBreaker;
+  const params: unknown[] = [runId];
+  const { rows } = await query<{ id: string; status: string }>(
+    `SELECT CAST(r.id AS TEXT) AS id, r.status FROM remote_agent_workflow_runs r
+       JOIN remote_agent_workflow_runs f ON f.id = $1
+      WHERE r.id IN (${sqlInList(params, others)})
+        AND ((r.status = 'completed'
+            AND (r.started_at > f.started_at OR (r.started_at = f.started_at AND r.${tie} > f.${tie})))
+          OR (r.status = 'failed' AND r.parent_run_id IS NULL AND NOT (${failureEnded('r')})))
+      ORDER BY r.completed_at DESC, r.${tie} DESC`,
+    params
+  );
+  return rows.some(row => row.status === 'completed') ? null : (rows[0]?.id ?? null);
+}
+
 interface EndedRunRow {
   item_id: string | null;
   parent_run_id: string | null;
@@ -228,15 +345,21 @@ interface EndedRunRow {
 }
 
 /**
- * Inside the write that abandons the failed runs `ids`, end their failures, one with an unknown
- * outcome included: a person closed them. One that is an open failure of a timer closes every
- * open failure of that timer, since they are one entry; the other runs stay failed. A run whose
- * failure had already ended closes nothing else.
+ * Inside the write that abandons the runs `abandoned`, end the failures of the failed top-level
+ * ones, one with an unknown outcome included: a person closed them. One that is an open failure of
+ * a timer closes every open failure of that timer, since they are one entry; the other runs stay
+ * failed. A run whose failure had already ended closes nothing else.
  */
-export async function endAbandonedFailures(query: Query, ids: readonly string[]): Promise<void> {
-  if (ids.length === 0) return;
+export async function endAbandonedFailures(
+  query: Query,
+  abandoned: readonly { id: string }[]
+): Promise<void> {
+  if (abandoned.length === 0) return;
   const params: unknown[] = [];
-  const list = sqlInList(params, ids);
+  const list = sqlInList(
+    params,
+    abandoned.map(run => run.id)
+  );
   const runs = 'remote_agent_workflow_runs';
   const [source, binding] = timerColumns('r');
   // Read before the failures end, which is what says each was open.
@@ -245,18 +368,24 @@ export async function endAbandonedFailures(query: Query, ids: readonly string[])
       WHERE r.id IN (${list}) AND ${openNoItemFailure('r')} AND ${source} IS NOT NULL`,
     params
   );
+  // Also a restart refused once the failure had ended: the person is done with the run.
+  await closeRefusedRestarts(
+    query,
+    `${runs}.status = 'failed' AND ${runs}.parent_run_id IS NULL AND ${runs}.id IN (${list})`,
+    params
+  );
   await endFailures(query, `${runs}.id IN (${list})`, params);
   for (const { source: sourceInstanceId, binding: bindingId } of timers.rows)
     await endTimerFailures(query, { sourceInstanceId, bindingId }, openNoItemFailure(runs));
 }
 
 /**
- * Inside the write that records an operator's end on item `itemId`, end its failures: a person
- * closed them, so a step that starts on the item later lists none again. The two an end does not
- * close are left: one with an unknown outcome, and a run that failed at launch, which stays
- * listed past its item's end (`isRunFailureHidden`).
+ * Inside the write that records an operator's end on item `itemId`, or its merge, end its failures:
+ * a step that starts on the item later lists none again. The two that neither closes are left: one
+ * with an unknown outcome, and a run that failed at launch, which stays listed past both
+ * (`isRunFailureHidden`).
  */
-export async function endFailuresOnEndedItem(query: Query, itemId: string): Promise<void> {
+export async function endFailuresOnClosedItem(query: Query, itemId: string): Promise<void> {
   const runs = 'remote_agent_workflow_runs';
   await endFailures(
     query,

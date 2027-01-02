@@ -22,7 +22,7 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `commands`: your command files for every project
 - `scripts`: your scripts for every project
 - `web-push-vapid.json`: the keys for browser alerts
-- `store-id`: this home's own id
+- `store-id`: this home's own id, which its runs record; keep it when you move the home, and never copy it to a second machine
 - `trigger-host.json`: the host whose starts this install runs
 - `archon.db`: the SQLite database: runs, items, projects, credentials
 
@@ -42,15 +42,17 @@ Everything an install owns is in one folder: `~/.archon`, `/.archon` in Docker, 
 - `bin`: helpers Archon puts on the `PATH` of runs, and `archon.exe` on Windows
 - `vendor`: agent binaries you placed there, such as `vendor/codex/codex`
 - `plugins`: installed providers, plugins and packs
-- `artifacts`: files uploaded in the console
+- `artifacts`: files sent with a console or Slack message, until the reply ends; a run started from it keeps its own copies
 - `server.json`: where the running server listens
 - `server-records`: one record per running server
 - `event-watchers`: which process watches for events, and its last pass
+- `leftover-processes.json`: the processes that ended runs left running, as Archon last found them
 - `schedules`: timer definitions on Windows
 - `install.json`: the path and version of the installed `archon`
 - `telemetry-id`: the random id of anonymous telemetry
-- `tier-notice.json`: which notices were shown
+- `tier-notice.json`: which notices an earlier version showed
 - `update-check.json`: the last look for a newer release
+- `prepared-update.json`: on Docker, the update whose first `archon update` ran and whose second did not yet
 - `restores`: what `archon home restore` replaced; delete it when you no longer need it
 
 ## Under `workspaces/`
@@ -62,5 +64,7 @@ Each project has a folder, such as `workspaces/acme/widgets/`:
 - `artifacts/runs/<run-id>/`: what a run wrote to `$ARTIFACTS_DIR`
 - `logs/<run-id>.jsonl`: the log of a run
 - `workflow-source/`: the workflow files of runs, read-only
+
+`archon project remove` removes the clone or the link, and the worktrees. It keeps the folder with the logs, artifacts and state, and names it. A project added again under the same name uses that folder.
 
 Do not delete these by hand. `archon workflow cleanup` and `archon isolation cleanup` know what is still in use. See [storage](/reference/storage/).

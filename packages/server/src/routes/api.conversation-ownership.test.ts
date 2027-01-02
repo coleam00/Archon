@@ -215,8 +215,12 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   removeSafeDirectory: mock(async () => undefined),
   removeWorktree: mock(async () => {}),
   toRepoPath: (p: string) => p,
@@ -770,15 +774,15 @@ describe('dispatch identity and lookup failures', () => {
 });
 
 describe('refused uploads', () => {
-  // The upload directory is per conversation and shared by every request into it,
-  // so a refused request must not write into it, nor delete what the owner wrote.
+  // Every message's files share one directory, so a refused request must not write into it,
+  // nor delete what someone else wrote.
   for (const refusal of ['not the owner', 'failed lookup'] as const) {
-    test(`send: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
+    test(`send: a multipart request refused as ${refusal} leaves the stored files untouched`, async () => {
       ownershipEnforced = refusal === 'not the owner';
       usersDown = refusal === 'failed lookup';
       const home = await mkdtemp(join(tmpdir(), 'archon-ownership-uploads-'));
       mockArchonHome = home;
-      const uploadDir = join(home, 'artifacts', 'uploads', PLATFORM_ID);
+      const uploadDir = join(home, 'artifacts', 'uploads');
       await mkdir(uploadDir, { recursive: true });
       await writeFile(join(uploadDir, 'owner-attachment.txt'), 'alice was here first');
       try {

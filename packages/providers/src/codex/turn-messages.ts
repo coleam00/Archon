@@ -1,5 +1,5 @@
 import { createLogger } from '@archon/paths';
-import { TURN_MESSAGE_REFUSED_WARNING_CODE, type MessageChunk } from '@archon/provider-contract';
+import type { TurnMessage } from '@archon/provider-contract';
 import type { AppServerConnection } from './app-server';
 import type { ServerNotification } from './protocol/ServerNotification';
 
@@ -9,35 +9,30 @@ export interface TurnIds {
   turnId: string;
 }
 
-type Warning = Extract<MessageChunk, { type: 'warning' }>;
-
 /**
- * The turn's notifications, with each engine text steered into the active turn as it
+ * The turn's notifications, with each turn message steered into the active turn as it
  * arrives. Codex reads a steered text at its next sampling step and never interrupts the
  * running command. With no active turn, such as background work still running after the
- * turn completed, Codex refuses it: that is a warning carrying Codex's own error, and no
+ * turn completed, Codex refuses it: the message is refused with Codex's own error, and no
  * new turn is started. Each source is read only when the consumer asks for more, so
  * nothing is taken off either one once the turn's stream has stopped reading.
  */
 export async function* steered(
   connection: AppServerConnection,
   ids: TurnIds,
-  turnMessages: AsyncIterable<string> | undefined
-): AsyncGenerator<ServerNotification | Warning> {
+  turnMessages: AsyncIterable<TurnMessage> | undefined
+): AsyncGenerator<ServerNotification> {
   for await (const next of interleaved(connection.notifications(), turnMessages)) {
     if (next.from === 'notification') yield next.value;
-    else {
-      const refused = await steer(connection, ids, next.value);
-      if (refused) yield refused;
-    }
+    else await steer(connection, ids, next.value);
   }
 }
 
 type Arrival =
   | { from: 'notification'; value: ServerNotification }
-  | { from: 'text'; value: string }
+  | { from: 'message'; value: TurnMessage }
   | { from: 'notifications-end' }
-  | { from: 'texts-end' }
+  | { from: 'messages-end' }
   | { from: 'error'; error: unknown };
 
 /** Arrivals in the order their reads settled, for one consumer. */
@@ -77,16 +72,16 @@ function read<T>(
 /**
  * Both sources in arrival order, until the notifications end. Each read gets exactly one
  * reaction, attached when it starts, so a session that streams many notifications while
- * no text arrives does not pile reactions onto the one pending text read.
+ * no message arrives does not pile reactions onto the one pending message read.
  */
 async function* interleaved(
   notifications: AsyncIterator<ServerNotification>,
-  turnMessages: AsyncIterable<string> | undefined
+  turnMessages: AsyncIterable<TurnMessage> | undefined
 ): AsyncGenerator<Extract<Arrival, { value: unknown }>> {
-  let texts = turnMessages?.[Symbol.asyncIterator]();
+  let messages = turnMessages?.[Symbol.asyncIterator]();
   const arrivals = arrivalQueue();
   let readingNotification = false;
-  let readingText = false;
+  let readingMessage = false;
   while (true) {
     if (!readingNotification) {
       readingNotification = true;
@@ -94,10 +89,10 @@ async function* interleaved(
         r.done === true ? { from: 'notifications-end' } : { from: 'notification', value: r.value }
       );
     }
-    if (texts && !readingText) {
-      readingText = true;
-      read(texts, arrivals, r =>
-        r.done === true ? { from: 'texts-end' } : { from: 'text', value: r.value }
+    if (messages && !readingMessage) {
+      readingMessage = true;
+      read(messages, arrivals, r =>
+        r.done === true ? { from: 'messages-end' } : { from: 'message', value: r.value }
       );
     }
     const next = await arrivals.take();
@@ -106,12 +101,12 @@ async function* interleaved(
         throw next.error;
       case 'notifications-end':
         return;
-      case 'texts-end':
-        readingText = false;
-        texts = undefined;
+      case 'messages-end':
+        readingMessage = false;
+        messages = undefined;
         break;
-      case 'text':
-        readingText = false;
+      case 'message':
+        readingMessage = false;
         yield next;
         break;
       case 'notification':
@@ -125,25 +120,20 @@ async function* interleaved(
 async function steer(
   connection: AppServerConnection,
   ids: TurnIds,
-  text: string
-): Promise<Warning | undefined> {
+  message: TurnMessage
+): Promise<void> {
   try {
     await connection.request('turn/steer', {
       threadId: ids.threadId,
       expectedTurnId: ids.turnId,
-      input: [{ type: 'text', text, text_elements: [] }],
+      input: [{ type: 'text', text: message.text, text_elements: [] }],
     });
-    return undefined;
+    message.delivered();
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
     createLogger('provider.codex').warn(
       { err: error, turnId: ids.turnId },
       'codex.turn_message_refused'
     );
-    return {
-      type: 'warning',
-      code: TURN_MESSAGE_REFUSED_WARNING_CODE,
-      message: `Codex did not take the engine's message into the turn: ${message}`,
-    };
+    message.refused(error instanceof Error ? error.message : String(error));
   }
 }

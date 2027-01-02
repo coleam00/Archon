@@ -1,4 +1,4 @@
-/** The references one loop_group iteration resolves in its body's text: `$LOOP_PREV.*`. */
+/** The references one loop iteration resolves in its body's text: `$LOOP_PREV.*`. */
 import { type DagNode, type NodeOutput, collectLoopBodyNodeIds } from '../schemas';
 import {
   type TemplateToken,
@@ -12,11 +12,11 @@ import {
   templateToken,
 } from '../output-ref';
 import { getLog } from './log';
-import type { TextSurface } from './references';
+import type { TextSurface } from '../workflow-variables';
 import { shellQuoteOrFile } from './shell-quote';
 
 /**
- * The `$LOOP_PREV.<nodeId>.output[.field]` reference, resolved against one loop_group
+ * The `$LOOP_PREV.<nodeId>.output[.field]` reference, resolved against one loop
  * scope's *prior-iteration* node outputs.
  *
  * Cross-iteration analog of {@link nodeOutputRefToken}: where `$nodeId.output` reads
@@ -24,7 +24,7 @@ import { shellQuoteOrFile } from './shell-quote';
  * the same node's output from the *previous* iteration — letting a body node reference what
  * a sibling (or itself) produced one iteration ago. On iteration 1 (no prior iteration)
  * `loopPrevOutputs` is empty/undefined and every `$LOOP_PREV.*` ref resolves to '' (matching
- * the empty-on-first semantics of the single-node `$LOOP_PREV_OUTPUT`).
+ * the empty-on-first semantics of `$LOOP_PREV_OUTPUT`).
  *
  * Field access reuses {@link resolveNodeOutputField} for the same strict no-silent-drop
  * semantics (declared-schema typo / schemaless non-JSON / missing key → throws
@@ -33,15 +33,15 @@ import { shellQuoteOrFile } from './shell-quote';
  *
  * Two static id sets from the scope (both via {@link collectLoopBodyNodeIds} / its
  * immediate-ids counterpart) drive the absent-output branch. `knownBodyIds` is the
- * TRANSITIVE set (this group's body plus every nested descendant); `directBodyIds` is only
- * THIS group's immediate body ids. When output is absent, the id is classified:
+ * TRANSITIVE set (this loop's body plus every nested descendant); `directBodyIds` is only
+ * THIS loop's immediate body ids. When output is absent, the id is classified:
  *   - not in `knownBodyIds` → a typo that matches no body node anywhere. A `.field` ref
- *     throws `OutputRefError('unknown-node')` (loud, with a did-you-mean) — the loop_group
+ *     throws `OutputRefError('unknown-node')` (loud, with a did-you-mean) — the loop
  *     analog of the same fix at the `$node.output.field` seam (#2135/#2142); a whole-text
  *     `$LOOP_PREV.<id>.output` ref stays lenient ('').
- *   - in `knownBodyIds` but not in `directBodyIds` → the id belongs to a NESTED loop_group,
- *     not this group's own body. The token declines the reference so the inner
- *     loop_group's scope, later in the same pass, resolves it against its OWN
+ *   - in `knownBodyIds` but not in `directBodyIds` → the id belongs to a NESTED loop,
+ *     not this loop's own body. The token declines the reference so the inner
+ *     loop's scope, later in the same pass, resolves it against its OWN
  *     prior-iteration snapshot. The outer scope must not consume it, or the inner loop
  *     could never see its own prior iteration.
  *   - in `directBodyIds` with no prior output → legitimate iteration-1 / skipped absence → ''.
@@ -84,7 +84,7 @@ function resolveAbsentPriorOutput(
       return undefined;
     }
   }
-  getLog().debug({ nodeId, match }, 'loop_group_prev_ref_no_prior_output');
+  getLog().debug({ nodeId, match }, 'loop_prev_ref_no_prior_output');
   return escapedForBash ? "''" : '';
 }
 
@@ -110,7 +110,7 @@ function renderPriorOutput(
 }
 
 /**
- * One loop_group scope's references: `$LOOP_PREV.*`. A `shell` surface shell-quotes them
+ * One loop scope's references: `$LOOP_PREV.*`. A `shell` surface shell-quotes them
  * (spilling large values to a file, as {@link nodeOutputRefToken} does); a `script`
  * surface leaves them raw (bounded producer contract).
  */
@@ -119,11 +119,11 @@ export function loopScopeTokens(scope: LoopBodyScope, surface: TextSurface): Tem
 }
 
 /**
- * What one loop_group iteration resolves in its body's text: the prior-iteration outputs
+ * What one loop iteration resolves in its body's text: the prior-iteration outputs
  * `$LOOP_PREV.*` reads, and the static id sets
  * {@link loopPrevRefToken} classifies absent refs with. Built once per iteration by
  * {@link loopBodyScope}. A body node resolves its templates against one scope per enclosing
- * group ({@link RunLayersContext.loopBodyScopes}) in the same pass as its workflow variables
+ * loop ({@link RunLayersContext.loopBodyScopes}) in the same pass as its workflow variables
  * and `$node.output` references, so a previous output is never read as template
  * syntax (#4046).
  */
@@ -135,10 +135,10 @@ export interface LoopBodyScope {
 }
 
 /**
- * `knownBodyIds` is TRANSITIVE (this group's body + every nested descendant) — an id absent
- * from it is a typo (`.field` ref → loud failure). `directBodyIds` is only THIS group's
- * immediate ids — an id in knownBodyIds but not directBodyIds belongs to a nested group and
- * is left to that inner group's own scope (#2142).
+ * `knownBodyIds` is TRANSITIVE (this loop's body + every nested descendant) — an id absent
+ * from it is a typo (`.field` ref → loud failure). `directBodyIds` is only THIS loop's
+ * immediate ids — an id in knownBodyIds but not directBodyIds belongs to a nested loop and
+ * is left to that inner loop's own scope (#2142).
  */
 export function loopBodyScope(
   bodyNodes: readonly DagNode[],
@@ -154,7 +154,7 @@ export function loopBodyScope(
 }
 
 /**
- * Resolve only the loop_group scopes' references in `text`, for text that is not a
+ * Resolve only the loop scopes' references in `text`, for text that is not a
  * template of its own: a body command node's file name, a binding's `if_skipped` default.
  */
 export function substituteLoopBodyText(

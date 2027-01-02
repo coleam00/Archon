@@ -435,6 +435,33 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
         2
       );
     });
+    test('a write bound to a live attempt is refused once a newer row ends or resets that attempt', async () => {
+      const run = await running(store);
+      const node = (event_type: 'node_started' | 'node_failed', step_name = 'build') =>
+        store.persistWorkflowEvent({ workflow_run_id: run.id, event_type, step_name, data: {} });
+      const newestId = async (): Promise<string> =>
+        (await store.listEventsForRuns([run.id], ['node_started'])).get(run.id)?.at(-1)?.id ?? '';
+      const write = (liveAttemptEventId: string) =>
+        store.persistWorkflowEventIfRunning(
+          { workflow_run_id: run.id, event_type: 'operator_message', step_name: 'build', data: {} },
+          { liveAttemptEventId }
+        );
+      await node('node_started');
+      const first = await newestId();
+      // Another step's rows leave the attempt live.
+      await node('node_started', 'other');
+      expect(await write(first)).toEqual({ persisted: true });
+      await node('node_failed');
+      expect(await write(first)).toEqual({ persisted: false });
+      await node('node_started');
+      expect(await write(first)).toEqual({ persisted: false });
+      const second = await newestId();
+      await store.cancelWorkflowRun(run.id);
+      expect(await write(second)).toEqual({ persisted: false });
+      expect((await types(store, run.id)).filter(type => type === 'operator_message')).toHaveLength(
+        1
+      );
+    });
     test('write-once checkout fields keep their first value and generic updates refuse terminal status', async () => {
       const run = await create(store);
       const baseline = { kind: 'not_git' as const, sampledAt: wait.waitingSince };
@@ -446,20 +473,26 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
         })
       ).toEqual(baseline);
       await store.updateWorkflowRun(run.id, {
-        output_root: '/first',
-        working_path: '/first',
+        status: 'running',
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true },
       });
       await store.updateWorkflowRun(run.id, {
-        output_root: '/second',
-        working_path: '/second',
+        output_root: '/second/output',
+        working_path: '/second/checkout',
         metadata: { extra: true },
       });
-      expect(await store.getWorkflowRun(run.id)).toMatchObject({
-        output_root: '/first',
-        working_path: '/first',
+      const updated = await store.getWorkflowRun(run.id);
+      expect(updated).toMatchObject({
+        status: 'running',
+        completed_at: null,
+        output_root: '/first/output',
+        working_path: '/first/checkout',
         metadata: { keep: true, extra: true },
       });
+      await store.updateWorkflowRun(run.id, {});
+      expect(await store.getWorkflowRun(run.id)).toEqual(updated);
       // Exercise the runtime boundary used by untyped SDK consumers.
       for (const status of TERMINAL_WORKFLOW_STATUSES) {
         const terminalUpdate = JSON.parse(JSON.stringify({ status })) as Parameters<
@@ -469,7 +502,16 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
           message: expect.stringContaining('lifecycle writer'),
         });
       }
-      expect(await store.getWorkflowRunStatus(run.id)).toBe('pending');
+      expect(await store.getWorkflowRunStatus(run.id)).toBe('running');
+    });
+    test("an activity stamp moves the run's last activity to now", async () => {
+      const run = await running(store);
+      await harness.backdate(run.id, { last_activity_at: new Date(Date.now() - 2 * 86_400_000) });
+      const before = Date.now();
+      await store.updateWorkflowActivity(run.id);
+      const stamped = (await store.getWorkflowRun(run.id))?.last_activity_at;
+      // SQLite stores whole seconds.
+      expect(stamped?.getTime()).toBeGreaterThanOrEqual(before - 1000);
     });
     test('write-back has one winner and release permits another claim', async () => {
       const run = await running(store);

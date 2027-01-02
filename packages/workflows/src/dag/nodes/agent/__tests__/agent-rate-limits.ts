@@ -37,7 +37,11 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'rate-reset-run',
         expect.objectContaining({ kind: 'quota', nodeId: 'investigate', resumeAt: resetAt }),
-        { kind: 'started', stepName: 'investigate' }
+        {
+          kind: 'started',
+          stepName: 'investigate',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
     },
     testTimeout(10_000)
@@ -107,7 +111,7 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
   );
 
   it(
-    'fails a loop group whose body failed both on an exhausted rate limit and for another reason',
+    'fails a loop whose body failed both on an exhausted rate limit and for another reason',
     async () => {
       fixture.useQuery(fixture.rateLimitedQuery());
       const store = createMockStore();
@@ -124,7 +128,7 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
                 {
                   id: 'refine',
                   kind: 'loop_group',
-                  loop_group: {
+                  loop: {
                     until_bash: 'false',
                     max_iterations: 3,
                     fresh_context: false,
@@ -144,16 +148,16 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
 
       expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
       expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-      const groupFailed = persistedEvents(store).find(
+      const loopFailed = persistedEvents(store).find(
         event => event.event_type === 'node_failed' && event.step_name === 'refine'
       );
-      expect(groupFailed?.data?.error).toContain("'broken'");
-      expect(groupFailed?.data?.provider_failure).toBeUndefined();
+      expect(loopFailed?.data?.error).toContain("'broken'");
+      expect(loopFailed?.data?.provider_failure).toBeUndefined();
     },
     testTimeout(10_000)
   );
 
-  it('preserves a mixed-reset loop group deadline through the final wait', async () => {
+  it('preserves a mixed-reset loop deadline through the final wait', async () => {
     const now = Date.parse('2026-10-28T12:00:00Z');
     const resetAt = new Date(now + 10 * 60_000).toISOString();
     fixture.useQuery(
@@ -192,7 +196,7 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
                 {
                   id: 'refine',
                   kind: 'loop_group',
-                  loop_group: {
+                  loop: {
                     until_bash: 'false',
                     max_iterations: 1,
                     fresh_context: true,
@@ -219,7 +223,11 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'mixed-reset-group',
         expect.objectContaining({ resumeAt: new Date(now + 12 * 60_000).toISOString() }),
-        { kind: 'started', stepName: 'refine' }
+        {
+          kind: 'started',
+          stepName: 'refine',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
     } finally {
       Date.now = realNow;

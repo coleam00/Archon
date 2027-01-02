@@ -2,9 +2,10 @@
  * The checkout Archon makes for a project it clones: cloned beside the project's `source/`,
  * moved there under the registration lock, and removed when it could not be placed.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { randomUUID } from 'node:crypto';
 import { rename, rm, rmdir } from 'fs/promises';
-import { basename, dirname, join, resolve } from 'path';
+import { basename, dirname, join } from 'path';
 import {
   cloneRepository as cloneGitRepository,
   addSafeDirectory,
@@ -13,12 +14,9 @@ import {
   type CloneCredentials,
   type GitError,
 } from '@archon/git';
-import {
-  createLogger,
-  ensureProjectStorage,
-  getManagedSourcePath,
-  ProjectSourceOccupiedError,
-} from '@archon/paths';
+import { createLogger, ensureProjectStorage, ProjectSourceOccupiedError } from '@archon/paths';
+import { managedCheckoutPath } from '@archon/paths/archon-paths';
+import { retryWindowsHandles } from '@archon/paths/windows-handles';
 import { removeCheckoutUnlessRegistered } from '../services/project-registration-identity';
 import {
   assertSavedCheckoutRemote,
@@ -43,12 +41,32 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export function refuseOccupiedSource(error: unknown): never {
-  if (!(error instanceof ProjectSourceOccupiedError)) throw error;
-  throw new ProjectRegistrationError(
-    `${error.message}. Inspect ${error.sourcePath} and repair the registration. ` +
-      'Preserve the workspace state, artifacts and logs.',
-    { cause: error }
+/** Whose `source/` is occupied: a project being registered now, or one already registered. */
+type SourceOwner = 'new_project' | 'registered_project';
+
+export function refuseOccupiedSource(owner: SourceOwner): (error: unknown) => never {
+  return error => {
+    if (!(error instanceof ProjectSourceOccupiedError)) throw error;
+    if (owner === 'new_project' && error.occupant === 'link')
+      throw leftoverLinkRefusal(error.sourcePath, error);
+    throw new ProjectRegistrationError(
+      `${error.message}. Inspect ${error.sourcePath} and repair the registration. ` +
+        'Preserve the workspace state, artifacts and logs.',
+      { cause: error }
+    );
+  };
+}
+
+/**
+ * A link where a new project's `source/` goes. The name of a new project is chosen so that no
+ * registered project has its storage, so the link is one an earlier removal left.
+ */
+function leftoverLinkRefusal(sourcePath: string, cause: unknown): ProjectRegistrationError {
+  return new ProjectRegistrationError(
+    `${sourcePath} is a link, as Archon makes for a project registered by path, and no registered ` +
+      'project used it when this one was added. Delete the link, not what it points to, then add ' +
+      'the project again. Keep the folders beside it: they hold artifacts, logs and state.',
+    { cause }
   );
 }
 
@@ -137,31 +155,29 @@ export async function clonePrivately(
 export async function placeCheckout(
   clonePath: string,
   targetPath: string,
+  owner: SourceOwner,
   ensureStorage: () => Promise<void>
 ): Promise<void> {
-  await ensureStorage().catch(refuseOccupiedSource);
+  await ensureStorage().catch(refuseOccupiedSource(owner));
   try {
     // Windows refuses to rename onto an existing directory, even an empty one.
-    await rmdir(targetPath);
+    await retryWindowsHandles('remove', targetPath, () => rmdir(targetPath));
   } catch (error) {
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    // ENOTDIR: a link to a directory. Windows and Linux report a full directory differently.
-    if (code !== 'ENOTEMPTY' && code !== 'EEXIST' && code !== 'ENOTDIR') throw error;
-    throw new ProjectRegistrationError(
-      `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
-        'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
-      { cause: error }
-    );
+    // ENOTDIR: a link to a directory.
+    if (code === 'ENOTDIR' && owner === 'new_project') throw leftoverLinkRefusal(targetPath, error);
+    // Windows and Linux report a full directory differently.
+    if (code === 'ENOTEMPTY' || code === 'EEXIST' || code === 'ENOTDIR')
+      throw new ProjectRegistrationError(
+        `Directory already exists: ${targetPath}\n\nSomething other than an empty directory is there, ` +
+          'so Archon left it in place. Check what it holds, move or remove it, then add the project again.',
+        { cause: error }
+      );
+    // ENOENT: storage is made under the project's key, which does not name every clone's `source/`
+    // (see `getManagedSourcePath`).
+    if (code !== 'ENOENT') throw error;
   }
-  await rename(clonePath, targetPath);
-}
-
-/** The managed `source/` a project is registered at, or null when its checkout is not Archon's. */
-export function managedCheckoutPath(project: Codebase): string | null {
-  const managedSource = getManagedSourcePath(project);
-  if (managedSource === null) return null;
-  const path = resolve(project.default_cwd);
-  return path === resolve(managedSource) ? path : null;
+  await retryWindowsHandles('rename', clonePath, () => rename(clonePath, targetPath));
 }
 
 /**
@@ -210,7 +226,7 @@ async function restoreManagedCheckout(
   // another caller's clone onto a `source/` made meanwhile.
   await codebases
     .withRegistrationLock(() => ensureProjectStorage(existing))
-    .catch(refuseOccupiedSource);
+    .catch(refuseOccupiedSource('registered_project'));
   await addSafeDirectory(toRepoPath(targetPath));
   const clonePath = await clonePrivately(codebases, targetPath, source);
 
@@ -231,7 +247,9 @@ async function restoreManagedCheckout(
       }
       // PostgreSQL can run this again; the checkout this placed is then present.
       if ((await savedCheckoutState(targetPath, targetPath)) !== 'present') {
-        await placeCheckout(clonePath, targetPath, () => ensureProjectStorage(row));
+        await placeCheckout(clonePath, targetPath, 'registered_project', () =>
+          ensureProjectStorage(row)
+        );
         placed = true;
       }
       return row;
@@ -246,6 +264,9 @@ async function restoreManagedCheckout(
   await rm(clonePath, { recursive: true, force: true }).catch((err: unknown) => {
     // The project is ready; only this caller's spare clone is left.
     getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
+    tellOperator(
+      `A clone that is not needed could not be removed. Delete ${clonePath}: ${(err as Error).message}`
+    );
   });
   const remoteUrl = current.repository_url ?? source.url;
   await assertSavedCheckoutRemote(
@@ -270,6 +291,9 @@ async function withTemporaryTrust(path: string, work: () => Promise<void>): Prom
       // An entry left behind names a path nothing uses again, so it must not fail the clone.
       await removeSafeDirectory(toRepoPath(path)).catch((err: unknown) => {
         getLog().warn({ err, path }, 'registration.temporary_trust_left');
+        tellOperator(
+          `Git still trusts ${path}, because the entry in its global config could not be removed: ${(err as Error).message}`
+        );
       });
     }
   }

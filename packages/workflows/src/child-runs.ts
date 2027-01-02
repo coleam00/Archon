@@ -4,6 +4,7 @@ import { existsSync } from 'fs';
 import type { ChildIsolationResolver, ChildIsolationResult } from './child-isolation';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import { childOutcomeFromRun } from './dag/child-run';
+import { maskFailureText } from './failure-text';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import type { ResolvedRunModelOverrides } from './model-validation';
@@ -34,7 +35,8 @@ import type {
 } from './schemas';
 import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { SUBRUN_METADATA_KEYS, runInputsMetadata } from './schemas';
+import { SUBRUN_METADATA_KEYS } from './schemas';
+import { checksSettings, startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
@@ -87,8 +89,7 @@ function childBaseBranch(
 
 /** A phase of a child launch either hands its value on or ends the launch with an outcome. */
 type ChildPhase<T> =
-  | { stopped: false; value: T }
-  | { stopped: true; outcome: ChildWorkflowOutcome };
+  { stopped: false; value: T } | { stopped: true; outcome: ChildWorkflowOutcome };
 
 const proceed = <T>(value: T): ChildPhase<T> => ({ stopped: false, value });
 
@@ -169,7 +170,7 @@ export async function runChildWorkflow(
     if (source.stopped) return source.outcome;
     const discovered = await resolveChildWorkflow(launch, source.value);
     if (discovered.stopped) return discovered.outcome;
-    const { workflow, source: workflowSource } = discovered.value;
+    const { workflow, source: workflowSource, parseWarnings } = discovered.value;
     const guard = await guardChildAncestry(launch, workflow);
     if (guard.stopped) return guard.outcome;
     const inputs = resolveChildInputs(args, workflow);
@@ -177,7 +178,7 @@ export async function runChildWorkflow(
     const prepared = await prepareChildAiConfiguration(
       launch,
       workflow,
-      inputs.value,
+      inputs.value.inputs,
       source.value
     );
     if (prepared.stopped) return prepared.outcome;
@@ -186,7 +187,9 @@ export async function runChildWorkflow(
     const start = await startChildRun(launch, {
       source: source.value,
       workflow,
+      parseWarnings,
       inputs: prepared.value.inputs,
+      given: inputs.value.given,
       prepared: prepared.value.config,
       placement: placement.value,
     });
@@ -348,7 +351,9 @@ async function resolveChildWorkflow(
     const { workflows, errors } = await discoverWorkflowsWithConfig(
       args.cwd,
       deps.loadConfig,
-      childSource.roots
+      childSource.roots,
+      // A child of a run accepted before the rule on pack settings goes on as its parent does.
+      { admittedRun: args.resumeChild !== undefined || !checksSettings(args.parentRun) }
     );
     const resolved = resolveWorkflowName(
       childWorkflowName,
@@ -405,19 +410,22 @@ async function guardChildAncestry(
 // child run row exists: a contract violation must never leave an orphan worktree
 // or a doomed child row behind.
 function resolveChildInputs(
-  { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
+  { nodeId, inputs, input, childIndex, resumeChild, parentRun }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
-): ChildPhase<Record<string, JsonValue> | undefined> {
+): ChildPhase<ReturnType<typeof resolveCallerInputs>> {
   try {
-    const resolved = resolveCallerInputs(
-      inputs ?? {},
-      childWorkflow,
-      `Node '${nodeId}'`,
-      `sub-run workflow '${childWorkflow.name}'`,
-      // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-      { text: input, implied: childIndex !== undefined }
+    return proceed(
+      resolveCallerInputs(
+        inputs ?? {},
+        childWorkflow,
+        `Node '${nodeId}'`,
+        `sub-run workflow '${childWorkflow.name}'`,
+        // A fan-out item is always the child's message, also when `fan_out.as` names its input.
+        { text: input, implied: childIndex !== undefined },
+        // A child that resumes was admitted with its values: a refusal now would strand it.
+        () => resumeChild === undefined && checksSettings(parentRun)
+      )
     );
-    return proceed(Object.keys(resolved).length > 0 ? resolved : undefined);
   } catch (err) {
     return refuse((err as Error).message);
   }
@@ -426,12 +434,12 @@ function resolveChildInputs(
 async function prepareChildAiConfiguration(
   { deps, args, resolvedModelOverrides, runConfig }: ChildLaunch,
   childWorkflow: ResolvedWorkflow,
-  inputs: Record<string, JsonValue> | undefined,
+  inputs: Record<string, JsonValue>,
   childSource: PreparedWorkflowSource
 ): Promise<
   ChildPhase<{
     config: PreparedRunAiConfiguration;
-    inputs: Record<string, JsonValue> | undefined;
+    inputs: Record<string, JsonValue>;
   }>
 > {
   const { resumeChild } = args;
@@ -558,10 +566,11 @@ async function isolatedChildPlacement(
   }
 }
 
-interface ChildRunPlan {
+interface ChildRunPlan extends Pick<WorkflowWithSource, 'workflow' | 'parseWarnings'> {
   readonly source: PreparedWorkflowSource;
-  readonly workflow: ResolvedWorkflow;
-  readonly inputs: Record<string, JsonValue> | undefined;
+  readonly inputs: Record<string, JsonValue>;
+  /** The names in `inputs` that the parent gave, by `with:` or as the message. */
+  readonly given: readonly string[];
   readonly prepared: PreparedRunAiConfiguration;
   readonly placement: ChildPlacement;
 }
@@ -584,6 +593,7 @@ async function startChildRun(
     }
     return proceed(await recoverCancelledChildRun(launch, resumeChild.run, plan));
   } catch (err) {
+    if (isWorkflowExecutionInterruption(err)) throw err;
     return refuse(
       `Failed to create sub-run '${launch.args.childWorkflowName}': ${(err as Error).message}`
     );
@@ -659,6 +669,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
   return {
     opts: {
       preCreatedRun: childRun,
+      parseWarnings: plan.parseWarnings,
       ...inheritedChildOptions(launch, plan.source),
       ...(runConfig ? { runConfig } : {}),
       resolvedBaseBranch: childBaseBranch(isolationEnv, parentBaseBranch),
@@ -674,8 +685,8 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
 }
 
 function childRunMetadata(
-  { nodeId, childIndex, itemHash }: RunChildWorkflowArgs,
-  { prepared, inputs, placement }: ChildRunPlan
+  { nodeId, childIndex, itemHash, parentRun }: RunChildWorkflowArgs,
+  { prepared, inputs, given, placement }: ChildRunPlan
 ): Record<string, unknown> {
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: prepared.aiConfigurationSnapshot,
@@ -690,7 +701,7 @@ function childRunMetadata(
     // Named inputs (#2470): the CONTRACT-RESOLVED `with:` map (declared defaults
     // applied), stamped at spawn. The child's own run start layers its pack's settings
     // under it and rewrites the row's inputs with the result, which a cold resume reads.
-    ...(inputs !== undefined ? runInputsMetadata(inputs) : {}),
+    ...startInputsMetadata(inputs, given, checksSettings(parentRun)),
     ...(placement.isolationEnv ? childIsolationMetadata(placement.isolationEnv) : {}),
   };
 }
@@ -763,7 +774,7 @@ async function executeChildRun(
     // claimed, and the executor that claimed it already failed it with its own error;
     // otherwise it settled (a read-back failure can follow a pause). Either way
     // `pendingOnly` leaves it alone.
-    const reason = (err as Error).message;
+    const reason = maskFailureText((err as Error).message);
     await requireTerminalStatusWrite(
       deps.store.failWorkflowRun(start.runId, reason, { pendingOnly: true }),
       { workflowRunId: start.runId, site: 'executor.child_setup_failed' }

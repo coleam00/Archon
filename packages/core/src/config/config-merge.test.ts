@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
+import { buildBaseAiProfile } from '@archon/workflows/base-ai-profile';
 import { describe, test, expect } from 'bun:test';
 import { loadConfig, clearConfigCache, toSafeConfig } from './config-loader';
 import { mockFsReadFile, useConfigTestEnv } from './test-harness';
@@ -49,6 +50,32 @@ defaults:
         toolCallAttentionMs: 1800000,
         stallMessageLimit: 2,
         autoResumeOnQuotaReset: true,
+      });
+    });
+
+    test('tells the tiers and aliases the repo sets from those only the install sets', async () => {
+      mockFsReadFile
+        .mockResolvedValueOnce(`
+tiers:
+  small: { provider: claude, model: install-small }
+  large: { provider: claude, model: install-large }
+aliases:
+  '@install': { provider: claude, model: a }
+`)
+        .mockResolvedValueOnce(`
+tiers:
+  large: { provider: claude, model: project-large }
+aliases:
+  '@project': { provider: claude, model: b }
+`);
+
+      const profile = buildBaseAiProfile({}, await loadConfig('/test/repo'));
+
+      expect(profile.setBy).toEqual({
+        small: 'install',
+        large: 'project',
+        '@install': 'install',
+        '@project': 'project',
       });
     });
 

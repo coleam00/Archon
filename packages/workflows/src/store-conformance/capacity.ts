@@ -40,6 +40,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       requestId: intent.launch.run.id,
       hostId: intent.hostId,
       workflowName: intent.launch.run.workflow_name,
+      rank: 'new' as const,
     });
     // Holders taken in one second tie on SQL's acquisition time, so their order is compared
     // apart from the rest of the read.
@@ -104,6 +105,23 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
     const recordedLimit = async (resource: string): Promise<number | undefined> =>
       (await store.listResourceSlots({ resources: [resource] }))[0]?.limit;
     const admitted = (count: number): string[] => Array<string>(count).fill('admitted');
+    test('a start queued for a full slot is listed with every run that fills it', async () => {
+      const [first, second, queued] = [start(), start(), start()].map(intent => ({
+        ...intent,
+        capacity: 2,
+      }));
+      await harness.setResourceCapacity('resource', 2);
+      for (const intent of [first, second, queued]) await store.admitResourceStart(intent);
+      expect(await store.listRunHeldStarts()).toEqual([
+        {
+          requestId: queued.launch.run.id,
+          resource: 'resource',
+          holds: 'slot',
+          runs: expect.arrayContaining([first.launch.run.id, second.launch.run.id]),
+        },
+      ]);
+    });
+
     test("a binding without a capacity takes its workflow's declared capacity", async () => {
       expect(await startBinding(4, { name: 'build', capacity: 3 })).toEqual([
         ...admitted(3),
@@ -177,6 +195,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
         source: 'start' as const,
         holders: [holderOf(holder)],
         waiters: [],
+        items: null,
         queued: [queuedOf(first), queuedOf(second)],
       };
       expect(await store.listResourceSlots()).toEqual([full]);
@@ -200,8 +219,29 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun([holder, first, second].map(holderOf)),
           waiters: [],
+          items: null,
           queued: [],
         },
+      ]);
+    });
+    test('a drain passes over a request it may not admit, which keeps its place', async () => {
+      const [holder, first, second] = [start(), start(), start()];
+      for (const intent of [holder, first, second]) await store.admitResourceStart(intent);
+      const id = (intent: ResourceStartIntent) => intent.launch.run.id;
+      const end = async (intent: ResourceStartIntent): Promise<void> => {
+        await store.claimPendingWorkflowRun(id(intent));
+        await store.completeWorkflowRun(id(intent), { duration_ms: 1 });
+      };
+      await end(holder);
+      const slot = { resource: 'resource', hostId: 'host' };
+      expect(await store.drainResourceStarts({ ...slot, only: new Set() })).toEqual([]);
+      expect(
+        await store.drainResourceStarts({ ...slot, only: new Set([id(second)]) })
+      ).toMatchObject([{ status: 'admitted', requestId: id(second) }]);
+      expect((await store.getResourceStartRequest(id(first)))?.status).toBe('queued');
+      await end(second);
+      expect(await store.drainResourceStarts(slot)).toMatchObject([
+        { status: 'admitted', requestId: id(first) },
       ]);
     });
     test('lowering the install capacity below its holders admits nothing and ends nothing', async () => {
@@ -223,6 +263,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun(holders.map(holderOf)),
           waiters: [],
+          items: null,
           queued: [queuedOf(late)],
         },
       ]);

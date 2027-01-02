@@ -2,25 +2,35 @@
  * Which session a `context: { resume: S }` node continues (#6470).
  *
  * The answer comes from the dependency graph, never from timing, so a run, its retries
- * and its run resume all fork the same point. A node continues the newest completed
+ * and its run resume all start from the same point. A node continues the newest completed
  * upstream node that itself resumed S, or S when there is none. Resumers on parallel
  * branches stay unresolved until a later resumer of S joins them: it continues their last
- * shared point and names the branches it gave up. A completed loop_group counts as a
+ * shared point and names the branches it gave up. A completed loop counts as a
  * resumer for the nodes after it, through the session it exports: the newest one all its
- * owners (nested groups included) continued, chosen by {@link resolveGroupExport} from
+ * owners (nested loops included) continued, chosen by {@link resolveLoopExport} from
  * the lineage each owner's session recorded.
  *
- * S and every fork stay immutable: the provider always forks the chosen session.
+ * A node forks the chosen session, so others can start from the same point. The exception is
+ * a provider whose forks lose the prompt cache: there a node may continue the session in
+ * place when nothing else can start from it ({@link isOnlyConsumer}).
  */
 import type {
   DagNode,
-  LoopGroupNode,
+  LoopNode,
   NamedSessionRecord,
   NodeContext,
   SessionCursor,
   SessionLineageEntry,
 } from '../schemas';
-import { isLoopGroupNode, isNodeContextResume, isNodeContextSame } from '../schemas';
+import {
+  isAgentNode,
+  isLoopNode,
+  isNodeContextResume,
+  isNodeContextSame,
+  nodeUsesPersistedScope,
+} from '../schemas';
+import { readComposedMeta } from '../compiled-command';
+import { transitiveDepsLookup } from '../depends-on';
 
 /**
  * The resumers of a source a point in the graph has seen. Each tip is a chain of session
@@ -37,11 +47,11 @@ export interface ResumeLineage {
   resolved: readonly string[];
 }
 
-/** A node's starting point for its source: the key it forks, and the branches it gave up. */
+/** A node's starting point for its source: its key, and the branches the node gave up. */
 export interface ResumeFork {
-  /** The handle key to fork: the shared chain's last key, or the source itself. */
+  /** The handle key to start from: the shared chain's last key, or the source itself. */
   forkKey: string;
-  /** The chain the fork point ends, after the source. */
+  /** The chain the starting point ends, after the source. */
   chain: readonly string[];
   dropped: readonly string[];
 }
@@ -49,7 +59,7 @@ export interface ResumeFork {
 export const SOURCE_LINEAGE: ResumeLineage = { tips: [[]], resolved: [] };
 
 /**
- * A loop_group body node owns a private session cursor continued across iterations when
+ * A loop body node owns a private session cursor continued across iterations when
  * it resumes a source outside its own body, or declares `context: same`. A same-body
  * source is forked afresh in every iteration, so its consumer never owns a cursor.
  */
@@ -62,13 +72,13 @@ export function ownsBodySessionCursor(
 }
 
 /**
- * Reserved step marker for a loop group's exported session. Authored node ids may not
+ * Reserved step marker for a loop's exported session. Authored node ids may not
  * contain it, so an export key never equals a node id or a step path.
  */
 export const RESUME_EXPORT_MARKER = '__archon_resume__';
 
 /**
- * The one spelling of the handle key under which a completed loop group passes on its
+ * The one spelling of the handle key under which a completed loop passes on its
  * session for `sourceId`. Its checkpoint row has the same key after the group's step prefix.
  */
 export function exportedSessionKey(groupId: string, sourceId: string): string {
@@ -76,8 +86,8 @@ export function exportedSessionKey(groupId: string, sourceId: string): string {
 }
 
 /**
- * The checkpoint row a top-level group's export is stored under: its handle key plus the
- * group invocation that published it. Run resume restores only the row of the invocation
+ * The checkpoint row a top-level loop's export is stored under: its handle key plus the
+ * loop invocation that published it. Run resume restores only the row of the invocation
  * whose completion it restores, so an earlier invocation's export cannot outlive a later
  * one that exported nothing (the store keeps rows; it does not delete them).
  */
@@ -94,25 +104,25 @@ export function isExportedSessionKey(key: string): boolean {
 }
 
 /**
- * Clear every exported session key a loop group owns from both the current scope's
- * handles and any enclosing body's persisted cursors. Used whenever a group invocation
+ * Clear every exported session key a loop owns from both the current scope's
+ * handles and any enclosing body's persisted cursors. Used whenever a loop invocation
  * finishes without completing (skipped or failed), before publishing a new completion's
- * exports, or when a cached group result is invalidated on resume.
+ * exports, or when a cached loop result is invalidated on resume.
  */
-export function clearGroupExports(
-  group: LoopGroupNode,
+export function clearLoopExports(
+  loop: LoopNode,
   handles: Map<string, SessionCursor> | undefined,
   bodyCursors?: Map<string, SessionCursor> | undefined
 ): void {
-  for (const sourceId of exportableSources(group)) {
-    const key = exportedSessionKey(group.id, sourceId);
+  for (const sourceId of exportableSources(loop)) {
+    const key = exportedSessionKey(loop.id, sourceId);
     handles?.delete(key);
     bodyCursors?.delete(key);
   }
 }
 
 /**
- * Forget the sessions a node left under its keys: its own, and a group's exports. Used
+ * Forget the sessions a node left under its keys: its own, and a loop's exports. Used
  * when its prior success is discarded, so it leaves one again only by completing again.
  */
 export function deleteSessionsOf(
@@ -120,51 +130,51 @@ export function deleteSessionsOf(
   node: DagNode
 ): void {
   handles?.delete(node.id);
-  if (isLoopGroupNode(node)) clearGroupExports(node, handles);
+  if (isLoopNode(node)) clearLoopExports(node, handles);
 }
 
-/** Every source a node inside the group resumes, nested groups included. */
-export function sourcesResumedWithin(group: LoopGroupNode): ReadonlySet<string> {
+/** Every source a node inside the loop resumes, nested loops included. */
+export function sourcesResumedWithin(loop: LoopNode): ReadonlySet<string> {
   const sources = new Set<string>();
   const walk = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
       if (isNodeContextResume(node.context)) sources.add(node.context.resume);
-      if (isLoopGroupNode(node)) walk(node.loop_group.nodes);
+      if (isLoopNode(node)) walk(node.loop.nodes);
     }
   };
-  walk(group.loop_group.nodes);
+  walk(loop.loop.nodes);
   return sources;
 }
 
-/** The sources a group can export a session for: resumed inside it, defined outside it. */
-export function exportableSources(group: LoopGroupNode): readonly string[] {
+/** The sources a loop can export a session for: resumed inside it, defined outside it. */
+export function exportableSources(loop: LoopNode): readonly string[] {
   const inside = new Set<string>();
   const walk = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
       inside.add(node.id);
-      if (isLoopGroupNode(node)) walk(node.loop_group.nodes);
+      if (isLoopNode(node)) walk(node.loop.nodes);
     }
   };
-  walk(group.loop_group.nodes);
-  return [...sourcesResumedWithin(group)].filter(sourceId => !inside.has(sourceId));
+  walk(loop.loop.nodes);
+  return [...sourcesResumedWithin(loop)].filter(sourceId => !inside.has(sourceId));
 }
 
-/** A session a group body ended with for one source, under the key that names it. */
-export interface GroupTip {
+/** A session a loop body ended with for one source, under the key that names it. */
+export interface LoopTip {
   key: string;
   cursor: SessionCursor;
 }
 
 /**
- * What a completed group passes on for one source, from the sessions its body ended with:
- * a direct owner's final cursor, or a nested group's export. Each tip's chain is its
+ * What a completed loop passes on for one source, from the sessions its body ended with:
+ * a direct owner's final cursor, or a nested loop's export. Each tip's chain is its
  * recorded lineage plus itself, compared by session id, and tips are absorbed by
  * {@link absorb} against every session another tip's chain gave up (`resolves`). One chain left is the export. Diverged chains export their last shared
- * session, and every tip is dropped; when they share nothing beyond the session the group
- * was entered with (`entry`), the group exports nothing and its entry passes through.
+ * session, and every tip is dropped; when they share nothing beyond the session the loop
+ * was entered with (`entry`), the loop exports nothing and its entry passes through.
  */
-export function resolveGroupExport(
-  tips: readonly GroupTip[],
+export function resolveLoopExport(
+  tips: readonly LoopTip[],
   entry: SessionCursor | undefined
 ): { exported?: SessionCursor; dropped: readonly string[] } {
   const resolved = new Set(tips.flatMap(({ cursor }) => cursor.resolves ?? []));
@@ -218,31 +228,31 @@ function cursorAt(
   };
 }
 
-/** The lineage a session forked under `key` from `forked` descends from. */
+/** The lineage of a session that started under `key` from `forked`. */
 function forkedLineage(key: string, forked: SessionCursor): SessionLineageEntry[] {
   return [...(forked.lineage ?? []), lineageEntry(key, forked)];
 }
 
 /**
- * A completed group's exports, one per exportable source with a resolved session, and the
+ * A completed loop's exports, one per exportable source with a resolved session, and the
  * branches it dropped. `bodyCursors` holds the body's direct owner cursors and its nested
- * groups' exports; `entryHandle(S)` is the session the group was reached with for S.
+ * loops' exports; `entryHandle(S)` is the session the loop was reached with for S.
  */
-export function groupExports(
-  group: LoopGroupNode,
+export function loopExports(
+  loop: LoopNode,
   bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
   entryHandle: (sourceId: string) => SessionCursor | undefined
 ): {
   exports: readonly { key: string; sourceId: string; cursor: SessionCursor }[];
   dropped: readonly string[];
 } {
-  const bodyNodes = group.loop_group.nodes;
+  const bodyNodes = loop.loop.nodes;
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
   const exports: { key: string; sourceId: string; cursor: SessionCursor }[] = [];
   const dropped: string[] = [];
-  for (const sourceId of exportableSources(group)) {
+  for (const sourceId of exportableSources(loop)) {
     const tipKeys = bodyNodes.flatMap(n =>
-      isLoopGroupNode(n)
+      isLoopNode(n)
         ? [exportedSessionKey(n.id, sourceId)]
         : isNodeContextResume(n.context) &&
             n.context.resume === sourceId &&
@@ -254,11 +264,11 @@ export function groupExports(
       const cursor = bodyCursors?.get(key);
       return cursor === undefined ? [] : [{ key, cursor }];
     });
-    const result = resolveGroupExport(tips, entryHandle(sourceId));
+    const result = resolveLoopExport(tips, entryHandle(sourceId));
     dropped.push(...result.dropped);
     if (result.exported !== undefined) {
       exports.push({
-        key: exportedSessionKey(group.id, sourceId),
+        key: exportedSessionKey(loop.id, sourceId),
         sourceId,
         cursor: result.exported,
       });
@@ -271,7 +281,7 @@ export function groupExports(
  * The lineage `nodeId` starts from for `sourceId`, within one scope's `nodes`.
  * `leftSession(key)` holds when that key completed and left a session a later node may
  * fork. `entry` is the lineage the scope starts from: the source at top level, and inside
- * a loop_group body the lineage the group itself was reached with.
+ * a loop body the lineage the loop itself was reached with.
  */
 export function lineageAt(
   nodes: readonly DagNode[],
@@ -283,7 +293,7 @@ export function lineageAt(
   return scopeLineage(nodes, sourceId, leftSession, entry).at(nodeId);
 }
 
-/** The point `nodeId`, which resumes `sourceId`, forks. See {@link lineageAt}. */
+/** The point `nodeId`, which resumes `sourceId`, starts from. See {@link lineageAt}. */
 export function resolveResumeLineage(
   nodes: readonly DagNode[],
   nodeId: string,
@@ -321,7 +331,7 @@ function sessionChain(cursor: SessionCursor): string[] {
  * (`ownerCursor`) forks that turn; any other node forks the point the graph resolves.
  * `record` is what the session it completes in stores on its cursor: the sessions it was
  * forked from, and the sessions of every branch reaching it that it does not continue, so
- * a group export treats it as their join (`resolveGroupExport`). Undefined when the key to
+ * a loop export treats it as their join (`resolveLoopExport`). Undefined when the key to
  * fork left no session, which the caller reports.
  */
 export function namedStart(
@@ -355,6 +365,88 @@ export function namedStart(
       ...(resolves.length > 0 ? { resolves } : {}),
     },
   };
+}
+
+/**
+ * Whether an agent node that names no session of its own continues the one of the agent node
+ * before it. Parallel layers always start fresh, and so does `context: fresh`.
+ *
+ * The first AI node of a composed workflow starts fresh too (#1764, #5740). Standalone, no
+ * session exists before that node; composed, it would silently pick up the session of
+ * whatever the parent ran before it, so the same file would behave differently depending on
+ * who composed it. `context: 'shared'` opts out, for an author who wants the parent's thread
+ * to continue into the block.
+ */
+export function inheritsSequentialSession(node: DagNode, isParallelLayer: boolean): boolean {
+  if (!isAgentNode(node) || isParallelLayer) return false;
+  const { context } = node;
+  if (context === 'fresh' || isNodeContextSame(context) || isNodeContextResume(context)) {
+    return false;
+  }
+  return context === 'shared' || readComposedMeta(node)?.blockSessionStart !== true;
+}
+
+/**
+ * Whether the loaded workflow shows that no node but `nodeId` can start from the session
+ * `fork` names, so adding a turn to it changes what nobody else reads. Nodes that resume the
+ * same source one after the other take turns on it, which is what keeps a chain on one
+ * session. A loop takes its turn too: it has ended before a node after it starts, and its
+ * body always forks. Any other way to reach the session, now or in a later run, answers false.
+ */
+export function isOnlyConsumer(
+  layers: readonly (readonly DagNode[])[],
+  nodeId: string,
+  sourceId: string,
+  fork: ResumeFork,
+  workflowPersistSessions: boolean
+): boolean {
+  if (fork.dropped.length > 0) return false;
+  const nodes = layers.flat();
+  const start = nodes.find(node => node.id === fork.forkKey);
+  if (start === undefined || !isAgentNode(start)) return false;
+  if (isNodeContextSame(start.context) || nodeUsesPersistedScope(start, workflowPersistSessions)) {
+    return false;
+  }
+
+  // A later node reaches the session by naming its node, or the source that node resumed.
+  const names = new Set([start.id]);
+  if (isNodeContextResume(start.context)) names.add(start.context.resume);
+  const upstreamOf = transitiveDepsLookup(nodes);
+  const upstream = upstreamOf(nodeId);
+  const mayStartThere = (other: DagNode): boolean => {
+    if (other.id === nodeId) return false;
+    const otherUpstream = upstreamOf(other.id);
+    if (!otherUpstream.has(start.id)) return false;
+    const takesTurns = otherUpstream.has(nodeId) || upstream.has(other.id);
+    return resumedSources(other).some(
+      source => names.has(source) && !(source === sourceId && takesTurns)
+    );
+  };
+  return !nodes.some(mayStartThere) && !sequentiallyInherited(layers, start.id, nodeId);
+}
+
+function resumedSources(node: DagNode): readonly string[] {
+  if (isLoopNode(node)) return [...sourcesResumedWithin(node)];
+  return isNodeContextResume(node.context) ? [node.context.resume] : [];
+}
+
+/**
+ * Whether a node between `startId` and `nodeId` could continue `startId`'s session as the one
+ * before it. A parallel layer ends the sequence.
+ */
+function sequentiallyInherited(
+  layers: readonly (readonly DagNode[])[],
+  startId: string,
+  nodeId: string
+): boolean {
+  const layerOf = (id: string): number => layers.findIndex(l => l.some(node => node.id === id));
+  const first = layerOf(startId);
+  if ((layers[first]?.length ?? 0) > 1) return false;
+  for (const layer of layers.slice(first + 1, layerOf(nodeId))) {
+    if (layer.length > 1) return false;
+    if (layer.some(node => inheritsSequentialSession(node, false))) return true;
+  }
+  return false;
 }
 
 /** Where a lineage meets: its tips' longest common prefix; every tip beyond it is dropped. */
@@ -397,8 +489,8 @@ function scopeLineage(
       if (node.context.resume === sourceId && leftSession(nodeId)) {
         result = joined(before, sourceId, nodeId);
       }
-    } else if (node !== undefined && isLoopGroupNode(node)) {
-      // A group's own export, chosen from what its owners actually forked.
+    } else if (node !== undefined && isLoopNode(node)) {
+      // A loop's own export, chosen from what its owners actually forked.
       const exportKey = exportedSessionKey(nodeId, sourceId);
       if (leftSession(exportKey)) result = joined(before, sourceId, exportKey);
     }
@@ -409,7 +501,7 @@ function scopeLineage(
   return { at };
 }
 
-/** What a resumer (or a group's export) under `key` passes on: one chain, its branches resolved. */
+/** What a resumer (or a loop's export) under `key` passes on: one chain, its branches resolved. */
 function joined(before: ResumeLineage, sourceId: string, key: string): ResumeLineage {
   const fork = forkOf(before, sourceId);
   return {
@@ -442,7 +534,7 @@ function givenUp(chains: readonly (readonly string[])[], kept: readonly string[]
 }
 
 /**
- * The one absorption rule, for key chains in the graph and session chains in a group's
+ * The one absorption rule, for key chains in the graph and session chains in a loop's
  * export. A chain ending in an id some join gave up is a step of a resolved branch, so the
  * join absorbs it. A chain that is a prefix of another is absorbed by it: the longer one
  * holds its turns. Diverged chains that are neither all stay.

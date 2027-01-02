@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { IPlatformAdapter, Conversation, Codebase, AttachedFile } from '../types';
 import { ConversationNotFoundError } from '../types';
 import * as db from '../db/conversations';
@@ -5,7 +6,12 @@ import * as codebaseDb from '../db/codebases';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { getDefaultRemote, syncWorkspace, toBranchName, toRepoPath } from '@archon/git';
 import type { WorkspaceSyncResult } from '@archon/git';
-import { discoverWorkflowsWithConfig, liveSourceRoots } from '@archon/workflows/workflow-discovery';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type LiveWorkflowSourceRoots,
+} from '@archon/workflows/workflow-source';
 import type { WorkflowWithSource, WorkflowLoadError } from '@archon/workflows/schemas/workflow';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { loadConfig, loadRepoConfig } from '../config/config-loader';
@@ -13,9 +19,7 @@ import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
 import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
-import { listEventsForRuns } from '../db/workflow-events';
-import { readRunLimit, type LimitFailure } from '@archon/workflows/node-record-reader';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { readRunNeeds, type RunNeedsSource } from '@archon/workflows/run-needs';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
 import { getLog } from './agent-log';
@@ -86,6 +90,9 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, errorType: err.constructor.name }, 'global_workflow_discovery_failed');
+    tellOperator(
+      `The install's workflows could not be listed, so chat cannot start them: ${err.message}`
+    );
   }
 
   if (conversation.codebase_id) {
@@ -93,6 +100,9 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
       codebase = await codebaseDb.getCodebase(conversation.codebase_id);
     } catch (error) {
       getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+      tellOperator(
+        `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+      );
     }
   }
   if (codebase) {
@@ -102,28 +112,73 @@ export async function discoverAllWorkflows(conversation: Conversation): Promise<
     // as it does for a run start, instead of listing no repository workflows.
     const loadedConfig = await loadConfig(workflowCwd);
     config = loadedConfig;
-    try {
-      // Read workflows from the authoring repo rather than copying its `.archon` into
-      // this worktree first. Config still comes from `workflowCwd` — settings belong to
-      // the workspace being acted on.
-      const workflowSourceRoot = await resolveWorkflowSourceRoot(workflowCwd);
-      const repoResult = await discoverWorkflowsWithConfig(
-        workflowCwd,
-        () => Promise.resolve(loadedConfig),
-        workflowSourceRoot === undefined ? undefined : liveSourceRoots(workflowSourceRoot)
-      );
-      const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
-      for (const rw of repoResult.workflows) {
-        workflowMap.set(rw.workflow.name, rw);
+    const sourceRoots = await repositorySourceRoots(workflowCwd, loadedConfig);
+    if (sourceRoots !== undefined) {
+      try {
+        const repoResult = await discoverWorkflowsWithConfig(workflowCwd, loadConfig, sourceRoots);
+        const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
+        for (const rw of repoResult.workflows) {
+          workflowMap.set(rw.workflow.name, rw);
+        }
+        workflows = Array.from(workflowMap.values());
+        allErrors.push(...repoResult.errors);
+      } catch (error) {
+        getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+        tellOperator(
+          `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+        );
       }
-      workflows = Array.from(workflowMap.values());
-      allErrors.push(...repoResult.errors);
-    } catch (error) {
-      getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
     }
   }
 
   return { workflows, errors: allErrors, syncResult, syncError, config, codebase, remote };
+}
+
+/**
+ * The workflow `name` as project `codebaseId` has it now, for the notices of a start: the turn's
+ * own list is of the conversation's current project, which a start may leave. Undefined when
+ * there is none or it cannot be read; the start then goes on without notices and gives its own
+ * refusal.
+ */
+export async function projectWorkflow(
+  codebaseId: string,
+  name: string
+): Promise<WorkflowWithSource | undefined> {
+  try {
+    const codebase = await codebaseDb.getCodebase(codebaseId);
+    if (codebase === null) return undefined;
+    const { workflows } = await discoverWorkflowsWithConfig(codebase.default_cwd, loadConfig);
+    return workflows.find(({ workflow }) => workflow.name === name);
+  } catch (error) {
+    getLog().warn({ err: error as Error, codebaseId }, 'start_notice_discovery_failed');
+    return undefined;
+  }
+}
+
+/**
+ * Where the repository's workflows are read: the authoring repo, rather than a copy of its
+ * `.archon` in this worktree, under that repo's own source settings, as a started run reads
+ * them. `config` is `cwd`'s, which governs everything else. Undefined, with a warning, when
+ * the authoring repo cannot be told. Its config failing to load is thrown: it fails the turn,
+ * as `cwd`'s does.
+ */
+async function repositorySourceRoots(
+  cwd: string,
+  config: MergedConfig
+): Promise<LiveWorkflowSourceRoots | undefined> {
+  let sourceRoot: string | undefined;
+  try {
+    sourceRoot = await resolveWorkflowSourceRoot(cwd);
+  } catch (error) {
+    getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
+    tellOperator(
+      `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
+    );
+    return undefined;
+  }
+  return sourceRoot === undefined
+    ? liveSourceRoots(cwd, workflowSourceConfigFrom(config))
+    : liveSourceRoots(sourceRoot, workflowSourceConfigFrom(await loadConfig(sourceRoot)));
 }
 
 async function syncCodebaseBeforeDiscovery(
@@ -166,6 +221,7 @@ async function syncCodebaseBeforeDiscovery(
       const error = err as Error;
       syncError = error.message;
       getLog().warn({ err: error, codebaseId: codebase.id }, 'workspace.sync_failed');
+      tellOperator(`The project could not be brought up to date with its remote: ${error.message}`);
     }
   }
   return { syncResult, syncError, remote };
@@ -232,6 +288,9 @@ export async function loadWorkflowResultContext(
       { err: error as Error, conversationId },
       'orchestrator.workflow_context_fetch_failed'
     );
+    tellOperator(
+      `The results of earlier runs could not be read, so the assistant does not see them: ${(error as Error).message}`
+    );
     // Non-critical — continue without context
   }
   return workflowContext;
@@ -245,7 +304,9 @@ export async function loadWorkflowResultContext(
 export async function loadPausedGateContext(
   platform: IPlatformAdapter,
   conversation: Conversation,
-  conversationId: string
+  conversationId: string,
+  /** The attention queue the host's operator tools read, which says what the run needs. */
+  host: { readonly queue: RunNeedsSource }
 ): Promise<string | undefined> {
   const pausedGateRun = await workflowDb.getPausedWorkflowRun(
     conversation.id,
@@ -255,7 +316,7 @@ export async function loadPausedGateContext(
     ? formatPausedGateSection({
         run: pausedGateRun,
         surface: platform,
-        limit: await readPausedGateLimit(pausedGateRun, conversationId),
+        needs: await readRunNeeds(host.queue, pausedGateRun),
       }) || undefined
     : undefined;
   if (pausedGateContext !== undefined) {
@@ -269,25 +330,6 @@ export async function loadPausedGateContext(
     );
   }
   return pausedGateContext;
-}
-
-/**
- * What a paused run's usage-limit wait waits for. Best-effort like the rest of the context: a
- * failed read is logged and the section names no credential, which offers no switch.
- */
-async function readPausedGateLimit(
-  run: WorkflowRun,
-  conversationId: string
-): Promise<LimitFailure | undefined> {
-  try {
-    return await readRunLimit({ listEventsForRuns }, run);
-  } catch (error) {
-    getLog().warn(
-      { err: error as Error, conversationId, workflowRunId: run.id },
-      'orchestrator.paused_gate_limit_read_failed'
-    );
-    return undefined;
-  }
 }
 
 /** Build the user-facing prompt with message and optional contexts */
@@ -306,7 +348,8 @@ export function buildFullPrompt(
       ? '\n\n---\n\n## Attached Files\n\nThe user has uploaded the following files. Use your file reading tools (Read, View) to access them:\n\n' +
         attachedFiles
           .map(f => `- ${f.name} (${f.mimeType}, ${String(f.size)} bytes): ${f.path}`)
-          .join('\n')
+          .join('\n') +
+        '\n\nThese copies are deleted when your reply ends, so do not pass their paths to a run. A run you start with the `runStart` tool gets its own copies and is told where they are. A run started any other way gets none.'
       : '';
 
   const workflowContextSuffix = workflowContext ? '\n\n---\n\n' + workflowContext : '';

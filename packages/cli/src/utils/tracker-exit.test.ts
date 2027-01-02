@@ -4,18 +4,18 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { createTrackerExit } from './tracker-exit';
+import { createTrackerExit, type ExitTracker } from './tracker-exit';
 
 const CLI_ENTRY = join(import.meta.dir, '../cli.ts');
 
-function recorder(scan: () => Promise<unknown> = async () => []) {
+function recorder(scan: ExitTracker['scan'] = async () => []) {
   const events: string[] = [];
   const exit = createTrackerExit(async () => {
     events.push('activate');
     return {
       scan: async () => {
         events.push('scan');
-        return scan();
+        return scan({ request: true });
       },
     };
   });
@@ -129,6 +129,9 @@ mock.module(${JSON.stringify(join(import.meta.dir, '../commands/tracker.ts'))}, 
     // A command that cannot start, pause or end a run makes no pass.
     const list = cli('workflow', 'list');
     expect(list.status, list.stderr).toBe(0);
+    expect(readFileSync(events, 'utf8')).toBe('activate\nrun\nscan\n');
+    const check = cli('trigger', 'check');
+    expect(check.status, check.stderr).toBe(0);
     expect(readFileSync(events, 'utf8')).toBe('activate\nrun\nscan\n');
   } finally {
     await removeTempTree(root);

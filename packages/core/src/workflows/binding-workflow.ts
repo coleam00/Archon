@@ -18,6 +18,7 @@ import { itemlessStartRefusal } from '@archon/workflows/start-refusal';
 import { resolveInvocationInputs } from '@archon/workflows/utils/workflow-requirements';
 import {
   messageInput,
+  messageText,
   missingInputsText,
   WorkflowInputContractError,
   type StartMessage,
@@ -26,12 +27,18 @@ import {
   findWorkflowLoadError,
   type ResolvedWorkflow,
   type WorkflowLoadResult,
+  type WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 
+import type { BindingRefusal } from './binding-acceptance';
 import { worktreeSettingFiles } from './run-pack-settings';
+import { StartRefusedError } from './start-refused-error';
+import type { OnBindingFile } from './trigger-files';
+import { missingWorkflowFix, ruleFix } from './trigger-fixes';
 
-export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
+/** The discovery entry a start runs, or why it starts nothing. */
+export type StartedWorkflow = WorkflowWithSource | { refused: string };
 
 /**
  * Without `discoveryCwd` the name resolves across every scope. With it, the workflow must
@@ -50,8 +57,8 @@ export function selectStartedWorkflow(
     workflowName,
     discovered.workflows.map(entry => entry.workflow)
   );
-  const scope = discovered.workflows.find(entry => entry.workflow === workflow)?.source;
-  if (workflow && (discoveryCwd === undefined || scope === 'project')) return { workflow };
+  const found = discovered.workflows.find(entry => entry.workflow === workflow);
+  if (found && (discoveryCwd === undefined || found.source === 'project')) return found;
   const loadError = findWorkflowLoadError(discovered.errors, workflowName);
   const failedToLoad = loadError && `workflow '${workflowName}' failed to load: ${loadError.error}`;
   if (discoveryCwd === undefined)
@@ -62,7 +69,7 @@ export function selectStartedWorkflow(
     refused:
       `workflow '${workflowName}' is not in the workflow source ${root}: Archon looked in ` +
       `${join(root, '.archon', 'workflows')}` +
-      (scope ? ` and found it only in the ${scope} scope` : '') +
+      (found ? ` and found it only in the ${found.source} scope` : '') +
       (failedToLoad ? `; ${failedToLoad}` : '') +
       (checkout === undefined
         ? ''
@@ -183,14 +190,36 @@ function startMessage(
 }
 
 /**
- * The binding's authored and event inputs, with the start's message in the input that takes
- * it, checked against the workflow's declared inputs and its pack's settings.
+ * The inputs this start takes over from the run it supersedes, without those it reads anew: the
+ * ones its item fills, and the one its own message fills.
+ */
+function inheritedInputs(
+  overrides: ResourceStartBindingIntent['startOverrides'],
+  workflow: Pick<ResolvedWorkflow, 'inputs'>
+): Record<string, JsonValue> {
+  const itemInputs = unsuppliedItemInputs(workflow, undefined);
+  const fromMessage =
+    messageText(startMessage(overrides)) === undefined
+      ? undefined
+      : messageInput(workflow.inputs)?.name;
+  return Object.fromEntries(
+    Object.entries(overrides?.takenOverInputs ?? {}).filter(
+      ([name]) => name !== fromMessage && !itemInputs.has(name)
+    )
+  );
+}
+
+/**
+ * The binding's authored and event inputs, over those it takes over, with the start's message
+ * in the input that takes it, checked against the workflow's declared inputs and its pack's
+ * settings. `knownAtStart` as in {@link resolveInvocationInputs}.
  */
 export function resolveBindingInputs(
   intent: Pick<ResourceStartBindingIntent, 'eventInputs' | 'startOverrides'> & {
     launch: Pick<ResourceStartBindingIntent['launch'], 'inputs'>;
   },
-  workflow: Pick<ResolvedWorkflow, 'name' | 'inputs' | 'pack'>
+  workflow: Pick<ResolvedWorkflow, 'name' | 'inputs' | 'pack'>,
+  knownAtStart?: ReadonlySet<string>
 ): Record<string, JsonValue> {
   // The declared-input contract passes inputs through to a workflow without `inputs:`, which
   // operator-written literals rely on. Event inputs carry untrusted source content, so
@@ -201,7 +230,7 @@ export function resolveBindingInputs(
     name => !Object.hasOwn(settings, name)
   );
   if (workflow.inputs === undefined && eventInputNames.length > 0) {
-    throw new Error(
+    throw new StartRefusedError(
       `Workflow '${workflow.name}' declares no inputs; a trigger cannot pass event-mapped ` +
         `input${eventInputNames.length === 1 ? '' : 's'} ` +
         quotedList(eventInputNames.sort()) +
@@ -213,8 +242,13 @@ export function resolveBindingInputs(
     // checked against their declared types.
     return resolveInvocationInputs(
       workflow,
-      { ...intent.launch.inputs, ...intent.eventInputs },
-      startMessage(intent.startOverrides)
+      {
+        ...inheritedInputs(intent.startOverrides, workflow),
+        ...intent.launch.inputs,
+        ...intent.eventInputs,
+      },
+      startMessage(intent.startOverrides),
+      knownAtStart
     );
   } catch (error) {
     if (error instanceof WorkflowInputContractError && error.missingRequired.length > 0) {
@@ -236,9 +270,8 @@ export type SuppliedAtStart = { mapped: readonly string[] } | 'at-fire';
 /**
  * Why a start of this binding would be refused for its workflow or its inputs, by the
  * validation the start itself runs (`resolveBindingInputs`). Mapped values are known only
- * when the event happens, so they are checked by name: a placeholder stands in for each,
- * and a name that is only a pack setting is left out, with any launch literal it replaces:
- * its value, and so its type, is known only at the start.
+ * when the event happens, so they are checked by name: a placeholder stands in for each, over
+ * any launch literal it replaces, and the type of a pack setting is left to the start.
  * For `'at-fire'` a missing required input is no problem: the fire may pass it.
  */
 export function startedWorkflowInputProblems(
@@ -248,25 +281,34 @@ export function startedWorkflowInputProblems(
 ): string[] {
   if ('refused' in started) return [started.refused];
   const { workflow } = started;
-  const settings = workflow.pack?.settings ?? {};
   const mapped = supplied === 'at-fire' ? [] : supplied.mapped;
-  const packOnly = (name: string): boolean =>
-    Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name);
-  const eventInputs = Object.fromEntries(
-    mapped.filter(name => !packOnly(name)).map(name => [name, null])
-  );
-  // An event value replaces a launch literal of the same name at the start, so a mapped
-  // pack setting's literal is never what the start checks.
-  const launch = Object.fromEntries(
-    Object.entries(launchInputs ?? {}).filter(
-      ([name]) => !(packOnly(name) && mapped.includes(name))
-    )
-  );
+  const eventInputs = Object.fromEntries(mapped.map(name => [name, null]));
   try {
-    resolveBindingInputs({ launch: { inputs: launch }, eventInputs }, workflow);
+    resolveBindingInputs(
+      { launch: { inputs: launchInputs ?? {} }, eventInputs },
+      workflow,
+      new Set(mapped)
+    );
     return [];
   } catch (error) {
     if (supplied === 'at-fire' && error instanceof BindingMissingInputsError) return [];
     return [(error as Error).message];
   }
+}
+
+/**
+ * What a check refuses about the workflow `file` starts, each with its fix: the workflow is not
+ * there, or the inputs the file gives it are wrong (`startedWorkflowInputProblems`).
+ */
+export function startedWorkflowRefusals(
+  file: Pick<OnBindingFile, 'file' | 'pack' | 'binding'>,
+  started: StartedWorkflow,
+  supplied: SuppliedAtStart
+): BindingRefusal[] {
+  const { launch } = file.binding;
+  const fix = 'refused' in started ? missingWorkflowFix(file, launch.workflowName) : ruleFix(file);
+  return startedWorkflowInputProblems(started, launch.inputs, supplied).map(problem => ({
+    problem,
+    fix,
+  }));
 }

@@ -12,7 +12,7 @@ import {
   composedInputs,
   composedOrigin,
   composedBoundaries,
-  loopGroupNodes,
+  loopOf,
 } from './include-expander.fixtures';
 
 describe('expandWorkflowIncludes — composed-node metadata survives nesting', () => {
@@ -132,7 +132,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     ]);
   });
 
-  test('loop_group body boundaries are renamed when the enclosing block is included again', () => {
+  test('loop body boundaries are renamed when the enclosing block is included again', () => {
     // Regression: lifecycle → ship → deliver. deliver's corrections loop body carried
     // ship-level boundary ids ('gate-direct'); including ship into lifecycle renamed the
     // top-level nodes to 'ship__gate-direct' but left the body's boundary untouched, so
@@ -142,7 +142,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       {
         id: 'loop',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'test 1 = 1',
           max_iterations: 1,
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -167,7 +167,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, middle, top));
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('top')!, 'outer__inner__loop');
-    const body = loopGroupNodes(loop)?.find(node => node.id === 'body');
+    const body = loopOf(loop)?.nodes.find(node => node.id === 'body');
     expect(composedBoundaries(body)?.map(boundary => boundary.boundary)).toEqual([
       { includeId: 'outer', workflow: 'middle' },
       { includeId: 'outer__inner', workflow: 'leaf' },
@@ -196,7 +196,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       'middle',
       ['first', 'second'].map(id => ({
         id,
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
@@ -217,13 +217,13 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, middle, top));
     expect(errors).toHaveLength(0);
     for (const id of ['first', 'second']) {
-      const group = nodeById(workflows.get('middle')!, id);
-      const local = loopGroupNodes(group)?.[0];
+      const loop = nodeById(workflows.get('middle')!, id);
+      const local = loopOf(loop)?.nodes[0];
       expect(composedBoundaries(local)?.map(b => b.boundary)).toEqual([
         { includeId: `${id}.review`, workflow: 'leaf' },
       ]);
-      const outerGroup = nodeById(workflows.get('top')!, `outer__${id}`);
-      const nested = loopGroupNodes(outerGroup)?.[0];
+      const outerLoop = nodeById(workflows.get('top')!, `outer__${id}`);
+      const nested = loopOf(outerLoop)?.nodes[0];
       expect(composedBoundaries(nested)?.map(b => b.boundary)).toEqual([
         { includeId: 'outer', workflow: 'middle' },
         { includeId: `outer__${id}.review`, workflow: 'leaf' },
@@ -235,7 +235,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const leaf = wf('leaf', [{ id: 'work', bash: 'exit 99' }]);
     const nested = {
       id: 'two',
-      loop_group: {
+      loop: {
         until_bash: 'true',
         max_iterations: 1,
         nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
@@ -246,22 +246,22 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       [
         {
           id: 'one.two',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
           },
         },
-        { id: 'one', loop_group: { until_bash: 'true', max_iterations: 1, nodes: [nested] } },
+        { id: 'one', loop: { until_bash: 'true', max_iterations: 1, nodes: [nested] } },
       ],
       { inputs: { route: { default: 'stop' } } }
     );
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, parent));
     expect(errors).toEqual([]);
     const expanded = workflows.get('parent')!;
-    const dotted = loopGroupNodes(nodeById(expanded, 'one.two'))?.[0];
-    const inner = loopGroupNodes(nodeById(expanded, 'one'))?.[0];
-    const nestedWork = loopGroupNodes(inner)?.[0];
+    const dotted = loopOf(nodeById(expanded, 'one.two'))?.nodes[0];
+    const inner = loopOf(nodeById(expanded, 'one'))?.nodes[0];
+    const nestedWork = loopOf(inner)?.nodes[0];
     expect(composedBoundaries(dotted)?.[0]?.boundary).toEqual({
       includeId: 'one%2Etwo.review',
       workflow: 'leaf',
@@ -283,7 +283,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     expect(errors).toEqual([]);
     const staticOwner = composedBoundaries(
       nodeById(workflows.get('top')!, 'batch__item-a__review__work')
-    )?.[0]?.boundary.includeId;
+    )?.at(-1)?.boundary.includeId;
     const owners = [staticOwner];
     for (const [id, identity] of [
       ['batch', 'item-a'],
@@ -308,7 +308,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
         undefined
       );
       if ('error' in expanded) throw new Error(expanded.error);
-      owners.push(composedBoundaries(expanded.nodes[1])?.[0]?.boundary.includeId);
+      owners.push(composedBoundaries(expanded.nodes[1])?.at(-1)?.boundary.includeId);
     }
     expect(owners).toEqual([
       'batch%5F%5Fitem-a__review',
@@ -347,18 +347,21 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
         composedBoundaries(
           expanded.nodes.find(n => n.id === `batch__${identity}__review__work`)
         )?.map(b => b.boundary)
-      ).toEqual([{ includeId: `${includeId}__review`, workflow: 'leaf' }]);
+      ).toEqual([
+        { includeId, workflow: 'middle' },
+        { includeId: `${includeId}__review`, workflow: 'leaf' },
+      ]);
     }
   });
 
-  test("a loop_group body boundary gets the block's input substituted in its gate", () => {
+  test("a loop body boundary gets the block's input substituted in its gate", () => {
     // A block that gates an include on one of its own inputs: the caller binds the input
     // to a node output. The loop body's copy of that gate kept `$INPUTS.route`, which
     // cannot be evaluated, so every body node was skipped on the first iteration.
     const leaf = wf('leaf', [
       {
         id: 'loop',
-        loop_group: {
+        loop: {
           until_bash: 'test 1 = 1',
           max_iterations: 1,
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -381,7 +384,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, middle, top));
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('top')!, 'outer__inner__loop');
-    const body = loopGroupNodes(loop)?.find(node => node.id === 'body');
+    const body = loopOf(loop)?.nodes.find(node => node.id === 'body');
     expect(composedBoundaries(body)?.at(-1)?.when).toBe("$pick.output == 'run'");
   });
 });
@@ -424,11 +427,11 @@ describe('expandWorkflowIncludes — composed attention waits carry their origin
     expect(composedOrigin(nodeById(workflows.get('parent')!, 'gate'))).toBeUndefined();
   });
 
-  test('a composed wait nested inside a loop_group body is stamped too', () => {
+  test('a composed wait nested inside a loop body is stamped too', () => {
     const block = wf('lg-gate-blk', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'gate', wait: { attention: 'Approve?' } }],
@@ -438,8 +441,8 @@ describe('expandWorkflowIncludes — composed attention waits carry their origin
     const parent = wf('parent', [{ id: 'inc', include: 'lg-gate-blk' }]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toHaveLength(0);
-    const group = nodeById(workflows.get('parent')!, 'inc__group');
-    expect(composedOrigin(loopGroupNodes(group)?.[0])).toBe('lg-gate-blk');
+    const loop = nodeById(workflows.get('parent')!, 'inc__group');
+    expect(composedOrigin(loopOf(loop)?.nodes[0])).toBe('lg-gate-blk');
   });
 });
 
@@ -450,7 +453,7 @@ describe('describeExecutionNode — an included node names where it was written'
       {
         id: 'lg',
         depends_on: ['x'],
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'body', prompt: 'go', depends_on: [] }],
@@ -475,7 +478,7 @@ describe('describeExecutionNode — an included node names where it was written'
     );
     const lg = nodeById(expanded, 'outer__inner__lg')!;
     expect(descriptorOrigin(describeExecutionNode(lg))?.nodeId).toBe('lg');
-    expect(descriptorOrigin(describeExecutionNode(loopGroupNodes(lg)![0]!))).toEqual({
+    expect(descriptorOrigin(describeExecutionNode(loopOf(lg)!.nodes[0]!))).toEqual({
       nodeId: 'body',
       workflow: 'grandchild',
       includes: ['outer', 'inner'],

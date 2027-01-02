@@ -104,7 +104,7 @@ describe('run credential preflight', () => {
           id: 'group',
           provider: 'pi',
           model: 'openai/gpt',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'true',
             nodes: [
@@ -112,7 +112,7 @@ describe('run credential preflight', () => {
               {
                 id: 'nested',
                 provider: 'claude',
-                loop_group: {
+                loop: {
                   max_iterations: 2,
                   until_bash: 'true',
                   nodes: [{ id: 'leaf', prompt: 'd' }],
@@ -164,23 +164,30 @@ describe('run credential preflight', () => {
     expect(deps.selectRunCredential).not.toHaveBeenCalled();
   });
 
-  test.each([
-    { state: 'unusable', source: 'archon', evidence: 'cannot read' },
-    { state: 'not_checked', source: 'archon' },
-  ] satisfies CredentialStatus[])(
-    'stored $state blocks without native fallback and names the provider',
-    async status => {
-      const workflow = makeTestResolvedWorkflow({ name: 'ai' });
-      const { deps, checkCredential } = fixture();
-      deps.selectRunCredential.mockResolvedValue(stored(async () => status));
-      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
-      await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
-        "provider 'claude' (vendor 'anthropic')"
-      );
-      expect(checkCredential).not.toHaveBeenCalled();
-      expect(deps.selectRunCredential).toHaveBeenCalledWith('cb', 'anthropic');
-    }
-  );
+  test('an unusable stored credential blocks without native fallback and names the provider', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture();
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'unusable', source: 'archon', evidence: 'cannot read' }))
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
+    await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
+      "provider 'claude' (vendor 'anthropic')"
+    );
+    expect(checkCredential).not.toHaveBeenCalled();
+    expect(deps.selectRunCredential).toHaveBeenCalledWith('cb', 'anthropic');
+  });
+
+  test('a stored setup token, whose expiry nobody can see, starts the run', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture();
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'not_checked', source: 'archon' }), 'oauth')
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
+    expect((await assertRunCredentials(deps, prepared, { cwd: '/p' })).credentials).toEqual([]);
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
 
   test('a stored check that cannot decide passes as connected, without native fallback', async () => {
     const workflow = makeTestResolvedWorkflow({ name: 'ai' });
@@ -564,7 +571,8 @@ test('continuation retains launch AI values while native settings and environmen
   const resumed = await prepareRunAiConfiguration(deps, workflow, '/changed', {
     continuationRun: savedRun(metadata),
   });
-  expect(resumed.aiProfile).toEqual(launch.aiProfile);
+  // A record does not say which layer set a name.
+  expect(resumed.aiProfile).toEqual({ ...launch.aiProfile, setBy: undefined });
   expect(resumed.scope).toEqual(launch.scope);
   expect(resumed.config.assistant).toBe('claude');
   // Widen to the providers' own shapes: native settings ride beyond WorkflowConfig's view.
@@ -633,7 +641,7 @@ test('a recorded configuration with keys this binary does not know resumes and a
       { aiConfigurationRun: savedRun(metadata) },
     ]) {
       const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', options);
-      expect(prepared.aiProfile).toEqual(launch.aiProfile);
+      expect(prepared.aiProfile).toEqual({ ...launch.aiProfile, setBy: undefined });
       expect(prepared.scope).toEqual(launch.scope);
       expect(prepared.config.assistant).toBe(launch.config.assistant);
       expect(prepared.config.assistants).toEqual(launch.config.assistants);
@@ -1156,7 +1164,7 @@ test('an unset default permits deterministic nodes and explicitly selected AI no
     nodes: [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'true',
           nodes: [
@@ -1320,7 +1328,7 @@ describe('model effort preflight', () => {
     );
   });
 
-  test("a loop body that inherits its group's tier is blamed on that tier", async () => {
+  test("a loop body that inherits its loop's tier is blamed on that tier", async () => {
     const { deps } = effortFixture();
     const workflow = makeTestResolvedWorkflow({
       name: 'looped',
@@ -1328,7 +1336,7 @@ describe('model effort preflight', () => {
         {
           id: 'group',
           model: 'large',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'true',
             nodes: [{ id: 'body', prompt: 'b' }],

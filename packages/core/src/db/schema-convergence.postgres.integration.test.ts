@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import { PostgresAdapter } from './adapters/postgres';
@@ -302,7 +303,7 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
     });
   });
 
-  test('an existing database without the dashboard run indexes gains both', async () => {
+  test('an older database gains both dashboard run indexes, and loses the one they replace', async () => {
     const dashboardIndexes = async (): Promise<{ index: string; columns: string[] }[]> =>
       (
         await scratch.query<{ index: string; columns: string[] }>(
@@ -317,22 +318,30 @@ describe.skipIf(!baseUrl)('PostgreSQL schema convergence and conflict retry', ()
            -- listing, so (codebase_id) INCLUDE (started_at) must not pass for the sort index.
            WHERE k.ord <= x.indnkeyatts
              AND t.relname = 'remote_agent_workflow_runs'
-             AND i.relname IN ('idx_workflow_runs_codebase_started', 'idx_workflow_runs_codebase_status')
+             AND i.relname LIKE 'idx_workflow_runs_codebase_sta%'
            GROUP BY i.relname
            ORDER BY i.relname`
         )
       ).rows;
     await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_started');
-    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status');
+    await scratch.query('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status_started');
+    await scratch.query(
+      'CREATE INDEX idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
+    );
     // An older build's fingerprint: the next boot re-applies the bundled schema.
     await scratch.query('UPDATE remote_agent_schema_version SET schema_fingerprint = NULL');
-    expect(await dashboardIndexes()).toEqual([]);
+    expect(await dashboardIndexes()).toEqual([
+      { index: 'idx_workflow_runs_codebase_status', columns: ['codebase_id', 'status'] },
+    ]);
 
     await boot();
 
     expect(await dashboardIndexes()).toEqual([
       { index: 'idx_workflow_runs_codebase_started', columns: ['codebase_id', 'started_at'] },
-      { index: 'idx_workflow_runs_codebase_status', columns: ['codebase_id', 'status'] },
+      {
+        index: 'idx_workflow_runs_codebase_status_started',
+        columns: ['codebase_id', 'status', 'started_at'],
+      },
     ]);
   });
 

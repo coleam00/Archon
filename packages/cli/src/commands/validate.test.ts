@@ -26,12 +26,19 @@ mock.module('@archon/workflows/workflow-discovery', () => ({
 }));
 
 const mockLoadConfig = mock((_cwd?: string) =>
-  Promise.resolve({
-    assistant: 'claude' as string | undefined,
+  Promise.resolve<{
+    assistant: string | undefined;
+    aliases: object;
+    tiers: object;
+    assistants: Record<string, object>;
+    commands?: { folder?: string };
+    envVars: Record<string, string> | undefined;
+  }>({
+    assistant: 'claude',
     aliases: {},
     tiers: {},
-    assistants: { claude: {} } as Record<string, object>,
-    envVars: undefined as Record<string, string> | undefined,
+    assistants: { claude: {} },
+    envVars: undefined,
   })
 );
 
@@ -40,6 +47,7 @@ mock.module('@archon/core', () => ({
 }));
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { answered } from '../test-support/answered';
 import { validateCommandsCommand, validateWorkflowsCommand } from './validate';
 import * as validator from '@archon/workflows/validator';
 import * as stdout from '../utils/stdout';
@@ -893,6 +901,34 @@ describe('validateWorkflowsCommand', () => {
     expect((await settingErrors([parent()], 'parent')).errors).toEqual([]);
   });
 
+  test('a named workflow warns on the node whose child does not load, and still exits 0', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [projectWorkflow({ name: 'parent', nodes: [{ id: 'call', workflow: 'child' }] })],
+      errors: [
+        {
+          filename: 'child.yaml',
+          workflowName: 'child',
+          error: "Node 'a' depends_on unknown node 'nope'",
+          errorType: 'validation_error',
+          source: 'project',
+        },
+      ],
+    });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'parent', true)).toBe(0);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0]));
+      expect(output.results).toEqual([
+        expect.objectContaining({
+          workflowName: 'parent',
+          issues: [expect.objectContaining({ level: 'warning', nodeId: 'call' })],
+        }),
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('passes effective Claude config dir and user setting source into resource validation', async () => {
     const configDir = join(validationCwd, 'custom-claude');
     const skillDir = join(configDir, 'skills', 'custom-skill');
@@ -959,7 +995,17 @@ describe('validateWorkflowsCommand', () => {
     );
   });
 
-  test('names manifest keys this Archon ignores as warnings, and still exits 0', async () => {
+  /** The exit code of a JSON check of the project, run in `folder` of it. */
+  const validateFrom = (folder: string) =>
+    validateWorkflowsCommand(
+      validationCwd,
+      undefined,
+      true,
+      process.env,
+      join(validationCwd, folder)
+    );
+
+  test.each(['.', 'review'])('from %s, warns about unknown manifest keys', async folder => {
     const manifest = {
       schemaVersion: 1,
       kind: 'workflow-pack',
@@ -972,7 +1018,7 @@ describe('validateWorkflowsCommand', () => {
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
       await writeFile(manifestFile, JSON.stringify(manifest));
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([]);
 
       await writeFile(
@@ -980,7 +1026,7 @@ describe('validateWorkflowsCommand', () => {
         JSON.stringify({ ...manifest, skils: [], compatibility: { archon: '>=0.1.0', min: 1 } })
       );
       write.mockClear();
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       const warning = (key: string) => ({
         level: 'warning',
         field: 'manifest_unknown_key',
@@ -1000,7 +1046,7 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('refuses a declared pack skill folder without SKILL.md', async () => {
+  test.each(['.', 'review'])('from %s, refuses a skill without SKILL.md', async folder => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
     await writeFile(
       join(validationCwd, 'archon-plugin.json'),
@@ -1016,7 +1062,7 @@ describe('validateWorkflowsCommand', () => {
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
       await mkdir(join(validationCwd, 'skill'));
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(1);
+      expect(await validateFrom(folder)).toBe(1);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([
         {
           workflowName: 'archon-plugin.json',
@@ -1035,7 +1081,7 @@ describe('validateWorkflowsCommand', () => {
 
       await writeFile(join(validationCwd, 'skill', 'SKILL.md'), '# Review kit\n');
       write.mockClear();
-      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(0);
+      expect(await validateFrom(folder)).toBe(0);
       expect(JSON.parse(String(write.mock.calls[0]?.[0])).results).toEqual([]);
     } finally {
       write.mockRestore();
@@ -1198,6 +1244,97 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('warns about a workflow file directly in a declared pack folder, whatever name is given', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [projectWorkflow({ name: 'hello', nodes: [{ id: 'run', bash: 'true' }] })],
+      errors: [],
+    });
+    const home = join(validationCwd, 'home');
+    const loose = async (workflows: string, pack: string, declared: boolean) => {
+      await mkdir(join(workflows, pack, '.pack'), { recursive: true });
+      await writeFile(join(workflows, pack, 'hello.yaml'), 'name: hello\n');
+      if (declared) await writeFile(join(workflows, pack, '.pack', 'pack.yaml'), '');
+    };
+    await loose(join(validationCwd, '.archon', 'workflows'), 'mornings', true);
+    await loose(join(validationCwd, '.archon', 'workflows'), 'team', false);
+    await loose(join(home, 'workflows'), 'evenings', true);
+    const originalHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'hello', true)).toBe(0);
+      const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: validator.WorkflowValidationResult[];
+      };
+      const layout = results.filter(r => r.issues.some(issue => issue.field === 'pack_layout'));
+      expect(layout.map(r => [r.workflowName, r.issues.map(issue => issue.level)])).toEqual([
+        ['evenings/', ['warning']],
+        ['mornings/', ['warning']],
+      ]);
+    } finally {
+      write.mockRestore();
+      if (originalHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = originalHome;
+    }
+  });
+
+  test('reports a workflow file that a pack with a manifest does not load, by name and without one', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [projectWorkflow({ name: 'inner2', nodes: [{ id: 'run', bash: 'true' }] })],
+      errors: [],
+    });
+    const packDir = join(validationCwd, '.archon', 'workflows', 'inst');
+    const workflow = (name: string) =>
+      `name: ${name}\ndescription: d\nnodes:\n  - id: run\n    bash: 'true'\n`;
+    await mkdir(join(packDir, 'inner'), { recursive: true });
+    await writeFile(
+      join(packDir, 'archon-plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        name: 'inst',
+        description: 'd',
+        entrypoints: { inner2: 'inner/inner2.yaml' },
+      })
+    );
+    await writeFile(join(packDir, 'inner', 'inner2.yaml'), workflow('inner2'));
+    await writeFile(join(packDir, 'loose2.yaml'), workflow('loose2'));
+    const file = join(packDir, 'loose2.yaml');
+    const target = join(packDir, 'loose2', 'loose2.yaml');
+    const originalHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = join(validationCwd, 'home');
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    const validate = (name?: string, source?: string) =>
+      validateWorkflowsCommand(validationCwd, name, true, process.env, validationCwd, source);
+    try {
+      const refusal = await validate('loose2').then(
+        () => undefined,
+        (error: { refusal: { code: string; message: string } }) => error.refusal
+      );
+      expect(refusal?.code).toBe('unknown_workflow');
+      expect(refusal?.message).toContain(file);
+      expect(refusal?.message).toContain(target);
+
+      for (const source of [undefined, packDir]) {
+        write.mockClear();
+        expect(await validate(undefined, source)).toBe(0);
+        const { results } = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+          results: validator.WorkflowValidationResult[];
+        };
+        const layout = results
+          .flatMap(result => result.issues)
+          .filter(issue => issue.field === 'pack_layout');
+        expect(layout.map(issue => issue.level)).toEqual(['warning']);
+        expect(layout[0]?.message).toContain(file);
+        expect(layout[0]?.hint).toContain(target);
+      }
+    } finally {
+      write.mockRestore();
+      if (originalHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = originalHome;
+    }
+  });
+
   test('rejects bundled @custom model refs via discovered source', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
       workflows: [
@@ -1334,10 +1471,16 @@ describe('validateWorkflowsCommand', () => {
     });
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
-      expect(await validateWorkflowsCommand(validationCwd, 'ARCHON-REVIEW', true)).toBe(1);
-      expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toMatchObject({
-        error: "Workflow 'ARCHON-REVIEW' not found",
-        suggestions: ['archon-review'],
+      const refused = validateWorkflowsCommand(validationCwd, 'ARCHON-REVIEW', true);
+      expect(await answered(refused)).toBe(2);
+      expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toEqual({
+        ok: false,
+        refusal: {
+          code: 'unknown_workflow',
+          message: "Workflow 'ARCHON-REVIEW' not found.",
+          suggestions: ['archon-review'],
+          available: ['archon-review'],
+        },
       });
     } finally {
       write.mockRestore();
@@ -1367,14 +1510,17 @@ describe('validateWorkflowsCommand', () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [], errors: [] });
     const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
     try {
-      expect(await validateWorkflowsCommand(validationCwd, 'missing', json)).toBe(1);
+      const refused = validateWorkflowsCommand(validationCwd, 'missing', json);
+      expect(await answered(refused, json)).toBe(2);
       if (json) {
-        expect(write.mock.calls).toEqual([
-          ['{"error":"Workflow \'missing\' not found","suggestions":[],"available":[]}\n'],
-        ]);
+        expect(JSON.parse(String(write.mock.calls[0]?.[0]))).toMatchObject({
+          refusal: { code: 'unknown_workflow', suggestions: [], available: [] },
+        });
         expect(mockConsoleError.mock.calls).toEqual([]);
       } else {
-        expect(mockConsoleError.mock.calls.length).toBeGreaterThan(0);
+        expect(mockConsoleError.mock.calls).toEqual([
+          ["Workflow 'missing' not found.\nAvailable workflows: "],
+        ]);
         expect(write.mock.calls).toEqual([]);
       }
     } finally {
@@ -1399,6 +1545,7 @@ describe('validateWorkflowsCommand', () => {
         expect(write.mock.calls).toEqual([
           [
             `${JSON.stringify({
+              checked: { checkout: validationCwd, commit: null, uncommitted: null },
               results: [
                 {
                   workflowName: 'broken',
@@ -1430,27 +1577,40 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
-  test('reads each config once and hands discovery the loaded value', async () => {
+  test('reads each config once and hands discovery roots carrying its settings', async () => {
     const source = await mkdtemp(join(tmpdir(), 'archon-cli-validate-source-'));
     const projectConfig = { assistant: 'claude', aliases: {}, tiers: {}, assistants: {} };
-    mockLoadConfig.mockResolvedValue({ ...projectConfig, envVars: undefined });
+    mockLoadConfig.mockResolvedValue({
+      ...projectConfig,
+      commands: { folder: 'tools/cmds' },
+      envVars: undefined,
+    });
     try {
       await validateWorkflowsCommand(validationCwd);
       expect(mockLoadConfig.mock.calls).toEqual([[validationCwd]]);
-      // Discovery gets the loaded value, not another read.
-      const discoveryLoad = mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[1];
-      expect(await discoveryLoad?.(validationCwd)).toMatchObject(projectConfig);
-      expect(mockLoadConfig).toHaveBeenCalledTimes(1);
+      // Discovery reads its settings off the roots, so it does not load the config again.
+      expect(mockDiscoverWorkflowsWithConfig.mock.calls[0]?.[2]).toMatchObject({
+        project: validationCwd,
+        config: { command_folder: 'tools/cmds' },
+      });
 
       mockLoadConfig.mockClear();
-      await validateWorkflowsCommand(
-        validationCwd,
-        undefined,
-        false,
-        process.env,
-        validationCwd,
-        source
-      );
+      await expect(
+        validateWorkflowsCommand(
+          validationCwd,
+          undefined,
+          false,
+          process.env,
+          validationCwd,
+          source
+        )
+      ).rejects.toMatchObject({
+        refusal: {
+          code: 'no_workflows',
+          message: `no workflows found in --workflow-source ${source}`,
+        },
+        print: { beside: { source } },
+      });
       expect(mockLoadConfig.mock.calls).toEqual([[validationCwd], [source]]);
     } finally {
       await removeTempTree(source);
@@ -1482,7 +1642,9 @@ describe('validateWorkflowsCommand', () => {
       expect(output).not.toContain('home-only');
 
       mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({ workflows: [global], errors: [] });
-      expect(await validateWorkflowsCommand(validationCwd, ...args)).toBe(1);
+      await expect(validateWorkflowsCommand(validationCwd, ...args)).rejects.toMatchObject({
+        refusal: { code: 'no_workflows' },
+      });
     } finally {
       await removeTempTree(source);
     }

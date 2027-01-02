@@ -98,6 +98,4 @@ mock.module('@archon/paths', () => ({
   resolveRunStorageRoot: resolveRunStorageRootReal,
   BUNDLED_IS_BINARY: false,
   BUNDLED_VERSION: '0.0.0-test',
-  readTierNoticeState: mock(() => null),
-  markTierNoticeShown: mock(() => undefined),
 }));

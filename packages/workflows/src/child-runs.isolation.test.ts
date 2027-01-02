@@ -1057,11 +1057,11 @@ describe('an isolated sub-run whose pack names its repository by settings', () =
     );
     await writeFile(
       join(pack, 'deliver', 'deliver.yaml'),
-      'name: deliver\ndescription: d\nnodes:\n  - id: work\n    bash: echo ok\n'
+      'name: deliver\ndescription: d\ninputs:\n  goal: { required: true }\n  mode: { default: fast }\nnodes:\n  - id: work\n    bash: echo ok\n'
     );
     await writeFile(
       join(cwd, '.archon', 'workflows', 'parent.yaml'),
-      'name: parent\ndescription: d\nnodes:\n  - id: sub\n    workflow: deliver\n    isolation: worktree\n'
+      'name: parent\ndescription: d\nnodes:\n  - id: sub\n    workflow: deliver\n    with: { goal: ship }\n    isolation: worktree\n'
     );
     process.env.ARCHON_HOME = join(cwd, 'home');
     process.env.ARCHON_CLI_COMMAND = JSON.stringify(['/opt/archon/bin/archon']);
@@ -1110,7 +1110,13 @@ describe('an isolated sub-run whose pack names its repository by settings', () =
       ]);
       const child = [...store.runs.values()].find(r => r.workflow_name === 'deliver');
       expect(child?.working_path).toBe(childCwd);
-      expect(child?.metadata?.inputs).toEqual({ repo_host: 'github.com', repo_path: 'o/project' });
+      expect(child?.metadata?.inputs).toEqual({
+        goal: 'ship',
+        mode: 'fast',
+        repo_host: 'github.com',
+        repo_path: 'o/project',
+      });
+      expect(readRunDispatchMetadata(child?.metadata)?.supplied_inputs).toEqual(['goal']);
     } finally {
       spy.mockRestore();
     }

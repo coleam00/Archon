@@ -15,7 +15,7 @@ import { providerRegistry } from '@archon/providers';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { opsCwd } from './engine-contract-fixtures';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -66,9 +66,13 @@ mock.module('@archon/paths', () => ({
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   removeSafeDirectory: mock(async () => undefined),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   getDefaultBranch: mock(async () => 'main'),
   chooseRemote: mock(async () => ({ kind: 'remote', name: 'origin' })),
   toRepoPath: mock((p: string) => p),
@@ -122,6 +126,8 @@ import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { WorkflowRunDelivery } from './engine-port';
 import { ResumeCheckoutMissingError, executionClaim, type IWorkflowStore } from './store';
 import type { WorkflowRun } from './schemas/workflow-run';
+import { makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
+import { ResumeRequirementUnmetError } from './utils/workflow-requirements';
 
 runWorkflowEngineContractTests(providerRegistry, deps => new InProcessWorkflowEngine(deps), {
   executedWorkflow: () => executedWorkflow,
@@ -333,28 +339,83 @@ describe('InProcessWorkflowEngine', () => {
       data: { node_output: step },
     });
 
-  it('refuses a run whose working path is gone, before anything claims it', async () => {
-    const { engine, store } = await makeEngine();
-    const gone = join(roots(await mkdtemp(join(tmpdir(), 'archon-gone-'))), 'removed-worktree');
-    const run = await store.createWorkflowRun({
-      workflow_name: parent.name,
-      user_message: '',
-      working_path: gone,
+  it.each(['gone', 'a file'])(
+    'refuses a run whose working path is %s, before anything claims it',
+    async state => {
+      const { engine, store } = await makeEngine();
+      const gone = join(roots(await mkdtemp(join(tmpdir(), 'archon-gone-'))), 'removed-worktree');
+      if (state === 'a file') await writeFile(gone, '');
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: gone,
+      });
+      await store.failWorkflowRun(run.id, 'interrupted');
+      const failed = await store.getWorkflowRun(run.id);
+      if (!failed) throw new Error('expected failed run');
+      await expect(
+        engine.resume({
+          platform,
+          conversationId: 'conv-1',
+          cwd: gone,
+          userMessage: '',
+          run: failed,
+          legacyWorkflow: parent,
+        })
+      ).rejects.toBeInstanceOf(ResumeCheckoutMissingError);
+      expect(await store.getWorkflowRun(run.id)).toEqual(failed);
+    }
+  );
+
+  // The requirement comes from a composed block: a parent that declares none still has it.
+  it.each([
+    ['refuses', undefined],
+    ['continues', 'token'],
+  ] as const)("a resume %s by the connection of the run's user", async (does, token) => {
+    const { store, deps } = await makeEngine();
+    const connection = mock(async (_userId: string) => token);
+    const engine = new InProcessWorkflowEngine({
+      ...deps,
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: connection,
     });
-    await store.failWorkflowRun(run.id, 'interrupted');
-    const failed = await store.getWorkflowRun(run.id);
+    const workflow = makeTestComposedWorkflow(
+      [
+        makeTestWorkflow({
+          name: 'gh-block',
+          requires: ['github'],
+          nodes: [{ id: 'work', prompt: 'work' }],
+        }),
+        makeTestWorkflow({ name: 'composes-gh', nodes: [{ id: 'sub', include: 'gh-block' }] }),
+      ],
+      'composes-gh'
+    );
+    const { id } = await store.createWorkflowRun({
+      workflow_name: workflow.name,
+      user_message: '',
+      working_path: opsCwd(),
+      origin: { userId: 'user-a' },
+    });
+    await store.claimPendingWorkflowRun(id);
+    await store.failWorkflowRun(id, 'interrupted');
+    const failed = await store.getWorkflowRun(id);
     if (!failed) throw new Error('expected failed run');
-    await expect(
-      engine.resume({
-        platform,
-        conversationId: 'conv-1',
-        cwd: gone,
-        userMessage: '',
-        run: failed,
-        legacyWorkflow: parent,
-      })
-    ).rejects.toBeInstanceOf(ResumeCheckoutMissingError);
-    expect(await store.getWorkflowRun(run.id)).toEqual(failed);
+    const resumed = engine.resume({
+      platform,
+      conversationId: 'conv-1',
+      cwd: opsCwd(),
+      userMessage: '',
+      run: failed,
+      legacyWorkflow: workflow,
+    });
+    if (does === 'refuses') {
+      await expect(resumed).rejects.toBeInstanceOf(ResumeRequirementUnmetError);
+      expect(await store.getWorkflowRun(id)).toEqual(failed);
+    } else {
+      expect((await resumed).runId).toBe(id);
+      await (await resumed).settled;
+    }
+    expect(connection.mock.calls[0]).toEqual(['user-a']);
   });
 
   // The rule the operator route reads (`removedPauseRefusal`) also guards the engine's claim,

@@ -10,7 +10,8 @@
  * row recorded after a resume that committed while its write was in flight still names
  * the end before that resume, so the run stays owed until its current state is shown.
  *
- * The ledger is the only record of what was shown. Each destination also has one row in
+ * The ledger is the only record of what was shown. A run the tracker is finished with is marked
+ * (`settleTrackerRuns`), so a pass reads live and newly ended runs alone. Each destination also has one row in
  * `remote_agent_item_tracker_destinations`: it exists once the destination's activation
  * baseline is committed, and it names the process running the destination's pass. The
  * tracker runs in the server and in CLI processes, and one pass per destination at a time
@@ -32,14 +33,22 @@ import {
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect, pool } from './connection';
+import { endedLongAgo, endedRun, settleEndsSql, SETTLE_LIMIT, unsettledEnd } from './settled-ends';
 import { toIsoTimestamp } from './timestamps';
 import { hasAnyAttentionNotice, insertWorkflowEvent } from './workflow-events';
 import { sqlInList } from './sql-in-list';
+import { liveRunCondition, seekEach } from './workflow-run-reads';
+
+const TRACKER_DESTINATION = 'tracker:';
 
 /** The ledger's destination id for a tracked project. */
 export function itemTrackerDestinationId(projectKey: string): string {
-  return `tracker:${projectKey}`;
+  return `${TRACKER_DESTINATION}${projectKey}`;
 }
+
+/** SQL true when the ledger destination `destination` is an item tracker. */
+export const isItemTrackerDestination = (destination: string): string =>
+  `${destination} LIKE '${TRACKER_DESTINATION}%'`;
 
 export type TrackerStatus = 'started' | 'terminal';
 export const TRACKER_RESULT_KEY = 'result';
@@ -57,6 +66,8 @@ export interface TrackerCandidateRun {
   resumes: number;
   /** The status comment shows the run's current state. */
   shown: boolean;
+  /** It ended long enough ago to be settled (`endedLongAgo`). */
+  endedLongAgo: boolean;
 }
 
 const resumeCount = (run: string): string =>
@@ -70,11 +81,18 @@ function trackerEvent(alias: string, param: string): string {
 }
 const keyOf = (alias: string): string => getDialect().jsonText(`${alias}.data`, 'key');
 
+/** SQL for "`destination` has a row on run `run` under `key`". */
+const hasTrackerRow = (run: string, destination: string, key: string): string =>
+  `EXISTS (SELECT 1 FROM remote_agent_workflow_events t
+           WHERE t.workflow_run_id = ${run} AND ${trackerEvent('t', destination)} AND ${keyOf('t')} = ${key})`;
+
+/** The index that holds only the runs the tracker is not finished with (`unsettledEnd`). */
+const UNSETTLED_INDEX = 'idx_workflow_runs_tracker_unsettled';
+
 /**
- * Runs on the items of `projectKey` whose status comment may owe an update to
- * `destination`: every run that has not ended, and every ended run with no status row
- * for its current end. An ended run whose current end is shown is settled, so the set
- * stays bounded to live and newly ended runs.
+ * The runs on the items of `projectKey` that `destination` is not finished with: every run that
+ * has not ended, and every ended run `settleTrackerRuns` has not marked, whether or not its status
+ * comment is owed an update (`shown`).
  */
 export async function listTrackerCandidateRuns(
   projectKey: string,
@@ -86,20 +104,25 @@ export async function listTrackerCandidateRuns(
     item_key: string;
     terminal: number | boolean;
     resumes: number | string;
+    ended_long_ago: number | boolean;
     shown: number | boolean;
   }>(
-    `SELECT c.* FROM (
-       SELECT b.*, CASE WHEN EXISTS (SELECT 1 FROM remote_agent_workflow_events t
-           WHERE t.workflow_run_id = b.id AND ${trackerEvent('t', '$2')}
-             AND ${keyOf('t')} = (CASE WHEN b.terminal = 1 THEN 'terminal:' ELSE 'started:' END)
-               || CAST(b.resumes AS TEXT))
-         THEN 1 ELSE 0 END AS shown
+    `SELECT b.*, CASE WHEN ${hasTrackerRow(
+      'b.id',
+      '$2',
+      `(CASE WHEN b.terminal = 1 THEN 'terminal:' ELSE 'started:' END) || CAST(b.resumes AS TEXT)`
+    )} THEN 1 ELSE 0 END AS shown
        FROM (SELECT r.id, i.key AS item_key,
-                    CASE WHEN r.status IN (${sqlInList(params, TERMINAL_WORKFLOW_STATUSES)}) THEN 1 ELSE 0 END AS terminal,
+                    CASE WHEN ${endedRun(params, 'r')} THEN 1 ELSE 0 END AS terminal,
+                    CASE WHEN ${endedLongAgo(params, 'r')} THEN 1 ELSE 0 END AS ended_long_ago,
                     ${resumeCount('r.id')} AS resumes
-               FROM remote_agent_workflow_runs r JOIN remote_agent_items i ON i.id = r.item_id
-              WHERE i.project_key = $1) b) c
-      WHERE c.terminal = 0 OR c.shown = 0`,
+               FROM remote_agent_items i ${seekEach(
+                 'remote_agent_workflow_runs',
+                 'r',
+                 `r.item_id = i.id AND ${unsettledEnd('r', 'tracker_settled_end')}`,
+                 UNSETTLED_INDEX
+               )}
+              WHERE i.project_key = $1) b`,
     params
   );
   return result.rows.map(row => ({
@@ -108,63 +131,92 @@ export async function listTrackerCandidateRuns(
     terminal: Number(row.terminal) === 1,
     resumes: Number(row.resumes),
     shown: Number(row.shown) === 1,
+    endedLongAgo: Number(row.ended_long_ago) === 1,
   }));
 }
 
 /**
- * Items whose final result is owed, with the run of their latest `terminal` row: no run
- * on the item is live, and that row has no `result` row after it. A run that resumes and
- * is shown ending again gets a later `terminal` row, so its result is owed again. Every
- * item of `projectKey`, or only `itemKey` — a keyed read is scoped to that one item and
- * can still answer several rows when its ended runs tie at the top. The ledger orders
- * rows as they were recorded, not as runs ended, so which run the result shows, and
- * whether the work is over (no open ask, no next stage on its way), the caller decides
- * from the item's facts. The result stays owed until it is posted.
+ * Mark the ended `runs` that `destination` is finished with, so no later pass reads them: the
+ * status comment shows the run's current end and its item is not among `owed`, every result owed,
+ * one that waits for a live run included. The write checks the run's own facts again. The item's
+ * need no second check: a result is owed anew only from a later status row, whose own run is not
+ * marked while it is owed.
+ */
+export async function settleTrackerRuns(
+  destination: string,
+  runs: readonly TrackerCandidateRun[],
+  owed: readonly TrackerResultOwed[]
+): Promise<void> {
+  const owing = new Set(owed.map(({ itemKey }) => itemKey));
+  const done = runs.filter(run => run.endedLongAgo && run.shown && !owing.has(run.itemKey));
+  if (done.length === 0) return;
+  const params: unknown[] = [destination];
+  const ids = done.slice(0, SETTLE_LIMIT).map(run => run.id);
+  const shown = hasTrackerRow('r.id', '$1', `'terminal:' || CAST(${resumeCount('r.id')} AS TEXT)`);
+  await pool.query(settleEndsSql(params, 'tracker_settled_end', ids, shown), params);
+}
+
+/** An item's final result not posted yet, with the run of its latest `terminal` row. */
+export interface TrackerResultOwed {
+  itemKey: string;
+  runId: string;
+  /** A run on the item is live, so the result waits for it. */
+  waits: boolean;
+}
+
+/**
+ * Items whose final result is owed, with the run of their latest `terminal` row: that row has
+ * no `result` row after it. A run that resumes and is shown ending again gets a later `terminal`
+ * row, so its result is owed again. Only an item with a run that is not settled can owe one
+ * (`settleTrackerRuns`), so no other item is read. Every such item of `projectKey`, or only
+ * `itemKey`: a keyed read is scoped to that one item and can still answer several rows when its
+ * ended runs tie at the top. The ledger orders rows as they were recorded, not as runs ended, so
+ * which run the result shows, and whether the work is over (no open ask, no next stage on its
+ * way), the caller decides from the item's facts. The result stays owed until it is posted.
  */
 export async function listTrackerResultsOwed(
   projectKey: string,
   destination: string,
   itemKey?: string
-): Promise<{ itemKey: string; runId: string }[]> {
-  // One pass over this destination's ledger for the project's runs. Filtering each
-  // candidate item against a correlated re-scan of the whole event table made this the
-  // tracker's slowest read by far: on an install with 13 000 ledger rows it took 10-12 s
-  // per pass, once per project per tick. The ledger's newest row per item decides the same
-  // question (the item is owed while a `terminal:` row is still its latest row of either
-  // kind), so it is read once and grouped, and rows tied at the top stay tied.
-  //
-  // `AS MATERIALIZED` is load-bearing, not an optimisation hint: SQLite otherwise inlines
-  // the CTE into each of its two references and reads the event table twice, which is the
-  // cost this shape exists to remove.
+): Promise<TrackerResultOwed[]> {
   const params: unknown[] = [projectKey, destination];
   const byKey = itemKey === undefined ? '' : ` AND i.key = $${String(params.push(itemKey))}`;
-  const terminal = sqlInList(params, TERMINAL_WORKFLOW_STATUSES);
-  const result = await pool.query<{ item_key: string; run_id: string }>(
-    `WITH ledger AS MATERIALIZED (
-       SELECT i.id AS item_id,
-              t.workflow_run_id AS run_id,
-              COALESCE(t.event_order, 0) AS event_order,
-              CASE WHEN ${keyOf('t')} LIKE 'terminal:%' THEN 1 ELSE 0 END AS ended
-         FROM remote_agent_workflow_events t
-         JOIN remote_agent_workflow_runs r ON r.id = t.workflow_run_id
-         JOIN remote_agent_items i ON i.id = r.item_id
-        WHERE ${trackerEvent('t', '$2')}
-          AND i.project_key = $1${byKey}
-          AND (${keyOf('t')} LIKE 'terminal:%' OR ${keyOf('t')} = '${TRACKER_RESULT_KEY}')
-     ), newest AS (
-       SELECT item_id, MAX(event_order) AS event_order FROM ledger GROUP BY item_id
+  const order = 'COALESCE(t.event_order, 0)';
+  const ended = `${keyOf('t')} LIKE 'terminal:%'`;
+  const rowsOfRun = seekEach(
+    'remote_agent_workflow_events',
+    't',
+    `t.workflow_run_id = r.id AND ${trackerEvent('t', '$2')}`
+  );
+  // `AS MATERIALIZED` finds each item's newest row once, where an inlined one is found again for
+  // every row of the item.
+  const result = await pool.query<{ item_key: string; run_id: string; waits: number }>(
+    `WITH unsettled AS MATERIALIZED (
+       SELECT i.id, i.key,
+              (SELECT MAX(${order})
+                 FROM remote_agent_workflow_runs r
+                 ${rowsOfRun}
+                WHERE r.item_id = i.id
+                  AND (${ended} OR ${keyOf('t')} = '${TRACKER_RESULT_KEY}')) AS newest
+         FROM remote_agent_items i
+        WHERE i.project_key = $1${byKey}
+          AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs u${getDialect().indexedBy(UNSETTLED_INDEX)}
+                       WHERE u.item_id = i.id AND ${unsettledEnd('u', 'tracker_settled_end')})
      )
-     SELECT i.key AS item_key, l.run_id AS run_id
-       FROM ledger l
-       JOIN newest n ON n.item_id = l.item_id AND n.event_order = l.event_order
-       JOIN remote_agent_items i ON i.id = l.item_id
-      WHERE l.ended = 1
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs live
-          WHERE live.item_id = l.item_id
-            AND live.status NOT IN (${terminal}))`,
+     SELECT i.key AS item_key, t.workflow_run_id AS run_id,
+            CASE WHEN EXISTS (SELECT 1 FROM remote_agent_workflow_runs live
+              WHERE live.item_id = i.id AND ${liveRunCondition('live')}) THEN 1 ELSE 0 END AS waits
+       FROM unsettled i
+       ${seekEach('remote_agent_workflow_runs', 'r', 'r.item_id = i.id')}
+       ${rowsOfRun}
+      WHERE ${ended} AND ${order} = i.newest`,
     params
   );
-  return result.rows.map(row => ({ itemKey: row.item_key, runId: row.run_id }));
+  return result.rows.map(row => ({
+    itemKey: row.item_key,
+    runId: row.run_id,
+    waits: row.waits === 1,
+  }));
 }
 
 /** A tracker ledger row to write: the run it is recorded on and its key. */
@@ -330,8 +382,7 @@ export async function activateTrackerDestination(
 }
 
 export type TrackerPassClaim =
-  | { claimed: true }
-  | { claimed: false; heldBy: ProcessOwner; since: string };
+  { claimed: true } | { claimed: false; heldBy: ProcessOwner; since: string };
 
 interface TrackerPassRow {
   /** The process running the pass and when it took it; absent when no pass runs. */

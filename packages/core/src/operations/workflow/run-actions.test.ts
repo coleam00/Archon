@@ -20,111 +20,13 @@ import {
   operator,
   operationsDeps,
   mockGetWorkflowRun,
-  EMPTY_COUNTS,
-  mockListWorkflowRuns,
   makePausedRun,
-  makeDashboardRun,
   mockFindChildRuns,
   mockFailWorkflowRun,
   mockUpdateWorkflowRun,
   ResumeRefusedError,
-  getWorkflowStatus,
   resumeWorkflow,
 } from './test-harness';
-
-describe('getWorkflowStatus', () => {
-  beforeEach(() => {
-    mockListWorkflowRuns.mockClear();
-  });
-
-  test('returns running and paused runs', async () => {
-    const runs = [
-      makeDashboardRun({ status: 'running', active_nodes: ['plan', 'implement'] }),
-      makeDashboardRun({ id: 'run-2', status: 'paused' }),
-    ];
-    mockListWorkflowRuns.mockResolvedValueOnce({
-      runs,
-      total: 2,
-      counts: { ...EMPTY_COUNTS, all: 2, running: 1, paused: 1 },
-    });
-
-    const result = await getWorkflowStatus();
-
-    expect(result.runs).toHaveLength(2);
-    expect(result.runs[0]?.active_nodes).toEqual(['plan', 'implement']);
-    expect(mockListWorkflowRuns).toHaveBeenCalledWith({
-      status: ['running', 'paused'],
-      limit: 50,
-    });
-  });
-
-  test('walks every page when asked for every active run, and stops at a short page', async () => {
-    mockListWorkflowRuns
-      .mockResolvedValueOnce({
-        runs: Array.from({ length: 50 }, (_, index) =>
-          makeDashboardRun({ id: `run-${String(index)}`, status: 'running' })
-        ),
-        total: 51,
-        counts: EMPTY_COUNTS,
-      })
-      .mockResolvedValueOnce({
-        runs: [makeDashboardRun({ id: 'run-50', status: 'paused' })],
-        total: 51,
-        counts: EMPTY_COUNTS,
-      });
-
-    const result = await getWorkflowStatus({ every: true, codebaseId: 'cb-project-a' });
-
-    expect(result.runs.map(run => run.id)).toHaveLength(51);
-    expect(result.runs[50]?.id).toBe('run-50');
-    expect(mockListWorkflowRuns).toHaveBeenCalledTimes(2);
-    expect(mockListWorkflowRuns).toHaveBeenNthCalledWith(1, {
-      status: ['running', 'paused'],
-      limit: 50,
-      offset: 0,
-      codebaseId: 'cb-project-a',
-    });
-    expect(mockListWorkflowRuns).toHaveBeenNthCalledWith(2, {
-      status: ['running', 'paused'],
-      limit: 50,
-      offset: 50,
-      codebaseId: 'cb-project-a',
-    });
-  });
-
-  test('stops after one page when asked for every active run and the page is short', async () => {
-    mockListWorkflowRuns.mockResolvedValueOnce({
-      runs: [],
-      total: 0,
-      counts: EMPTY_COUNTS,
-    });
-
-    await getWorkflowStatus({ every: true });
-
-    expect(mockListWorkflowRuns).toHaveBeenCalledTimes(1);
-    expect(mockListWorkflowRuns).toHaveBeenCalledWith({
-      status: ['running', 'paused'],
-      limit: 50,
-      offset: 0,
-    });
-  });
-
-  test('passes an explicit codebase scope to the active-run query', async () => {
-    mockListWorkflowRuns.mockResolvedValueOnce({
-      runs: [],
-      total: 0,
-      counts: EMPTY_COUNTS,
-    });
-
-    await getWorkflowStatus({ codebaseId: 'cb-project-a' });
-
-    expect(mockListWorkflowRuns).toHaveBeenCalledWith({
-      status: ['running', 'paused'],
-      limit: 50,
-      codebaseId: 'cb-project-a',
-    });
-  });
-});
 
 describe('resumeWorkflow', () => {
   beforeEach(() => {
@@ -275,7 +177,7 @@ describe('resumeWorkflow', () => {
       getWorkflowRunForAttention: async () => null,
       getItemMerge: async () => null,
       getHoldingItemEnd: async () => null,
-      listItemStarts: async () => [],
+      canBeShared: () => false,
       readCheckoutRefusal: async () => undefined,
       getWorkflowRunsByIds: async () => [],
       getWorkflowRunItemIds: async () => [],

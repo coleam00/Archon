@@ -2,7 +2,7 @@
 import { describe, test, expect } from 'bun:test';
 import {
   isExecNode,
-  LOOP_GROUP_NODE_AI_FIELDS,
+  LOOP_NODE_AI_FIELDS,
   INCLUDE_NODE_IGNORED_FIELDS,
   HALT_IGNORED_FIELDS,
   KNOWN_DAG_NODE_KEYS,
@@ -13,6 +13,7 @@ import {
   execNodeSchema,
 } from './schemas';
 import { NODE_MODE_KEYS, type NodeMode } from './schemas/dag-node';
+import { INPUT_NAME_RULE } from './schemas/node-bindings';
 import type { DagNode, ExecNode } from './schemas';
 import { validationError } from './schema-test-utils';
 
@@ -159,9 +160,8 @@ describe('dagNodeSchema — ExecNode', () => {
     command: { command: 'review' },
     prompt: { prompt: 'Review this.' },
     bash: { bash: 'echo hi' },
-    loop: { loop: { prompt: 'Review this.', until_bash: 'false', max_iterations: 1 } },
-    loop_group: {
-      loop_group: {
+    loop: {
+      loop: {
         until_bash: 'false',
         max_iterations: 1,
         nodes: [{ id: 'review', prompt: 'Review this.' }],
@@ -255,7 +255,7 @@ describe('dagNodeSchema — ExecNode', () => {
     );
     expect(untilBashError.issues[0]?.path).toEqual(['until_bash']);
     expect(untilBashError.issues[0]?.message).toBe(
-      "is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it."
+      "is only honoured inside 'loop:'; at the top level nothing reads it."
     );
 
     const misplacedOnLoop = dagNodeSchema.safeParse({
@@ -301,10 +301,10 @@ describe('dagNodeSchema — ExecNode', () => {
       const nameIssue = (issues: readonly { message: string }[]) =>
         issues.find(i => /invalid (script|command) input name/.test(i.message))?.message;
       expect(nameIssue(script.error.issues)).toBe(
-        "invalid script input name '1bad'; use letters, numbers, underscores, or hyphens and start with a letter or underscore"
+        `invalid script input name '1bad': ${INPUT_NAME_RULE}`
       );
       expect(nameIssue(command.error.issues)).toBe(
-        "invalid command input name '1bad'; use letters, numbers, underscores, or hyphens and start with a letter or underscore"
+        `invalid command input name '1bad': ${INPUT_NAME_RULE}`
       );
     }
   });
@@ -355,7 +355,7 @@ describe('BASH_NODE_AI_FIELDS', () => {
       for (const field of BASH_NODE_AI_FIELDS) expect(list).toContain(field);
     }
     expect(HALT_IGNORED_FIELDS).toContain('output_format');
-    expect(LOOP_GROUP_NODE_AI_FIELDS).toContain('output_format');
+    expect(LOOP_NODE_AI_FIELDS).toContain('output_format');
     expect(INCLUDE_NODE_IGNORED_FIELDS).toContain('output_format');
     expect(WAIT_NODE_IGNORED_FIELDS).not.toContain('output_format');
     expect(

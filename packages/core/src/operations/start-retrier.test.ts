@@ -1,14 +1,16 @@
 // @archon-test-isolated
 /** Who a start that was not prepared is said to be tried again by, from a scratch home's records. */
-import { afterAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, beforeEach, expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { eventWatchersPath, type EventWatcherKind } from '../workflows/event-watchers';
 import { getTriggersPath } from '../workflows/trigger-files';
+import { leaveForInstalledEngine, putBackFault } from '../workflows/unprepared-start';
 import { recordWakePass } from '../workflows/wake-last-pass';
 import { startRetrier } from './start-retrier';
 
@@ -31,11 +33,11 @@ afterAll(() => {
     else process.env[key] = saved[key];
 });
 
-const retrier = (hostId: string, serves: readonly string[] = []) =>
+const retrier = (hostId: string, serves: readonly string[] = [], error = 'a fault') =>
   startRetrier(
     { hostWaking: 'wakes_none', drainsHost: id => serves.includes(id) },
     { listQueuedStartsOffHosts: async () => [] },
-    hostId
+    { receiptId: 'receipt', bindingId: 'binding', hostId, error, retry: null }
   );
 
 /** A watcher of `kind` that this process, which runs, stands for. */
@@ -61,6 +63,33 @@ test('the server that drains the host tries it again', async () => {
     by: 'this_server',
     command: 'archon trigger drain --host host',
   });
+});
+
+test('a replaced server says the installed version tries a start it left, and that it tries one it did not', async () => {
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  const identity = { receiptId: 'receipt', bindingId: 'binding', ownerId: 'owner' };
+  let stored = '';
+  const store = {
+    resetStartBindingPreparation: async ({ problem = '' }: { problem?: string }) => {
+      stored = problem;
+      return true;
+    },
+  };
+  try {
+    // Its own watcher record must not answer for it.
+    await watcher('server');
+    await putBackFault(store, identity, new Error('no file')).catch(() => undefined);
+    expect((await retrier('host', ['host'], stored)).by).toBe('this_server');
+    await leaveForInstalledEngine(store, identity, new Error('unknown field')).catch(
+      () => undefined
+    );
+    expect(await retrier('host', ['host'], stored)).toEqual({
+      by: 'installed_version',
+      command: 'archon trigger drain --host host',
+    });
+  } finally {
+    changed.mockRestore();
+  }
 });
 
 test('with no waker and no server nothing does, and the ways to start a waker are named', async () => {

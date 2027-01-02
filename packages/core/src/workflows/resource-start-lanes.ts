@@ -5,7 +5,7 @@
  * admission keys it; this lays it out when the run starts.
  */
 import {
-  execFileAsync,
+  commitOf,
   getCurrentBranchStrict,
   toBranchName,
   toRepoPath,
@@ -14,16 +14,14 @@ import {
 } from '@archon/git';
 import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
-  checkWorktreeStartable,
   dockerPreflight,
   getIsolationProvider,
   IsolationFailure,
   readWorktreeBaseBranch,
+  refuseMissingStartPoint,
   refuseUnappliedStartPoint,
   recordWorktreeAdoption,
-  type ContainerBackend,
-  type PreparedEnv,
-  type TaskIsolationRequest,
+  type IsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import {
@@ -44,6 +42,7 @@ import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflow
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
+import { explainWorktreeLink } from '../services/worktree-link';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import {
@@ -52,11 +51,14 @@ import {
   type RegisteredWorktreeInput,
 } from './registered-worktree';
 import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
+import { StartRefusedError } from './start-refused-error';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
+  containerRunOptions,
   prepareRunContainer,
   resolveContainerBackendConfig,
   runsInContainer,
+  type RunContainer,
 } from './run-container';
 
 /**
@@ -98,7 +100,7 @@ export async function bindingIsolation(
 ): Promise<PreparedWorkflowLaunch['execution']['isolation']> {
   const override = intent.startOverrides?.container;
   if (codebase.kind !== 'folder' && override === true)
-    throw new Error(
+    throw new StartRefusedError(
       `Container isolation is for folder projects; project '${codebase.name}' is a git project.`
     );
   // A config that does not load may carry the container policy, so it fails the start.
@@ -158,16 +160,18 @@ function resolveBindingIsolation(
 ): PreparedWorkflowLaunch['execution']['isolation'] {
   const pinned = workflow.worktree?.enabled;
   if (requested.kind === 'in-place' && pinned === true) {
-    throw new Error(`Workflow '${workflow.name}' requires worktree isolation.`);
+    throw new StartRefusedError(`Workflow '${workflow.name}' requires worktree isolation.`);
   }
   if (requested.kind === 'worktree' && pinned === false) {
-    throw new Error(`Workflow '${workflow.name}' requires in-place execution.`);
+    throw new StartRefusedError(`Workflow '${workflow.name}' requires in-place execution.`);
   }
   const wantsWorktree =
     requested.kind === 'worktree' ||
     (requested.kind === 'default' && codebase.kind !== 'folder' && pinned !== false);
   if (codebase.kind === 'folder' && (wantsWorktree || pinned === true)) {
-    throw new Error(`Folder project '${codebase.name}' does not support worktree isolation.`);
+    throw new StartRefusedError(
+      `Folder project '${codebase.name}' does not support worktree isolation.`
+    );
   }
   if (wantsWorktree)
     return { ...(requested.kind === 'worktree' ? requested : {}), kind: 'worktree' };
@@ -184,18 +188,23 @@ export function assertWorktreeStart(
   what: string
 ): void {
   if (codebase.kind === 'folder')
-    throw new Error(`Folder project '${codebase.name}' has no git checkout to start on ${what}.`);
+    throw new StartRefusedError(
+      `Folder project '${codebase.name}' has no git checkout to start on ${what}.`
+    );
   if (workflow.worktree?.enabled === false)
-    throw new Error(`Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`);
+    throw new StartRefusedError(
+      `Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`
+    );
 }
 
 /**
  * Refuse, before admission, a lane that is already known to fail, so it never takes a slot
  * or records a run: a container this host cannot run (no reachable Docker daemon, or no
- * runner image), or a worktree that cannot be cut. A named branch may reuse a checkout at
- * execution, so its cut is not checked; admission decides that checkout. With a remote the
- * base is not checked: creation fetches it, and the item's landing branch can replace it
- * when the run starts (`landingLane`).
+ * runner image), or a worktree whose start point names no commit, whether its branch is
+ * reused or cut. The remote and the base are settled already: the definitions read, which
+ * comes first, refused the start if either could not be used (`resolveDefinitionsBase`).
+ * Left to the run is what can change while it waits, such as who holds its branch, and its
+ * setup commands.
  */
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
@@ -204,10 +213,8 @@ export async function assertLaneStartable(
 ): Promise<void> {
   if (lane.kind === 'container')
     return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
-  if (lane.kind !== 'worktree' || lane.branch) return;
-  ensureIsolationConfigured();
-  // Before admission there is no capture yet; the base is checked under the checkout's config.
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}, codebase.default_cwd));
+  if (lane.kind === 'worktree' && lane.fromBranch)
+    await refuseMissingStartPoint(toRepoPath(codebase.default_cwd), lane.fromBranch);
 }
 
 /**
@@ -232,7 +239,9 @@ async function reusableBranchWorktree(
     await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
   );
   const worktreePath = toWorktreePath(existing.working_path);
-  const actualBranch = await getCurrentBranchStrict(worktreePath);
+  const actualBranch = await getCurrentBranchStrict(worktreePath).catch(async (error: unknown) => {
+    throw await explainWorktreeLink(error, worktreePath, codebase);
+  });
   if (actualBranch !== branch) {
     throw new IsolationFailure(
       'adoption_refused',
@@ -299,7 +308,7 @@ async function adoptBranchWorktree(
   };
 }
 
-/** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
+/** The base commit a run's definitions were captured at; see `IsolationRequest.startCommit`. */
 type StartCommit = { commit: string; branch: BranchName };
 
 /**
@@ -307,7 +316,7 @@ type StartCommit = { commit: string; branch: BranchName };
  * run's definitions were captured at, or the pull-request head the lane names, which the
  * cut fetches when it is not here yet. `landing` is the item's branch when that is the base.
  */
-type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
+type LaneCut = Pick<IsolationRequest, 'startCommit' | 'prHead' | 'landing'>;
 
 /** Reads the remote as the run's user (`landingLane`). Required, so no lane reads as the host. */
 type RemoteIdentity = () => Promise<RemoteReadIdentity>;
@@ -316,13 +325,12 @@ function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut & Pick<TaskIsolationRequest, 'remoteEnv'>,
+  cut: LaneCut & Pick<IsolationRequest, 'remoteEnv'>,
   configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
   return {
-    workflowType: 'task',
     identifier: lane.branch ?? identifier,
     taskBranch:
       lane.branch || fromBranch
@@ -377,27 +385,19 @@ async function worktreeLane(
 async function assertBranchAtHandoff(codebase: Codebase, handoff: CheckoutHandoff): Promise<void> {
   // Every worktree of a repository shares its branch refs, so the tip read in the
   // repository is the one a reused worktree has checked out.
-  let tip: string;
+  let tip: string | undefined;
   try {
-    tip = (
-      await execFileAsync(
-        'git',
-        [
-          '-C',
-          codebase.default_cwd,
-          'rev-parse',
-          '--verify',
-          `refs/heads/${handoff.branch}^{commit}`,
-        ],
-        { timeout: 10000 }
-      )
-    ).stdout.trim();
+    tip = await commitOf(toRepoPath(codebase.default_cwd), `refs/heads/${handoff.branch}`);
   } catch (error) {
     throw new Error(
       `Branch '${handoff.branch}' that run '${handoff.runId}' handed on could not be read: ${(error as Error).message}; its hand-off is refused.`,
       { cause: error }
     );
   }
+  if (tip === undefined)
+    throw new Error(
+      `Branch '${handoff.branch}' that run '${handoff.runId}' handed on names no commit; its hand-off is refused.`
+    );
   if (tip !== handoff.commit)
     throw new Error(
       `Branch '${handoff.branch}' is at ${tip.slice(0, 12)} but run '${handoff.runId}' ended at ${handoff.commit.slice(0, 12)}; its hand-off is refused.`
@@ -459,7 +459,6 @@ async function continueLane(
   const created = await readRemoteAs(await remoteIdentity(), remoteEnv =>
     createRegisteredWorktree(host.records.isolation, {
       request: {
-        workflowType: 'task',
         identifier: handoff.branch,
         taskBranch: lane.taskBranch,
         codebaseId: codebase.id,
@@ -505,11 +504,8 @@ async function assertAskingWorktree(
 /** Where a run works. The worktree fields are absent for an in-place or container run. */
 export interface ExecutionLane extends Partial<WorktreeLane> {
   cwd: string;
-  /** The container a container lane runs in; the engine tears it down when the run ends. */
-  container?: { backend: ContainerBackend; envId: string } & Pick<
-    PreparedEnv,
-    'execContext' | 'overlayMode'
-  >;
+  /** The container a container lane runs in; the engine settles it when the run ends. */
+  container?: RunContainer;
 }
 
 /** What the engine learns about the checkout from the lane its run was placed in. */
@@ -526,19 +522,8 @@ export function executionLaneOptions(
   | 'execContext'
   | 'container'
 > {
-  if (lane.container) {
-    const { backend, envId, execContext, overlayMode } = lane.container;
-    // A container's env id names a container, not a worktree at `cwd`: no `worktreeEnvId`.
-    return {
-      execContext,
-      container: {
-        envId,
-        writeBack: workflow.container?.write_back ?? 'approve',
-        backend,
-        ...(overlayMode ? { overlayMode } : {}),
-      },
-    };
-  }
+  // A container's env id names a container, not a worktree at `cwd`: no `worktreeEnvId`.
+  if (lane.container) return containerRunOptions(lane.container, workflow);
   return {
     ownedWorktree: lane.ownedWorktree,
     // Set only for a worktree lane: the registered environment whose checkout is `cwd`.

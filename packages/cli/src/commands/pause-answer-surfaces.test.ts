@@ -10,6 +10,7 @@ import { assertAnswerable, attentionAnswerFor } from '@archon/core/operations/wo
 import { formatPausedGateSection } from '@archon/core/orchestrator/prompt-builder';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import * as owner from '@archon/workflows/pause-answer';
+import { rowNeeds } from '@archon/workflows/run-needs';
 import { toAttentionQueueItems } from '@archon/workflows/run-queue-items';
 import {
   queuedRunAttention,
@@ -21,9 +22,12 @@ import {
   PAUSED_RUN_FIXTURES,
   pauseAnswerProblems,
   printedAnswers,
+  workflowStoreDouble,
 } from '@archon/workflows/test-utils';
 import { attentionItemLines, type AttentionItemDetail } from './workflow-attention-text';
-import { formatWaitOutcome } from './workflow-inspect';
+import { createInMemoryWorkflowHostStore } from '../test-support/workflow-store';
+import { waitOutcomeText } from './workflow-inspect';
+import type { RunNeedsReaders } from './workflow-run-needs';
 
 function pause(run: WorkflowRun) {
   const attention = runAttention(run);
@@ -45,11 +49,25 @@ function queueItemText(run: WorkflowRun, detail: AttentionItemDetail): string {
   return attentionItemLines(item, detail).join('\n');
 }
 
-const SURFACES: [string, (run: WorkflowRun) => string][] = [
-  ['chat prompt', run => formatPausedGateSection({ run, surface: CLI_WORKFLOW_SURFACE })],
+/** What `workflow wait` prints of `run`, on a host whose store holds its row alone. */
+function waitText(run: WorkflowRun): Promise<string> {
+  const records = createInMemoryWorkflowHostStore();
+  const store = workflowStoreDouble({
+    getWorkflowRun: async id => (id === run.id ? run : null),
+    getProjectIdentity: async () => null,
+  });
+  const host = { deps: { store }, records } as unknown as RunNeedsReaders;
+  return waitOutcomeText(host, run.id, { kind: 'attention', attention: pause(run) });
+}
+
+const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
+  [
+    'chat prompt',
+    run => formatPausedGateSection({ run, needs: rowNeeds(run), surface: CLI_WORKFLOW_SURFACE }),
+  ],
   ['attention list', run => queueItemText(run, 'brief')],
   ['attention read', run => queueItemText(run, 'full')],
-  ['workflow wait', run => formatWaitOutcome(run.id, { kind: 'attention', attention: pause(run) })],
+  ['workflow wait', waitText],
   ['item tracker', run => renderQuestion(run, pause(run)).body],
 ];
 
@@ -60,8 +78,8 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
 
     test.each(SURFACES)(
       "%s prints exactly its answers by its ref, and a wait's choices fit its form",
-      (_surface, render) => {
-        const text = render(run);
+      async (_surface, render) => {
+        const text = await render(run);
         expect(pauseAnswerProblems(text, fixture)).toEqual([]);
         // A wait's form is checked by the engine's own answer validation; a gate's decisions
         // are the fixture's, checked by `pauseAnswerProblems` above.
@@ -75,13 +93,13 @@ describe.each(PAUSED_RUN_FIXTURES.map(fixture => [fixture.name, fixture] as cons
       }
     );
 
-    test.each(SURFACES)('%s prints what the owner returns', (_surface, render) => {
+    test.each(SURFACES)('%s prints what the owner returns', async (_surface, render) => {
       const lines = spyOn(owner, 'pauseAnswerLines').mockReturnValue([OWNER_SENTINEL]);
       const commands = spyOn(owner, 'pauseAnswerCommands').mockReturnValue([
         { label: OWNER_SENTINEL, command: OWNER_SENTINEL },
       ]);
       try {
-        const text = render(run);
+        const text = await render(run);
         expect(text).toContain(OWNER_SENTINEL);
         expect(printedAnswers(text)).toEqual([]);
       } finally {

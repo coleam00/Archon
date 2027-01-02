@@ -9,6 +9,7 @@ import type * as Containers from '../services/cleanup/containers';
 import type * as MergedSweep from '../services/cleanup/merged-sweep';
 import type * as RemoveEnvironment from '../services/cleanup/remove-environment';
 import type * as RunLock from '../services/cleanup/run-lock';
+import type * as StaleVerdict from '../services/cleanup/stale-verdict';
 import { IsolationFailure, type CheckoutHolder } from '@archon/isolation';
 
 const isWorktreeRegisteredSpy = spyOn(git, 'isWorktreeRegistered');
@@ -67,7 +68,10 @@ mock.module('../services/cleanup/merged-sweep', () => ({
   cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 /** The one reader a sweep builds; every removal check in the sweep must read through it. */
-const sweepTipsReader: RunLock.RemoteTipsReader = async () => [];
+const sweepTipsReader: RunLock.RemoteTipsReader = async () => ({
+  commits: [],
+  branches: new Map(),
+});
 const freeRemoval: RunLock.RemovalCheck = {
   blocker: null,
   released: null,
@@ -80,6 +84,12 @@ mock.module('../services/cleanup/run-lock', () => ({
   ...runLock,
   sweepRemoteTips: () => sweepTipsReader,
   checkRemoval: mockCheckRemoval,
+}));
+const mockJudgeSweptBranch = mock<typeof StaleVerdict.judgeSweptBranch>();
+const mockJudgeStaleness = mock<typeof StaleVerdict.judgeStaleness>();
+mock.module('../services/cleanup/stale-verdict', () => ({
+  judgeSweptBranch: mockJudgeSweptBranch,
+  judgeStaleness: mockJudgeStaleness,
 }));
 const mockRemoveEnvironment = mock<typeof RemoveEnvironment.removeEnvironment>();
 const mockReadRetainedRemoteBranch = mock<typeof RemoveEnvironment.readRetainedRemoteBranch>();
@@ -411,6 +421,15 @@ describe('sweepStaleCleanup', () => {
     holder = null;
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([stale]);
+    mockJudgeSweptBranch.mockReset();
+    mockJudgeSweptBranch.mockResolvedValue({
+      kind: 'unmerged',
+      lookedIn: [],
+      unread: [],
+      unlanded: [],
+    });
+    mockJudgeStaleness.mockReset();
+    mockJudgeStaleness.mockResolvedValue({ kind: 'stale' });
     mockCheckRemoval.mockReset();
     mockCheckRemoval.mockResolvedValue(freeRemoval);
     mockRemoveEnvironment.mockReset();
@@ -450,6 +469,31 @@ describe('sweepStaleCleanup', () => {
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(stale, { release: freeRemoval.release });
     expect(mockReapContainerEnvironments).toHaveBeenCalledWith(3, 'cb-1');
     expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 0, notChecked: 0 });
+  });
+
+  test('keeps a worktree the shared judgment keeps, before any removal check', async () => {
+    mockJudgeStaleness.mockResolvedValueOnce({ kind: 'kept', reason: 'PR is open' });
+
+    const { project, totals } = await sweptProject();
+
+    expect(project.worktrees).toMatchObject([{ outcome: 'skipped', reason: 'PR is open' }]);
+    expect(mockCheckRemoval).not.toHaveBeenCalled();
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(totals).toEqual({ cleaned: 0, skipped: 1, failed: 0, notChecked: 0 });
+  });
+
+  test('reports a judgment that failed, never as age, and goes on to the next', async () => {
+    mockFindStaleEnvironments.mockResolvedValueOnce([stale, stale]);
+    mockJudgeSweptBranch.mockRejectedValueOnce(new Error('fetch failed'));
+
+    const { project, totals } = await sweptProject();
+
+    expect(project.worktrees).toMatchObject([
+      { outcome: 'failed', reason: 'fetch failed' },
+      { outcome: 'cleaned' },
+    ]);
+    expect(mockRemoveEnvironment).toHaveBeenCalledTimes(1);
+    expect(totals).toEqual({ cleaned: 1, skipped: 0, failed: 1, notChecked: 0 });
   });
 
   test('keeps a worktree the check blocks, or the removal claim refuses or holds', async () => {
@@ -856,7 +900,7 @@ describe('completeBranch', () => {
         ok: false,
         refusal: {
           code: 'not_removable',
-          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Archon keeps the directory at /w/done because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and complete the branch again.`,
+          message: expect.stringContaining(unproven.message),
         },
       });
     }

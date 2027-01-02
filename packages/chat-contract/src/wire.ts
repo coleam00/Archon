@@ -27,6 +27,11 @@ export const chatInboundSchema = z.object({
   parentConversationId: z.string().min(1).optional(),
   text: z.string(),
   threadContext: z.string().optional(),
+  /**
+   * The files sent with this message, by an id only the plugin understands. The host reads them
+   * with `chat/read_file` once it has accepted the message. Requires the `files` capability.
+   */
+  files: z.array(z.object({ id: z.string().min(1) })).optional(),
   sender: chatSenderSchema,
 });
 export type ChatInbound = z.infer<typeof chatInboundSchema>;
@@ -35,6 +40,27 @@ export const chatInboundResponseSchema = z.discriminatedUnion('status', [
   chatRejectedSchema,
 ]);
 export type ChatInboundResponse = z.infer<typeof chatInboundResponseSchema>;
+/** Asks for a file by the id its message named. */
+export const chatReadFileSchema = z.object({
+  id: z.string().min(1),
+  /** A larger file is `unavailable`. */
+  maxBytes: z.number().int().positive(),
+});
+export type ChatReadFile = z.infer<typeof chatReadFileSchema>;
+export const chatReadFileResponseSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('read'),
+    name: z.string().min(1),
+    mimeType: z.string(),
+    data: z.base64(),
+  }),
+  z.object({
+    status: z.literal('unavailable'),
+    /** Shown in the conversation as it is: what to do, without a credential or a platform error. */
+    message: z.string().min(1),
+  }),
+]);
+export type ChatReadFileResponse = z.infer<typeof chatReadFileResponseSchema>;
 export const chatSendSchema = z.object({
   conversationId: z.string().min(1),
   text: z.string(),
@@ -57,6 +83,8 @@ export const chatWireSchemas = {
   ChatStartFailure: chatStartFailureSchema,
   ChatInbound: chatInboundSchema,
   ChatInboundResponse: chatInboundResponseSchema,
+  ChatReadFile: chatReadFileSchema,
+  ChatReadFileResponse: chatReadFileResponseSchema,
   ChatSend: chatSendSchema,
   ChatResultFooter: chatResultFooterSchema,
   ChatApprovalDecision: chatApprovalDecisionSchema,

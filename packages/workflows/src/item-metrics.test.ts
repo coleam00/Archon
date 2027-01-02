@@ -3,11 +3,17 @@ import type { WindowItem, WindowItemRun } from './item-read';
 import { evaluateItemMetrics } from './item-metrics';
 import type { ItemMetricDefinition } from './schemas/item-metric';
 
-function run(workflow: string, startedAt: string, outcome: string | null = null): WindowItemRun {
+/** A run of the pack `kit`, whose public name is its `name:`, unless `pack` says otherwise. */
+function run(
+  workflow: string,
+  startedAt: string,
+  outcome: string | null = null,
+  pack: WindowItemRun['pack'] = { key: 'kit', workflow }
+): WindowItemRun {
   return {
     id: `${workflow}-${startedAt}`,
     workflow,
-    pack: null,
+    pack,
     observes: false,
     status: 'completed',
     outcome,
@@ -45,6 +51,7 @@ function read(key: string, runs: WindowItemRun[], mergedAt: string | null): Wind
     questions: [],
     answers: [],
     links: [],
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,
@@ -93,7 +100,8 @@ const reads = [
   ),
 ];
 
-const evaluate = (definition: ItemMetricDefinition) => evaluateItemMetrics([definition], reads)[0];
+const evaluate = (definition: ItemMetricDefinition) =>
+  evaluateItemMetrics([definition], reads, 'kit')[0];
 
 describe('item metrics', () => {
   test('merge rate is the share of items that carry the merged fact', () => {
@@ -142,9 +150,46 @@ describe('item metrics', () => {
     ]);
   });
 
+  test("a workflow is the declaring pack's own by its name:, never another pack's or an unrecorded run's", () => {
+    const own = run('acme/kit:check', '2026-11-01T00:00:00.000Z', null, {
+      key: 'acme.kit',
+      workflow: 'review',
+    });
+    const foreign = run('review', '2026-11-01T01:00:00.000Z', null, {
+      key: 'other',
+      workflow: 'review',
+    });
+    const unrecorded = run('review', '2026-11-01T02:00:00.000Z', null, null);
+    const [result] = evaluateItemMetrics(
+      [
+        {
+          name: 'rounds',
+          op: 'count',
+          of: 'runs',
+          runs: { workflow: ['review'] },
+          group_by: 'first_run.workflow',
+        },
+      ],
+      [
+        read('own-first', [own, foreign, unrecorded], null),
+        read('foreign-first', [foreign], null),
+        read('unrecorded-first', [unrecorded], null),
+      ],
+      'acme.kit'
+    );
+    expect(result).toMatchObject({
+      total: 1,
+      n: 3,
+      groups: [
+        { group: 'review', total: 1, n: 1 },
+        { group: null, total: 0, n: 2 },
+      ],
+    });
+  });
+
   test('an empty population has no value', () => {
     expect(
-      evaluateItemMetrics([{ name: 'none', op: 'share', where: { merged: true } }], [])[0]
+      evaluateItemMetrics([{ name: 'none', op: 'share', where: { merged: true } }], [], 'kit')[0]
     ).toEqual({ name: 'none', op: 'share', value: null, numerator: 0, denominator: 0 });
   });
 });

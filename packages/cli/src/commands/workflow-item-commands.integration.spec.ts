@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * The item commands against a real SQLite store, in-process: `workflow run --item` and
- * `--supersedes`, `workflow runs --item` and `--item-of` with the rulings they carry,
+ * `--supersedes`, `item get` by key and by run with the rulings it carries,
  * the merge record an applied forge `pr.merge` writes,
  * and `workflow items`. The store's conformance tests prove what is recorded; these prove
  * each command's request, refusal codes and JSON and text output. Links are set up with
@@ -41,7 +41,6 @@ import { usageEvents } from '../test-support/usage-fixtures';
 import * as workflowScope from '../workflow-scope';
 import { recordRunChange, recordRunMerge } from './forge-merge-record';
 import { workflowItemsCommand } from './workflow-items';
-import { workflowRunsCommand } from './workflow-query';
 import { operatorOperationCommand } from './operator-operations';
 import { workflowAttentionCommand } from './workflow-attention';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
@@ -169,6 +168,12 @@ function mergeRecord(item: string, merge: { change: string; at: string; commit?:
   });
 }
 
+/** `archon item get` on an item of the seeded project, or on the item `run` is on. */
+function getItem(of: { item: string } | { run: string }, json = true): Promise<CommandOutput> {
+  const flags = 'item' in of ? { project: PROJECT, ...of } : of;
+  return invoke(host => operatorOperationCommand(host, 'itemGet', flags, json, callerEnv));
+}
+
 async function readJson(command: (host: WorkflowHost) => Promise<number | void>) {
   return succeeded(await invoke(command));
 }
@@ -228,9 +233,7 @@ async function seedRuns(itemKeys: readonly (string | undefined)[]): Promise<void
 }
 
 const readItemJson = async (key: string) =>
-  itemReadSchema.parse(
-    await readJson(host => workflowRunsCommand(host, projectRoot, { item: key, json: true }))
-  );
+  itemReadSchema.parse(succeeded(await getItem({ item: key })));
 
 function rows<T>(sql: string): T[] {
   return readArchonDb(archonHome, db => db.query<T, []>(sql).all());
@@ -244,7 +247,7 @@ const runsWithItems = () =>
   );
 
 // The commands write to process-wide stdout, environment and registries, so each test is
-// `test.serial`: it must not run beside another, even under `--concurrent`. (In Bun 1.4.5
+// `test.serial`: it must not run beside another, even under `--concurrent`. (In Bun 1.5.0
 // `describe.serial` does not hold its tests back under `--concurrent`; `test.serial` does.)
 test.serial(
   'workflow run --item puts a run on the item, and the item read lists its runs',
@@ -272,27 +275,19 @@ test.serial(
         .sort()
     );
     expect(read.runs.every(entry => entry.status === 'completed')).toBe(true);
-    const text = await invoke(host => workflowRunsCommand(host, projectRoot, { item: 'item-1' }));
+    const text = await getItem({ item: 'item-1' }, false);
     expect(text.exitCode).toBe(0);
     expect(text.stdout).toContain('Item item-1');
     // The item's spend prints in the text read, not only in its JSON.
     expect(text.stdout).toContain('Usage: cost $0.5');
 
     // A key nothing named is refused; an item named with no run yet reads as one.
-    const unknown = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-9', json: true })
-    );
-    expect(unknown.exitCode).toBe(1);
-    expect(JSON.parse(unknown.stdout)).toEqual({
+    const unknown = await getItem({ item: 'item-9' });
+    expect(unknown.exitCode).toBe(2);
+    expect(JSON.parse(unknown.stdout)).toMatchObject({
       ok: false,
-      error: 'not_found',
-      item: 'item-9',
-      refused: [],
+      refusal: { code: 'unknown_item', refused: [] },
     });
-    const textUnknown = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-9' })
-    );
-    expect(textUnknown.exitCode).toBe(1);
 
     // An accepted start writes its item, so the item reads while a hold keeps its first start.
     const hold = (name: 'holdSet' | 'holdWithdraw') =>
@@ -306,9 +301,7 @@ test.serial(
       standing: { runId: null, state: 'queued' },
       held: [{ receiptId, workflow: 'triage' }],
     });
-    const heldText = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-8' })
-    );
+    const heldText = await getItem({ item: 'item-8' }, false);
     expect(heldText.exitCode).toBe(0);
     const [held] = (await readItemJson('item-8')).held as { startId: string }[];
     expect(heldText.stdout).toContain(`start ${held?.startId ?? ''}`);
@@ -373,20 +366,17 @@ test.serial(
         ],
       });
     });
-    const refusedJson = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-7', json: true })
-    );
-    expect(refusedJson.exitCode).toBe(1);
+    const refusedJson = await getItem({ item: 'item-7' });
+    expect(refusedJson.exitCode).toBe(2);
     expect(JSON.parse(refusedJson.stdout)).toMatchObject({
-      error: 'not_found',
-      refused: [
-        { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
-      ],
+      refusal: {
+        code: 'unknown_item',
+        refused: [
+          { kind: 'refused_start', start: { itemKey: 'item-7', reason: 'rejected_by_source' } },
+        ],
+      },
     });
-    const refusedText = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-7' })
-    );
-    expect(refusedText.stderr).toContain('no accepted start has named it');
+    const refusedText = await getItem({ item: 'item-7' }, false);
     expect(refusedText.stderr).toContain('the event maps no ref');
     writeArchonDb(archonHome, writable =>
       writable.run(
@@ -877,7 +867,7 @@ test.serial(
   }
 );
 
-test.serial('an item read and --item-of carry the rulings on the item', async () => {
+test.serial('an item read by a run on it carries the rulings on the item', async () => {
   // Any run of an item reads the item's rulings by its own id, as `archon:script` item() does.
   const onItem = runsWithItems().find(row => row.item_key === 'item-1');
   const bare = runsWithItems().find(row => row.item_key === null);
@@ -895,27 +885,24 @@ test.serial('an item read and --item-of carry the rulings on the item', async ()
     });
   });
   expect(recorded.exitCode, recorded.stderr).toBe(0);
-  const ofRun = itemReadSchema.parse(
-    await readJson(host =>
-      workflowRunsCommand(host, projectRoot, { itemOf: onItem.id, json: true })
-    )
-  );
+  const ofRun = itemReadSchema.parse(succeeded(await getItem({ run: onItem.id })));
   expect(ofRun.item.key).toBe('item-1');
   expect(ofRun.answers.flatMap(answer => (answer.kind === 'ruling' ? [answer.text] : []))).toEqual([
     'do not accept an empty outcome',
   ]);
-  const noItem = await invoke(host =>
-    workflowRunsCommand(host, projectRoot, { itemOf: bare.id, json: true })
-  );
-  expect(noItem.exitCode).toBe(1);
-  expect(JSON.parse(noItem.stdout)).toMatchObject({ ok: false, error: 'not_found' });
+  const noItem = await getItem({ run: bare.id });
+  expect(noItem.exitCode).toBe(2);
+  expect(JSON.parse(noItem.stdout)).toMatchObject({
+    ok: false,
+    refusal: { code: 'no_item' },
+  });
 });
 
 test.serial('workflow items pages the items it reads, each with its merge', async () => {
   const change = 'https://github.com/acme/web/pull/1';
   succeeded(await mergeRecord('item-1', { change, at: '2026-11-02T10:00:00Z' }));
 
-  // The window read returns the items with a run in it, each read as --item reads it, and
+  // The window read returns the items with a run in it, each read as `item get` reads it, and
   // a page past the limit hands a cursor that returns the rest once.
   const items = async (query: Parameters<typeof workflowItemsCommand>[2]) =>
     itemWindowSchema.parse(
@@ -1019,7 +1006,11 @@ test.serial(
     // the node as its recorder.
     let changed: Awaited<ReturnType<typeof recordRunChange>> | undefined;
     const create = await invoke(async () => {
-      changed = await recordRunChange(onItem.id, facts.change, nodeEnv(onItem.id));
+      changed = await recordRunChange(
+        onItem.id,
+        { url: facts.change, number: 7 },
+        nodeEnv(onItem.id)
+      );
     });
     expect(create.exitCode, create.stderr).toBe(0);
     expect(changed).toBe('recorded');

@@ -58,6 +58,9 @@ export function isOperatorPaused(
  * pause. A source release and an operator pause leave the earlier contexts on the row, so
  * any gate or wait beside them is history, and no reader may answer or continue it. So is the
  * wait of a run asked to stop: answering or continuing it would undo the cancel.
+ *
+ * Recording an event that arrived is the exception. It refuses only a run asked to stop
+ * (`signalableEventWait`), because an operator pause or a source release keeps the wait for later.
  */
 export function pauseContextsAreHistory(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
   return (

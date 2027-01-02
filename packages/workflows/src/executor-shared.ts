@@ -6,7 +6,13 @@ import { existsSync } from 'node:fs';
 import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
-import type { ExecutionOutput, NodeFailureKind } from './schemas/node-execution';
+import { providerLimitClassSchema, type WaitLimitRecord } from './schemas/wait-limit';
+import type {
+  ExecutionBinding,
+  ExecutionOutput,
+  NodeExecutionMetadata,
+  NodeFailureKind,
+} from './schemas/node-execution';
 import { transitiveDepsLookup } from './depends-on';
 import type { hostSpawnFailure, RawSubprocessRejection } from './subprocess';
 
@@ -36,12 +42,12 @@ export function rateLimitResumeAt(failure: ProviderFailure, now: number): number
 }
 
 /** A provider failure the provider-limit wait can pause a run on: a rate or usage limit. */
-export type ProviderLimitFailure = ProviderFailure & { class: 'rate_limited' | 'quota_exhausted' };
+export type ProviderLimitFailure = ProviderFailure & { class: WaitLimitRecord['limit_class'] };
 
 export function isProviderLimit(
   failure: ProviderFailure | undefined
 ): failure is ProviderLimitFailure {
-  return failure?.class === 'rate_limited' || failure?.class === 'quota_exhausted';
+  return providerLimitClassSchema.safeParse(failure?.class).success;
 }
 
 /**
@@ -98,27 +104,64 @@ export function rootFailures(
   });
 }
 
+type FailedLifecycle = Extract<NodeExecutionMetadata['lifecycle'], { status: 'failed' }>;
+
+/** The provider that reported a failure and the credential it spent. */
+export type FailureSource = Pick<FailedLifecycle, 'failureProvider' | 'failureCredential'>;
+
+/** A provider failure together with its source, as an aggregate node records them. */
+export type ForwardedFailure = Pick<FailedLifecycle, 'providerFailure'> & FailureSource;
+
 /**
- * The typed provider failure an aggregate node (a loop group, a composed fan-out instance,
- * the fan-out itself) reports for its failed descendants; the provider-limit wait reads only
- * the aggregate's. Callers pass the {@link rootFailures} of a scope, or the fan-out's sibling
- * instances. A lone failure is the aggregate's, unchanged. Several are reported only when
- * every one is a provider limit, so the wait never pauses a run beside an unrelated root
- * failure that each continuation would repeat. Among limits, a usage limit without a reported
- * reset wins because the run cannot wait on it; otherwise the latest
- * deadline wins. The pass-owned resolver preserves that sample for enclosing aggregates
- * and the final wait.
+ * Whose failure a failed node's record holds: the source it forwarded, else the one it was
+ * bound to. The pair is read from one place, so a credential never names another provider's.
+ */
+export function failureSource(
+  forwarded: FailureSource,
+  binding: Pick<ExecutionBinding, 'provider' | 'credential'>
+): FailureSource {
+  return forwarded.failureProvider !== undefined
+    ? {
+        failureProvider: forwarded.failureProvider,
+        failureCredential: forwarded.failureCredential,
+      }
+    : { failureProvider: binding.provider, failureCredential: binding.credential };
+}
+
+/** The provider failure a failed node's output holds, with its source; empty when it holds none. */
+export function forwardedFailure(
+  output: Extract<NodeOutput, { state: 'failed' }>
+): ForwardedFailure {
+  const { providerFailure, execution } = output;
+  if (providerFailure === undefined) return {};
+  const lifecycle = execution?.lifecycle;
+  return {
+    providerFailure,
+    ...failureSource(lifecycle?.status === 'failed' ? lifecycle : {}, execution?.binding ?? {}),
+  };
+}
+
+/**
+ * The typed provider failure an aggregate node (a loop, a composed fan-out instance, the
+ * fan-out itself) reports for its failed descendants, with the provider and credential that
+ * reported it; the provider-limit wait reads only the aggregate's. Callers pass the
+ * {@link rootFailures} of a scope, or the fan-out's sibling instances. A lone failure is the
+ * aggregate's, unchanged. Several are reported only when every one is a provider limit, so the
+ * wait never pauses a run beside an unrelated root failure that each continuation would
+ * repeat. Among limits, a usage limit without a reported reset wins because the run cannot
+ * wait on it; otherwise the latest deadline wins. The pass-owned resolver preserves that
+ * sample for enclosing aggregates and the final wait.
  */
 export function aggregateProviderFailure(
-  failures: readonly (ProviderFailure | undefined)[],
+  failures: readonly ForwardedFailure[],
   now: number,
   providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>
-): ProviderFailure | undefined {
-  if (failures.length <= 1) return failures[0];
-  const limits: { failure: ProviderLimitFailure; resumeAt: number | undefined }[] = [];
+): ForwardedFailure {
+  if (failures.length <= 1) return failures[0] ?? {};
+  const limits: { failure: ForwardedFailure; resumeAt: number | undefined }[] = [];
   for (const failure of failures) {
-    if (!isProviderLimit(failure)) return undefined;
-    limits.push({ failure, resumeAt: providerLimitDeadline(failure, now) });
+    if (!isProviderLimit(failure.providerFailure)) return {};
+    limits.push({ failure, resumeAt: providerLimitDeadline(failure.providerFailure, now) });
   }
   const unwaitable = limits.find(limit => limit.resumeAt === undefined);
   if (unwaitable !== undefined) return unwaitable.failure;
@@ -129,7 +172,7 @@ export function aggregateProviderFailure(
 
 export function effectiveRetryMaxRetries(
   configuredMaxRetries: number,
-  retryClass: RetryClass | undefined,
+  retryClass: RetryClass,
   sawRateLimit: boolean
 ): number {
   return Math.max(
@@ -212,7 +255,7 @@ const RETRY_CLASS = {
   // `on_error: all` opts in. An exec contract failure records `retryable: false`.
   output_contract: 'unknown',
   // A final output that did not meet its schema; a fresh attempt usually gets past it.
-  // Retried under `on_error: schema_unmet` or `all`.
+  // An agent gets one by default, and `max_attempts` under `on_error: schema_unmet` or `all`.
   schema_unmet: 'schema_unmet',
   // `fatal` is the class retry never re-runs, even under `on_error: all`.
   config: 'fatal',
@@ -320,7 +363,7 @@ function subprocessDiagnostic(
  * tail of stderr and stdout — stderr keeps budget priority, stdout gets the
  * remainder, so scripts that report failure context on stdout stay visible.
  * Log fields expose a controlled, tail-truncated subset — never the full `err`
- * object, to prevent Pino's default error serializer from emitting three copies
+ * object, to prevent the logger's error serializer from emitting three copies
  * of the script body (`err.message`, `err.stack`, `err.cmd`).
  *
  * `command` is the executable the caller spawned; pass it only when it is what ran.
@@ -332,7 +375,14 @@ export function formatSubprocessFailure(
   err: Partial<
     Pick<
       RawSubprocessRejection,
-      'message' | 'stderr' | 'stdout' | 'code' | 'killed' | 'commandFailed' | 'outputLimit'
+      | 'message'
+      | 'stderr'
+      | 'stdout'
+      | 'code'
+      | 'signal'
+      | 'killed'
+      | 'commandFailed'
+      | 'outputLimit'
     >
   >,
   label: string,
@@ -355,7 +405,9 @@ export function formatSubprocessFailure(
       ? ` [exit ${String(err.code)}]`
       : errorCode
         ? ` [error ${errorCode}]`
-        : '';
+        : err.signal
+          ? ` [signal ${err.signal}]`
+          : '';
 
   const exitCode = typeof err.code === 'number' ? err.code : undefined;
   return {
@@ -379,7 +431,7 @@ export function formatSubprocessFailure(
  * (trimmed, one budget shared by both streams); `exitCode` and `capturedOutput` are the
  * structured values a failed exec node persists.
  */
-interface SubprocessFailure {
+export interface SubprocessFailure {
   userMessage: string;
   logFields: Record<string, unknown>;
   /** The process's numeric exit status. Absent when it never produced one (spawn error). */
@@ -420,29 +472,6 @@ function subprocessStreamTails(stderr: string, stdout: string) {
   return { stderrTail, stdoutTail };
 }
 
-// ─── Completion Signal Detection ────────────────────────────────────────────
-
-/**
- * Name the completion channels a loop declared, for the max-iterations failure
- * message (#2563).
- *
- * Both loop variants read this so they can never describe the same loop
- * differently — the divergence between them is exactly what #2563 asked to fix.
- *
- * The schema guarantees at least one channel, so the empty case is unreachable;
- * it is handled rather than asserted because this is only an error message.
- */
-export function describeUnmetCompletion(control: {
-  until_bash?: string;
-  until_field?: string;
-}): string {
-  const channels: string[] = [];
-  if (control.until_bash) channels.push("a passing 'until_bash' check");
-  if (control.until_field) channels.push(`'${control.until_field}' ever being true`);
-  if (channels.length === 0) return 'without a completion channel';
-  return `without ${channels.join(' or ')}`;
-}
-
 /**
  * Determine whether a script string is "inline" code or a named script reference.
  * A named script is a simple identifier (no newlines, no whitespace, no shell metacharacters).
@@ -454,5 +483,4 @@ export function isInlineScript(script: string): boolean {
 
 /** A phase of `executeWorkflow` either hands its value on or ends the execution with a result. */
 export type RunPhase<T> =
-  | { stopped: false; value: T }
-  | { stopped: true; result: WorkflowExecutionResult };
+  { stopped: false; value: T } | { stopped: true; result: WorkflowExecutionResult };

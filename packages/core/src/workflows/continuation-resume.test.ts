@@ -4,7 +4,6 @@ import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { getArchonWorkspacesPath } from '@archon/paths';
 import type { IWorkflowEngine, WorkflowResumeInput } from '@archon/workflows/engine-port';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import { ResumeCheckoutReleasedError, WorkflowNotResumableError } from '@archon/workflows/store';
@@ -27,7 +26,7 @@ const pausedRun: WorkflowRun = {
   started_at: new Date(),
   completed_at: null,
   last_activity_at: null,
-  working_path: '/work',
+  working_path: import.meta.dir,
   user_id: null,
   parent_run_id: null,
   adopted_from_run_id: null,
@@ -48,6 +47,8 @@ const resolveRunWorkflow = mock(async () => ({
   workflow: { name: 'deliver', nodes: [] },
 }));
 mock.module('./resolve-run-workflow', () => ({ resolveRunWorkflow }));
+const realResumeAi = { ...(await import('./resume-ai')) };
+mock.module('./resume-ai', () => ({ ...realResumeAi, assertResumeAiReady: async () => {} }));
 const { resumeRunContinuation } = await import('./continuation-resume');
 beforeEach(() => {
   close.mockClear();
@@ -62,6 +63,7 @@ function headlessHost(run: WorkflowRun, released?: ResumeCheckoutReleasedError) 
   }));
   const engine = { resume } as unknown as IWorkflowEngine;
   const store = {
+    canBeShared: () => false,
     getWorkflowRun: async () => run,
     readCheckoutRefusal: async () => released,
     failWorkflowRun,
@@ -86,7 +88,7 @@ test('a run whose files retention removed is refused, naming retention, before i
   const retired = { ...pausedRun, status: 'failed' as const, files_retired_at: new Date(0) };
   const { host, resume } = headlessHost(retired);
   const admission = await resumeRunContinuation(host, retired.id, headlessContext);
-  expect(admission).toEqual({
+  expect(admission).toMatchObject({
     kind: 'refused',
     refusal: { kind: 'run_files_retired', message: expect.stringMatching(/run-file retention/i) },
   });
@@ -96,7 +98,7 @@ test('a run whose files retention removed is refused, naming retention, before i
 
 test('a gone checkout is refused as gone even when this host cannot read the run source', async () => {
   const unreadable = { ...pausedRun, files_retired_at: new Date(0) };
-  const gone = new ResumeCheckoutReleasedError(pausedRun.id, 'paused', true, null);
+  const gone = new ResumeCheckoutReleasedError(pausedRun, undefined, true);
   const { host } = headlessHost(unreadable, gone);
   expect(await resumeRunContinuation(host, pausedRun.id, headlessContext)).toMatchObject({
     kind: 'refused',
@@ -104,19 +106,18 @@ test('a gone checkout is refused as gone even when this host cannot read the run
   });
 });
 
-test('a codebase-less paused run resumes from the workspaces path without host records', async () => {
+test('a codebase-less paused run resumes from its own working path without host records', async () => {
   const { host, resume } = headlessHost(pausedRun);
   const admission = await resumeRunContinuation(host, pausedRun.id, headlessContext);
   expect(admission.kind).toBe('accepted');
   expect(resolveRunWorkflow).toHaveBeenCalledWith(
     host.deps,
     pausedRun,
-    getArchonWorkspacesPath(),
+    import.meta.dir,
     expect.any(HeadlessPlatform)
   );
   const input = resume.mock.calls[0]?.[0] as WorkflowResumeInput;
-  expect(input.cwd).toBe('/work');
-  expect(input.options).toEqual({});
+  expect(input.cwd).toBe(import.meta.dir);
   if (admission.kind === 'accepted') await admission.settled;
   expect(close).toHaveBeenCalledTimes(1);
 });

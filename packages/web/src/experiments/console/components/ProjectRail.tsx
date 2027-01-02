@@ -1,24 +1,38 @@
 import { Fragment, useCallback, useMemo, useRef, useState, type ReactElement } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router';
-import { ChartLine, Factory, Inbox, Puzzle, Settings, type LucideIcon } from 'lucide-react';
+import {
+  ChartLine,
+  Factory,
+  Inbox,
+  MessageSquare,
+  Puzzle,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react';
 import { SessionMenu } from '@/components/auth/SessionMenu';
 import { ProjectRow } from './ProjectRow';
+import { BaseBranchDialog } from './BaseBranchDialog';
 import { EnvVarsDialog } from './EnvVarsDialog';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import { waitingCount } from '../lib/pending-input';
+import { readPreference, writePreference } from '../lib/browser-preference';
+import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
+import type { RemovedProject } from '../skills/projects';
 import type { Project } from '../primitives/project';
 import { projectPath } from '../primitives/run';
 import { withBasePath } from '@/lib/base-path';
 
 interface ProjectRailProps {
   onAddProject: () => void;
+  /** Takes what a removal left on disk; the project's row is gone by then. */
+  onProjectRemoved: (removed: RemovedProject) => void;
 }
 
 interface ProjectRemovalActions {
-  remove: (projectId: string) => Promise<void>;
+  remove: (projectId: string) => Promise<RemovedProject>;
+  showRemoved: (removed: RemovedProject) => void;
   invalidateProjects: () => void;
   navigateToOverview: () => void;
 }
@@ -28,7 +42,7 @@ export async function removeProjectFromRail(
   selectedProjectId: string | null,
   actions: ProjectRemovalActions
 ): Promise<void> {
-  await actions.remove(projectId);
+  actions.showRemoved(await actions.remove(projectId));
   actions.invalidateProjects();
   if (selectedProjectId === projectId) actions.navigateToOverview();
 }
@@ -65,20 +79,8 @@ const RAIL_MAX = 440;
 const RAIL_DEFAULT = 280;
 
 function readRailWidth(): number {
-  try {
-    const v = parseInt(localStorage.getItem(RAIL_WIDTH_KEY) ?? '', 10);
-    return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
-  } catch {
-    return RAIL_DEFAULT;
-  }
-}
-
-function writeRailWidth(w: number): void {
-  try {
-    localStorage.setItem(RAIL_WIDTH_KEY, String(w));
-  } catch {
-    /* ignore */
-  }
+  const v = parseInt(readPreference(RAIL_WIDTH_KEY) ?? '', 10);
+  return v >= RAIL_MIN && v <= RAIL_MAX ? v : RAIL_DEFAULT;
 }
 
 const RAIL_NAV_LINK_CLASS =
@@ -149,15 +151,10 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
 
 /**
  * The Needs you link with how many things wait: what the Needs you page lists, counted from
- * the same read by the same `waitingCount`. It is its own cache entry, outside the
- * `runs` keys every node event refetches: the attention stream and a run's status changes
- * refresh it. So the count costs one attention list request when the Console opens and one each
- * time a run changes status or something starts or stops waiting, whatever page is open.
+ * the same read by the same `waitingCount`.
  */
 export function NeedsYouLink(): ReactElement {
-  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data } = useInstallAttention();
   const count = data === undefined ? 0 : waitingCount(data);
   return (
     <RailNavLink
@@ -178,11 +175,13 @@ export function NeedsYouLink(): ReactElement {
  * <main> that hosts them), so `useParams()` returns `{}` here even on a
  * project URL. We extract the project id from the pathname directly.
  */
-export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
+export function ProjectRail({ onAddProject, onProjectRemoved }: ProjectRailProps): ReactElement {
   const navigate = useNavigate();
   const location = useLocation();
   const scope = extractProjectId(location.pathname) ?? 'all';
   const [envProject, setEnvProject] = useState<Project | null>(null);
+  // An id, not the row: the dialog reads the row as refetched after a save.
+  const [branchProjectId, setBranchProjectId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [width, setWidth] = useState<number>(readRailWidth);
   const [resizing, setResizing] = useState(false);
@@ -191,12 +190,18 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
 
   const { data: projects, error } = useEntity<Project[]>(K.projects, () => skill.listProjects());
 
+  const branchProject = projects?.find(project => project.id === branchProjectId);
+  const closeBaseBranch = useCallback((): void => {
+    setBranchProjectId(null);
+  }, []);
+
   const allSelected = scope === 'all';
 
   const removeProject = useCallback(
     async (projectId: string): Promise<void> => {
       await removeProjectFromRail(projectId, extractProjectId(location.pathname), {
         remove: skill.removeProject,
+        showRemoved: onProjectRemoved,
         invalidateProjects: () => {
           invalidate(K.projects);
         },
@@ -205,7 +210,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
         },
       });
     },
-    [location.pathname, navigate]
+    [location.pathname, navigate, onProjectRemoved]
   );
 
   const renameProject = useCallback(async (projectId: string, name: string): Promise<void> => {
@@ -257,7 +262,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       setResizing(false);
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
-      writeRailWidth(latest);
+      writePreference(RAIL_WIDTH_KEY, String(latest));
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
@@ -383,6 +388,9 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
                   }}
                   onRemove={() => removeProject(p.id)}
                   onRename={name => renameProject(p.id, name)}
+                  onEditBaseBranch={() => {
+                    setBranchProjectId(p.id);
+                  }}
                   onEditEnv={() => {
                     setEnvProject(p);
                   }}
@@ -420,6 +428,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
       {/* Console navigation */}
       <div className="flex flex-col gap-0.5 border-t border-border px-2.5 py-2">
         <NeedsYouLink />
+        <RailNavLink to="/console/chat" icon={MessageSquare} label="Chat" />
         <RailNavLink to="/console/metrics" icon={ChartLine} label="Metrics" />
         {/* How it works of the packs projects stage: shown once a project stages one. */}
         {(projects ?? []).some(project => project.itemPacks.length > 0) ? (
@@ -463,6 +472,7 @@ export function ProjectRail({ onAddProject }: ProjectRailProps): ReactElement {
           setEnvProject(null);
         }}
       />
+      <BaseBranchDialog project={branchProject} onClose={closeBaseBranch} />
     </nav>
   );
 }

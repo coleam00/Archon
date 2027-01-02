@@ -1,3 +1,4 @@
+// @archon-test-postgres
 import { SQL } from 'bun';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { setLogSink } from '@archon/paths';
@@ -23,7 +24,11 @@ import {
 import { recordItemRuling, withdrawItemRuling } from '@archon/core/db/item-rulings';
 import { ensureItemInProject } from '@archon/core/db/items';
 import { createWorkflowRun } from '@archon/core/db/workflows';
-import { claimTrackerPass, releaseTrackerPass } from '@archon/core/db/item-tracker';
+import {
+  claimTrackerPass,
+  listTrackerCandidateRuns,
+  releaseTrackerPass,
+} from '@archon/core/db/item-tracker';
 import { insertWorkflowEvent, listAttentionNotices } from '@archon/core/db/workflow-events';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -371,7 +376,7 @@ test('a plugin without the comment operation is reported once and nothing is wri
  */
 function hostForge(): { forge: ItemTrackerForge; checks: () => number } {
   let checks = 0;
-  const forge = hostItemTrackerForge({
+  const forge = hostItemTrackerForge(undefined, {
     HOME: root,
     ARCHON_HOME: root,
     PATH: '',
@@ -1215,6 +1220,52 @@ test('after a refused write and a restart, a run that ended meanwhile is shown',
 });
 
 const DESTINATION = `tracker:${PROJECT}`;
+
+test('an ended run leaves the passes only once nothing is owed for it, and returns when it ends again', async () => {
+  const minutesAgo = (minutes: number): Date => new Date(Date.now() - minutes * 60_000);
+  const unsettled = async (): Promise<string[]> =>
+    (await listTrackerCandidateRuns(PROJECT, DESTINATION)).map(run => run.id).sort();
+  const fake = fakeForge();
+  const tracker = await activeTracker(fake.forge);
+  const run = await startRun('issue-7', 'plan');
+  const live = await startRun('issue-7', 'review');
+  await endRun(run, 'completed', 'ready', {}, minutesAgo(9));
+  fake.fail({
+    operationId: 'op',
+    ok: false,
+    error: { kind: 'unavailable', message: 'down' },
+    mutation: {
+      op: 'workitem.comment.upsert',
+      target: { repo, number: 7 },
+      outcome: 'outcome_unknown',
+    },
+  });
+  await tracker.scan();
+  expect(fake.status()).toBeUndefined();
+
+  // Another process shows what the failed write owed. The result waits for the live run.
+  const restarted = await activeTracker(fake.forge);
+  await restarted.scan();
+  await restarted.scan();
+  expect(fake.status()?.body).toContain('| plan | completed | ready |');
+  expect(newComments(fake)).toEqual([]);
+  expect(await unsettled()).toEqual([run, live].sort());
+
+  await endRun(live, 'completed', 'approved', {}, minutesAgo(8));
+  await restarted.scan();
+  expect(newComments(fake)).toHaveLength(1);
+  await restarted.scan();
+  expect(await unsettled()).toEqual([]);
+
+  await resumeRun(run);
+  await restarted.scan();
+  await endRun(run, 'completed', 'rewritten', {}, minutesAgo(7));
+  await restarted.scan();
+  expect(fake.status()?.body).toContain('| plan | completed | rewritten |');
+  expect(newComments(fake).at(-1)).toContain(
+    'the `plan` stage completed with outcome `rewritten`.'
+  );
+});
 /** Another process on this host; this one proves it gone, as it shares this pid. */
 const goneProcess = { ...currentProcessOwner, instance: 'an-earlier-process' };
 

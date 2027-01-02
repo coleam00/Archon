@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeHost } from './plugin-config';
 
 const nonEmpty = z.string().trim().min(1);
 
@@ -41,6 +42,20 @@ export const repoRefSchema = z
 export type RepoRef = z.infer<typeof repoRefSchema>;
 
 /**
+ * Repository identity, compared the way a forge registers it.
+ *
+ * Host and owner/name are case-insensitive but case-preserving: a forge echoes
+ * back the case it has registered, whatever case the request carried. An exact
+ * comparison would read a write that landed exactly as asked as one that did not.
+ */
+export function sameRepo(left: RepoRef, right: RepoRef): boolean {
+  return (
+    normalizeHost(left.host) === normalizeHost(right.host) &&
+    left.path.toLowerCase() === right.path.toLowerCase()
+  );
+}
+
+/**
  * The claim a reference carries: `claimHost`, or the bare host an old marker-only reference
  * stands for. Every reader that selects a plugin or a credential asks here, so a reference
  * written before `claimHost` existed keeps resolving, and a reference keeps the shape it was
@@ -74,6 +89,10 @@ export const forgeSubjectRefSchema = z.discriminatedUnion('kind', [
 export type ForgeSubjectRef = z.infer<typeof forgeSubjectRefSchema>;
 
 export const gitObjectIdSchema = nonEmpty;
+/** A full object id: a branch name or a short id could name another commit later. */
+export const fullObjectIdSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'a full lowercase commit id of 40 or 64 hex digits');
 /**
  * A sha256 hex digest, as every digest field of a forge write receipt is. The host does not
  * recompute every one, so the shape is what keeps a plugin from carrying text into the audit.

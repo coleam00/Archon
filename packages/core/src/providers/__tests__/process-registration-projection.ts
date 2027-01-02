@@ -205,11 +205,10 @@ export function registerProjectionTests() {
         }
       }
       if (maintained.id === piDescriptor.id) {
-        const install = { ...raw, env: { TOKEN: 'private' }, maxConcurrent: 2 };
+        const install = { ...raw, env: { TOKEN: 'private' } };
         expect(registration.parseConfig(install, 'install')).toEqual({
           ...canonical,
           env: { TOKEN: 'private' },
-          maxConcurrent: 2,
         });
         expect(registration.parseConfig(install, 'snapshot')).toEqual(snapshot);
         expect(() => registration.parseConfig(install, 'run')).toThrow(
@@ -219,12 +218,9 @@ export function registerProjectionTests() {
     });
   }
 
-  test.each([
-    ['env', { PLANNOTATOR_REMOTE: '1' }],
-    ['maxConcurrent', 2],
-  ] as const)('process Pi refuses run-level %s with a global-config remedy', (key, value) => {
+  test('process Pi refuses run-level env with a global-config remedy', () => {
     const registration = processProviderRegistration(piDescriptor, argv);
-    expect(() => registration.parseConfig({ [key]: value }, 'run')).toThrow(
+    expect(() => registration.parseConfig({ env: { PLANNOTATOR_REMOTE: '1' } }, 'run')).toThrow(
       '~/.archon/config.yaml'
     );
   });

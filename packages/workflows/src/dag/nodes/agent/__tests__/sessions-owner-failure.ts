@@ -37,13 +37,13 @@ const resumer = (id: string, dependsOn: string[] = []) => ({
   context: { resume: 'source' },
   depends_on: dependsOn,
 });
-/** A group after `source` that runs `rounds` rounds, and `after`, which continues its export. */
-const aroundGroup = (body: unknown[], rounds: number) => [
+/** A loop after `source` that runs `rounds` rounds, and `after`, which continues its export. */
+const aroundLoop = (body: unknown[], rounds: number) => [
   source,
   {
     id: 'group',
     depends_on: ['source'],
-    loop_group: {
+    loop: {
       max_iterations: 5,
       until_bash: `test "$(cat counter)" = ${String(rounds)}`,
       nodes: body,
@@ -52,12 +52,12 @@ const aroundGroup = (body: unknown[], rounds: number) => [
   resumer('after', ['group']),
 ];
 
-const groupCompletion = (event: PersistedEvent): boolean =>
+const loopCompletion = (event: PersistedEvent): boolean =>
   event.step_name === 'group' && event.event_type === 'node_completed';
 
-/** Owner sessions across a failure or kill resume of a loop_group (#6809). */
+/** Owner sessions across a failure or kill resume of a loop (#6809). */
 export function registerOwnerFailureResumeTests(): void {
-  describe('loop_group owner sessions after a failure resume', () => {
+  describe('loop owner sessions after a failure resume', () => {
     let root: string;
     let calls: { prompt: string; resume: string | undefined }[];
     /** The owner turn (one-based call) that ends in a provider failure. */
@@ -143,16 +143,16 @@ export function registerOwnerFailureResumeTests(): void {
           workflowRun: resumed.preCreatedRun,
         });
       };
-      /** The run's status, and its latest record of the top-level group. */
+      /** The run's status, and its latest record of the top-level loop. */
       const outcome = async () => {
         const reopened = await createFileWorkflowStore({ root: storeRoot });
-        const group = (await reopened.listWorkflowEvents(run.id))
+        const loop = (await reopened.listWorkflowEvents(run.id))
           .filter(event => event.step_name === 'group' && event.event_type.startsWith('node_'))
           .at(-1);
         return {
           status: (await reopened.getWorkflowRun(run.id))?.status,
-          error: group?.data.error,
-          dropped: group?.data.session_dropped_branches,
+          error: loop?.data.error,
+          dropped: loop?.data.session_dropped_branches,
         };
       };
       /** Removes a key from every stored record, as history from a binary before it has none. */
@@ -171,7 +171,7 @@ export function registerOwnerFailureResumeTests(): void {
     }
 
     it("forks a named owner's round-two session when round three failed after its turn", async () => {
-      const run = await start(aroundGroup([resumer('owner'), check(['owner'], 3)], 4));
+      const run = await start(aroundLoop([resumer('owner'), check(['owner'], 3)], 4));
       const roundTwo = 'source>owner>owner';
       expect(callsTo('owner')).toEqual(['source', 'source>owner', roundTwo]);
 
@@ -183,7 +183,7 @@ export function registerOwnerFailureResumeTests(): void {
 
     it('never continues an owner attempt that failed in round three', async () => {
       failOwnerCall = 3;
-      const run = await start(aroundGroup([resumer('owner'), check(['owner'])], 3));
+      const run = await start(aroundLoop([resumer('owner'), check(['owner'])], 3));
       expect(callsTo('owner')).toHaveLength(3);
       failOwnerCall = undefined;
 
@@ -200,7 +200,7 @@ export function registerOwnerFailureResumeTests(): void {
         {
           id: 'group',
           depends_on: ['source'],
-          loop_group: {
+          loop: {
             max_iterations: 5,
             until_bash: 'test "$(cat counter)" = 3',
             nodes: [same, check(['owner'])],
@@ -219,7 +219,7 @@ export function registerOwnerFailureResumeTests(): void {
     const nested = [
       {
         id: 'inner',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'true',
           nodes: [resumer('owner'), resumer('second', ['owner'])],
@@ -232,13 +232,13 @@ export function registerOwnerFailureResumeTests(): void {
       ['a nested group', nested, 'source>owner>second'],
     ] as const) {
       it(`exports the same session as an uninterrupted run for ${name}, after a kill`, async () => {
-        const whole = await start(aroundGroup([...body], 2));
+        const whole = await start(aroundLoop([...body], 2));
         expect(callsTo('after')).toEqual([exported]);
         const expected = await whole.outcome();
         expect(expected.status).toBe('completed');
 
-        // Every round finished; only the group's own completion never reached the store.
-        const killed = await start(aroundGroup([...body], 2), groupCompletion);
+        // Every round finished; only the loop's own completion never reached the store.
+        const killed = await start(aroundLoop([...body], 2), loopCompletion);
         expect(callsTo('after')).toEqual([]);
         await killed.resume();
         expect(calls).toEqual([{ prompt: 'after', resume: exported }]);
@@ -251,14 +251,14 @@ export function registerOwnerFailureResumeTests(): void {
       ['session_exports', nested, 'inner'],
     ] as const) {
       it(`fails the resume clearly when history lacks ${key}`, async () => {
-        const run = await start(aroundGroup([...body], 2), groupCompletion);
+        const run = await start(aroundLoop([...body], 2), loopCompletion);
         await run.stripFromHistory(key);
 
         await run.resume();
         const { status, error } = await run.outcome();
         expect(status).toBe('failed');
         expect(error).toContain(
-          `Loop group 'group' cannot restore named owner sessions: iteration 1 node '${node}'`
+          `Loop 'group' cannot restore named owner sessions: iteration 1 node '${node}'`
         );
         expect(callsTo('a').concat(callsTo('owner'))).toEqual([]);
       });

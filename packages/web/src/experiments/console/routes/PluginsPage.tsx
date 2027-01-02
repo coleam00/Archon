@@ -1,16 +1,18 @@
 /**
  * `/console/plugins`: what this install has, what an update would bring, and what the
- * marketplace lists. It changes nothing: each action is an `archon` command to copy and run
- * on the machine Archon runs on.
+ * marketplace lists. An admin adds, updates and removes plugins here, as `archon plugin` does.
  */
-import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
+import { PLUGIN_BUTTON, PluginChangeButton, PluginChanges } from '../components/PluginChange';
 import { ReadFailure } from '../components/ReadFailure';
 import * as skill from '../skills';
 import type { InstalledPlugins, PluginMarketplace } from '../skills';
 import { invalidate, useEntity } from '../store/cache';
+import { usePausedText } from '../lib/use-paused-text';
 import { K } from '../store/keys';
 
 type Installed = InstalledPlugins['plugins'][number];
+type Broken = InstalledPlugins['broken'][number];
 type Update = NonNullable<Installed['update']>;
 type Listed = PluginMarketplace['plugins'][number];
 
@@ -25,48 +27,45 @@ export function PluginsPage(): ReactElement {
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex items-center gap-4 border-b border-border px-4 py-4 md:px-6">
-        <div className="min-w-0 flex-1">
-          <h1 className="text-base font-medium text-text-primary">Plugins</h1>
-          <p className="text-xs text-text-tertiary">
-            Run the commands where Archon runs (in its container, for Docker), then refresh.
-          </p>
-        </div>
+        <h1 className="min-w-0 flex-1 text-base font-medium text-text-primary">Plugins</h1>
         <button
           type="button"
           onClick={() => {
             invalidate(K.plugins);
             invalidate(K.pluginMarketplace);
           }}
-          className={BUTTON}
+          className={PLUGIN_BUTTON}
         >
           Refresh
         </button>
       </header>
       <div className="flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto px-4 pb-10 pt-5 md:px-6">
-        <Section title="Installed">
-          {plain.error && (
-            <ReadFailure retry={plain.refetch}>
-              The installed plugins could not be read: {plain.error.message}
-            </ReadFailure>
-          )}
-          {plain.data && updates.error && (
-            <ReadFailure retry={updates.refetch}>
-              Updates could not be checked: {updates.error.message}
-            </ReadFailure>
-          )}
-          {plain.data ? (
-            <InstalledList
-              installed={plain.data}
-              updateOf={plugin => updateOf.get(versionKey(plugin))}
-              checking={updates.error === undefined}
-            />
-          ) : (
-            !plain.error && <Note>Loading the installed plugins…</Note>
-          )}
-        </Section>
-        <Section title="Marketplace">
-          <Marketplace installed={plain.data} />
-        </Section>
+        <PluginChanges>
+          <Section title="Installed">
+            {plain.error && (
+              <ReadFailure retry={plain.refetch}>
+                The installed plugins could not be read: {plain.error.message}
+              </ReadFailure>
+            )}
+            {plain.data && updates.error && (
+              <ReadFailure retry={updates.refetch}>
+                Updates could not be checked: {updates.error.message}
+              </ReadFailure>
+            )}
+            {plain.data ? (
+              <InstalledList
+                installed={plain.data}
+                updateOf={plugin => updateOf.get(versionKey(plugin))}
+                checking={updates.error === undefined}
+              />
+            ) : (
+              !plain.error && <Note>Loading the installed plugins…</Note>
+            )}
+          </Section>
+          <Section title="Marketplace">
+            <Marketplace installed={plain.data} />
+          </Section>
+        </PluginChanges>
       </div>
     </section>
   );
@@ -81,9 +80,6 @@ function versionLabel({ tag, commit, folder }: Installed): string {
   if (folder) return `files ${folder.digest.slice(0, 12)}`;
   return tag ?? commit?.slice(0, 12) ?? '';
 }
-
-const BUTTON =
-  'shrink-0 rounded-md border border-border bg-surface px-2.5 py-1 text-console-13 text-text-primary transition-colors duration-150 ease-out hover:bg-surface-hover';
 
 function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
   return (
@@ -119,35 +115,20 @@ function Tag({
   );
 }
 
-/** A command to run on Archon's machine. Selectable, for a browser that refuses the clipboard. */
-function Command({ command }: { command: string }): ReactElement {
-  const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
-  const copy = async (): Promise<void> => {
-    try {
-      // Undefined on a console served over plain HTTP from another machine.
-      await navigator.clipboard.writeText(command);
-      setCopied('yes');
-    } catch {
-      setCopied('failed');
-    }
-  };
-  return (
-    <div className="flex min-w-0 items-center gap-2">
-      <code className="min-w-0 flex-1 select-all rounded-md bg-surface-elevated px-2 py-1 font-mono text-console-12 text-text-secondary [overflow-wrap:anywhere]">
-        {command}
-      </code>
-      <button
-        type="button"
-        aria-label={`Copy ${command}`}
-        onClick={() => void copy()}
-        className={BUTTON}
-      >
-        <span aria-live="polite">
-          {{ no: 'Copy', yes: 'Copied', failed: 'Select it to copy' }[copied]}
-        </span>
-      </button>
-    </div>
-  );
+/**
+ * What to ask before a repair. Nothing says where a plugin with an unreadable receipt came from,
+ * so its update is a new install from GitHub, also when it was a pack from a folder.
+ */
+function repairQuestion(
+  change: Broken['repairs'][number],
+  id: string,
+  state: Broken['state']
+): string | undefined {
+  if (change === 'remove')
+    return `Remove the receipt of ${id}? The files it installed stay, because the receipt can't say which they are.`;
+  return state === 'unreadable'
+    ? `Reinstall ${id} from GitHub? This runs the code github.com/${id.split('/').slice(0, 2).join('/')} publishes.`
+    : undefined;
 }
 
 function InstalledList({
@@ -181,15 +162,30 @@ function InstalledList({
             <PluginId id={plugin.id} />
           )}
           <UpdateLine plugin={plugin} update={updateOf(plugin)} checking={checking} />
+          <PluginChangeButton
+            change="remove"
+            plugin={plugin.id}
+            question={`Remove ${plugin.id} and the files it installed?`}
+          />
         </li>
       ))}
-      {broken.map(({ id, message }) => (
+      {broken.map(({ id, state, message, repairs }) => (
         <li key={id} className="flex flex-col gap-1 px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-console-13 text-text-primary">{id}</span>
             <Tag tone="warning">Can't be used</Tag>
           </div>
           <p className="text-console-13 text-text-secondary [overflow-wrap:anywhere]">{message}</p>
+          <div className="flex flex-wrap items-start gap-2">
+            {repairs.map(change => (
+              <PluginChangeButton
+                key={change}
+                change={change}
+                plugin={id}
+                question={repairQuestion(change, id, state)}
+              />
+            ))}
+          </div>
         </li>
       ))}
       {configured.map(({ kind, plugin, source, problem }) => (
@@ -272,7 +268,7 @@ function UpdateLine({
               ? `An update installs ${update.tag ?? update.commit?.slice(0, 12)}`
               : 'The folder has changed. An update installs its files as they are now'}
           </p>
-          <Command command={`archon plugin update ${id}`} />
+          <PluginChangeButton change="update" plugin={id} />
         </div>
       );
     case 'blocked':
@@ -290,21 +286,10 @@ function UpdateLine({
   }
 }
 
-/** How long typing must pause before the server is asked. */
-const SEARCH_PAUSE_MS = 250;
-
 /** The marketplace and its search, which the server answers with the rule the CLI uses. */
 function Marketplace({ installed }: { installed: InstalledPlugins | undefined }): ReactElement {
   const [query, setQuery] = useState('');
-  const [search, setSearch] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearch(query.trim());
-    }, SEARCH_PAUSE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [query]);
+  const search = usePausedText(query.trim());
   const market = useEntity(K.pluginSearch(search), () => skill.listMarketplace(search), {
     revalidateOnSubscribe: true,
   });
@@ -335,7 +320,7 @@ function Marketplace({ installed }: { installed: InstalledPlugins | undefined })
       {market.error && <ReadFailure retry={market.refetch}>{market.error.message}</ReadFailure>}
       {!market.data && !market.error && shown && <Note>Searching…</Note>}
       {shown ? (
-        <MarketplaceList plugins={shown.plugins} installed={installed} />
+        <MarketplaceList plugins={shown.plugins} notice={shown.notice} installed={installed} />
       ) : (
         !market.error && <Note>Loading the marketplace…</Note>
       )}
@@ -349,9 +334,11 @@ function byLowerId<T extends { id: string }>(plugins: readonly T[] = []): Map<st
 
 function MarketplaceList({
   plugins,
+  notice,
   installed,
 }: {
   plugins: readonly Listed[];
+  notice: string;
   installed: InstalledPlugins | undefined;
 }): ReactElement {
   if (plugins.length === 0) return <Note>No plugin matches.</Note>;
@@ -376,6 +363,7 @@ function MarketplaceList({
           </p>
           <InstallLine
             plugin={plugin}
+            notice={notice}
             installed={usable.get(plugin.id.toLowerCase())}
             broken={broken.has(plugin.id.toLowerCase())}
             known={installed !== undefined}
@@ -388,11 +376,14 @@ function MarketplaceList({
 
 function InstallLine({
   plugin,
+  notice,
   installed,
   broken,
   known,
 }: {
   plugin: Listed;
+  /** Asked with the install of a plugin that is not official. */
+  notice: string;
   /** What is installed under the listed id, which can also be a pack from a folder. */
   installed: Installed | undefined;
   broken: boolean;
@@ -404,12 +395,20 @@ function InstallLine({
     return (
       <Note>
         Not installed: a pack from a folder has this id. To install this one, remove that pack
-        first: archon plugin remove {installed.id}
+        first.
       </Note>
     );
   if (installed) return <Note>Installed</Note>;
   if (broken) return <Note>Installed, but it can't be used: see how to repair it above</Note>;
+  if (plugin.problems?.length)
+    return <Note>Its latest release can't be installed: {plugin.problems.join('. ')}</Note>;
   if (!plugin.compatible)
     return <Note>Needs Archon {plugin.archon}, which this install is not</Note>;
-  return <Command command={plugin.installCommand} />;
+  return (
+    <PluginChangeButton
+      change="add"
+      plugin={plugin.id}
+      question={plugin.official ? undefined : `Install ${plugin.id}? ${notice}`}
+    />
+  );
 }

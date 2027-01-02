@@ -1,4 +1,4 @@
-import type { SETTING_SOURCES } from '@archon/paths/skills';
+import type { SettingSource } from '@archon/paths/skills';
 import type { ResolvedWorkflowPolicy } from './schemas/run-config';
 import type { RunCredentialSource } from './run-preflight';
 /**
@@ -99,6 +99,14 @@ export type PlatformStructuredEvent =
   | { type: 'system_status'; content: string }
   | { type: 'workflow_dispatch'; workerConversationId: string; workflowName: string };
 
+/** A worktree the end of a run decides about: the run's own, or a completed child's. */
+export interface CompletedWorktree {
+  path: string;
+  disposition: WorktreeDisposition;
+  /** Remove what the disposition releases; only after the run's completion write. */
+  release(): Promise<void>;
+}
+
 export interface IWorkflowPlatform {
   sendMessage(
     conversationId: string,
@@ -114,12 +122,6 @@ export interface IWorkflowPlatform {
    */
   formatWorkflowCommand?(command: string): string;
   /**
-   * Optional: how an operator types the chat command `/workflow <command>` (`list`,
-   * `run <name>`) on this surface. Absent means `/workflow <command>`, the chat grammar
-   * the core command handler parses. Slack overrides it with its `/archon-workflow`.
-   */
-  formatWorkflowChatCommand?(command: string): string;
-  /**
    * Optional: how an operator chooses the project, as whole sentences, on a surface where every
    * message opens a new conversation, so neither a reply nor `/setproject` can choose it.
    * Replies to any message and the assistant's prompt show it, so it cannot refer to "this" command.
@@ -127,13 +129,12 @@ export interface IWorkflowPlatform {
    */
   readonly projectChoice?: string;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
-  emitRetract?(conversationId: string): Promise<void>;
 }
 
 /** The part of a surface that decides how an operator types a workflow command there. */
 export type WorkflowCommandSurface = Pick<
   IWorkflowPlatform,
-  'formatWorkflowCommand' | 'formatWorkflowChatCommand' | 'projectChoice'
+  'formatWorkflowCommand' | 'projectChoice'
 >;
 
 /**
@@ -152,30 +153,17 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  */
 export function spellRunCommand(
   surface: WorkflowCommandSurface,
-  verb: 'cancel' | 'abandon' | 'resume' | 'restart' | 'end-turn' | 'release-container',
+  verb:
+    | 'cancel'
+    | 'abandon'
+    | 'resume'
+    | 'restart'
+    | 'end-turn'
+    | 'release-container'
+    | 'end-processes',
   runId: string
 ): string {
   return spellWorkflowCommand(surface, `${verb} --run ${runId}`);
-}
-
-/**
- * Spell the chat command `/workflow <command>` (`list`, `run <name>`) for the surface
- * rendering the message. Chat help, usage and hints about chat commands use this; a run
- * operation uses `spellWorkflowCommand`.
- */
-export function spellWorkflowChatCommand(surface: WorkflowCommandSurface, command: string): string {
-  return surface.formatWorkflowChatCommand?.(command) ?? `/workflow ${command}`;
-}
-
-/**
- * Say how to choose the project for the chat command `/workflow <command>`, which was sent in a
- * conversation that has none.
- */
-export function spellProjectChoice(surface: WorkflowCommandSurface, command: string): string {
-  return (
-    surface.projectChoice ??
-    `Reply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowChatCommand(surface, command)}`
-  );
 }
 
 /**
@@ -185,8 +173,6 @@ export function spellProjectChoice(surface: WorkflowCommandSurface, command: str
  */
 export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
-  // `archon chat` takes chat commands in the chat grammar.
-  formatWorkflowChatCommand: command => `/workflow ${command}`,
   projectChoice:
     'Each `archon chat` call is a new conversation, so name the project on the call that needs it: ' +
     '`archon chat --project <id|name|key> "<message>"`. ' +
@@ -245,6 +231,11 @@ export interface WorkflowConfig {
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;
+  /**
+   * The names in `tiers` and `aliases`, which merge the install's and the project's, that the
+   * project's own config file sets. Absent, each counts as the install's.
+   */
+  projectBindings?: readonly string[];
   commands: { folder?: string };
   workflows?: ResolvedWorkflowPolicy;
   defaults?: {
@@ -258,7 +249,7 @@ export interface WorkflowConfig {
   assistants: ProviderDefaultsMap & {
     claude: {
       model?: string;
-      settingSources?: (typeof SETTING_SOURCES)[number][];
+      settingSources?: SettingSource[];
     };
     codex: {
       model?: string;
@@ -373,8 +364,10 @@ export interface GitHubAppInstallations {
 
 export interface WorkflowDeps {
   /**
-   * Releases a terminal run's recorded verification images; retains live writers and returns
-   * non-fatal warnings. Container cleanup requires a supplied effect or a bound resource owner.
+   * What a host does once a run has ended, after its own process trees are stopped: looks for
+   * processes its agents left, then releases its recorded verification images. Retains live
+   * writers and returns non-fatal warnings. Container cleanup requires a supplied effect or a
+   * bound resource owner.
    */
   releaseRunResources?: (
     runId: string,
@@ -424,10 +417,17 @@ export interface WorkflowDeps {
    * `check_failed` retention instead of throwing. `release` runs only after the
    * completion write commits and only for a `release` disposition; it re-checks under
    * the worktree lock and throws when it refuses, which the engine logs and ignores.
+   * `assessChildren` judges the run's completed children again, now that the run's own branch
+   * may hold their commits, under the same order: before the write, each `release` after it.
+   * It lists only children with something left to remove or report.
    */
   completedRunWorktree?: {
     assess(run: WorkflowRun): Promise<WorktreeDisposition | null>;
     release(run: WorkflowRun): Promise<void>;
+    assessChildren(
+      parent: WorkflowRun,
+      children: readonly WorkflowRun[]
+    ): Promise<CompletedWorktree[]>;
   };
   getAgentProvider: AgentProviderFactory;
   loadConfig: (cwd: string) => Promise<WorkflowConfig>;

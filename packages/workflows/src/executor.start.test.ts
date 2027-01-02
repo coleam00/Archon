@@ -223,8 +223,13 @@ describe('workflow_invoked telemetry', () => {
         {
           id: 'iterate',
           depends_on: ['gen'],
-          kind: 'loop',
-          loop: { prompt: 'Iterate.', until_bash: 'true', fresh_context: true },
+          kind: 'loop_group',
+          loop: {
+            until_bash: 'true',
+            max_iterations: 2,
+            fresh_context: true,
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Iterate.' } }],
+          },
         },
         {
           id: 'summarize',

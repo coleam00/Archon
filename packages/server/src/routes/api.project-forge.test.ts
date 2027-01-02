@@ -1,4 +1,4 @@
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +16,10 @@ import type {
 } from '@archon/forge/operations';
 import { dispatchForge, type ForgeDispatchResult } from '@archon/forge/dispatch';
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
-import { projectCredentialEnv, type ProjectCodebase } from '@archon/adapters/project-forge-access';
+import {
+  projectCredentialEnv,
+  type ProjectCodebase,
+} from '@archon/core/services/project-forge-access';
 import { createProjectForgeReader, type ProjectForgeDeps } from '../services/project-forge';
 import { registerProjectForgeRoute } from './api.project-forge';
 import { projectForgeSchema, type ProjectForge } from './schemas/forge.schemas';
@@ -144,8 +147,9 @@ function forgeWorld(
       const answer = (
         response: object,
         remedy?: string
-      ): Pick<ForgeDispatchResult, 'response' | 'remedy'> => ({
+      ): Pick<ForgeDispatchResult, 'response' | 'plugin' | 'remedy'> => ({
         response: { operationId: request.operationId, ...response } as ForgeResponse,
+        plugin: null,
         remedy,
       });
       if (request.op === 'resolve') {
@@ -542,6 +546,7 @@ const readWith = (
       const plugin = discovery.byHost.get(host)?.metadata;
       if (plugin === undefined) throw new Error(`no test plugin claims ${host}`);
       return Promise.resolve({
+        plugin,
         response: {
           operationId: request.operationId,
           ok: true,
@@ -749,42 +754,28 @@ answer({ op: 'repo.overview', value });
 /**
  * A GitHub App install, through the real resolver and dispatch's real credential selection.
  * The plugin is a real process that answers only the token it expects, and the server's PATH
- * holds a `gh` with a login of its own, or no `gh` at all.
+ * holds a `gh` with a login of its own.
  */
 describe('the credential of a project forge read in GitHub App mode', () => {
   const INSTALLATION = 'ghs_installation';
-  const REFRESHED = 'ghs_refreshed_by_the_shim';
+  const REFRESHED = 'ghs_refreshed_by_the_source';
   const HOST_LOGIN = 'gho_the_server_login';
   const tempRoot = trackTempRoots();
 
-  const executable = (path: string, script: string): void => {
-    writeFileSync(path, script);
-    chmodSync(path, 0o755);
-  };
-
-  /** A temp tree with the App's `gh` shim, a server `gh`, and a plugin expecting `token`. */
-  function appWorld(token: string, serverGh: boolean) {
+  /** A server with a `gh` of its own, a credential source on `port`, and a plugin. */
+  function appWorld() {
     const root = tempRoot(mkdtempSync(join(tmpdir(), 'project-forge-app-')));
-    const shim = join(root, 'shim');
     const serverBin = join(root, 'server-bin');
-    mkdirSync(shim);
     mkdirSync(serverBin);
-    // The shim answers the forge's credential request only with the markers a run gives it.
-    executable(
-      join(shim, 'gh'),
-      `#!/bin/sh
-[ "$*" = "auth token --hostname github.com" ] || exit 3
-[ "$GH_TOKEN" = "${INSTALLATION}" ] && [ "$ARCHON_GITHUB_APP_REPO" = "acme/archon" ] && [ "$ARCHON_GIT_CREDENTIAL_PORT" = "3090" ] || exit 4
-echo ${REFRESHED}
-`
-    );
-    if (serverGh) executable(join(serverBin, 'gh'), `#!/bin/sh\necho ${HOST_LOGIN}\n`);
+    const gh = join(serverBin, 'gh');
+    writeFileSync(gh, `#!/bin/sh\necho ${HOST_LOGIN}\n`);
+    chmodSync(gh, 0o755);
     const plugin = join(root, 'plugin.ts');
     writeFileSync(
       plugin,
       `const input = await Bun.stdin.json();
 const answer = body => process.stdout.write(JSON.stringify({ operationId: input.operationId, ...body }));
-if (process.env.ARCHON_FORGE_TOKEN !== ${JSON.stringify(token)}) {
+if (process.env.ARCHON_FORGE_TOKEN !== ${JSON.stringify(REFRESHED)}) {
   answer({ ok: false, error: { kind: 'authorization', message: 'Bad credentials' } });
   process.exit(1);
 }
@@ -814,12 +805,13 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         )
       ),
       PATH: serverBin,
+      [GIT_CREDENTIAL_ENV_KEY]: 'engine.secret',
     };
     const credentialEnv = projectCredentialEnv(
       () => ({
         githubApp: () => ({
           resolveInstallationToken: async () => INSTALLATION,
-          installCliShim: () => shim,
+          installCliShim: () => join(root, 'shim'),
           installCredentialHelper: () => '/archon/bin/git-credential-archon',
         }),
         isPerUserGitHubEnabled: () => false,
@@ -830,59 +822,42 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
     return readWith(discovery, serverEnv, credentialEnv);
   }
 
-  /** The App's loopback port, which the run resolver reads from the server's own environment. */
-  async function withArchonPort<T>(port: string | undefined, read: () => Promise<T>): Promise<T> {
-    const saved = process.env[GIT_CREDENTIAL_PORT_ENV];
-    if (port === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
-    else process.env[GIT_CREDENTIAL_PORT_ENV] = port;
+  test('the read takes a fresh token for the project, never the server gh, and logs no token', async () => {
+    const asked: unknown[] = [];
+    const source = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async request => {
+        asked.push(await request.json());
+        return Response.json({ token: REFRESHED });
+      },
+    });
+    // The run resolver reads the source's port from the server's own environment.
+    const savedPort = process.env[GIT_CREDENTIAL_PORT_ENV];
+    process.env[GIT_CREDENTIAL_PORT_ENV] = String(source.port);
+    // Every level reaches the sink, so a token logged at debug is caught too.
+    const logs: string[] = [];
+    const level = rootLogger.level;
+    rootLogger.level = 'trace';
+    setLogSink(line => logs.push(line));
+    let forge: ProjectForge;
     try {
-      return await read();
+      forge = await appWorld()(codebases.archon, 'ada');
     } finally {
-      if (saved === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
-      else process.env[GIT_CREDENTIAL_PORT_ENV] = saved;
+      setLogSink(undefined);
+      rootLogger.level = level;
+      if (savedPort === undefined) delete process.env[GIT_CREDENTIAL_PORT_ENV];
+      else process.env[GIT_CREDENTIAL_PORT_ENV] = savedPort;
+      void source.stop(true);
     }
-  }
-
-  const SERVER_GH = [
-    ['a server gh with its own login', true],
-    ['no gh on the server PATH', false],
-  ] as const;
-
-  test.skipIf(process.platform === 'win32').each(SERVER_GH)(
-    'with the refresh shim, the read takes the shim token, never the server gh, and logs no token (%s)',
-    async (_label, serverGh) => {
-      // Every level reaches the sink, so a token logged at debug is caught too.
-      const logs: string[] = [];
-      const level = rootLogger.level;
-      rootLogger.level = 'trace';
-      setLogSink(line => logs.push(line));
-      let forge: ProjectForge;
-      try {
-        forge = await withArchonPort('3090', () =>
-          appWorld(REFRESHED, serverGh)(codebases.archon, 'ada')
-        );
-      } finally {
-        setLogSink(undefined);
-        rootLogger.level = level;
-      }
-      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-      for (const secret of [INSTALLATION, REFRESHED, HOST_LOGIN]) {
-        expect(JSON.stringify(forge)).not.toContain(secret);
-        expect(logs.join('')).not.toContain(secret);
-      }
+    expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
+    // The engine asks as the project, so the read has that project's reach.
+    expect(asked).toMatchObject([
+      { path: 'acme/archon', project: 'acme/archon', credential: 'engine.secret' },
+    ]);
+    for (const secret of [INSTALLATION, REFRESHED, HOST_LOGIN]) {
+      expect(JSON.stringify(forge)).not.toContain(secret);
+      expect(logs.join('')).not.toContain(secret);
     }
-  );
-
-  // The installation token is the credential the plugin accepts; the server's own login
-  // would be refused. Only Windows has no refresh shim: elsewhere an App-mode process always
-  // serves a credential source, and a resolution without one is refused.
-  test.skipIf(process.platform !== 'win32')(
-    'without the refresh shim (Windows), the read takes the installation token from the environment',
-    async () => {
-      const forge = await withArchonPort(undefined, () =>
-        appWorld(INSTALLATION, true)(codebases.archon, 'ada')
-      );
-      expect(forge).toMatchObject({ kind: 'forge', overview: { status: 'ok' } });
-    }
-  );
+  });
 });

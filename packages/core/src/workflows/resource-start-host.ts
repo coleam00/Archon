@@ -1,5 +1,6 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { BindingSource } from '@archon/workflows/schemas/run-metadata';
+import { preparedDispatchMetadata } from '@archon/workflows/schemas/dispatch-source';
 import { bindingRefusal, knownUserIn, refusalText } from './binding-acceptance';
 import { claimUnheld, passHolds, type PassHolds, type PendingStart } from './resource-start-holds';
 import type {
@@ -34,28 +35,21 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
+import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
   finalizeWorkflowSource,
   preparedWorkflowSourceRecord,
-  resolveContinuationWorkflow,
   withCapturedSource,
 } from '@archon/workflows/run-source';
-import {
-  preparedPackSettings,
-  preparedSourceConfigRoot,
-  runProjectConfigRoot,
-} from '@archon/workflows/workflow-source';
+import { preparedPackSettings, preparedSourceConfigRoot } from '@archon/workflows/workflow-source';
 import type { JsonValue } from '@archon/workflows/output-ref';
-import {
-  readWorkflowRunConfigMetadata,
-  WORKFLOW_RUN_CONFIG_METADATA_KEY,
-} from '@archon/workflows/run-config';
+import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import {
   RESOURCE_START_METADATA_KEY,
-  readResourceStartOrigin,
   readResourceStartReceiptId,
   admissionMetadata,
   CHECKOUT_HANDOFF_METADATA_KEY,
@@ -68,24 +62,25 @@ import {
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
 import type {
-  ResolvedWorkflow,
   WorkflowExecutionResult,
   WorkflowLoadResult,
+  WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
+import { type PreparationRetry, retryAhead } from '@archon/workflows/schemas/preparation-retry';
+import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
 import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  runInputsMetadata,
-  WORKFLOW_SOURCE_METADATA_KEY,
-} from '@archon/workflows/schemas/workflow-run';
-import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
+import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
+import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
-import { unsealWorkflowRunConfig } from '../config/run-config';
+import { tellOfFiles } from './start-files';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
+import { releaseContainerOnSignal } from './run-container';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import { startRunLiveOwner, type RunLiveOwner } from '../services/run-live-owner';
+import type { OwnedRunHooks } from '../services/owned-run-hooks';
+import { startRunLiveOwner } from '../services/run-live-owner';
 import { handOffAdmitted, type StartedExecutor } from './start-executor';
 import { recordHostDrain } from './host-drain-record';
 import { reportRefusedStart } from './refused-drain-start';
@@ -93,20 +88,29 @@ import {
   drainFault,
   ResourceStartDrainError,
   type ResourceStartDrainFailure,
-  UnrecordedFaultError,
 } from './resource-start-drain-error';
 import { withdrawCommand } from '@archon/workflows/start-commands';
-import { releaseQueuedLaunchSource } from './queued-launch-source';
+import {
+  releaseReturned,
+  returnChangedQueuedStarts,
+  returnUnloadedStarts,
+} from './returned-queued-starts';
+import { frozenAiConfiguration, frozenWorkflow, launchableHere } from './launch-load';
 import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
-import { bindingSource, type StartFiles } from './trigger-files';
+import type { StartFiles } from './trigger-files';
+import { bindingSource } from './trigger-fixes';
 import { getTriggersPath, readStartFiles, type RebuiltStart } from './run-ended';
 import { rebuildReads, type RebuildReads } from './rebuild-reads';
 import {
   type BindingIdentity,
   leaveForInstalledEngine,
-  putBackUnprepared,
+  leftByThisProcess,
+  putBackFault,
+  type RetryingPreparation,
 } from './unprepared-start';
-import { queuedBinding, rebuildStart, startFile, type QueuedBinding } from './waiting-start';
+import { settleFailedPreparation } from './failed-preparation';
+import { StartRefusedError } from './start-refused-error';
+import { rebuildStart, startFile } from './waiting-start';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
 import {
   assertWorktreeStart,
@@ -129,12 +133,7 @@ import {
   captureBindingDefinitions,
   definitionsStartCommit,
 } from './binding-definitions';
-import {
-  forgeRefusalOf,
-  preparationRefusal,
-  preparationStageFailure,
-  type PreparationStage,
-} from './preparation-refusal';
+import { type PreparationStage } from './preparation-refusal';
 
 const log = createLogger('resource-start-host');
 
@@ -151,7 +150,9 @@ export async function findOrRegisterCodebase(
       )
     : null;
   if (!registered) {
-    throw new Error(`Cannot prepare a resource start from '${cwd}': register the project first.`);
+    throw new StartRefusedError(
+      `Cannot prepare a resource start from '${cwd}': register the project first.`
+    );
   }
   return registered;
 }
@@ -159,50 +160,40 @@ export async function findOrRegisterCodebase(
 function selectBindingWorkflow(
   launch: ResourceStartBindingIntent['launch'],
   discovered: WorkflowLoadResult
-): ResolvedWorkflow {
+): WorkflowWithSource {
   const started = selectStartedWorkflow(launch, discovered);
-  if ('workflow' in started) return started.workflow;
+  if ('workflow' in started) return started;
   throw new BindingStartsNothingError(started.refused);
 }
 
-async function assertBindingRequirements(
-  host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
-  workflow: ResolvedWorkflow
-): Promise<void> {
-  if (!host.deps.isPerUserGitHubEnabled?.() || !workflow.requires?.length) return;
-  assertWorkflowRequirementsMet(workflow, {
-    githubConnected: Boolean(await host.deps.getUserGithubToken?.(intent.runAsUserId)),
-  });
-}
-
 function bindingRunMetadata(
-  workflow: ResolvedWorkflow,
+  { workflow, source }: WorkflowWithSource,
   sourceRecord: JsonValue,
-  origin: ResourceStartRunMetadata,
-  inputs: Record<string, JsonValue>,
+  { receiptId, bindingId }: ResourceStartRunMetadata,
+  startInputs: Record<string, JsonValue>,
   preparedAi: PreparedRunAiConfiguration,
-  lane: Pick<BindingLane, 'handoff' | 'prHead'>
+  { handoff, prHead }: Pick<BindingLane, 'handoff' | 'prHead'>
 ): Record<string, JsonValue> {
-  const { handoff, prHead } = lane;
   return {
     [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAi.aiConfigurationSnapshot,
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
-    [RESOURCE_START_METADATA_KEY]: { ...origin },
+    ...preparedDispatchMetadata(source),
+    [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId },
     ...admissionMetadata(workflow, preparedAi.requirements),
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),
     // The authored inputs and those naming the judged repository. The run fixes its
     // settings and defaults on the row at start (resolveRunDispatch); a resume reads that.
-    ...(Object.keys(inputs).length > 0 ? runInputsMetadata(inputs) : {}),
+    ...startInputs,
     ...(preparedAi.runConfigMetadata
       ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAi.runConfigMetadata }
       : {}),
   };
 }
 
-type PreparationResult = ResourceStartDisposition | HeldPreparation | RefusedPreparation;
+type PreparationResult =
+  ResourceStartDisposition | HeldPreparation | RefusedPreparation | RetryingPreparation;
 
 /** Where a binding's start works, and the checkout it was given when it was given one. */
 interface BindingLane {
@@ -231,9 +222,20 @@ async function prepareBinding(
     let { source } = captured;
     owner.hold(source);
     const started = startLaunchFields(intent, source.runId);
-    const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
-    await assertBindingRequirements(host, intent, workflow);
-    const bindingInputs = resolveBindingInputs(intent, workflow);
+    const selected = selectBindingWorkflow(intent.launch, captured.discovered);
+    const { workflow } = selected;
+    await assertStartRequirements(host.deps, workflow, intent.runAsUserId);
+    const told = await tellOfFiles(
+      host.deps,
+      codebase,
+      source.runId,
+      intent.startOverrides?.files,
+      workflow,
+      { message: started.run.user_message, inputs: resolveBindingInputs(intent, workflow) }
+    );
+    const bindingInputs = told.inputs;
+    const restarted = replay?.aiConfigurationRun.metadata;
+    const given = givenInputNames(restarted) ?? Object.keys(bindingInputs);
     await assertStartSettings(source, cwd, workflow, bindingInputs, { ...intent, itemKey });
 
     // A pull request's head is read below, once the run's forge credential is known; its
@@ -258,8 +260,6 @@ async function prepareBinding(
 
     source = await finalizeWorkflowSource(host.deps, source, { cwd, codebaseId: codebase.id });
     owner.hold(source);
-    const { receiptId, bindingId } = identity;
-    const origin: ResourceStartRunMetadata = { receiptId, bindingId };
     const preparedAi = await prepareRunAiConfiguration(host.deps, workflow, cwd, {
       configRoot: preparedSourceConfigRoot(source, cwd),
       codebaseId: codebase.id,
@@ -285,16 +285,18 @@ async function prepareBinding(
         origin: { userId: intent.runAsUserId, ...started.origin },
         codebase_id: codebase.id,
         ...started.run,
+        user_message: told.message,
         metadata: {
           ...bindingRunMetadata(
-            workflow,
-            preparedWorkflowSourceRecord(source),
-            origin,
-            inputs,
+            selected,
+            preparedWorkflowSourceRecord(source, workflow),
+            identity,
+            startInputsMetadata(inputs, given, true),
             preparedAi,
             chosen
           ),
           ...started.metadata,
+          ...told.metadata,
         },
         ...(isolation.kind === 'worktree' ? {} : { working_path: cwd }),
       },
@@ -336,12 +338,12 @@ async function prepareClaimedBinding(
   start: FollowedStart,
   identity: BindingIdentity
 ): Promise<PreparationResult> {
-  const { intent, source } = start;
+  const { intent } = start;
   let stage: PreparationStage = 'run_as_user';
   let codebase: Codebase | undefined;
   try {
     const refusal = await bindingRefusal(intent, knownUserIn(host.records.users));
-    if (refusal !== null) throw new Error(refusalText(refusal));
+    if (refusal !== null) throw new StartRefusedError(refusalText(refusal));
     stage = 'run_configuration';
     const itemKey = await bindingItemKey(host, intent, identity.receiptId);
     const project = await resolveCodebaseForPath(intent.launch.cwd, host.records.codebases);
@@ -352,38 +354,11 @@ async function prepareClaimedBinding(
     const on = { itemKey, item: place?.item ?? null };
     return await prepareBinding(host, start, identity, codebase, on, configuration);
   } catch (error) {
-    if (host.engineChanged?.())
-      return await leaveForInstalledEngine(
-        host.deps.store,
-        identity,
-        preparationStageFailure(stage),
-        error
-      );
-    // Unknown failures are not an implicit retry policy; the receipt stays inspectable.
-    // Configuration and provider errors can contain secret values, so the refusal stores the
-    // error's text only with them masked (`preparationRefusal`). The original cause reaches
-    // the caller.
-    try {
-      const binding =
-        error instanceof BindingStartsNothingError && source !== undefined
-          ? { ...source, reason: error.problem }
-          : undefined;
-      await host.deps.store.failStartBindingPreparation({
-        ...identity,
-        error: preparationStageFailure(stage),
-        ...(codebase === undefined ? {} : { codebaseId: codebase.id }),
-        ...preparationRefusal(error, stage),
-        ...forgeRefusalOf(error, intent),
-        ...(binding === undefined ? {} : { binding }),
-      });
-    } catch (statusError) {
-      throw new UnrecordedFaultError(
-        `Preparation ${preparationStageFailure(stage)}; recording the rejection also failed.`,
-        error,
-        statusError
-      );
-    }
-    throw error;
+    return await settleFailedPreparation(host.deps.store, start, identity, {
+      error,
+      stage,
+      codebaseId: codebase?.id,
+    });
   }
 }
 
@@ -394,12 +369,8 @@ export interface ResourceStartHost extends WorkflowHost {
   startAdmitted: (requestId: string) => Promise<StartedExecutor | null>;
   /** Told of each start this pass finds refused, once: no later pass prepares it again. */
   startRefused?: (start: RefusedStartFields) => void;
-  /**
-   * Whether the installed engine changed since this process loaded its code. A failed
-   * preparation is then left pending for a current process (`leaveForInstalledEngine`).
-   * Omitted by a host that cannot tell, which rejects failures as before.
-   */
-  engineChanged?: () => boolean;
+  /** Told of each start this pass put back to be prepared again later, which fails no pass. */
+  startRetrying?: (start: RetryingPreparation['start']) => void;
 }
 
 function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string | undefined {
@@ -410,8 +381,8 @@ function receiptIdOfLaunch(launch: PreparedWorkflowLaunch | undefined): string |
  * Prepare every pending binding of this host, or of `receiptIds` only, and start each one
  * admitted now. Each read lists from the oldest binding, one page further than the last,
  * until a read is not cut by its limit; a binding is tried once per call, so one that
- * stays pending (a retryable failure, another process's claim) cannot stall the pass.
- * Failures are collected, not thrown; a failed binding is not retried here.
+ * stays pending (a hold, a retry that is not due, another process's claim) cannot stall the pass.
+ * Failures are collected, not thrown.
  */
 async function preparePendingBindings(
   host: ResourceStartHost,
@@ -453,7 +424,8 @@ async function preparePendingBinding(
   binding: PendingStartBindingInspection
 ): Promise<void> {
   if ('document' in binding) return void failures.push(binding);
-  if (!binding.intent) return;
+  if (!binding.intent || leftByThisProcess(binding) || retryAhead(binding.retry, new Date()))
+    return;
   const { receiptId, bindingId } = binding;
   const start = { ...binding, intent: binding.intent };
   const identity = { receiptId, bindingId, ownerId: randomUUID() };
@@ -466,11 +438,23 @@ async function preparePendingBinding(
     const refused = await reportRefusedStart(host, identity);
     return void failures.push({ receiptId, error, ...(refused ? { refused } : {}) });
   }
-  if (disposition?.status === 'admitted')
-    await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
-  // Refused by its trigger file or at a start limit, which is reported and fails no pass.
-  else if (disposition === undefined || disposition.status === 'refused')
-    await reportRefusedStart(host, identity);
+  switch (disposition?.status) {
+    case 'admitted':
+      return await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
+    // Refused by its trigger file or at a start limit, which is reported and fails no pass.
+    case undefined:
+    case 'refused':
+      return void (await reportRefusedStart(host, identity));
+    case 'retrying':
+      return host.startRetrying?.(disposition.start);
+    // Waits for a slot or a hold, or its binding skips it: nothing to report.
+    case 'queued':
+    case 'held':
+    case 'skipped':
+      return;
+    default:
+      disposition satisfies never;
+  }
 }
 
 /**
@@ -502,6 +486,8 @@ interface FollowedStart {
   intent: ResourceStartBindingIntent;
   /** The id the start was recorded with, read after the claim; null when it has none yet. */
   startId: string | null;
+  /** Read after the claim too: another process may have used an attempt since it was listed. */
+  retry: PreparationRetry | null;
   source?: BindingSource;
 }
 
@@ -521,8 +507,7 @@ async function followedStart(
   try {
     fate = await followFile(host, pass, identity, binding);
   } catch (error) {
-    await putBackUnprepared(host.deps.store, identity, error);
-    throw error;
+    return await putBackFault(host.deps.store, identity, error);
   }
   return 'refused' in fate ? await refuseByFile(host, identity, fate) : fate;
 }
@@ -539,11 +524,11 @@ async function followFile(
   const { bindingRevision, intent } = binding;
   const receipt = await host.deps.store.getStartReceipt(binding.receiptId);
   const start = receipt ? { receipt, bindingRevision, intent } : undefined;
-  const startId =
-    receipt?.bindings.find(({ bindingId }) => bindingId === binding.bindingId)?.startId ?? null;
+  const claimed = receipt?.bindings.find(({ bindingId }) => bindingId === binding.bindingId);
   const followed = (built: ResourceStartBindingIntent, source?: BindingSource): FollowedStart => ({
     intent: built,
-    startId,
+    startId: claimed?.startId ?? null,
+    retry: claimed?.retry ?? null,
     ...(source === undefined ? {} : { source }),
   });
   const fired = start?.receipt.firedSource ?? undefined;
@@ -562,68 +547,28 @@ async function followFile(
 
 /**
  * Refuse a start its trigger file can no longer make, on the binding and as PR 6188's stop on
- * the item: what failed (`problem`), and the binding's report when the file is at fault.
+ * the item: what failed (`problem`), and the binding's report when the file is at fault. On a
+ * replaced engine it is left pending instead: this code may not read what the new one wrote.
  */
 async function refuseByFile(
   host: ResourceStartHost,
   identity: BindingIdentity,
   { refused }: RefusedByFile
 ): Promise<undefined> {
+  if (engineChangedSinceLoad())
+    return await leaveForInstalledEngine(host.deps.store, identity, new Error(refused.detail));
   log.info(
     { ...identity, reason: refused.reason, detail: refused.detail },
     'resource_start.binding_refused_by_file'
   );
   await host.deps.store.failStartBindingPreparation({
     ...identity,
-    error: refused.detail,
+    error: redactCredentialText(refused.detail),
     problem: storedProblem(refused.detail),
     refusal: refused.reason,
     ...(refused.binding === undefined ? {} : { binding: refused.binding }),
   });
   return undefined;
-}
-
-/**
- * Send each queued request whose trigger file was removed or no longer matches its recorded
- * revision (`queuedBinding`) back to preparation before any is admitted: the request leaves its
- * queue and its binding is pending again, in one write. The pass's own preparation then
- * rebuilds, refuses or holds it; this is never the place an intent is replaced or a start
- * refused. A request whose binding does not read goes back too: its file cannot be checked, so
- * it is never admitted, and the pass's preparation reports it. One that cannot go back is
- * reported here, and its resource is added to `failed`, which the pass does not drain. Returns
- * the requests it sent back.
- */
-async function returnChangedQueuedStarts(
-  host: ResourceStartHost,
-  pass: FollowPass,
-  queued: readonly QueuedResourceStartInspection[],
-  failures: ResourceStartDrainFailure[],
-  failed: Set<string>
-): Promise<Set<string>> {
-  const { store } = host.deps;
-  const returned = new Set<string>();
-  for (const request of queued) {
-    if ('error' in request) continue;
-    const origin = readResourceStartOrigin(request.launch.run.metadata);
-    if (!origin) continue;
-    let binding: QueuedBinding | undefined;
-    try {
-      binding = await queuedBinding(store, origin, pass.files);
-      if (binding === 'kept') continue;
-      const launch = await store.returnQueuedStartToPreparation({
-        requestId: request.id,
-        ...origin,
-      });
-      if (!launch) continue;
-      returned.add(request.id);
-      log.info({ requestId: request.id, ...origin }, 'resource_start.queued_start_returned');
-      await releaseQueuedLaunchSource(launch);
-    } catch (error) {
-      failures.push({ receiptId: origin.receiptId, error });
-      if (binding === 'damaged' && !returned.has(request.id)) failed.add(request.resource);
-    }
-  }
-  return returned;
 }
 
 async function startAdmittedRequest(
@@ -681,12 +626,7 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
     const remaining = drainFault(error);
     if (remaining !== undefined) fault = { error: remaining };
   }
-  try {
-    await recordHostDrain(host.deps.store, host.hostId, fault);
-  } catch (error) {
-    log.error({ err: error as Error, hostId: host.hostId }, 'resource_start.drain_record_failed');
-    if (fault === null) throw error;
-  }
+  await recordHostDrain(host.deps.store, host.hostId, fault);
   if (failure !== null) throw failure.error;
 }
 
@@ -710,12 +650,17 @@ async function admitQueuedStarts(
 
   const listed = await host.deps.store.listQueuedResourceStartsForHost(host.hostId);
   const failed = new Set<string>();
-  const returned = await returnChangedQueuedStarts(host, pass, listed, failures, failed);
+  const returned = await returnChangedQueuedStarts(host, pass.files, listed, failures, failed);
   const queued = listed.filter(request => !returned.has(request.id));
+  const only = await launchableHere(host, queued);
   const drain = async (resource: string): Promise<boolean> => {
     let decisions: Awaited<ReturnType<typeof host.deps.store.drainResourceStarts>>;
     try {
-      decisions = await host.deps.store.drainResourceStarts({ hostId: host.hostId, resource });
+      decisions = await host.deps.store.drainResourceStarts({
+        hostId: host.hostId,
+        resource,
+        only,
+      });
     } catch (error) {
       const receiptIds = new Set(
         queued
@@ -733,14 +678,8 @@ async function admitQueuedStarts(
       return false;
     }
     for (const decision of decisions) {
-      if (decision.status === 'returned') {
-        log.info({ requestId: decision.requestId }, 'resource_start.queued_start_returned');
-        // Reported, not thrown: the drain already admitted the decisions after this one, and
-        // nothing else would start them.
-        await releaseQueuedLaunchSource(decision.launch).catch((error: unknown) => {
-          failures.push({ receiptId: receiptIdOfLaunch(decision.launch), error });
-        });
-      }
+      if (decision.status === 'returned')
+        await releaseReturned(decision.requestId, decision.launch, failures);
       if (decision.status === 'admitted') {
         // A queued request names its receipt in the run metadata written at preparation.
         const request = queued.find(item => item.id === decision.requestId);
@@ -759,6 +698,7 @@ async function admitQueuedStarts(
     for (const resource of resources)
       if (!failed.has(resource) && (await drain(resource))) admitted = true;
   }
+  if (only) await returnUnloadedStarts(host, queued, only, failures);
 }
 
 function queuedDrainResources(
@@ -779,7 +719,7 @@ function queuedDrainResources(
   return [...new Set(queued.flatMap(request => ('error' in request ? [] : [request.resource])))];
 }
 
-export interface StartAdmittedResourceStartInput {
+export interface StartAdmittedResourceStartInput extends OwnedRunHooks {
   requestId: string;
   hostId: string;
   host: WorkflowHost;
@@ -792,23 +732,6 @@ export interface StartAdmittedResourceStartInput {
     run: WorkflowRun,
     fallbackConversationId: string
   ) => Promise<{ platform: IWorkflowPlatform; conversationId: string; run: WorkflowRun }>;
-  /**
-   * Called once this process holds the run's exact live-owner lock, before the engine
-   * claims the run. Returns the release called after the run settles. The CLI settles
-   * the owned run on a graceful signal here; the server omits it because one process
-   * hosts many runs and must not install process-wide handlers per run.
-   */
-  guardOwnedRun?: (owned: {
-    runId: string;
-    liveOwner: RunLiveOwner;
-    getExecutionClaim: () => string | null | undefined;
-  }) => () => void;
-  /**
-   * The PID of a detached process that executes only this run and leads its own process
-   * group. Registering it lets `archon workflow cancel` terminate that tree. The server
-   * omits it: its process hosts many runs and must never be the target of a stop.
-   */
-  detachedProcessPid?: number;
 }
 
 /**
@@ -830,14 +753,14 @@ export async function startAdmittedResourceStart(
   let releaseGuard: (() => void) | undefined;
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
+    let container: ExecutionLane['container'];
     releaseGuard = input.guardOwnedRun?.({
       runId: run.id,
       liveOwner,
       getExecutionClaim: () => ownedExecutionClaim,
+      teardown: () => releaseContainerOnSignal(host.deps, run.id, container, liveOwner),
     });
     let submission: WorkflowEngineSubmitInput;
-    // Torn down here only if preparation fails; once submitted, the engine owns teardown.
-    let container: ExecutionLane['container'];
     let prepared: LaunchMergeObserveContext | undefined;
     try {
       submission = await prepareAdmittedResourceSubmission(
@@ -850,7 +773,7 @@ export async function startAdmittedResourceStart(
         }
       );
     } catch (error) {
-      if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
+      if (container) await releaseRunContainer(host.deps, run.id, container, 'failed');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const refused = await recordAdmittedLaunchFailure(host.deps, run.id, error, prepared);
       if (refused) return refused;
@@ -866,7 +789,7 @@ export async function startAdmittedResourceStart(
 }
 
 async function prepareAdmittedResourceSubmission(
-  input: StartAdmittedResourceStartInput,
+  { host, createDelivery }: StartAdmittedResourceStartInput,
   { launch, run: admitted }: Awaited<ReturnType<typeof loadAdmittedResourceStart>>,
   hooks: {
     onExecutionClaimed: (claim: string | null) => void;
@@ -874,34 +797,20 @@ async function prepareAdmittedResourceSubmission(
     onPrepared: (prepared: LaunchMergeObserveContext) => void;
   }
 ): Promise<WorkflowEngineSubmitInput> {
-  const { onExecutionClaimed, onContainer, onPrepared } = hooks;
-  const { host } = input;
-  const frozen = await resolveContinuationWorkflow(host.deps, admitted, launch.execution.cwd);
-  if (!frozen) throw new Error(`Admitted run '${admitted.id}' has no frozen workflow source.`);
+  const frozen = await frozenWorkflow(host, admitted, launch.execution.cwd);
   const codebase = await host.records.codebases.getCodebase(launch.run.codebase_id);
   if (!codebase) throw new Error(`Admitted run '${admitted.id}' names a missing project.`);
-  const delivered = await input.createDelivery(admitted, launch.execution.conversationId);
+  const delivered = await createDelivery(admitted, launch.execution.conversationId);
   const { platform, run, conversationId } = delivered;
-  const sealed = readWorkflowRunConfigMetadata(run.metadata);
-  const runConfig = sealed
-    ? { runConfig: { layer: unsealWorkflowRunConfig(sealed), source: sealed.source } }
-    : {};
-  const preparedAiConfiguration = await prepareRunAiConfiguration(
-    host.deps,
+  const { runConfig, preparedAi } = await frozenAiConfiguration(
+    host,
     frozen.workflow,
-    launch.execution.cwd,
-    {
-      configRoot: runProjectConfigRoot(run.metadata, launch.execution.cwd),
-      aiConfigurationRun: run,
-      inheritAiConfiguration: true,
-      userId: run.user_id ?? undefined,
-      codebaseId: codebase.id,
-      ...runConfig,
-    }
+    { metadata: run.metadata, userId: run.user_id ?? undefined, codebaseId: codebase.id },
+    launch.execution.cwd
   );
-  onPrepared({ run, codebase, preparedAi: preparedAiConfiguration, cwd: launch.execution.cwd });
-  await assertRunCredentials(host.deps, preparedAiConfiguration, { cwd: launch.execution.cwd });
-  const base = await landingLane(host, codebase, run, launch.execution.isolation);
+  hooks.onPrepared({ run, codebase, preparedAi, cwd: launch.execution.cwd });
+  await assertRunCredentials(host.deps, preparedAi, { cwd: launch.execution.cwd });
+  const base = await landingLane(host, codebase, run, launch.execution.isolation, frozen.workflow);
   const execution = await executionLane(host, {
     run,
     ...base,
@@ -909,9 +818,9 @@ async function prepareAdmittedResourceSubmission(
     codebase,
     cwd: launch.execution.cwd,
     platformType: platform.getPlatformType(),
-    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAiConfiguration.config),
+    setupExecutor: createRunWorktreeSetupExecutor(host.deps, run, preparedAi.config),
   });
-  if (execution.container) onContainer(execution.container);
+  if (execution.container) hooks.onContainer(execution.container);
   // The conversation a start named keeps its worktree (`isConversationCheckout`); a web worker does not.
   if (run.conversation_id && run.parent_conversation_id === null && execution.envId)
     await host.records.conversations.bindConversationCheckout(run.conversation_id, codebase.id, {
@@ -929,8 +838,10 @@ async function prepareAdmittedResourceSubmission(
     origin: run.origin ?? undefined,
     options: {
       preCreatedRun: run,
-      onExecutionClaimed,
-      preparedAiConfiguration,
+      source: frozen.source,
+      parseWarnings: frozen.parseWarnings,
+      onExecutionClaimed: hooks.onExecutionClaimed,
+      preparedAiConfiguration: preparedAi,
       codebaseId: codebase.id,
       baseBranch,
       ...executionLaneOptions(execution, frozen.workflow),

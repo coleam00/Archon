@@ -270,15 +270,15 @@ nodes:
     expect(result.warnings).toEqual([]);
   });
 
-  test('walks loop-group exec bodies once', () => {
+  test('walks loop exec bodies once', () => {
     const result = parseWorkflow(
       `name: nested-body
-description: Validate an exec node nested in a loop group
+description: Validate an exec node nested in a loop
 inputs:
   declared: {}
 nodes:
   - id: iterate
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 1
       nodes:
@@ -290,7 +290,7 @@ nodes:
     );
 
     expect(result.workflow).toBeNull();
-    expect(result.error?.error).toContain('loop_group.nodes.0.script');
+    expect(result.error?.error).toContain('loop.nodes.0.script');
     expect(result.error?.error.match(/Node 'nested'/g)).toHaveLength(1);
   });
 

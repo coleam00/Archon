@@ -99,7 +99,7 @@ export const metadata = {
 - `name` must match the executable: `archon-forge-example` must report `example`. A name is lowercase letters and digits, in words joined by single hyphens (`gitlab`, `my-forge`). Discovery skips an `archon-forge-` executable whose name breaks this rule, such as `archon-forge-my_forge` or `archon-forge-gl-`, and says why on stderr. On Windows the executable also ends in `.exe`.
 - `forge` names the product. Two plugins for the same product can share it.
 - `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#github-enterprise-and-other-hosts). Two plugins that claim one host fail discovery.
-- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
+- `capabilities` lists the operations you implement, and tokens for optional parts of them, such as `checks.commit:since` for reading a branch from a commit on. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential. [Worktree cleanup](#let-worktree-cleanup-recognise-merges) needs it too.
 - `token_env` names the variables that can hold the credential, in the order the host tries them.
 
 `pluginMetadataSchema` in the same file describes the optional fields.
@@ -225,20 +225,21 @@ import { metadata } from './metadata';
 
 type Request<Op extends ForgeRequest['op']> = Extract<ForgeRequest, { op: Op }>;
 
-/** `git@host:owner/repo.git`, or an http(s) or ssh URL. Anything else is not ours. */
+/** `git@host:owner/repo.git`, or an http(s), ssh, git+ssh or ssh+git URL. Anything else is not ours. */
 function parseRemote(value: string | null): RepoRef | null {
   const remote = value?.trim();
   if (!remote) return null;
   let host: string;
   let path: string;
-  const scp = /^(?:[^@\s/]+@)?([^:/\s]+):(.+)$/.exec(remote);
+  const scp = /^(?:[^@\s/]+@)?(\[[^\]/\s]+\]|[^[:/\s]+):(.+)$/.exec(remote);
   if (scp && !remote.includes('://')) {
     host = scp[1].toLowerCase();
     path = scp[2];
   } else {
     try {
       const parsed = parseRemoteUrl(remote);
-      if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
+      const schemes = ['http:', 'https:', 'ssh:', 'git+ssh:', 'ssh+git:'];
+      if (!schemes.includes(parsed.url.protocol)) return null;
       host = parsed.host;
       // An encoded slash is part of a name, which this forge does not allow.
       if (/%2f/i.test(parsed.pathname)) return null;
@@ -408,7 +409,7 @@ export async function handle(
 
 ### Read a remote
 
-`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
+`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin. For an SSH remote on port 22 you may return the host with or without `:22`. Archon records it without, unless a host claim names port 22.
 
 Return `none` for a remote that is not a repository on this forge.
 
@@ -426,6 +427,28 @@ A failed write must say what happened to the forge, so the caller knows whether 
 | `verification_failed` | The forge accepted the write, but the read-back disagrees or failed. Say what may remain in `leaveBehind`. |
 
 A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have applied it before it failed. If a failed write carries no outcome, the host reports `outcome_unknown`.
+
+### Push to a pull request
+
+`pr.push` brings `commit` from the local `checkout` to the pull request's head branch, in the repository your forge says it is in. Answer `applied` only when the pull request reads back at `commit`, and `changed: false` when it was there already.
+
+- **Do not push from the checkout.** Its hooks, signing program and credential helpers would run with your token. Push from an empty repository of your own that borrows the checkout's objects.
+- **Never force**, and never push twice. Refuse when the branch is not at `expectedHead`.
+- **Finish within 100 seconds**, reads included. Archon stops the plugin 10 seconds later, and other operations after 30 seconds in all. When your own time runs out, answer `timeout` with the outcome you reached.
+- **Say why the head cannot take a push**, with one of these kinds: `maintainer_edits_disabled`, `organization_fork`, `head_moved` or `head_branch_deleted`.
+
+### Let worktree cleanup recognise merges
+
+Cleanup asks your plugin before it removes a worktree. Only the first read is required:
+
+| You declare | Cleanup uses it for | Without it |
+|---|---|---|
+| `pr.view` | The open pull request of a branch (a `head` selector). It keeps the worktree | Every worktree on your hosts is kept |
+| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so a squash merge stays when Git cannot find its content on the base. An open pull request from a branch of another name is not seen |
+| `pr.view:any-head-repo` | A `head` selector without `headRepo`: the branch in any repository, forks included | Only pull requests from the project's own repository are found by branch |
+| `pr.view:any-state` | The newest pull request of a branch in any state, asked only beside `pr.of-commit` | A closed one that your commit lookup leaves out is not found, which `--include-closed` needs |
+
+`pr.of-commit` takes a full commit id. Answer `known` with every pull request, or an empty list, and `unknown_commit` when the forge does not have the commit. Read every page: if one fails, fail the read, because a shorter list can hide an open pull request. Return a pull request of another repository in a fork network with its own `repo`.
 
 ## Serve the process
 
@@ -575,7 +598,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `3 pass` from the tests. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
+Each runner returns a list of violations, and an empty list means the cases conform. `runForgeReadConformance` covers `checks.state` and `checks.commit`, including its `branch` form and, through a case's `settled`, the verdict `settledChecks` reaches, `runForgePrOfCommitConformance` covers `pr.of-commit`, and `runForgeMutationConformance` covers every write. For the `branch` form, give a case whose head also carries a run another trigger started, such as a hand dispatch or a push to another branch at the same commit, and expect only the checks of pushes to the branch: that run's checks are not the branch's state. Give another whose only run was cancelled, and expect none of its checks and `settled: null`: answer `runsCancelled: true` when some workflow's newest run on the commit was cancelled. Declare `checks.commit:since` only when you answer [`sinceCommit`](/reference/forge/). [`@archon/forge/conformance`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/conformance.ts) exports the runners for other operations. For a read without a runner, check the answer with `forgeResponseSchema` in your own test.
 
 Add a case for every write you implement and for each outcome it can report.
 
@@ -590,7 +613,7 @@ The schemas in `@archon/forge/operations` are the authority. These are the rules
 - **Aliases.** `remoteAliases` maps another `host[:port]` of a remote to its repository host, such as `ssh.github.com:443` to `github.com`. The same plugin must serve the canonical host, and aliases do not chain. An alias another plugin claims fails discovery.
 - **Remedies.** `remedies` holds the text an operator sees for `unsupported_op` and `no_credential`.
 - **Icon.** `display.icon` is an SVG in base64, at most 16,384 characters. It is drawn in one colour.
-- **Limits.** Output is limited to 16 MiB. On a timeout Archon ends the whole process tree. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
+- **Limits.** Output is limited to 16 MiB. On a timeout, and when the plugin exits, Archon ends every process it started. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
 
 ## Load it into Archon
 

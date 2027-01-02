@@ -32,7 +32,7 @@ import {
 import type { IWorkflowStore } from './store';
 import { hashGitCredentialSecret } from './run-git-credential-binding';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { currentRunRepository } from './workflow-variables';
+import { currentRunScope } from './workflow-variables';
 import * as forgeAccess from './run-forge-access';
 
 /** The environment a run's nodes see: DB env vars, selected credentials and credential preflight. */
@@ -471,12 +471,39 @@ describe('GitHub credentials', () => {
     expect(config?.providerCredentials).toEqual({
       claude: { env: { ANTHROPIC_API_KEY: 'provider-token' }, userCredentials: [] },
     });
-    const gitCredential = config?.envVars?.ARCHON_GIT_CREDENTIAL;
-    expect(gitCredential).toStartWith(`${makeRun().id}.`);
-    expect(config?.protectedCredentialValues).toEqual(['provider-token', gitCredential ?? '']);
+    expect(config?.protectedCredentialValues).toEqual(['provider-token']);
     expect(getUserGithubAuthor).toHaveBeenCalledTimes(1);
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
   });
+
+  it.each([
+    ['connected their account', 'user-token'],
+    ['has no usable token', undefined],
+  ])(
+    "gives no App git credential, nor the engine's, when the user %s",
+    async (_case, userToken) => {
+      const store = makeStore({ getCodebase: demoCodebase('https://github.com/acme/demo') });
+      await startWorkflow({
+        deps: {
+          ...makeDeps(store),
+          githubApp: () => ({
+            resolveInstallationToken: mock(async () => 'bot-token'),
+            installCliShim: () => '/archon/bin/gh-shim',
+            ...repositoryOnlyApp,
+          }),
+          isPerUserGitHubEnabled: () => true,
+          getUserGithubToken: mock(async () => userToken),
+        },
+        origin: asUser,
+        options: { codebaseId: 'codebase-1' },
+      });
+      // Empty rather than absent: a run's processes inherit what is absent.
+      expect(dagCall()?.config.envVars?.ARCHON_GIT_CREDENTIAL).toBe('');
+      expect(store.updateWorkflowRunMetadataIfRunning).toHaveBeenCalledWith(makeRun().id, {
+        git_credential_sha256: null,
+      });
+    }
+  );
 
   it("a connected user's run starts on their token while the App's token lookup fails", async () => {
     const resolveInstallationToken = mock(async (): Promise<string> => {
@@ -630,6 +657,7 @@ describe('GitHub credentials', () => {
         getItem: mock(async () => ({ id: 'item-1', projectKey: 'p', key: 'order' })),
         getItemChange: mock(async () => ({
           change: 'https://github.com/acme/demo/pull/7',
+          number: 7,
           recordedAt: '2026-11-30T12:00:00.000Z',
           fromRun: null,
         })),
@@ -961,7 +989,7 @@ describe("the run's repository for its exec nodes", () => {
   async function delivered(input: Parameters<typeof startWorkflow>[0]): Promise<unknown> {
     let value: string | undefined;
     mockExecuteDagWorkflow.mockImplementation(async () => {
-      value = currentRunRepository();
+      value = currentRunScope()?.repository;
       return undefined;
     });
     await startWorkflow(input);

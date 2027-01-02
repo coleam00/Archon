@@ -3,7 +3,7 @@
  * paused on a wait and of one its full resource keeps waiting, what it says when Ctrl-C stops it, and when it starts a wake pass for a
  * paused run.
  */
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test, type Mock } from 'bun:test';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,18 +15,21 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createCodebase } from '@archon/core/db/codebases';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { wakerStanding } from '@archon/core/workflows/wake-last-pass';
-import { bindingRefusalText, runAttentionLines } from '@archon/workflows/attention-text';
-import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { bindingRefusalText } from '@archon/workflows/attention-text';
+import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { deadlineWaitCursor, type IWorkflowStore } from '@archon/workflows/store';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { RunHeldStart } from '@archon/workflows/resource-start-store';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import { WorkflowCredentialPreflightError } from '@archon/workflows/run-preflight';
 import { RunModelPresetValidationError } from '@archon/workflows/model-validation';
 import { failureStopReason } from '@archon/workflows/workflow-run-failure';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { followWakeEnv } from '../utils/follow-wake';
+import type { TriggerExecutorLaunch } from '../utils/run-job-escape';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 // The launch is recorded instead of made: no test here starts a process.
@@ -36,16 +39,13 @@ const launchEnvs: Readonly<Record<string, string | undefined>>[] = [];
 const realRunJobEscape = await import('../utils/run-job-escape');
 mock.module('../utils/run-job-escape', () => ({
   ...realRunJobEscape,
-  spawnDetachedCli: async (
-    command: readonly string[],
-    _cwd: string,
-    env: Readonly<Record<string, string | undefined>>
-  ) => {
+  startTriggerExecutor: async ({ command, env }: TriggerExecutorLaunch) => {
     launchEnvs.push(env);
-    return launches.push([...command]);
+    return launches.push(realRunJobEscape.triggerExecutorArgs(command));
   },
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
+const { CancelRefusedError } = await import('@archon/core/operations/workflow-operations');
 const { workflowLogsCommand } = await import('./workflow-query');
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { followOwner } = await import('./workflow-follow-owner');
@@ -94,9 +94,17 @@ const NOT_PREPARED = receiptWith({ status: 'pending', error: null });
 async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
   const host = {
     deps: {
-      store: { ...store, getStartReceipt: async () => admittedAs(run.id) },
+      store: {
+        getProjectIdentity: async () => null,
+        listAttentionClaims: async () => new Map(),
+        ...store,
+        getStartReceipt: async () => admittedAs(run.id),
+      },
     },
-    records: { codebases: { getCodebase: async () => null } },
+    records: {
+      codebases: { getCodebase: async () => null },
+      isolation: { findLatestByCodebaseAndWorkingPath: async () => null },
+    },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
     startId: 'request-1',
@@ -106,7 +114,7 @@ async function followOn(run: WorkflowRun, store: Partial<IWorkflowStore>) {
     runId: run.id,
     start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
   };
-  const code = await followStartedRun(host, start, home);
+  const code = await followStartedRun(host, start, home, undefined);
   return { code, lines: stderr.mock.calls.map((call: unknown[]) => String(call[0])) };
 }
 
@@ -165,6 +173,50 @@ test('a launch that failed for another reason keeps its error to `workflow get`'
     code: 1,
     printed: INSPECT,
   });
+});
+
+test('a follow of a failed run waits for the start its failure caused, and prints its refusal', async () => {
+  const run = makeContinuationRun({
+    status: 'failed',
+    item_id: 'item-1',
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+    metadata: { error: 'broken' },
+  });
+  const limit = {
+    ...{ name: 'repairs', starts: 1, granted: 0, used: 1, bindingId: 'b-1', workflow: 'repair' },
+    receiptId: 'receipt-2',
+    startId: 'start-2',
+  };
+  const refused = { ...run, metadata: { ...run.metadata, item_stopped: { summary: null, limit } } };
+  const unprepared: ItemStart = {
+    phase: 'unprepared',
+    startId: 'start-2',
+    receiptId: 'receipt-2',
+    bindingId: 'b-1',
+    workflow: 'repair',
+    receivedAt: '2026-12-01T10:00:00.000Z',
+    cause: { kind: 'run_failed', runId: run.id, sourceInstanceId: 'b-1' },
+    role: 'unprepared',
+  };
+  let reads = 0;
+  const stdout = spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    const { code } = await onPollClock(() =>
+      followOn(run, {
+        // The limit refusal is written as the start leaves the unprepared ones.
+        getWorkflowRun: async () => run,
+        listStoppedItemRuns: async () => [reads > 1 ? refused : run],
+        listItemStarts: async () => (reads++ === 0 ? [unprepared] : []),
+        getItem: async () => null,
+      })
+    );
+    expect(code).toBe(1);
+    const printed = stdout.mock.calls.flat().join('\n');
+    expect(printed).toContain('archon start inspect start-2');
+    expect(printed).toContain('archon start retry --start start-2 --grant');
+  } finally {
+    stdout.mockRestore();
+  }
 });
 
 /** A running run whose recorded executor is process `pid` on `host`. */
@@ -264,6 +316,30 @@ test.each([
     expect(lines).toHaveLength(1);
     expect(lines[0]).toContain('Run run-1 waits on its sub-run child-1');
     expect(lines[0]).toContain('archon workflow resume --run child-1');
+  }
+);
+
+test.each([
+  ['never began', 'pending', {}],
+  [
+    'was asked to stop',
+    'running',
+    { stop_requested: { at: '2026-12-01T10:00:00.000Z', by: null } },
+  ],
+] as const)(
+  'a parent waiting on a lost sub-run that %s names only abandon of it',
+  async (_, status, metadata) => {
+    const { parent, child: running } = parentOfLostChild(metadata);
+    const child = { ...running, status };
+    const { lines } = await onPollClock(() =>
+      followOn(parent, {
+        getWorkflowRun: async id => (id === 'child-1' ? child : parent),
+        findChildRuns: async id => (id === 'run-1' ? [child] : []),
+      })
+    );
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('archon workflow abandon --run child-1');
+    expect(lines[0]).not.toContain('resume');
   }
 );
 
@@ -468,13 +544,14 @@ test('names the credential and the switch of a usage-limit wait as workflow get 
   );
   expect(lines).toEqual([
     'Workflow paused.',
-    ...runAttentionLines(CLI_WORKFLOW_SURFACE, run, { provider: 'claude', credential }).map(
-      line => `  ${line}`
+    expect.stringContaining(
+      "  Waiting out the claude usage or rate limit on anthropic credential 'work' at 'implement'; tries again by itself at "
     ),
+    expect.stringContaining('archon credential use --vendor anthropic'),
+    '  Retry sooner: `archon workflow resume --run run-1`',
+    '  Stop it: `archon workflow abandon --run run-1`',
     DEADLINE_LINE,
   ]);
-  expect(lines.join('\n')).toContain("anthropic credential 'work'");
-  expect(lines.join('\n')).toContain('archon credential use --vendor anthropic');
   expect(code).toBe(0);
 });
 
@@ -486,6 +563,38 @@ test.each<[string, ListEvents]>([
   expect(lines.join('\n')).toContain("at 'implement'; tries again by itself at");
   expect(lines).toContain(DEADLINE_LINE);
   expect(lines.join('\n')).not.toContain('credential use');
+  expect(code).toBe(0);
+});
+
+test('ends, and no longer says that it wakes the run, once a host gave up on it', async () => {
+  const paused = pausedRun('quota');
+  const wait = pendingDurableWait(paused);
+  if (wait === undefined) throw new Error('Missing fixture wait');
+  const { stepName: nodeId, cursor } = wait;
+  const { resumeAt, pauseId } = cursor;
+  const givenUp: WorkflowRun = {
+    ...paused,
+    metadata: {
+      ...paused.metadata,
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: new Date().toISOString(),
+        attempts: 1,
+        path: '/gone',
+        cursor: { kind: 'wait', nodeId, resumeAt, pauseId },
+      },
+    },
+  };
+  const { code, lines } = await follow([paused, paused, givenUp], failedWith({}));
+  const announced = lines.indexOf(DEADLINE_LINE);
+  expect(announced).toBeGreaterThan(0);
+  const [end, ...more] = lines.slice(announced + 1);
+  expect(more).toEqual([]);
+  expect(end).toStartWith(
+    'Run run-1:\n  Needs a look: the worktree it runs in (/gone) was removed'
+  );
+  expect(end).toContain('archon workflow restart --run run-1');
+  expect(end).not.toContain('workflow resume');
   expect(code).toBe(0);
 });
 
@@ -537,6 +646,7 @@ test('says a paused run asked to stop is stopping when Ctrl-C stops the follow',
   expect(code).toBe(130);
 });
 
+type CancelWorkflow = WorkflowHost['operations']['cancelWorkflow'];
 type Standing = Pick<RunStarted, 'status' | 'runId'>;
 const QUEUED: Standing = { status: 'queued', runId: 'request-1' };
 
@@ -549,7 +659,8 @@ async function followReceipts(
   standing: Standing,
   receipts: readonly unknown[],
   onLast: () => void = () => undefined,
-  store: Partial<IWorkflowStore> = {}
+  store: Partial<IWorkflowStore> = {},
+  { callingRunId, ...operations }: { callingRunId?: string; cancelWorkflow?: CancelWorkflow } = {}
 ) {
   const reads = [...receipts];
   const host = {
@@ -562,6 +673,7 @@ async function followReceipts(
         },
       },
     },
+    operations,
     records: { codebases: { getCodebase: async () => null } },
   } as unknown as WorkflowHost;
   const start: RunStarted = {
@@ -571,7 +683,7 @@ async function followReceipts(
     ...standing,
     start: { receiptId: 'receipt-1', outcome: 'matched', bindings: [] },
   };
-  const code = await onPollClock(() => followStartedRun(host, start, home));
+  const code = await onPollClock(() => followStartedRun(host, start, home, callingRunId));
   return { code, lines: stderr.mock.calls.map((call: unknown[]) => String(call[0])) };
 }
 const interrupt = (): void => void process.emit('SIGINT');
@@ -636,14 +748,14 @@ test.each<[string, Record<string, unknown>, string]>([
     { disposition: { status: 'skipped', requestId: 'request-1' } },
     'The start was skipped, so it will not run.',
   ],
-])('ends with exit 1 when the start is %s, and says how', async (_how, binding, text) => {
+])('ends with exit 2 when the start is %s, and says how', async (_how, binding, text) => {
   expect(
     await followReceipts(QUEUED, [queuedAs('request-1'), NOT_PREPARED, receiptWith(binding)])
-  ).toEqual({ code: 1, lines: [SENT_BACK, `Error: ${text}`] });
-  expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 1 });
+  ).toEqual({ code: 2, lines: [SENT_BACK, `Error: ${text}`] });
+  expect(await followReceipts(QUEUED, [receiptWith(binding)])).toMatchObject({ code: 2 });
 });
 
-test('ends with exit 1 when the start is refused after it was sent back, says why, and records that its caller was told', async () => {
+test('ends with exit 2 when the start is refused after it was sent back, says why, and records that its caller was told', async () => {
   const refusal = { reason: 'checkout_refused', problem: 'run 1234 holds the checkout' } as const;
   const refused = receiptWith({
     status: 'rejected',
@@ -656,10 +768,247 @@ test('ends with exit 1 when the start is refused after it was sent back, says wh
       recordAnswerOwed,
     })
   ).toEqual({
-    code: 1,
+    code: 2,
     lines: [SENT_BACK, expect.stringContaining(bindingRefusalText(refusal))],
   });
   expect(recordAnswerOwed.mock.calls).toEqual([['receipt-1', false]]);
+});
+
+/**
+ * Follow a start that waits, made from a node of run `outer`, a sub-run of `top`. Each look at the
+ * queue finds it held by the next of `holders`, the last from then on.
+ */
+async function followFromNode(
+  holders: readonly (readonly string[])[],
+  {
+    holds = 'checkout',
+    onLook,
+    receipts = [queuedAs('request-1')],
+    withdrawn,
+    ...store
+  }: {
+    holds?: RunHeldStart['holds'];
+    onLook?: () => void;
+    receipts?: readonly unknown[];
+    withdrawn?: Awaited<ReturnType<IWorkflowStore['withdrawQueuedResourceStart']>>;
+  } & Partial<IWorkflowStore> = {}
+) {
+  const left = [...holders];
+  const listRunHeldStarts = mock(async () => {
+    onLook?.();
+    const runs = (left.length > 1 ? left.shift() : left[0]) ?? [];
+    return [{ requestId: 'request-1', resource: 'r1', holds, runs }];
+  });
+  const withdrawQueuedResourceStart = mock(async () => withdrawn ?? { launch: { run: {} } });
+  const followed = await followReceipts(
+    QUEUED,
+    receipts,
+    undefined,
+    {
+      getRunAncestry: async () => [makeContinuationRun({ id: 'top' })],
+      listRunHeldStarts,
+      withdrawQueuedResourceStart:
+        withdrawQueuedResourceStart as unknown as IWorkflowStore['withdrawQueuedResourceStart'],
+      ...store,
+    },
+    { callingRunId: 'outer' }
+  );
+  return { ...followed, listRunHeldStarts, withdrawQueuedResourceStart };
+}
+/** The queue's state for a while, then an end of the start that is not the follow's. */
+const QUEUED_FOR_A_WHILE = [
+  ...Array.from({ length: 25 }, () => queuedAs('request-1')),
+  receiptWith({ withdrawn: true }),
+];
+const ENDED_ELSEWHERE = 'Error: The start was withdrawn before it ran.';
+
+test.each<[string, RunHeldStart['holds'], string[], string]>([
+  [
+    'the checkout its caller holds',
+    'checkout',
+    ['outer'],
+    'run outer, which holds the checkout it needs. It was withdrawn. Use a `workflow:` node, start it with `archon workflow run --no-follow`, so that it runs afterwards, or run it in a separate worktree.',
+  ],
+  [
+    'a checkout an ancestor of its caller holds',
+    'checkout',
+    ['top'],
+    'run top, which holds the checkout it needs.',
+  ],
+  [
+    'a resource its caller and an ancestor fill',
+    'slot',
+    ['top', 'outer'],
+    "run top and run outer, which hold resource 'r1'. It was withdrawn. Use a `workflow:` node, or start it with `archon workflow run --no-follow`, so that it runs afterwards.",
+  ],
+  [
+    'the item its caller is on',
+    'item',
+    ['outer'],
+    'run outer, which holds the item it is on. It was withdrawn. Instead, start it with `archon workflow run --no-follow`, so that it runs afterwards.',
+  ],
+  [
+    'the run limit its caller fills',
+    'run-limit',
+    ['outer'],
+    'run outer, which holds the only place in the run limit (`concurrency.runs`). It was withdrawn. Use a `workflow:` node, or start it with `archon workflow run --no-follow`, so that it runs afterwards.',
+  ],
+  [
+    'the run limit the tree of its caller fills',
+    'run-limit',
+    ['top'],
+    'run top, which holds the only place in the run limit (`concurrency.runs`).',
+  ],
+])(
+  'a start from a node that waits for %s is withdrawn and refused at once',
+  async (_what, holds, runs, text) => {
+    const { code, lines, withdrawQueuedResourceStart, listRunHeldStarts } = await followFromNode(
+      [runs],
+      { holds }
+    );
+    expect(code).toBe(2);
+    expect(lines).toEqual([
+      expect.stringContaining(
+        `Error: The start would wait for itself: it was made from inside ${text}`
+      ),
+    ]);
+    expect(withdrawQueuedResourceStart.mock.calls).toEqual([['request-1']] as never);
+    expect(listRunHeldStarts).toHaveBeenCalledTimes(1);
+  }
+);
+
+test('a start from a node that first waits for another run is refused once it waits for its caller', async () => {
+  const { code, lines, listRunHeldStarts } = await followFromNode([['other'], ['outer']]);
+  expect(code).toBe(2);
+  expect(lines).toEqual([expect.stringContaining('from inside run outer,')]);
+  expect(listRunHeldStarts).toHaveBeenCalledTimes(2);
+});
+
+test.each<[string, RunHeldStart['holds'], string[]]>([
+  ['another run', 'checkout', ['other']],
+  ['its caller or another run, whichever ends first', 'checkout', ['outer', 'other']],
+  ['a place its caller or another run holds', 'run-limit', ['outer', 'other']],
+])('a start from a node that waits for %s keeps waiting', async (_what, holds, runs) => {
+  const { lines, listRunHeldStarts, withdrawQueuedResourceStart } = await followFromNode([runs], {
+    holds,
+    receipts: QUEUED_FOR_A_WHILE,
+  });
+  expect(lines).toEqual([ENDED_ELSEWHERE]);
+  // The read decides every queue, so it is made every few seconds, not at every poll.
+  expect(listRunHeldStarts).toHaveBeenCalledTimes(3);
+  expect(withdrawQueuedResourceStart).not.toHaveBeenCalled();
+});
+
+test('a look that fails ends no follow, and the next one asks again', async () => {
+  const getRunAncestry = mock(async (): Promise<WorkflowRun[]> => []);
+  getRunAncestry.mockRejectedValueOnce(new Error('store unreachable'));
+  const { lines } = await followFromNode([['outer']], { getRunAncestry });
+  expect(lines).toEqual([expect.stringContaining('from inside run outer,')]);
+  expect(getRunAncestry).toHaveBeenCalledTimes(2);
+});
+
+test('a start that left the queue before its withdrawal is followed on', async () => {
+  const { lines, withdrawQueuedResourceStart } = await followFromNode([['outer']], {
+    receipts: [queuedAs('request-1'), receiptWith({ withdrawn: true })],
+    withdrawn: { status: 'admitted', origin: null },
+  });
+  expect(withdrawQueuedResourceStart).toHaveBeenCalledTimes(1);
+  expect(lines).toEqual([ENDED_ELSEWHERE]);
+});
+
+test('Ctrl-C leaves a start that waits for its caller queued', async () => {
+  const { code, withdrawQueuedResourceStart } = await followFromNode([['outer']], {
+    onLook: interrupt,
+  });
+  expect(code).toBe(130);
+  expect(withdrawQueuedResourceStart).not.toHaveBeenCalled();
+});
+
+test('a start made outside a node reads nothing about who holds it', async () => {
+  // The store has neither read, so a follow that made one would throw.
+  expect(await followReceipts(QUEUED, QUEUED_FOR_A_WHILE)).toEqual({
+    code: 2,
+    lines: [ENDED_ELSEWHERE],
+  });
+});
+
+/** Follow an admitted start from a node of `outer` whose claim waits as `wait` says, then completes. */
+async function followUnclaimed(
+  wait: { kind: string; heldBy: string },
+  options: {
+    cancelWorkflow?: Mock<CancelWorkflow>;
+    ancestry?: IWorkflowStore['getRunAncestry'];
+  } = {}
+) {
+  const run = {
+    id: 'request-1',
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+  };
+  const start_wait = { ...wait, since: '2026-12-08T15:00:00.000Z' };
+  const waiting = makeContinuationRun({ ...run, status: 'pending', metadata: { start_wait } });
+  const {
+    cancelWorkflow = mock<CancelWorkflow>(async () => ({ kind: 'pending', run: waiting })),
+    ancestry = async () => [],
+  } = options;
+  let polls = 0;
+  const followed = await followReceipts(
+    { status: 'admitted', runId: run.id },
+    [admittedAs(run.id)],
+    undefined,
+    {
+      getWorkflowRun: async () =>
+        ++polls > 20 ? makeContinuationRun({ ...run, status: 'completed' }) : waiting,
+      getRunAncestry: ancestry,
+    },
+    { callingRunId: 'outer', cancelWorkflow }
+  );
+  return { ...followed, cancelWorkflow };
+}
+
+test.each(['checkout', 'item'])(
+  'an admitted start whose claim waits for the %s its caller holds is cancelled and refused',
+  async kind => {
+    const { code, lines, cancelWorkflow } = await followUnclaimed({ kind, heldBy: 'outer' });
+    expect(code).toBe(2);
+    expect(lines).toEqual([
+      expect.stringMatching(
+        /^Error: .* from inside run outer, which holds .*\. It was cancelled\. /
+      ),
+    ]);
+    expect(cancelWorkflow.mock.calls).toEqual([['request-1', { kind: 'operator' }]]);
+  }
+);
+
+test('an admitted start that waits for another run is followed to its end', async () => {
+  const { code, cancelWorkflow } = await followUnclaimed({ kind: 'checkout', heldBy: 'other' });
+  expect(code).toBe(0);
+  expect(cancelWorkflow).not.toHaveBeenCalled();
+});
+
+test('an admitted start that began before its cancel is followed to its end', async () => {
+  const cancelWorkflow = mock<CancelWorkflow>(async () => {
+    throw new CancelRefusedError('starting', 'a live process is starting it');
+  });
+  const { code, lines } = await followUnclaimed(
+    { kind: 'checkout', heldBy: 'outer' },
+    { cancelWorkflow }
+  );
+  expect(cancelWorkflow).toHaveBeenCalled();
+  expect({ code, lines }).toEqual({ code: 0, lines: [] });
+});
+
+test('Ctrl-C leaves an admitted start that waits for its caller pending', async () => {
+  const { code, cancelWorkflow } = await followUnclaimed(
+    { kind: 'checkout', heldBy: 'outer' },
+    {
+      ancestry: async () => {
+        interrupt();
+        return [];
+      },
+    }
+  );
+  expect(code).toBe(130);
+  expect(cancelWorkflow).not.toHaveBeenCalled();
 });
 
 const POLL_MS = 500;
@@ -781,7 +1130,7 @@ const followLimitedRun = (change: () => Promise<unknown>) =>
 
 test('a switch to another credential starts one wake pass before the reset', async () => {
   const dueReads = await followLimitedRun(() => useDefault('personal'));
-  expect(launches.map(command => command.slice(-2))).toEqual([['workflow', 'wake']]);
+  expect(launches).toEqual([['workflow', 'wake']]);
   // One read when the pause is seen, one five seconds later, none once the pass is started.
   expect(dueReads).toBe(2);
 });
@@ -794,7 +1143,7 @@ test("a follower's own wake pass leaves no sign that another waker comes, as a w
   const pass = () =>
     onScratchStore(async store => {
       const host = { deps: { store } } as unknown as WorkflowHost;
-      expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+      expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
       return (await wakerStanding(new Date())).standing === 'absent';
     });
   Object.assign(process.env, followWakeEnv);
@@ -847,6 +1196,26 @@ test.each<[string, Omit<StoredFollow, 'forMs' | 'onPoll'>]>([
     expect(launchedAt[1]).toBeGreaterThanOrEqual(retryAt ?? Number.POSITIVE_INFINITY);
   }
 );
+
+test('a run refused for a missing connection ends the follow with the reason, and is not woken again', async () => {
+  const waiting = pausedRun('time', -1_000);
+  const refused = {
+    ...waiting,
+    metadata: {
+      ...waiting.metadata,
+      continuation_refused: continuationRefusal(waiting.metadata, {
+        kind: 'requirement_unmet',
+        message: 'connect first',
+      }),
+    },
+  };
+  const { code, lines } = await onPollClock(() =>
+    follow([waiting, waiting, refused], undefined, async () => [waiting])
+  );
+  expect(code).toBe(0);
+  expect(lines.join('\n')).toContain('connect first');
+  expect(launches).toHaveLength(1);
+});
 
 test('a pass that is accepted late gets no second one while it starts', async () => {
   const waiting = pausedRun('time', 1_000);

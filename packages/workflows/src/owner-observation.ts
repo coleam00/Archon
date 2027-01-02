@@ -3,6 +3,7 @@
  * before it lists a run as `owner_lost`, or as `owner_elsewhere` when its process ran on
  * another host, where nothing here can prove it gone. Observing never changes a run.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
 import { runExecutor, type RunExecutorReadStore } from './run-attention-resolution';
@@ -23,10 +24,10 @@ import type { RunOwnerObservation } from './schemas/workflow-run-listing';
  * The runs that need an owner to move (`IWorkflowStore.listUnfinishedRuns`), what this
  * process observes about a running or paused run's execution owner, and about a pending
  * admitted start's executor (`awaitingExecution`; without it no pending run is listed).
- * A run the store cannot read is reported `run_unreadable`.
+ * A run the store cannot read is reported `run_unreadable`. With `runIds`, only those runs.
  */
 export interface OwnerObserver {
-  runs(): Promise<AttentionRead<WorkflowRun>[]>;
+  runs(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   observe(run: WorkflowRun): Promise<RunOwnerObservation | null>;
   awaitingExecution?(run: WorkflowRun): Promise<AwaitingExecution | null>;
   /** `waitedOnElsewhere` for this host; without it no run is listed as `owner_elsewhere`. */
@@ -63,6 +64,16 @@ async function withinDeadline<T>(observation: Promise<T>): Promise<T | typeof EX
   }
 }
 
+function warnObservationFailed(run: WorkflowRun, error: unknown): void {
+  createLogger('workflow.attention_queue').warn(
+    { err: error as Error, runId: run.id },
+    'workflow.owner_observation_failed'
+  );
+  tellOperator(
+    `Whether run ${run.id} has a live process could not be read: ${(error as Error).message}`
+  );
+}
+
 /**
  * What proves `run`'s owner gone, or null when nothing does: its owner is reachable or
  * unknown, it needs no owner now, or the observation ran past its deadline or failed. One
@@ -79,10 +90,7 @@ async function lostOwner(observer: OwnerObserver, run: WorkflowRun): Promise<Los
   try {
     return (await withinDeadline(observer.observe(run))) === 'unreachable' ? {} : null;
   } catch (error) {
-    createLogger('workflow.attention_queue').warn(
-      { err: error as Error, runId: run.id },
-      'workflow.owner_observation_failed'
-    );
+    warnObservationFailed(run, error);
     return null;
   }
 }
@@ -91,15 +99,21 @@ async function lostOwner(observer: OwnerObserver, run: WorkflowRun): Promise<Los
  * What this process observes about the owner of each of `runs`, in their order, by the one
  * rule attention, `workflow wait` and `workflow resume` share: `reachable`, `unreachable` or
  * `unknown`; null only where the run needs no owner now. An observation that ran past its
- * deadline reads `unknown`, like one that could not be made.
+ * deadline or failed reads `unknown`: a read that cannot be made must never read as gone, and
+ * must not fail the list of the others.
  */
 export function observeRunOwners(
-  observer: OwnerObserver,
+  observer: Pick<OwnerObserver, 'observe'>,
   runs: readonly WorkflowRun[]
 ): Promise<(RunOwnerObservation | null)[]> {
   return observeEach(runs, async run => {
-    const observed = await withinDeadline(observer.observe(run));
-    return observed === EXPIRED ? 'unknown' : observed;
+    try {
+      const observed = await withinDeadline(observer.observe(run));
+      return observed === EXPIRED ? 'unknown' : observed;
+    } catch (error) {
+      warnObservationFailed(run, error);
+      return 'unknown';
+    }
   });
 }
 
@@ -239,6 +253,9 @@ export async function observeElsewhere(
       createLogger('workflow.attention_queue').warn(
         { err: error as Error, runId: run.id },
         'workflow.owner_elsewhere_read_failed'
+      );
+      tellOperator(
+        `Where the process of run ${run.id} is could not be read: ${(error as Error).message}`
       );
       return 'unreadable';
     }

@@ -3,6 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { itemReadSchema, type ItemRun } from '@archon/workflows/item-read';
+import {
+  type TerminalRecord,
+  terminalRecordSchema,
+} from '@archon/workflows/schemas/terminal-record';
 import type { CommandOutput } from './command';
 import { type CliRoute, route, runRoute } from './cli-route';
 import { settle } from './in-process-executor';
@@ -314,15 +318,34 @@ export const run = (workflow: string, ...inputs: string[]): string[] => [
 
 export async function itemRuns(fixture: Fixture): Promise<ItemRun[]> {
   return itemReadSchema.parse(
-    JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    JSON.parse(
+      await fixture.cli(route.item, [
+        'item',
+        'get',
+        '--project',
+        PROJECT,
+        '--item',
+        'issue-1',
+        '--json',
+      ])
+    )
   ).runs;
 }
 
 export interface RunDetail {
-  terminal_record: {
-    returns: { availability: string; value?: unknown };
-    artifacts: { root: string | null };
-  };
+  result: { kind: string; value?: unknown };
+}
+
+/** The terminal record as the run's end stored it, with what no read shows. */
+export function terminalRecordOf(fixture: Fixture, runId: string | undefined): TerminalRecord {
+  const row = readArchonDb(fixture.home, database =>
+    database
+      .query<{ data: string }, [string]>(
+        "SELECT data FROM remote_agent_workflow_events WHERE workflow_run_id = ? AND event_type = 'workflow_completed'"
+      )
+      .get(String(runId))
+  );
+  return terminalRecordSchema.parse(JSON.parse(row?.data ?? '{}').terminal_record);
 }
 
 export async function detail(fixture: Fixture, runId: string | undefined): Promise<RunDetail> {
@@ -475,7 +498,7 @@ export async function makeLandFixture(
     await fixture.start(run('land', ...inputs));
     const last = (await itemRuns(fixture)).at(-1);
     expect(last?.workflow).toBe('land');
-    return (await detail(fixture, last?.id)).terminal_record.returns.value as {
+    return (await detail(fixture, last?.id)).result.value as {
       landed: string | null;
       message: string | null;
     };

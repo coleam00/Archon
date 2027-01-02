@@ -1,10 +1,5 @@
-import type { AuthoredNode, DagNode, LoopGroupNode } from '../schemas';
-import {
-  isIncludeDirective,
-  isLoopGroupNode,
-  isWaitNode,
-  loopGroupSoleTerminalSink,
-} from '../schemas';
+import type { AuthoredNode, DagNode, LoopNode } from '../schemas';
+import { isIncludeDirective, isLoopNode, isWaitNode, loopSoleTerminalSink } from '../schemas';
 import { KNOWN_DAG_NODE_KEYS, KNOWN_NODE_NESTED_KEYS } from '../schemas/dag-node';
 import type { NestedKeySpec } from '../schemas/dag-node';
 import {
@@ -44,7 +39,7 @@ function unknownNodeKeyHint(key: string): string {
  *
  * `id` is the bare node or workflow id — a stable value a log consumer can
  * filter on. `label` is its human rendering (it may carry a breadcrumb, e.g.
- * `Node 'refine' → loop_group node 'check'`) and appears only inside the
+ * `Node 'refine' → loop node 'check'`) and appears only inside the
  * message prose, never as a structured field.
  */
 function pushUnknownKeyWarning(
@@ -57,9 +52,10 @@ function pushUnknownKeyWarning(
 ): void {
   const message = `${label}: unknown key '${key}' will be ignored.${hint}`;
   warnings.push(message);
-  // `warnings` is how the author hears about this: `validate`, `workflow list`,
-  // `workflow run` (stderr), the API, and the run's `workflow_parse_warnings`
-  // event all read it. Every parse warning in this file is also logged at debug, not
+  // `warnings` is how the author hears about this: `validate`, `workflow list`
+  // and the workflow list API read it from discovery, `workflow run` prints it to
+  // stderr from the definition its run froze, and every fresh run records it as a
+  // `workflow_parse_warnings` event. Every parse warning in this file is also logged at debug, not
   // warn: discovery parses every workflow on each list or run, so a warn line
   // would repeat for workflows the operator did not ask about (#3444).
   getLog().debug({ id, key, warning: message }, event);
@@ -68,7 +64,7 @@ function pushUnknownKeyWarning(
 /**
  * Warn about keys Zod silently stripped from a nested config object, recursing
  * through the sub-objects `spec` describes. `keyPath` is the dotted prefix that
- * locates the key inside the node (e.g. `loop_group.`).
+ * locates the key inside the node (e.g. `loop.`).
  */
 function collectUnknownConfigKeys(
   raw: unknown,
@@ -130,7 +126,7 @@ function collectUnknownConfigKeys(
  * typos (`contxt:` instead of `context:`), and the same mistakes one level down
  * inside `approval:` / `retry:` / `loop:` / `agents:`.
  *
- * Recurses into a `loop_group` body: those entries are full DAG nodes parsed by
+ * Recurses into a `loop:` body: those entries are full DAG nodes parsed by
  * the same schema, so they strip unknown keys just as silently.
  */
 export function collectUnknownNodeKeys(
@@ -168,13 +164,13 @@ export function collectUnknownNodeKeys(
     }
   }
 
-  const group = obj.loop_group;
-  if (group === null || typeof group !== 'object' || Array.isArray(group)) return;
-  const body = (group as Record<string, unknown>).nodes;
+  const { loop } = obj;
+  if (loop === null || typeof loop !== 'object' || Array.isArray(loop)) return;
+  const body = (loop as Record<string, unknown>).nodes;
   if (!Array.isArray(body)) return;
   body.forEach((bodyNode: unknown, i: number) => {
     const bodyId = nodeIdForMessages(bodyNode, i);
-    collectUnknownNodeKeys(bodyNode, bodyId, `${label} → loop_group node '${bodyId}'`, warnings);
+    collectUnknownNodeKeys(bodyNode, bodyId, `${label} → loop node '${bodyId}'`, warnings);
   });
 }
 
@@ -208,18 +204,18 @@ export function collectConditionalJoinWarnings(
           'a failure. See /guides/order-and-conditions/#choose-a-join.'
       );
     }
-    if (!isIncludeDirective(node) && isLoopGroupNode(node)) {
-      collectConditionalJoinWarnings(node.loop_group.nodes, warnings);
+    if (!isIncludeDirective(node) && isLoopNode(node)) {
+      collectConditionalJoinWarnings(node.loop.nodes, warnings);
     }
   }
 }
 
 /**
- * Loop-group sink-shape warnings, judged against the EXPANDED node graph (#2756).
+ * Loop sink-shape warnings, judged against the EXPANDED node graph (#2756).
  *
  * The check below reads resolved nodes only — `depends_on` edges and node kinds —
  * never the raw YAML, so they describe the graph the executor will run rather than
- * what the author typed. That is the point: an `include:` is a legal `loop_group`
+ * what the author typed. That is the point: an `include:` is a legal loop
  * body entry, and before expansion it is an opaque target name no sink check can
  * classify, so a composed terminal sink is invisible at parse time. This therefore
  * runs once per workflow AFTER `expandWorkflowIncludes`, from the discovery site
@@ -227,59 +223,54 @@ export function collectConditionalJoinWarnings(
  * directly-authored sink keeps its id and its verdict through expansion, so it
  * still warns exactly once.
  */
-export function collectLoopGroupSinkWarnings(nodes: readonly DagNode[], warnings: string[]): void {
+export function collectLoopSinkWarnings(nodes: readonly DagNode[], warnings: string[]): void {
   for (const node of nodes) {
-    if (!isLoopGroupNode(node)) continue;
+    if (!isLoopNode(node)) continue;
 
     // An `include:` is already gone from the body here — expansion replaced it with the
     // block's namespaced nodes, which is what makes a composed terminal sink visible to
     // these checks at all.
-    const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
+    const soleSink = loopSoleTerminalSink(node.loop.nodes);
     collectTerminalPauseCompletionWarning(node, soleSink, warnings);
-    collectLoopGroupSinkWarnings(node.loop_group.nodes, warnings);
+    collectLoopSinkWarnings(node.loop.nodes, warnings);
   }
 }
 
 function collectTerminalPauseCompletionWarning(
-  node: LoopGroupNode,
+  node: LoopNode,
   soleSink: DagNode | undefined,
   warnings: string[]
 ): void {
   // An attention wait that is the body's sole terminal sink (any other
-  // placement is a load error in `validateDagStructure`). The group's own
+  // placement is a load error in `validateDagStructure`). The loop's own
   // 'until_bash' is the completion channel, and it either reads the pause's
   // '$<id>.output' or it doesn't. If it doesn't, the answer is recorded but never
   // consulted for completion — the loop just runs to max_iterations, silently
   // ignoring every answer. Structural check (does the until_bash string reference
   // the pause's node id), not prose-sniffing. A pause with its own `when:` is exempt:
   // when it skips it has no output, so an until_bash reading it would fail the
-  // group (#4043).
+  // loop (#4043).
   if (
     soleSink !== undefined &&
     isWaitNode(soleSink) &&
     soleSink.wait.attention !== undefined &&
     soleSink.when === undefined
   ) {
-    const untilBash = node.loop_group.until_bash;
-    const untilBashRefsPause =
-      untilBash !== undefined &&
-      Array.from(untilBash.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))).some(
-        m => m[1] === soleSink.id
-      );
+    const untilBash = node.loop.until_bash;
+    const untilBashRefsPause = Array.from(
+      untilBash.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))
+    ).some(m => m[1] === soleSink.id);
     if (!untilBashRefsPause) {
       const pauseRef = `$${soleSink.id}.output`;
       const message =
-        `Node '${soleSink.id}': this pause is the loop_group's terminal sink, but ` +
-        `'loop_group.until_bash' does not reference '${pauseRef}' — the answer is ` +
+        `Node '${soleSink.id}': this pause is the loop's terminal sink, but ` +
+        `'loop.until_bash' does not reference '${pauseRef}' — the answer is ` +
         'recorded but never consulted for completion, so the loop only ends via ' +
-        `max_iterations. Declare 'until_bash' checking '${pauseRef}' (e.g. ` +
+        `max_iterations. Make 'until_bash' check '${pauseRef}' (e.g. ` +
         `'decision=${pauseRef}.decision; [ "$decision" = "approve" ]') so the answer ` +
         'drives completion.';
       warnings.push(message);
-      getLog().debug(
-        { id: soleSink.id, warning: message },
-        'loop_group_pause_completion_not_referenced'
-      );
+      getLog().debug({ id: soleSink.id, warning: message }, 'loop_pause_completion_not_referenced');
     }
   }
 }

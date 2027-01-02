@@ -28,7 +28,7 @@ inputs:
 returns: { node: result, outcome: outcome, ends: [agreed, decided, dropped] }
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 3
       on_exhausted: complete        # no agreement is a normal ending, not a failure
       until_bash: 'agreed=$verdict.output.agreed; [ "$agreed" = true ]'
@@ -106,7 +106,13 @@ nodes:
               agreed: { type: boolean }
               text: { type: string }
               objections: { type: string }
-              options: { type: array, items: { type: object } }
+              options:
+                type: array
+                items:
+                  type: object
+                  properties: { id: { type: string }, label: { type: string }, does: { type: string } }
+                  required: [id, label, does]
+                  additionalProperties: false
             required: [agreed, text, objections, options]
             additionalProperties: false
 
@@ -189,7 +195,7 @@ archon workflow resume --run <run-id>
 archon workflow get <run-id> --json
 ```
 
-A running `archon serve` or `archon workflow wake` makes the `resume` unnecessary. The result has the text and an `outcome`: `agreed`, `decided` or `dropped`.
+A running `archon serve` or `archon workflow wake` makes the `resume` unnecessary. `result.value` has the text, and `outcome` is `agreed`, `decided` or `dropped`.
 
 ## What it does not guarantee
 

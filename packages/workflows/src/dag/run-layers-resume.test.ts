@@ -59,10 +59,10 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
     await removeTempTree(testDir);
   });
 
-  function rawLoopGroupWorkflow(field: 'note' | 'status'): WorkflowDefinition {
+  function rawLoopWorkflow(field: 'note' | 'status'): WorkflowDefinition {
     return {
-      name: `raw-loop-group-${field}`,
-      description: 'Raw loop-group resume parity fixture',
+      name: `raw-loop-${field}`,
+      description: 'Raw loop resume parity fixture',
       nodes: [
         dagNodeSchema.parse({
           id: 'group',
@@ -71,7 +71,7 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
             properties: { status: { type: 'string' } },
             required: ['status'],
           },
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: false,
@@ -87,7 +87,7 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
     };
   }
 
-  async function runRawLoopGroupWorkflow(
+  async function runRawLoopWorkflow(
     field: 'note' | 'status',
     runId: string,
     priorCompletedNodes?: Map<string, PersistedNodeOutput>
@@ -110,7 +110,7 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
         deps: createMockDeps(store),
         conversationId: 'conv-resume',
         cwd: testDir,
-        workflow: ready(rawLoopGroupWorkflow(field)),
+        workflow: ready(rawLoopWorkflow(field)),
         workflowRun: makeWorkflowRun(runId),
         priorCompletedNodes,
       })
@@ -302,10 +302,10 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
     expect(await readFile(data.node_output_spill_path, 'utf8')).toBe(largeOutput);
   });
 
-  it('keeps raw loop_group output schemaless on resume for a present undeclared field', async () => {
+  it('keeps raw loop output schemaless on resume for a present undeclared field', async () => {
     const rawOutput = '{"note":"hi"}';
-    const fresh = await runRawLoopGroupWorkflow('note', 'raw-group-present-fresh');
-    const resumed = await runRawLoopGroupWorkflow(
+    const fresh = await runRawLoopWorkflow('note', 'raw-group-present-fresh');
+    const resumed = await runRawLoopWorkflow(
       'note',
       'raw-group-present-resumed',
       new Map([['group', { output: rawOutput }]])
@@ -316,20 +316,20 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
     expect(fresh.result).toBe('consumer completed');
     expect(resumed.result).toBe(fresh.result);
 
-    const freshGroup = fresh.events.find(
+    const freshLoop = fresh.events.find(
       event => event.event_type === 'node_completed' && event.step_name === 'group'
     );
-    const resumedGroup = resumed.events.find(
+    const resumedLoop = resumed.events.find(
       event => event.event_type === 'node_skipped_prior_success' && event.step_name === 'group'
     );
-    expect(freshGroup?.data?.node_output).toBe(rawOutput);
-    expect(resumedGroup?.data?.node_output).toBe(freshGroup?.data?.node_output);
+    expect(freshLoop?.data?.node_output).toBe(rawOutput);
+    expect(resumedLoop?.data?.node_output).toBe(freshLoop?.data?.node_output);
   });
 
-  it('keeps an absent loop_group JSON field missing on fresh execution and resume', async () => {
+  it('keeps an absent loop JSON field missing on fresh execution and resume', async () => {
     const rawOutput = '{"note":"hi"}';
-    const fresh = await runRawLoopGroupWorkflow('status', 'raw-group-absent-fresh');
-    const resumed = await runRawLoopGroupWorkflow(
+    const fresh = await runRawLoopWorkflow('status', 'raw-group-absent-fresh');
+    const resumed = await runRawLoopWorkflow(
       'status',
       'raw-group-absent-resumed',
       new Map([['group', { output: rawOutput }]])
@@ -349,14 +349,14 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
     expect(freshFailure?.data?.error).toContain('JSON output has no such key');
     expect(resumedFailure?.data?.error).toBe(freshFailure?.data?.error);
 
-    const freshGroup = fresh.events.find(
+    const freshLoop = fresh.events.find(
       event => event.event_type === 'node_completed' && event.step_name === 'group'
     );
-    const resumedGroup = resumed.events.find(
+    const resumedLoop = resumed.events.find(
       event => event.event_type === 'node_skipped_prior_success' && event.step_name === 'group'
     );
-    expect(freshGroup?.data?.node_output).toBe(rawOutput);
-    expect(resumedGroup?.data?.node_output).toBe(freshGroup?.data?.node_output);
+    expect(freshLoop?.data?.node_output).toBe(rawOutput);
+    expect(resumedLoop?.data?.node_output).toBe(freshLoop?.data?.node_output);
   });
 
   it('keeps a structured loop declared-field contract on resume', async () => {
@@ -379,17 +379,23 @@ describe('executeDagWorkflow -- resume with priorCompletedNodes', () => {
           nodes: [
             {
               id: 'iterate',
-              output_format: {
-                type: 'object',
-                properties: { done: { type: 'boolean' }, note: { type: 'string' } },
-                required: ['done'],
-              },
-              kind: 'loop',
+              kind: 'loop_group',
               loop: {
-                prompt: 'iterate',
-                until_field: 'done',
+                until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
+                nodes: [
+                  {
+                    id: 'step',
+                    kind: 'agent',
+                    source: { kind: 'inline', prompt: 'iterate' },
+                    output_format: {
+                      type: 'object',
+                      properties: { done: { type: 'boolean' }, note: { type: 'string' } },
+                      required: ['done'],
+                    },
+                  },
+                ],
               },
             },
             {

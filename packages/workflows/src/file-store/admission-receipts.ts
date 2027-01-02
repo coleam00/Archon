@@ -13,7 +13,6 @@ import {
   type ReceiptDocument,
   type StoredReceipt,
 } from './admission-documents';
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
@@ -44,9 +43,15 @@ import {
   type OpenRestart,
   type StartStanding,
 } from '../schemas/start-acceptance';
-import { rejectedPreparationRefusal } from '../schemas/binding-refusal';
+import { retryAhead, retryOverdueAt } from '../schemas/preparation-retry';
+import {
+  evaluatedBindingRefusal,
+  maskedAcceptance,
+  rejectedPreparationRefusal,
+} from '../schemas/binding-refusal';
 import { readJson, readSnapshot } from './commit';
 import { FileStoreUnsupportedError } from './errors';
+import { newStartIds } from '../start-ids';
 import { disposition, documentPaths, type AdmissionTransaction } from './admission-transaction';
 
 export type AdmissionWrite = <T>(
@@ -144,6 +149,7 @@ export function createReceiptOperations(
     const { startOverrides, refusal, withdrawnAt, withdrawal, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
+      retry: OWED_START_BINDING_STATUSES.includes(item.status) ? item.retry : null,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
     });
     const request = requestId ? await tx.request(requestId) : null;
@@ -263,9 +269,10 @@ export function createReceiptOperations(
     completeHandOff: async () => {
       throw new FileStoreUnsupportedError('items');
     },
-    acceptStartReceipt: input =>
+    acceptStartReceipt: acceptance =>
       write(async tx => {
-        sourceReceiptAcceptanceSchema.parse(input);
+        sourceReceiptAcceptanceSchema.parse(acceptance);
+        const input = maskedAcceptance(acceptance);
         if (
           input.receipt.itemKey !== undefined ||
           input.bindings.some(
@@ -280,6 +287,7 @@ export function createReceiptOperations(
         const replay = await replayed(tx, input, deliveryPath);
         if (replay) return replay;
         await assertRefusalNotWithdrawn(tx, input);
+        const startIds = newStartIds(input);
         const row: z.infer<typeof receiptSchema> = {
           ...input.receipt,
           outcome: input.outcome,
@@ -289,7 +297,7 @@ export function createReceiptOperations(
             [
               ...input.bindings,
               ...(input.evaluatedBindings ?? []).filter(({ status }) => status === 'rejected'),
-            ].map(({ bindingId }) => [bindingId, randomUUID()])
+            ].map(({ bindingId }) => [bindingId, startIds(bindingId)])
           ),
           bindings: [
             ...input.bindings.map(intent => {
@@ -302,6 +310,7 @@ export function createReceiptOperations(
                 status: 'pending' as const,
                 ownerId: null,
                 error: null,
+                retry: null,
                 forgeRefusal: null,
                 intent: storedIntent,
                 startOverrides: startOverrides ?? null,
@@ -316,6 +325,8 @@ export function createReceiptOperations(
               status: item.status,
               ownerId: null,
               error: item.reason,
+              retry: null,
+              refusal: evaluatedBindingRefusal(item, input.route),
               forgeRefusal: null,
               intent: null,
               startOverrides: null,
@@ -451,11 +462,12 @@ export function createReceiptOperations(
         for (const { read } of await receiptDocuments()) {
           if ('unread' in read) continue;
           const { id: receiptId, receivedAt, createdAt, bindings } = read.receipt;
-          for (const { bindingId, hostId, status, error, intent } of bindings)
+          for (const { bindingId, hostId, status, error, retry, intent } of bindings)
             if (
               CLAIMABLE_START_BINDING_STATUSES.includes(status) &&
               hostId !== null &&
-              error !== null
+              error !== null &&
+              (retry === null || retryOverdueAt(retry) <= Date.now())
             )
               waiting.push({
                 startId: recordedStartId(read.receipt, bindingId),
@@ -480,6 +492,7 @@ export function createReceiptOperations(
       write(async tx => {
         const item = await tx.binding(input);
         if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        if (retryAhead(item.retry, new Date())) return false;
         item.status = 'preparing';
         item.ownerId = input.ownerId;
         return true;
@@ -518,6 +531,7 @@ export function createReceiptOperations(
         const result = await tx.admit(preparedBindingStart(item.intent, input), runs);
         item.status = 'complete';
         item.error = null;
+        item.retry = null;
         item.forgeRefusal = null;
         return result;
       }),
@@ -538,6 +552,7 @@ export function createReceiptOperations(
         item.status = 'pending';
         item.ownerId = null;
         item.error = input.problem ?? null;
+        item.retry = input.retry ?? null;
         return true;
       }),
     replaceStartBindingIntent: input =>

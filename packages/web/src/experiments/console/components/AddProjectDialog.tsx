@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactElement } from 'react';
+import { errorDetail } from '../lib/http';
 import * as skill from '../skills';
 import type { AddedProject, BaseBranchInspection } from '../skills/projects';
 
@@ -81,6 +82,11 @@ export function AddProjectDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  /** Set once a project was added whose base branch was stored without a check. */
+  const [addedUnchecked, setAddedUnchecked] = useState<{ name: string; message: string } | null>(
+    null
+  );
+
   const [folder, setFolder] = useState(false);
   const [branch, setBranch] = useState('');
   const [inspection, setInspection] = useState<{
@@ -89,22 +95,22 @@ export function AddProjectDialog({
   } | null>(null);
   const [inspectionError, setInspectionError] = useState<string | null>(null);
   const source = `${mode}:${value.trim()}`;
-  const explicitFolder = mode === 'path' && folder;
-  const currentInspection =
-    !explicitFolder && inspection?.source === source ? inspection.result : null;
+  const currentInspection = !folder && inspection?.source === source ? inspection.result : null;
   // A path in no git repository registers only as an explicit folder project.
   const needsFolderChoice = currentInspection?.kind === 'folder';
-  const blocked = !explicitFolder && (!currentInspection || !!inspectionError || needsFolderChoice);
+  const blocked = !folder && (!currentInspection || !!inspectionError || needsFolderChoice);
 
   useEffect(() => {
-    if (!open) setFolder(false);
+    if (open) return;
+    setFolder(false);
+    setAddedUnchecked(null);
   }, [open]);
 
   useEffect(() => {
     setBranch('');
     setInspection(null);
     setInspectionError(null);
-    if (!open || !value.trim() || explicitFolder) return;
+    if (!open || !value.trim() || folder) return;
     let active = true;
     const timer = window.setTimeout(() => {
       void skill
@@ -116,10 +122,7 @@ export function AddProjectDialog({
             setBranch(result.kind === 'repo' ? (result.defaultBranch ?? '') : '');
           },
           (err: unknown) => {
-            if (active)
-              setInspectionError(
-                err instanceof Error ? err.message : 'Could not inspect the project.'
-              );
+            if (active) setInspectionError(errorDetail(err));
           }
         );
     }, 300);
@@ -127,7 +130,7 @@ export function AddProjectDialog({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [open, mode, value, source, explicitFolder]);
+  }, [open, mode, value, source, folder]);
 
   useEffect(() => {
     if (!open) return;
@@ -141,6 +144,8 @@ export function AddProjectDialog({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  if (addedUnchecked !== null) return <AddedUnchecked {...addedUnchecked} onClose={onClose} />;
 
   const isGit = mode === 'url';
   const { owner, repo } = parseGitHubUrl(value);
@@ -157,14 +162,18 @@ export function AddProjectDialog({
     setError(null);
     setSubmitting(true);
     try {
-      const project = isGit
+      const { project, baseBranchUnchecked } = isGit
         ? await skill.addProjectByUrl(value.trim(), baseBranch)
-        : await skill.addProjectByPath(value.trim(), baseBranch, explicitFolder);
+        : await skill.addProjectByPath(value.trim(), baseBranch, folder);
       onAdded(project);
       setValue('');
-      onClose();
+      if (!baseBranchUnchecked) {
+        onClose();
+        return;
+      }
+      setAddedUnchecked({ name: project.name, message: baseBranchUnchecked.message });
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
+      setError(errorDetail(err));
     } finally {
       setSubmitting(false);
     }
@@ -314,7 +323,7 @@ export function AddProjectDialog({
           branch,
           setBranch,
           submitting,
-          explicitFolder,
+          explicitFolder: folder,
           value,
           inspectionError,
         })}
@@ -348,6 +357,50 @@ export function AddProjectDialog({
           </button>
         </div>
       </form>
+    </div>
+  );
+}
+
+/** After an add whose base branch nobody checked: the project is there, and what is left to do. */
+function AddedUnchecked({
+  name,
+  message,
+  onClose,
+}: {
+  name: string;
+  message: string;
+  onClose: () => void;
+}): ReactElement {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Project added"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[6px]"
+      onMouseDown={onClose}
+    >
+      <div
+        onMouseDown={e => {
+          e.stopPropagation();
+        }}
+        className="relative w-full max-w-130 overflow-hidden rounded-2xl border border-border-bright bg-surface-elevated p-5.5 text-console-13 text-text-primary shadow-[0_30px_80px_-24px_rgba(0,0,0,0.8)]"
+      >
+        <span aria-hidden className="brand-bar absolute left-0 right-0 top-0 h-0.5 opacity-90" />
+        <h2 className="text-console-18 font-extrabold tracking-console-tight">Project added</h2>
+        <p className="mt-1 font-mono text-text-tertiary">{name}</p>
+        <p role="status" className="mt-3 text-warning [overflow-wrap:anywhere]">
+          {message}
+        </p>
+        <div className="mt-5.5 flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-border-bright bg-transparent px-4.5 py-2.5 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+          >
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

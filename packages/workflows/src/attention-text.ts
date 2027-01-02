@@ -1,15 +1,14 @@
 /**
- * What a run's attention says, and what an attention queue item no run holds, or a stall,
- * says, for every surface that shows it.
- *
- * `runAttentionLines` is what a run needs and how to answer it, with commands spelled for the
- * surface passed in: the CLI's `workflow status`, `workflow get` and paused print render it. The queue-item
- * helpers are spelled for the CLI: the CLI prints them under the item's heading, and the server
- * serves them so the Web UI shows the same text and the same next step.
+ * What an attention queue item no run holds, or a stall, says, for every surface that shows it,
+ * and the lines of a run its items do not hold: its operator pause and its sub-runs. What a run
+ * needs, in words, is `run-needs-text.ts`, which builds on these. The queue-item helpers are
+ * spelled for the CLI: the CLI prints them under the item's heading, and the server serves them so
+ * the Web UI shows the same text and the same next step.
  */
 import { oneLine } from './one-line';
 import { unmetHoldLines } from './unmet-hold-items';
 import { containerLeakedLines } from './container-leaked-item';
+import { processesLeftLines } from './processes-left-item';
 import { noWakerLines } from './no-waker-item';
 import { overdueClockLines } from './overdue-clock-item';
 import {
@@ -18,10 +17,12 @@ import {
   unreadTriggerFilesLines,
 } from './trigger-file-text';
 import {
-  checkThenResumeText,
+  abandonFailedText,
   failedRunAdvice,
   RESTART_REPEATS,
   runFailedLines,
+  unknownOutcomeAdvice,
+  supersedeCommand,
 } from './run-failed-text';
 import { formatAge } from '@archon/paths/duration';
 import { PROVIDER_INSTALL_COMMAND } from '@archon/provider-contract';
@@ -29,16 +30,10 @@ import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queu
 import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { endItemCommand } from './item-end-command';
+import { getItemCommand } from './item-get-command';
 import { limitCredentialLines } from './credential-switch';
-import type { LimitFailure } from './node-record-reader';
 import { stoppedItemRef } from './attention-item-refs';
-import {
-  CLI_WORKFLOW_SURFACE,
-  spellRunCommand,
-  spellWorkflowCommand,
-  type WorkflowCommandSurface,
-} from './deps';
-import { pauseAnswerLines } from './pause-answer';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { waitAboutText } from './schemas/item-wait';
 import { fileSettingFix, fileSettingReason } from './file-setting-text';
 import {
@@ -47,27 +42,21 @@ import {
   type BindingRefusalReason,
   refusalRecordsStart,
   retryOrRouteLine,
-  refusalStartsAgainText,
-  itemlessRefusalClearsText,
+  refusalClearsText,
 } from './schemas/binding-refusal';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import { mappingFaultText } from './schemas/mapping-fault';
-import { runStopRequest } from './schemas/run-stop-request';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import {
-  isRemovedPauseReason,
-  runAttention,
-  type RunAttention,
-  type RunAttentionInput,
-  type RunAttentionUnreadableReason,
-} from './schemas/run-attention';
+import type { RunAttentionInput } from './schemas/run-attention';
 import { RESTART_BINDING_ID } from './schemas/resource-start';
 import type { CheckoutHeld } from './schemas/checkout-held';
 import type { StoppedLimit, StoredStoppedRefusal, TriggerFileReport } from './schemas/run-metadata';
+import { projectFlag } from './schemas/registered-project';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
+import { questionArtifactLines } from './pause-answer';
 import { shellWord } from '@archon/paths/shell-word';
 import { drainFailedLines } from './drain-failed-text';
-import { refusedMessagesLines } from './refused-messages-text';
+import { refusedMessagesLines, refusedMessagesText } from './refused-messages-text';
 import {
   inspectStartCommand,
   recoverPreparationCommand,
@@ -84,7 +73,7 @@ const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURF
  * prompt and the refusal of an answer to the parent. The parent takes no answer and continues
  * by itself. Its row does not say whether a sub-run waits on an answer or is still running,
  * so the text points at attention, which says what a sub-run asks and how to answer it
- * (`pause-answer.ts`), or that one lost its process and how to resume it. It stays one size
+ * (`pause-answer.ts`), or that one lost its process and what moves it on. It stays one size
  * however wide a fan-out is: it names a lone sub-run and counts several. For several it points
  * at the attention list, where each sub-run is its own item, and not at `attention` on the
  * parent: that read walks the whole tree, which a 500-item fan-out exceeds. The list is scoped to
@@ -131,8 +120,8 @@ function offerLines(ask: Ask): string[] {
 
 /**
  * An item no run holds, such as an ask a completed run left: answered by its ref. Its
- * question and context are printed whole in every form: no other command reads an ask a
- * finished run left, so a cut here would be an answer given without knowing what was cut.
+ * question and context are printed whole in every form: a cut here would be an answer given
+ * without knowing what was cut.
  */
 function refItemLines(item: Ask): string[] {
   const lines = [item.message.trim()];
@@ -151,8 +140,7 @@ function refItemLines(item: Ask): string[] {
         : `no recommendation: ${oneLine(item.noRecommendation)}`
     );
   lines.push(...offerLines(item));
-  for (const artifact of item.artifacts ?? [])
-    lines.push(`artifact: ${artifact.path} (run ${artifact.run_id})`);
+  lines.push(...questionArtifactLines(item.artifacts ?? []));
   if (item.recommendation !== undefined)
     lines.push(
       `accept the recommendation: ${command(`answer --ref ${item.ref} --recommended [--text <why>]`)}`
@@ -165,10 +153,18 @@ function refItemLines(item: Ask): string[] {
   return lines;
 }
 
-/** What an overdue wait says: what the item waits for, since when, and how it closes. */
+/** Why a wait cannot end at the moment, on one line; none for a wait with no reason. */
+export function cannotEndLines(wait: { event: string; cannotEndReason?: string }): string[] {
+  return wait.cannotEndReason === undefined
+    ? []
+    : [`'${wait.event}' cannot end at the moment: ${oneLine(wait.cannotEndReason)}`];
+}
+
+/** What an overdue wait says: what it is for, since when, why it cannot end, and how it closes. */
 function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wait' }>): string[] {
   return [
     `waits for ${item.waits.map(wait => `'${wait.event}' about ${waitAboutText(wait.about)}`).join(' or ')}, due ${item.deadline}`,
+    ...item.waits.flatMap(cannotEndLines),
     `left by run ${item.waitingIn.runId} (${item.waitingIn.workflow}), which completed; nothing is held while it waits`,
     `the event still meets it when it arrives; run ${item.waitingIn.workflow} on the item again to replace it, or withdraw it: ${command(`withdraw --ref ${item.ref}`)}`,
   ];
@@ -311,6 +307,17 @@ function refusedStartText(start: RefusedStart): string {
 }
 
 /**
+ * Why a refused start's entry needs someone, as one clause: the one its lines open with
+ * (`cause` on the refused start's queue item).
+ */
+export function refusedStartCause({
+  start,
+  messages,
+}: Pick<RefusedStartQueueItem, 'start' | 'messages'>): string {
+  return messages === undefined ? refusedStartText(start) : refusedMessagesText(start, messages);
+}
+
+/**
  * A refused start's own lines, on its entry or on a stop (`refusedStarts`): what was refused
  * and why, the run that caused it when one did, its fix, and what starts it again: the
  * restart for a refused restart, else the retry (an admin's grant past a used limit) or the
@@ -331,7 +338,7 @@ function refusedStartDetailLines(start: RefusedStart): string[] {
   ];
 }
 
-/** A refused start on its item's stop, or as the drain that refused it reports it: its own lines, and where to see it. */
+/** A refused start as the drain that refused it reports it: its own lines, and where to see it. */
 export const refusedStartReportLines = (start: RefusedStart): string[] => [
   ...refusedStartDetailLines(start),
   inspectLine(start),
@@ -376,6 +383,17 @@ function oneMoreStartLine(limit: StoppedLimit): string {
       );
 }
 
+/** A start its run's stop records as refused at its limit: what was refused, where to see it, the way past. */
+function limitLines(limit: StoppedLimit | undefined): string[] {
+  if (limit === undefined) return [];
+  const { receiptId } = limit;
+  return [
+    limitText(limit),
+    ...(receiptId === undefined ? [] : [inspectLine({ ...namedStop(limit), receiptId })]),
+    oneMoreStartLine(limit),
+  ];
+}
+
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
@@ -411,7 +429,7 @@ function stoppedLines(item: StoppedItem): string[] {
   const lines = [
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
-    ...(item.refusedStarts ?? []).flatMap(refusedStartReportLines),
+    ...foldedStartLines(item),
     // A refused restart is answered by restarting the run again; a failed run says so itself.
     ...(item.restartable === true ? [restartAgainLine(runId)] : []),
     ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
@@ -419,18 +437,20 @@ function stoppedLines(item: StoppedItem): string[] {
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
-    `read the item: ${command(`runs --item-of ${runId}`)}`
+    `read the item: ${getItemCommand({ run: runId })}`
   );
   if (item.item === undefined) return lines;
   // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
-  // would have passed.
-  const next = item.limit?.workflow ?? item.refusedStarts?.at(-1)?.workflow ?? undefined;
+  // would have passed. Nor one no run answers (`standsAlone`): it stays to be retried.
+  const refusals = item.limit ?? item.refused ?? item.refusedStarts;
+  const answerable = item.refusedStarts?.filter(refused => !refused.standsAlone);
+  const next = item.limit?.workflow ?? answerable?.at(-1)?.workflow ?? undefined;
   const start = command(
-    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} --project <project> --item ${shellWord(item.item.key)}`
+    `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} ${projectFlag(item)} --item ${shellWord(item.item.key)}`
   );
   lines.push(
-    `run a step on it, which closes this (a workflow that observes the item does not): ${start}`,
-    `or end the item, which closes this: ${endItemCommand(item.item, item.project)}`
+    `run a step on it, which closes this stop (a workflow that observes the item does not${refusals === undefined ? '' : ', and a step of another workflow than a refused start leaves that start open'}): ${start}`,
+    `or end the item, which closes this stop: ${endItemCommand(item.item, item.project)}`
   );
   return lines;
 }
@@ -450,31 +470,31 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
 }
 
 /**
- * What run `runId`'s stop recorded about the starts its end caused, as `workflow get` and the
- * item read print it under the run: a header, then its details indented; empty for none. Each
- * refusal reads as attention's, with the way past it. An accepted retry or grant takes it off; a
- * later step does not, so whether it still stops the item is attention's, checked again on retry.
+ * What run `runId` records about the starts its end caused, as `workflow get` and the item read
+ * print it under the run: a header, then its details indented; empty for none. Each refusal reads
+ * as attention's, with the way past it. An accepted retry or grant takes it off the stored stop; a
+ * run that replaced it does not, so a caller that passes the stop as stored may show one that run
+ * answered, which attention leaves out and a retry refuses. `refusedStarts` are open refusals the run caused
+ * that its stop does not record.
  */
 export function runStopRecordLines(
   runId: string,
-  { limit, refused = [], handOffIncomplete = [] }: Pick<StoppedItem, StopRecordKey>
+  {
+    limit,
+    refused = [],
+    handOffIncomplete = [],
+    refusedStarts = [],
+  }: Pick<StoppedItem, StopRecordKey | 'refusedStarts'>
 ): string[] {
   const details = [
-    ...(limit === undefined
-      ? []
-      : [
-          limitText(limit),
-          ...(limit.receiptId === undefined
-            ? []
-            : [inspectLine({ ...namedStop(limit), receiptId: limit.receiptId })]),
-          oneMoreStartLine(limit),
-        ]),
+    ...limitLines(limit),
     ...refusedStartLines(refused),
+    ...refusedStarts.flatMap(refusedStartReportLines),
     ...handOffIncompleteLines(runId, handOffIncomplete),
   ];
   if (details.length === 0) return [];
   const header =
-    limit === undefined && refused.length === 0
+    limit === undefined && refused.length === 0 && refusedStarts.length === 0
       ? 'Its next stage may not have started:'
       : 'Its next stage was refused:';
   return [header, ...details.map(line => `  ${line}`)];
@@ -487,36 +507,41 @@ function stoppedItemLines(item: StoppedItem): string[] {
 
 /**
  * A failed step: its error, and what closes it: its resume or restart (`failedRunAdvice`), the
- * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed
- * or abandoned after checking what the node did; a restart would not close it.
+ * item's end or the run's abandon. A new run may name other inputs. An unknown outcome is resumed,
+ * when it can be, or abandoned after checking what the node did; a restart would not close it.
  */
 function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed']>): string[] {
   const { error, outcomeUnknown } = failure;
   const { runId, workflow } = item.stoppedIn;
+  const supersede = supersedeCommand(runId, workflow, projectFlag(item));
   // Its refused starts follow its error; a refused restart's answer is the restart line.
   const failed = [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    ...limitLines(item.limit),
     ...refusedStartLines(item.refused ?? []),
-    ...(item.refusedStarts ?? []).flatMap(refusedStartReportLines),
+    ...foldedStartLines(item),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
-  const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
+  const readItem = `read the item: ${getItemCommand({ run: runId })}`;
   if (outcomeUnknown !== undefined)
     return [
       ...failed,
       `${outcomeUnknown.length === 0 ? 'its outcome is' : `the outcome of ${outcomeUnknown.join(', ')} is`} unknown, so nothing continues it by itself`,
-      `${checkThenResumeText(runId)}, or abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+      ...unknownOutcomeAdvice(runId, failure),
       show,
       ...(item.item === undefined ? [] : [readItem]),
     ];
   return [
     ...failed,
-    ...failedRunAdvice(runId, failure, 'record', [
-      `start over with other inputs, ${RESTART_REPEATS}: ${command(`run --workflow ${shellWord(workflow)} --project <project> --supersedes ${runId} --input <name>=<value>`)}`,
+    ...failedRunAdvice(runId, failure, item.restart ?? { supersede }, [
+      // A start by hand does not read the pull request's head the run was on.
+      ...(item.restart !== 'binding' && item.restart !== 'operator'
+        ? [`start over with other inputs, ${RESTART_REPEATS}: ${supersede} --input <name>=<value>`]
+        : []),
       ...(item.item
         ? [`end the item, which closes this: ${endItemCommand(item.item, item.project)}`]
         : []),
-      `abandon the run, which closes this and removes its worktree: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`,
+      abandonFailedText(runId),
     ]),
     show,
     readItem,
@@ -527,107 +552,31 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
 export const stallActionsLine = (runId: string): string =>
   `end the run's stalled turns, which discards their unfinished work: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}; or keep waiting: the run is still running`;
 
-/** What a stall says: how long the node's open calls made no progress, each call, what to do. */
-export function stalledLines(item: Extract<AttentionQueueItem, { kind: 'stalled' }>): string[] {
-  const { id, node } = item.run;
+/** What a stall says under its heading: its facts, then what to do. */
+export const stalledLines = (item: StalledItem): string[] => [
+  ...stalledFactLines(item),
+  stallActionsLine(item.run.id),
+];
+
+type StalledItem = Extract<RunAttentionQueueItem, { kind: 'stalled' }>;
+
+/** How long the node's open calls made no progress, then each call. */
+export function stalledFactLines(item: StalledItem): string[] {
+  const { node } = item.run;
   return [
     `${node}: no progress on its open calls for ${formatAge(item.quietSince)} (since ${item.quietSince})`,
     ...item.calls.map(
       call =>
         `open call: ${call.name}${call.title === undefined ? '' : `: ${oneLine(call.title)}`} (running ${formatAge(call.startedAt)})`
     ),
-    stallActionsLine(id),
   ];
 }
 
-/** One line per stalled call: its step, provider and tool, and how long it ran without progress. */
-export function stalledCallLines(
-  attention: Extract<RunAttention, { kind: 'stalled_tool_calls' }>
-): string[] {
-  const seconds = (ms: number): string => `${String(Math.floor(ms / 1000))}s`;
-  return attention.calls.map(
-    call =>
-      `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${seconds(call.elapsedMs)}; no progress ${seconds(call.stalledForMs)})`
-  );
-}
+export const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-
-/**
- * What a run needs from outside and how to answer it, one line each, with commands spelled
- * for `surface`. Empty when it needs nothing, as a run asked to stop does. A stall's next steps
- * are CLI-spelled on every surface: `logs` exists only in the CLI, and chat reaches `end-turn`
- * only as a tool. `blockedLines` says what a run blocked on sub-runs does, for a view that read them.
- *
- * An operator pause is read from the run because `runAttention` reports none for it. A run an
- * operator paused needs only a resume: any wait beside the pause is history. An attention
- * wait is answered by its ref, which names the pause shown, as `pauseAnswerLines` says it.
- */
-export function runAttentionLines(
-  surface: WorkflowCommandSurface,
-  run: RunAttentionInput,
-  limit?: LimitFailure,
-  blockedLines: typeof childBlockLines = childBlockLines
-): string[] {
-  if (runStopRequest(run) !== undefined) return [];
-  const resume = `\`${spellRunCommand(surface, 'resume', run.id)}\``;
+export function operatorPauseLines(run: RunAttentionInput): string[] {
   const pause = operatorPause(run);
-  if (pause?.state === 'paused')
-    return [capitalize(describeOperatorPause(pause)), `Resume: ${resume}`];
-  const lines = pause === null ? [] : [capitalize(describeOperatorPause(pause))];
-  const attention = runAttention(run);
-  switch (attention?.kind) {
-    case undefined:
-    case 'terminal':
-      return lines;
-    case 'stalled_tool_calls':
-      return [
-        ...lines,
-        'Tool calls need attention; work remains running.',
-        ...stalledCallLines(attention),
-        `Inspect: \`${command(`logs ${run.id}`)}\``,
-        capitalize(stallActionsLine(run.id)),
-      ];
-    case 'attention':
-      return [
-        ...lines,
-        `Needs attention: ${oneLine(attention.message)}`,
-        ...pauseAnswerLines(surface, attention),
-        `Abandon: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
-      ];
-    case 'usage_limit':
-      return [
-        ...lines,
-        `Waiting out ${limit === undefined ? 'a provider usage or rate limit' : `the ${usageLimitName(limit)}`} at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
-        ...limitCredentialLines(limit?.credential, 'it goes again on the next wake pass'),
-        `Retry sooner: ${resume}`,
-        `Stop it: \`${spellRunCommand(surface, 'abandon', run.id)}\``,
-      ];
-    case 'blocked_on_children':
-      return [...lines, ...blockedLines(attention)];
-    case 'unreadable':
-      return [...lines, ...unreadableRunLines(surface, attention)];
-  }
-}
-
-/**
- * What a paused run nothing can describe or will continue says, and what moves it. A run
- * an older version paused at a pause shape this build removed is offered only `abandon`:
- * nothing here can continue it, and a resume would run it from a workflow that no longer
- * loads. Any other may be resumed once someone has looked.
- */
-export function unreadableRunLines(
-  surface: WorkflowCommandSurface,
-  attention: { runId: string; reason: RunAttentionUnreadableReason; detail: string }
-): string[] {
-  const abandon = `Abandon: \`${spellRunCommand(surface, 'abandon', attention.runId)}\``;
-  if (isRemovedPauseReason(attention.reason))
-    return [`Needs the operator: ${attention.detail}; this version cannot continue it.`, abandon];
-  return [
-    `Needs a look: ${attention.detail}`,
-    `Resume: \`${spellRunCommand(surface, 'resume', attention.runId)}\``,
-    abandon,
-  ];
+  return pause === null ? [] : [capitalize(describeOperatorPause(pause))];
 }
 
 /** An item `isHeldByRun` turned away: no run holds it. */
@@ -669,46 +618,56 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return eventSourcesLines(item);
     case 'container_leaked':
       return containerLeakedLines(item);
+    case 'processes_left':
+      return processesLeftLines(item);
     case 'ask':
       return refItemLines(item);
   }
 }
 
 /**
- * A start listed on its own item that was refused and that no step there has answered since:
- * what it was for, the run that caused it when one did, why, what fixes it, and what moves it
- * on. A run on the item, or the binding starting on it, closes it; a refused restart only a step
- * on the item. On no item see `itemlessRefusalClearsText`. The item's end hides it while the end holds.
+ * A refused start as its own entry: what it was for, the run that caused it when one did, why,
+ * what fixes it, what clears it (`refusalClearsText`), and how it leaves attention unstarted.
  */
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   const { start, messages } = item;
   if (messages !== undefined) return refusedMessagesLines(start, messages);
-  const { workflow, itemKey, limit, causedBy, restartOf } = start;
-  const lines = refusedStartDetailLines(start);
-  // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding starting
-  // one there. Closing the causing run's own stop clears nothing.
-  if (itemKey === null) lines.push(itemlessRefusalClearsText(start));
-  else if (restartOf !== undefined) lines.push(`this clears when a step starts on item ${itemKey}`);
-  else if (limit === undefined)
+  const { workflow, itemKey, causedBy } = start;
+  const lines = [...refusedStartDetailLines(start), refusalClearsText(start)];
+  const runClears = start.restartOf === undefined && !start.standsAlone && !start.timer;
+  if (itemKey !== null && runClears && start.limit === undefined)
     lines.push(
-      `this clears when a step starts on item ${itemKey}: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} --project <project> --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
-      `or when ${refusalStartsAgainText(start)}` +
+      `such a run, with the inputs its workflow requires: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} ${projectFlag(item)} --item ${shellWord(itemKey)}`)}` +
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(leavesAttentionLine(item), inspectLine(start));
   return lines;
 }
 
+/** The refused starts on their item's stop or failed step, each of which closes apart from it (`refusalClearsText`). */
+const foldedStartLines = ({ item, project, refusedStarts = [] }: StoppedItem): string[] =>
+  refusedStarts.flatMap(start => [
+    ...refusedStartDetailLines(start),
+    refusalClearsText(start),
+    ...(start.standsAlone || start.withdrawable
+      ? [leavesAttentionLine({ item, project, start })]
+      : []),
+    inspectLine(start),
+  ]);
+
 /**
- * How a refused start leaves attention without starting. On an item, the item's end, which hides
- * it rather than clearing it (`refusedStartItems`): it is out of attention while that end holds.
- * On no item record there is no end to offer, and the start itself is withdrawn; `withdrawStart`
- * accepts it by the same rule (`refusedStartStanding`).
+ * How a refused start leaves attention without starting: `withdrawStart` takes one on no item
+ * record, and one whose item went on or is done beside it (`withdrawable`). Any other on an item
+ * leaves by the item's end, which hides it while that end holds.
  */
-function leavesAttentionLine({ item, project, start }: RefusedStartQueueItem): string {
-  return item === undefined
+function leavesAttentionLine({
+  item,
+  project,
+  start,
+}: Pick<RefusedStartQueueItem, 'item' | 'project' | 'start'>): string {
+  return item === undefined || start.withdrawable
     ? `or, when nobody wants this start any more, withdraw it, which starts nothing and takes it out of attention: ${withdrawCommand(start)}`
-    : `or, when nothing more will happen on item ${item.key}, end it, which takes this out of attention until work opens the item: ${endItemCommand(item, project)}`;
+    : `or, when nothing more will happen on item ${item.key}, end it, which takes this start out of attention until work opens the item (once a later step has started there, it can be withdrawn instead): ${endItemCommand(item, project)}`;
 }
 
 /**

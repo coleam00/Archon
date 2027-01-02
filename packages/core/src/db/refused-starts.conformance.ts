@@ -3,21 +3,20 @@
  * the SQLite and PostgreSQL integration tests. Each refusal writer records the runs the
  * refusal saw; work it did not see moves the item on, by run identity and execution claim,
  * never by clock. A timestamp is set only to pin the clock a case is about. Then which refused
- * hand starts on no item are listed (`listStoredRefusedStarts`), by what their
- * caller was answered (`answerStart`), and how messages a source refused are one entry per
- * binding and fault.
+ * hand starts on no item are listed, by what their caller was answered (`answerStart`), and how
+ * messages a source refused are one entry per binding and fault.
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { MappingFault } from '@archon/workflows/schemas/mapping-fault';
-import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
   OPERATOR_START_BINDING_ID,
   OPERATOR_START_SOURCE_ACTOR,
   RESOURCE_START_METADATA_KEY,
   RUN_ENDED_SOURCE_ACTOR,
   RUN_FAILED_SOURCE_ACTOR,
+  TIMER_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -30,6 +29,9 @@ import { refusalStanding, refusedMessagesUpTo } from './refused-starts';
 import { starts } from './start-limits.conformance';
 
 const ONCE = { limit: { name: 'once', starts: 1 } };
+/** Refused and the newest thing on a quiet item; then with other work there. */
+const NEWEST = { state: 'outstanding', withdrawable: false } as const;
+const BESIDE_WORK = { state: 'outstanding', withdrawable: true } as const;
 
 export function describeRefusalStandingConformance(makeHarness: () => Promise<Harness>): void {
   /** The harness, and a start on item `key` refused at its used limit after one round ran. */
@@ -47,7 +49,6 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       receiptId,
       bindingId,
       itemId,
-      workflow: 'w',
     });
 
   const seen = async (harness: Harness, receiptId: string) =>
@@ -71,13 +72,13 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     }
   }
 
-  test('a refusal at a limit records the runs it saw, and a step in its own second moves it on', () =>
+  test('a refusal at a limit records the runs it saw, and a run of its workflow in its own second replaces it', () =>
     withHarness(async harness => {
       const { receiptId, itemId, firstRun } = await refusedOn(harness, 'pr-1');
       expect((await seen(harness, receiptId)).map(row => row.run_id)).toEqual([firstRun]);
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await standing(harness, receiptId, itemId)).toEqual(NEWEST);
       const step = await harness.store.createWorkflowRun({
-        workflow_name: 'hand',
+        workflow_name: 'w',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
         item_key: 'pr-1',
@@ -89,60 +90,12 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         [receiptId, step.id]
       );
       expect(await standing(harness, receiptId, itemId)).toEqual({
-        state: 'moved_on',
-        runId: step.id,
+        state: 'replaced',
+        by: step.id,
       });
     }));
 
-  test('resuming a run the refusal saw moves it on', () =>
-    withHarness(async harness => {
-      const { start, admitted } = starts(harness);
-      await admitted('pr-2', ONCE);
-      // A failed round, then the refusal: the refusal saw the failed run with its claim.
-      const failedFirst = await harness.store.createWorkflowRun({
-        workflow_name: 'build',
-        user_message: '',
-        codebase_id: CONFORMANCE_CODEBASE_ID,
-        item_key: 'pr-2',
-      });
-      await harness.store.claimPendingWorkflowRun(failedFirst.id);
-      await harness.store.failWorkflowRun(failedFirst.id, 'failed');
-      const { result, receiptId } = await start('pr-2', ONCE);
-      if (result?.status !== 'refused') throw new Error(`Expected refused, got ${result?.status}`);
-      const itemId = failedFirst.item_id ?? '';
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
-      await harness.store.resumeWorkflowRun(failedFirst.id);
-      expect(await standing(harness, receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
-        runId: failedFirst.id,
-      });
-    }));
-
-  test('a run of its own workflow that observes the item holds it while live; another workflow does not', () =>
-    withHarness(async harness => {
-      const { receiptId, itemId } = await refusedOn(harness, 'pr-3');
-      const observe = (workflow: string) =>
-        harness.store.createWorkflowRun({
-          workflow_name: workflow,
-          user_message: '',
-          codebase_id: CONFORMANCE_CODEBASE_ID,
-          item_key: 'pr-3',
-          metadata: observesItemMetadata({ observes: true }),
-        });
-      const other = await observe('watch');
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
-      await harness.store.cancelWorkflowRun(other.id);
-      const same = await observe('w');
-      expect(await standing(harness, receiptId, itemId)).toEqual({
-        state: 'held',
-        blocker: { kind: 'same_workflow_run', runId: same.id, status: 'pending' },
-      });
-      // An observer moves nothing on: once it ends, the refusal stands again.
-      await harness.store.cancelWorkflowRun(same.id);
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
-    }));
-
-  test('a live step of another workflow, and a queued start of its own, hold it', () =>
+  test('a live step leaves it standing, and a queued start of its own workflow holds it', () =>
     withHarness(async harness => {
       const { start, claimed } = starts(harness);
       // The first round is still live when the refusal is written.
@@ -151,10 +104,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const { result, receiptId } = await start('pr-10', ONCE);
       if (result?.status !== 'refused') throw new Error(`Expected refused, got ${result?.status}`);
       const itemId = (await harness.store.getWorkflowRun(first.runId))?.item_id ?? '';
-      expect(await standing(harness, receiptId, itemId)).toEqual({
-        state: 'held',
-        blocker: { kind: 'run', runId: first.runId, status: 'pending' },
-      });
+      expect(await standing(harness, receiptId, itemId)).toEqual(BESIDE_WORK);
 
       // A start of its own workflow, queued behind the live round for the resource.
       const { launch } = resourceStartFixtures(
@@ -175,7 +125,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       });
     }));
 
-  test('a dependency that recorded its merge holds the refusal and every quiet stop while its step is live, and a failure shows', () =>
+  test('a dependency that recorded its merge holds every stop that is no failure while its step is live, and a failure shows', () =>
     withHarness(async harness => {
       const { store } = harness;
       const { admitted, start } = starts(harness);
@@ -205,7 +155,6 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const round = await admitted('dep-1', ONCE);
       const caused = await start('dep-1', ONCE, { source: RUN_ENDED_SOURCE_ACTOR, id: round });
       expect(caused.result?.status).toBe('refused');
-      const itemId = (await store.getWorkflowRun(round))?.item_id ?? '';
       // A quiet stop on dep-2, and a failure on dep-3.
       const quiet = await onItem('dep-2');
       await store.cancelWorkflowRun(quiet.id);
@@ -228,18 +177,13 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const stops = async () =>
         (await store.listStoppedItemRuns()).flatMap(run => ('type' in run ? [] : [run.id])).sort();
 
-      expect(await standing(harness, caused.receiptId, itemId)).toMatchObject({
-        state: 'held',
-        blocker: { kind: 'depends_on', item: { key: 'landing' } },
-      });
       expect(await stops()).toEqual([failed.id]);
 
       await store.completeWorkflowRun(landing.id, { duration_ms: 1 });
-      expect(await standing(harness, caused.receiptId, itemId)).toEqual({ state: 'outstanding' });
       expect(await stops()).toEqual([round, quiet.id, failed.id].sort());
     }));
 
-  test('an open ask on the item holds it, and an end that holds ends it', () =>
+  test('an open ask on the item leaves it standing, and an operator ending the item ends it', () =>
     withHarness(async harness => {
       const { admitted, start } = starts(harness);
       await admitted('pr-4', ONCE);
@@ -247,10 +191,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const { result, receiptId } = await start('pr-4', ONCE);
       if (result?.status !== 'refused') throw new Error(`Expected refused, got ${result?.status}`);
       const itemId = (await harness.store.getWorkflowRun(asking))?.item_id ?? '';
-      expect(await standing(harness, receiptId, itemId)).toMatchObject({
-        state: 'held',
-        blocker: { kind: 'open_ask' },
-      });
+      expect(await standing(harness, receiptId, itemId)).toEqual(BESIDE_WORK);
 
       const ended = await refusedOn(harness, 'pr-5');
       const end = await harness.store.recordItemEnd({
@@ -271,9 +212,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         '',
         end.id,
       ]);
-      expect(await standing(harness, ended.receiptId, ended.itemId)).toEqual({
-        state: 'outstanding',
-      });
+      expect(await standing(harness, ended.receiptId, ended.itemId)).toEqual(NEWEST);
     }));
 
   test('a sibling binding of the same receipt that starts after the refusal is no answer to it', () =>
@@ -322,7 +261,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         const metadata = { [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId } };
         return harness.store.completeStartBindingPreparation({
           ...identity,
-          launch: { ...base, run: { ...base.run, metadata } },
+          launch: { ...base, run: { ...base.run, workflow_name: 'w', metadata } },
         });
       };
       expect((await prepare('binding'))?.status).toBe('refused');
@@ -331,7 +270,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       await harness.store.claimPendingWorkflowRun(sibling.runId);
       await harness.store.completeWorkflowRun(sibling.runId, { duration_ms: 1 });
       const itemId = (await harness.store.getWorkflowRun(firstRun))?.item_id ?? '';
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await standing(harness, receiptId, itemId)).toEqual(BESIDE_WORK);
     }));
 
   test('a step started by the same engine event is no answer to it; another source with the same delivery id is', () =>
@@ -344,12 +283,12 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
       const refused = await startOne(harness, 'build-file', ended.id, ended, true);
       expect(refused.result?.status).toBe('refused');
       await finish(harness, await startOne(harness, 'review-file', ended.id, ended, false));
-      expect(await standing(harness, refused.receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await standing(harness, refused.receiptId, itemId)).toEqual(BESIDE_WORK);
       // An independent source that happens to use the same delivery id is new work.
       const other = await startOne(harness, 'webhook', ended.id, null, false);
       await finish(harness, other);
       expect(await standing(harness, refused.receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
+        state: 'replaced',
       });
     }));
 
@@ -365,13 +304,13 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         harness,
         await startOne(harness, 'review-file', `${failed.id}:1`, failed, false)
       );
-      expect(await standing(harness, refused.receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await standing(harness, refused.receiptId, itemId)).toEqual(BESIDE_WORK);
       await finish(
         harness,
         await startOne(harness, 'review-file', `${failed.id}:2`, failed, false)
       );
       expect(await standing(harness, refused.receiptId, itemId)).toMatchObject({
-        state: 'moved_on',
+        state: 'replaced',
       });
     }));
 
@@ -379,14 +318,14 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     withHarness(async harness => {
       const { receiptId, itemId } = await refusedOn(harness, 'pr-11');
       await harness.db.query(
-        "UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = NULL, updated_at = '2999-01-01 00:00:00' WHERE receipt_id = $1",
+        "UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = NULL, item_ends_seen = NULL, updated_at = '2999-01-01 00:00:00' WHERE receipt_id = $1",
         [receiptId]
       );
       // An older binary writes no snapshot either.
       await harness.db.query('DELETE FROM remote_agent_refused_start_runs WHERE receipt_id = $1', [
         receiptId,
       ]);
-      expect(await standing(harness, receiptId, itemId)).toEqual({ state: 'outstanding' });
+      expect(await standing(harness, receiptId, itemId)).toEqual(NEWEST);
       const step = await harness.store.createWorkflowRun({
         workflow_name: 'hand',
         user_message: '',
@@ -607,13 +546,18 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
   test('reads inside a caller transaction through its query alone', () =>
     withHarness(async harness => {
       const { receiptId, itemId, firstRun } = await refusedOn(harness, 'pr-9');
-      // Uncommitted in the caller's transaction: only its query sees the snapshot gone.
+      // Uncommitted in the caller's transaction: only its query sees the snapshot gone, here of a
+      // refusal an older binary recorded.
       expect(
         await harness.db.withTransaction(async query => {
           await query('DELETE FROM remote_agent_refused_start_runs WHERE receipt_id = $1', [
             receiptId,
           ]);
-          return refusalStanding(query, { receiptId, bindingId: 'binding', itemId, workflow: 'w' });
+          await query(
+            'UPDATE remote_agent_start_receipt_bindings SET item_ends_seen = NULL WHERE receipt_id = $1',
+            [receiptId]
+          );
+          return refusalStanding(query, { receiptId, bindingId: 'binding', itemId });
         })
       ).toEqual({ state: 'moved_on', runId: firstRun });
     }));
@@ -651,7 +595,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     return id;
   }
 
-  /** The `minute`th tick of schedule binding `tick`, on no item, refused at the hand-off; its receipt. */
+  /** The `minute`th tick of timer binding `tick`, on no item, refused at the hand-off; its receipt. */
   async function refusedTick(harness: Harness, minute: number): Promise<string> {
     const id = randomUUID();
     await harness.store.acceptStartReceipt({
@@ -662,7 +606,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
         contentDigest: id,
         receivedAt: new Date(Date.UTC(2026, 0, 1, 0, minute)).toISOString(),
         occurredAt: null,
-        sourceActor: null,
+        sourceActor: { source: TIMER_SOURCE_ACTOR, id: 'tick' },
       },
       outcome: 'unmatched',
       bindings: [],
@@ -786,7 +730,7 @@ export function describeRefusalStandingConformance(makeHarness: () => Promise<Ha
     const metadata = { [RESOURCE_START_METADATA_KEY]: { receiptId, bindingId } };
     const result = await harness.store.completeStartBindingPreparation({
       ...identity,
-      launch: { ...base, run: { ...base.run, metadata } },
+      launch: { ...base, run: { ...base.run, workflow_name: 'w', metadata } },
     });
     return { receiptId, result };
   }

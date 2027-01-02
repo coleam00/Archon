@@ -17,11 +17,12 @@ import { operatorStart } from '@archon/core/workflows/operator-start';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { answered } from '../test-support/answered';
 import { captureStreams } from '../test-support/command';
 import { lastDocument, NO_BUNDLED_DEFAULTS } from '../test-support/trigger-store-fixture';
 import * as chatScope from '../workflow-scope';
 import { startCommand } from './start';
-import { workflowGetCommand } from './workflow-get';
+import { getRun } from '../test-support/get-run';
 import { workflowWaitCommand } from './workflow-query';
 import { followStartedRun } from './workflow-run-follow';
 
@@ -67,6 +68,7 @@ async function queuedBehindARun() {
   /** Record a start as `workflow run` does, drain it, and return its receipt. */
   const start = async (): Promise<string> => {
     const accepted = operatorStart({
+      startId: crypto.randomUUID(),
       hostId: 'host',
       runAsUserId: user.id,
       cwd: project,
@@ -101,7 +103,7 @@ async function queuedBehindARun() {
   const json = async (command: () => Promise<number | void>) => {
     let code: number | void = 0;
     const { stdout } = await captureStreams(async () => {
-      code = await command();
+      code = await answered(command());
     });
     return { code, document: lastDocument(`\n${stdout}`) };
   };
@@ -131,9 +133,10 @@ async function queuedBehindARun() {
           runId: first,
           start: { receiptId, outcome: 'matched', bindings: [] },
         },
-        project
+        project,
+        undefined
       ),
-    get: (id: string) => json(() => workflowGetCommand(host, id, true)),
+    get: (id: string) => json(() => getRun(host, id, { json: true })),
     wait: (id: string) => json(() => workflowWaitCommand(host, id, true, project, 0.01)),
     inspect: (id: string) => json(() => startCommand(host, 'inspect', [id])),
     execute: (id: string) =>
@@ -148,7 +151,7 @@ test('a followed start sent back from the queue is followed to its run, and one 
     const followed = s.follow();
     await s.sendBack(s.first);
 
-    const pending = { id: s.first, status: 'pending', receipt_id: s.receiptId };
+    const pending = { kind: 'start', id: s.first, status: 'pending', receiptId: s.receiptId };
     expect(await s.get(s.first)).toMatchObject({ code: 0, document: pending });
     expect(await s.wait(s.first)).toMatchObject({
       code: 3,
@@ -179,7 +182,7 @@ test('a followed start sent back from the queue is followed to its run, and one 
     expect(await s.requestOf(s.receiptId)).toBe(s.first);
     expect(await s.get(s.first)).toMatchObject({
       code: 0,
-      document: { id: s.first, status: 'queued' },
+      document: { kind: 'start', id: s.first, status: 'queued' },
     });
     expect((await s.inspect(s.first)).document).toMatchObject({
       ...inspected,
@@ -194,7 +197,7 @@ test('a followed start sent back from the queue is followed to its run, and one 
     expect(errors.mock.calls.join('\n')).not.toContain('withdrawn');
     expect(await s.get(s.first)).toMatchObject({
       code: 0,
-      document: { id: s.first, status: 'completed' },
+      document: { kind: 'run', id: s.first, status: 'completed' },
     });
     expect(await s.wait(s.first)).toMatchObject({
       code: 0,
@@ -205,24 +208,35 @@ test('a followed start sent back from the queue is followed to its run, and one 
   }
 });
 
-test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 1', async () => {
+test('a start an operator withdrew reads as withdrawn, and ends its follow with exit 2', async () => {
   const s = await queuedBehindARun();
   await s.store.withdrawQueuedResourceStart(s.first);
   const errors = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await s.follow()).toBe(1);
+    expect(await s.follow()).toBe(2);
     expect(errors.mock.calls).toEqual([['Error: The start was withdrawn before it ran.']]);
   } finally {
     errors.mockRestore();
   }
   const missing = {
-    ok: false,
-    error: 'not_found',
-    message: 'The start was withdrawn before it ran.',
-    start: { status: 'withdrawn', receiptId: s.receiptId },
+    code: 'unknown_run',
+    message: `Workflow run not found: ${s.first}\nThe start was withdrawn before it ran.`,
   };
-  expect(await s.get(s.first)).toMatchObject({ code: 1, document: missing });
-  expect(await s.wait(s.first)).toMatchObject({ code: 1, document: missing });
+  const start = { status: 'withdrawn', receiptId: s.receiptId };
+  expect(await s.get(s.first)).toMatchObject({
+    code: 2,
+    document: {
+      refusal: {
+        code: 'unknown_run',
+        message: expect.stringContaining('The start was withdrawn before it ran.'),
+        start,
+      },
+    },
+  });
+  expect(await s.wait(s.first)).toEqual({
+    code: 2,
+    document: { ok: false, runId: s.first, action: 'wait', start, refusal: missing },
+  });
   expect((await s.inspect(s.first)).document).toMatchObject({
     startId: s.first,
     start: { status: 'withdrawn' },
@@ -233,14 +247,17 @@ test('a start that was sent back is refused to another chat project like an unkn
   const s = await queuedBehindARun();
   await s.sendBack(s.first);
   const refusalOf = async (id: string) => {
-    const { code, document } = await s.get(id);
-    expect(code).toBe(1);
-    return String(document.error).replaceAll(id, '<id>');
+    const { code, document } = await s.wait(id);
+    expect(code).toBe(2);
+    return JSON.stringify(document).replaceAll(id, '<id>');
   };
   scopeSpy.mockReturnValue(crypto.randomUUID());
   expect(await refusalOf(s.first)).toBe(await refusalOf(crypto.randomUUID()));
   scopeSpy.mockReturnValue(s.codebaseId);
-  expect(await s.get(s.first)).toMatchObject({ code: 0, document: { status: 'pending' } });
+  expect(await s.wait(s.first)).toMatchObject({
+    code: 3,
+    document: { observedStatus: 'pending' },
+  });
 });
 
 test('start inspect never presents the blocking run as the start own run (queued or sent back and admitted)', async () => {

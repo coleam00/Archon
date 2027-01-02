@@ -5,10 +5,10 @@ import { runNodeStateSchema, terminalRecordSchema } from './terminal-record';
 /**
  * One node invocation's outcome as a running node observes it: the terminal record's
  * per-node state, one entry per loop iteration. `node_id` is the step path the run's
- * events and terminal record use, so a loop body node reads `<group>.<body id>`.
+ * events and terminal record use, so a loop body node reads `<loop>.<body id>`.
  */
 export const nodeOutcomeSchema = runNodeStateSchema.extend({
-  /** Outermost-to-innermost loop frames; absent outside a `loop_group` body. */
+  /** Outermost-to-innermost loop frames; absent outside a loop body. */
   loop_group_path: z.array(nodeArtifactLoopFrameSchema).min(1).optional(),
   /**
    * A completed node's certified structured output (`output_format`). Never present
@@ -21,7 +21,8 @@ export type NodeOutcome = z.infer<typeof nodeOutcomeSchema>;
 /**
  * The on-disk observation delivered as `$NODE_OUTCOMES_FILE`. `run_id` lets a consumer
  * reject a listing handed to it out of scope; `first_failed_node` is the step path of the
- * earliest recorded failure, as in the terminal record.
+ * earliest recorded failure. Unlike the terminal record's, it can be one a join took: a node
+ * that reads the listing may want every failure.
  */
 export const nodeOutcomesListingSchema = z.object({
   run_id: terminalRecordSchema.shape.run_id,

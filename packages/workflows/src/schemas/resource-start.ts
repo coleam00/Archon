@@ -10,10 +10,11 @@ import {
   runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
-import { clockTriggerSchema, refineClock } from './clock-trigger';
+import { refineWatched, watchedTriggerShape, withChosenClock } from './watched-trigger';
 import { itemLinkKindSchema } from './item-link';
 import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import { itemWaitAboutSchema, itemWaitSubjectSchema } from './item-wait';
 import { orderEntrySchema, refineOrder } from './order-entry';
 import { startOverridesField } from './start-overrides';
@@ -22,6 +23,7 @@ import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
+import { preparationRetrySchema } from './preparation-retry';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
@@ -74,8 +76,8 @@ export function readResourceStartReceiptId(
 export const RUN_SOURCE_ACTOR = 'archon-run';
 
 /**
- * `sourceActor.source` of a receipt a timer's tick or a rule's clock time caused: `id` is the binding id. A
- * binary from before it reads such a start as any other receipt's.
+ * `sourceActor.source` of a receipt a timer, a clock rule or an attention rule caused: `id` is the
+ * binding id. A binary from before it reads such a start as any other receipt's.
  */
 export const TIMER_SOURCE_ACTOR = 'archon-timer';
 
@@ -112,22 +114,24 @@ export const RESTART_BINDING_ID = 'restart';
 export const OPERATOR_START_SOURCE_ACTOR = 'archon-operator-start';
 export const OPERATOR_START_BINDING_ID = 'operator-start';
 
+const ON_SOURCE_ACTORS: Record<OnKind, string> = {
+  runEnded: RUN_ENDED_SOURCE_ACTOR,
+  runFailed: RUN_FAILED_SOURCE_ACTOR,
+  asksSettled: ASKS_SETTLED_SOURCE_ACTOR,
+};
+
 /**
  * The `on` form whose start a receipt's source actor names, or none for another cause. A
  * start with one has a recorded run: `archon start retry` rebuilds it from its trigger file.
  */
-export function formOfSource(
-  source: string | undefined
-): 'runEnded' | 'runFailed' | 'asksSettled' | undefined {
-  if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
-  if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
-  return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
+export function formOfSource(source: string | undefined): OnKind | undefined {
+  return ON_KINDS.find(kind => ON_SOURCE_ACTORS[kind] === source);
 }
 
 /**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, an operator's restart or start, a timer's tick, or
- * another source (a webhook, an operator's fire).
+ * run left settling, a node that fired, an operator's restart or start, a timer, clock or
+ * attention rule, or another source (a webhook, an operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `sourceInstanceId` is the run-ended arrow that started the run (see `pack-graph`). */
@@ -138,7 +142,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
   z.object({ kind: z.literal('operator_start') }), // an operator's `runStart`
-  /** A tick, or a clock time, of the rule `sourceInstanceId` and the start's binding name together. */
+  /** The timer, clock or attention rule `sourceInstanceId` and the start's binding name together. */
   z.object({ kind: z.literal('timer'), receiptId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
@@ -251,7 +255,7 @@ export const resourceStartDispositionSchema = z.discriminatedUnion('status', [
 /**
  * A start on an item still waiting for capacity, as the item read lists it. What it waits
  * behind is `ahead`: the queued starts of the same resource and host ahead of it in queue
- * order (priority items' starts first, each group oldest first), read when the item is read;
+ * order (`queueRankSchema`, each rank oldest first), read when the item is read;
  * at 0 it waits for a free slot on `resource`. A drain admits one host's requests in queue
  * order. It is not a promise; a start whose checkout is held is passed over. The blocker a
  * request recorded when it queued is not listed: drains do not refresh it.
@@ -284,8 +288,8 @@ export const sourceReceiptInputSchema = z
     sourceInstanceId: z.string().min(1),
     deliveryId: z.string().min(1).nullable(),
     contentDigest: z.string().min(1),
-    receivedAt: z.string().datetime(),
-    occurredAt: z.string().datetime().nullable(),
+    receivedAt: isoTime(),
+    occurredAt: isoTime().nullable(),
     sourceActor: z
       .object({
         source: z.string().min(1),
@@ -324,7 +328,6 @@ export {
   prHeadRunMetadataSchema,
   type PrHeadRunMetadata,
   readPrHead,
-  restartFrom,
   ASKS_CHECKOUT_METADATA_KEY,
   asksCheckoutSchema,
   type AsksCheckout,
@@ -515,6 +518,8 @@ export const startBindingInspectionSchema = z.object({
   status: startBindingPreparationStatusSchema,
   ownerId: z.string().nullable(),
   error: z.string().nullable(),
+  /** Set while the start waits for, or is in, another preparation after one that failed (`error`). */
+  retry: preparationRetrySchema.nullable().default(null),
   forgeRefusal: forgeRefusalSchema.nullable().default(null),
   intent: resourceStartBindingIntentSchema.nullable(),
 });
@@ -526,9 +531,14 @@ const sourceReceiptAcceptanceBaseSchema = z
     /**
      * How the source brings this event back (`SourceRefusalRoute`), recorded on each binding
      * rejected before its start was recorded: by the source while mapping the event, or by the
-     * engine while resolving its wake.
+     * engine for its run-as user or while resolving its wake.
      */
     route: sourceRefusalRouteSchema.optional(),
+    /**
+     * The id a start and its run get, by binding id, given by a caller that must know it before
+     * the start is recorded. A binding without one gets a new id (`newStartIds`).
+     */
+    startIds: z.record(z.string(), z.uuid()).optional(),
     evaluatedBindings: z
       .array(
         z
@@ -540,7 +550,7 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
-            /** The part of the rule a rejected event did not fit, as its source names it. */
+            /** Why the rule could not take a rejected event, as its source or admission names it. */
             fault: mappingFaultSchema.optional(),
             /** The start it would have made, without its event inputs, to name and place it. */
             intent: resourceStartBindingIntentSchema.optional(),
@@ -732,6 +742,19 @@ export const asksSettledTriggerSchema = z
   });
 export type AsksSettledTrigger = z.infer<typeof asksSettledTriggerSchema>;
 
+/** The kinds of `on` rule, each under the key a file spells it with: the one list of them. */
+const onSchema = z
+  .object({
+    runEnded: runEndedTriggerSchema.optional(),
+    runFailed: runFailedTriggerSchema.optional(),
+    asksSettled: asksSettledTriggerSchema.optional(),
+  })
+  .strict();
+export const ON_KINDS = onSchema.keyof().options;
+export type OnKind = (typeof ON_KINDS)[number];
+/** What a rule of each kind holds. */
+export type OnTriggers = Required<z.infer<typeof onSchema>>;
+
 const triggerConfigShape = {
   version: z.literal(1),
   sourceInstanceId: z.string().min(1),
@@ -748,19 +771,11 @@ const triggerConfigShape = {
     .object({ intervalSeconds: z.number().int().positive(), runAtLoad: z.boolean() })
     .strict()
     .optional(),
-  clock: clockTriggerSchema.optional(),
-  on: z
-    .object({
-      runEnded: runEndedTriggerSchema.optional(),
-      runFailed: runFailedTriggerSchema.optional(),
-      asksSettled: asksSettledTriggerSchema.optional(),
+  ...watchedTriggerShape,
+  on: onSchema
+    .refine(on => ON_KINDS.filter(kind => on[kind] !== undefined).length === 1, {
+      message: 'on has exactly one of runEnded, runFailed or asksSettled',
     })
-    .strict()
-    .refine(
-      on =>
-        [on.runEnded, on.runFailed, on.asksSettled].filter(form => form !== undefined).length === 1,
-      { message: 'on has exactly one of runEnded, runFailed or asksSettled' }
-    )
     .optional(),
   pack: triggerProvenanceSchema.optional(),
 };
@@ -777,11 +792,10 @@ export function unknownTriggerKeys(value: unknown): string[] {
 
 /**
  * A trigger file: the binding, and what starts it. `schedule` fires it on an interval, `clock` at
- * times of day, and `on` when a run ends (`runEnded`), fails or has its asks settled: at most one of
- * the three. With none it is fire-only, and nothing but `trigger fire` starts it. One that is present
- * must be complete, so a half-written one is never fire-only. Unknown top-level keys are dropped
- * (`unknownTriggerKeys`); everything inside `binding`, `schedule`, `clock` and `on` stays strict,
- * because a key there may change what a start does.
+ * times of day (with `settings` merged in), `attention` when something new needs someone, `on` when
+ * a run ends, fails or has its asks settled: at most one. With none only `trigger fire` starts it.
+ * One that is present must be complete, so a half-written one is never fire-only. Unknown top-level
+ * keys are dropped (`unknownTriggerKeys`); inside a known one a key may change a start, so it is strict.
  *
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`, beside `binding`
  * because the launch intent is what the store persists. No other form has an event to map.
@@ -803,7 +817,7 @@ export const triggerConfigSchema = z
     path: ['item'],
   })
   .superRefine(refineOrder)
-  .superRefine(refineClock)
+  .superRefine(refineWatched)
   .refine(config => config.binding.grants === undefined || config.on?.asksSettled !== undefined, {
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
@@ -811,19 +825,13 @@ export const triggerConfigSchema = z
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.
   .superRefine((config, context) => {
-    const field =
-      config.on?.runEnded?.checkout !== undefined
-        ? 'on.runEnded.checkout'
-        : config.on?.runFailed?.checkout !== undefined
-          ? 'on.runFailed.checkout'
-          : config.on?.asksSettled?.checkout !== undefined
-            ? 'on.asksSettled.checkout'
-            : undefined;
-    if (field !== undefined && config.binding.launch.isolation.kind !== 'default')
+    const taking = ON_KINDS.find(kind => config.on?.[kind]?.checkout !== undefined);
+    if (taking !== undefined && config.binding.launch.isolation.kind !== 'default')
       context.addIssue({
         code: 'custom',
-        message: `With ${field}, binding.launch.isolation must be { "kind": "default" }`,
+        message: `With on.${taking}.checkout, binding.launch.isolation must be { "kind": "default" }`,
         path: ['binding', 'launch', 'isolation'],
       });
-  });
+  })
+  .transform(withChosenClock);
 export type TriggerConfig = z.infer<typeof triggerConfigSchema>;

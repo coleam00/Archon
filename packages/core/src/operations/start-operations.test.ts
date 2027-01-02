@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
- * `start retry` refused again: what it names as the cause. The test writes to the SQL store
- * of a scratch `ARCHON_HOME`, set before anything opens the database, so it runs in its own
+ * `start retry` refused: what it names as the cause, with secrets masked. The tests write to the SQL store
+ * of a scratch `ARCHON_HOME`, set before anything opens the database, so they run in their own
  * process.
  */
 import { afterAll, beforeAll, expect, test } from 'bun:test';
@@ -106,19 +106,24 @@ async function refusedFire(): Promise<string> {
   return id;
 }
 
-test('a retry its preparation refuses again names what failed, masked as trigger fire names it', async () => {
+/** `start retry` of `start`, as every surface calls it. */
+async function retry(start: string) {
   const { invokeOperation } = await import('./operation');
   const { startOperationEntries } = await import('./start-operations');
-  const { drainFailureReasons } = await import('./queued-start-drain');
-  const refusedId = await refusedFire();
-
-  const outcome = await invokeOperation(
+  return invokeOperation(
     startOperationEntries.startRetry,
     { ...deps, userOf: async () => null },
-    { start: refusedId },
+    { start },
     { kind: 'operator' },
     'test'
   );
+}
+
+test('a retry its preparation refuses again names what failed, masked as trigger fire names it', async () => {
+  const { drainFailureReasons } = await import('./queued-start-drain');
+  const refusedId = await refusedFire();
+
+  const outcome = await retry(refusedId);
 
   if (outcome.ok || outcome.refusal.code !== 'refused_again')
     throw new Error(`the retry was not refused again: ${JSON.stringify(outcome)}`);
@@ -132,4 +137,39 @@ test('a retry its preparation refuses again names what failed, masked as trigger
   expect(refusal.receiptId).not.toBe(refusedId);
   expect((await store.getStartReceipt(refusal.receiptId))?.retries).toBe(refusedId);
   expect(JSON.stringify(outcome)).not.toContain(SECRET);
+});
+
+test('a retry of a start its source refused says why, with a login masked', async () => {
+  const id = crypto.randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id,
+      sourceInstanceId: 'mail',
+      deliveryId: id,
+      contentDigest: id,
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'unmatched',
+    bindings: [],
+    evaluatedBindings: [
+      {
+        bindingId: 'label',
+        bindingRevision: null,
+        status: 'rejected',
+        reason: 'could not read https://user:hunter2@example.com/x',
+      },
+    ],
+  });
+
+  const outcome = await retry(id);
+  expect(JSON.stringify(outcome)).not.toContain('hunter2');
+  expect(outcome).toMatchObject({
+    ok: false,
+    refusal: {
+      code: 'not_retryable',
+      message: expect.stringContaining('(could not read https://***@example.com/x)'),
+    },
+  });
 });

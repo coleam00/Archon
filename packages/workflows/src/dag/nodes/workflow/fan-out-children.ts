@@ -1,43 +1,12 @@
-import { CANCELLED_REASON_METADATA_KEY } from '../../../schemas/run-metadata';
 import type { WorkflowDeps } from '../../../deps';
 import type { WorkflowNode, WorkflowRun } from '../../../schemas';
 import { readSubrunMetadata, isLiveRunStatus, isTerminalRunStatus } from '../../../schemas';
-import { FAN_OUT_CANCEL_REASONS } from '../../../store';
+import { isRecoverableFanOutCancel } from '../../../store';
 import { canonicalValueText } from '../../../output-ref';
 import { getLog } from '../../log';
 import { noExecutorCanWrite } from '../../../run-scratch';
 import { childOutcomeFromRun, type ChildWorkflowOutcome } from '../../child-run';
 import type { FanOutPass } from '../fan-out-shared';
-
-/**
- * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
- * ITSELF (so the cancel is attributable and — unlike a user's out-of-band cancel —
- * recoverable on resume). `fan_out_orphan`: a child whose `child_index` fell out of range
- * when the item list shrank. `fan_out_checkout_check`: a child whose checkout or
- * checkout-sharing store access failed before it ran any node (executor.ts).
- *
- * `fan_out_sibling` and `fan_out_gate` are READ-ONLY legacy. `fan_out_sibling` marked an
- * in-flight sibling cancelled once an earlier revision's fail-fast sealed the node's fate;
- * `fan_out_gate` marked a child cancelled because it paused, before a paused child could
- * wait as its own run (#4044). Nothing writes either any more. They stay in the type and
- * in the recoverable set on purpose: a run from before the upgrade has rows carrying
- * them, and dropping them would make those children read as user-cancelled — terminal,
- * never re-driven, so the parent would fail every resume with no way back. Delete them
- * only once no resumable run can predate the change.
- */
-const FAN_OUT_RECOVERABLE_CANCEL_REASONS: ReadonlySet<string> = new Set(FAN_OUT_CANCEL_REASONS);
-
-/** The fan-out cancel reason stamped on a child, if any. */
-function fanOutCancelReason(run: WorkflowRun): string | undefined {
-  const reason = run.metadata[CANCELLED_REASON_METADATA_KEY];
-  return typeof reason === 'string' ? reason : undefined;
-}
-
-/** True when a cancelled child was cancelled BY the fan-out path → recoverable on resume. */
-function isFanOutRecoverableCancel(run: WorkflowRun): boolean {
-  const reason = fanOutCancelReason(run);
-  return reason !== undefined && FAN_OUT_RECOVERABLE_CANCEL_REASONS.has(reason);
-}
 
 /**
  * Item → child input/$ARGUMENTS (canonical value text: strings raw, objects JSON).
@@ -207,7 +176,7 @@ export function classifyExistingChildren(
       case 'cancelled':
         // A user-cancelled child (no fan-out tag) is terminal in either mode — it fails
         // all_success and is represented in all_done.
-        if (keepsFailure(index) || !isFanOutRecoverableCancel(child)) {
+        if (keepsFailure(index) || !isRecoverableFanOutCancel(child)) {
           settledByIndex.set(index, childOutcomeFromRun(child));
         }
         break;

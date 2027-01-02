@@ -24,7 +24,7 @@ export const echoRefusals = refusalSet({
 /**
  * The fixtures' declarations. `testEcho` takes its default command, `test echo`, and `--as`;
  * `testTally` and `testTallyEvery` share `test tally`, as `isolation cleanup` is shared, and
- * refuse `--as`.
+ * refuse `--as`. `testShow` takes its value as the word after its command.
  */
 const declared = declareOperations({
   testEcho: {
@@ -88,6 +88,25 @@ const declared = declareOperations({
     },
     http: { method: 'post', summary: 'Tally', failure: 'Failed to tally' },
   },
+  testShow: {
+    resource: 'test',
+    action: 'show',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      word: 'value',
+      input: {
+        whole: { kind: 'boolean', description: 'Show all of it' },
+        value: {
+          kind: 'string',
+          required: true,
+          value: '<value>',
+          description: 'The value to show',
+        },
+      },
+    },
+    http: { method: 'post', summary: 'Show a value', failure: 'Failed to show' },
+  },
 });
 
 const testEcho = operationOver<object>()(declared.testEcho, {
@@ -134,3 +153,12 @@ const testTallyEvery = operationOver<object>()(declared.testTallyEvery, {
 });
 
 export const tallyOperations = operationTable({ testTally, testTallyEvery });
+
+const testShow = operationOver<object>()(declared.testShow, {
+  input: z.strictObject({ value: z.string().min(1), whole: z.boolean().optional() }),
+  result: z.object({ value: z.string(), whole: z.boolean() }),
+  refusals: { set: echoRefusals, codes: [] },
+  run: async (_deps, { value, whole = false }) => ({ ok: true, result: { value, whole } }),
+});
+
+export const wordOperations = operationTable({ testShow });

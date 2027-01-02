@@ -7,7 +7,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { execFileAsync, resolveBashPath } from '@archon/git';
 import type { DagNode, NodeOutput } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { COMPOSED_NODE, type NodeWithComposedMeta } from '../compiled-command';
+import { attachComposedMeta } from '../compiled-command';
 import { executeDagWorkflow } from '../dag-executor';
 import { OutputRefError } from '../output-ref';
 import {
@@ -16,6 +16,7 @@ import {
   resolveNodeBindings,
   substituteNodeOutputRefs as substituteNodeOutputRefsInScopes,
 } from './references';
+import { makeInputScope } from '../test-utils';
 import { type LoopBodyScope, substituteLoopBodyText } from './loop-scope';
 import {
   makeOutput,
@@ -30,7 +31,8 @@ import {
 
 describe('output reference errors name the reference as written', () => {
   const ctx = (nodeOutputs: Map<string, NodeOutput>): ShellInputContext => ({
-    workflowRun: { id: 'run', user_message: '', metadata: {} },
+    workflowRun: { id: 'run', user_message: '' },
+    inputs: makeInputScope(),
     artifactsDir: '/artifacts',
     stateDir: '/state',
     baseBranch: 'main',
@@ -41,15 +43,15 @@ describe('output reference errors name the reference as written', () => {
   const producer = new Map([['p', makeOutput('completed', '{"a":{}}')]]);
 
   it('whole-value and directive bindings', () => {
-    expect(() =>
-      resolveNodeBindings('c', { v: '$p.output.a.b' }, ctx(producer), undefined)
-    ).toThrow("'$p.output.a.b'");
-    expect(() =>
-      resolveNodeBindings('c', { v: { from: '$p.output.a.b' } }, ctx(producer), undefined)
-    ).toThrow("'$p.output.a.b'");
-    expect(() =>
-      resolveNodeBindings('c', { v: '$ghost.output.a' }, ctx(new Map()), undefined)
-    ).toThrow("'$ghost.output.a'");
+    expect(() => resolveNodeBindings('c', { v: '$p.output.a.b' }, ctx(producer))).toThrow(
+      "'$p.output.a.b'"
+    );
+    expect(() => resolveNodeBindings('c', { v: { from: '$p.output.a.b' } }, ctx(producer))).toThrow(
+      "'$p.output.a.b'"
+    );
+    expect(() => resolveNodeBindings('c', { v: '$ghost.output.a' }, ctx(new Map()))).toThrow(
+      "'$ghost.output.a'"
+    );
   });
 
   // A script node's own binding wins over a composed input of the same name (#5760), so
@@ -62,30 +64,31 @@ describe('output reference errors name the reference as written', () => {
         script: 'console.log(1)',
         runtime: 'bun',
         with: { x: 'local' },
-      }) as DagNode & NodeWithComposedMeta;
-      node[COMPOSED_NODE] = {
+      }) as DagNode;
+      attachComposedMeta(node, {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
+        boundaries: [],
         inputs: { x: { from: '$a.output' } },
-      };
+      });
       const outputs = new Map([['a', makeOutput(state)]]);
-      expect(inputEnvVars(node, ctx(outputs), undefined).env.INPUTS_X).toBe('local');
+      expect(inputEnvVars(node, ctx(outputs)).env.INPUTS_X).toBe('local');
     }
   );
 
   // The inputs of an included block follow the rule of every other `with:` value (#8609).
   it('a composed input that reads a whole output follows its producer', () => {
     const inputOf = (output: NodeOutput): string | undefined => {
-      const node = dagNodeSchema.parse({ id: 'use__run', bash: 'true' }) as DagNode &
-        NodeWithComposedMeta;
-      node[COMPOSED_NODE] = {
+      const node = dagNodeSchema.parse({ id: 'use__run', bash: 'true' }) as DagNode;
+      attachComposedMeta(node, {
         origin: 'blk',
         nodeId: 'run',
         includes: ['use'],
+        boundaries: [],
         inputs: { x: '$a.output' },
-      };
-      return inputEnvVars(node, ctx(new Map([['a', output]])), undefined).env.INPUTS_X;
+      });
+      return inputEnvVars(node, ctx(new Map([['a', output]]))).env.INPUTS_X;
     };
     expect(() => inputOf(makeOutput('skipped'))).toThrow(
       "Node 'use__run' binding 'x' reads '$a.output', but node 'a' did not run"
@@ -159,10 +162,10 @@ describe('substituteNodeOutputRefs', () => {
     expect(() =>
       substituteNodeOutputRefs('test $analze.output = ready', outputs, true, undefined, {
         consumerId: 'review-loop',
-        field: 'loop_group.until_bash',
+        field: 'loop.until_bash',
       })
     ).toThrow(
-      "Node 'review-loop' field 'loop_group.until_bash' cannot resolve '$analze.output': node 'analze' has not produced output at this point. Did you mean: 'analyze'?"
+      "Node 'review-loop' field 'loop.until_bash' cannot resolve '$analze.output': node 'analze' has not produced output at this point. Did you mean: 'analyze'?"
     );
   });
 
@@ -279,10 +282,10 @@ describe('substituteNodeOutputRefs', () => {
         new Map(),
         true,
         undefined,
-        { consumerId: 'review-loop', field: 'loop_group.until_bash' }
+        { consumerId: 'review-loop', field: 'loop.until_bash' }
       )
     ).toThrow(
-      "Node 'review-loop' field 'loop_group.until_bash' cannot resolve '$review.output.proposal.action'"
+      "Node 'review-loop' field 'loop.until_bash' cannot resolve '$review.output.proposal.action'"
     );
   });
 
@@ -332,7 +335,7 @@ describe('substituteNodeOutputRefs', () => {
     try {
       substituteNodeOutputRefs('test $analze.output.state = done', outputs, true, undefined, {
         consumerId: 'poll',
-        field: 'loop_group.until_bash',
+        field: 'loop.until_bash',
       });
     } catch (error) {
       caught = error;
@@ -341,7 +344,7 @@ describe('substituteNodeOutputRefs', () => {
     expect(caught).toBeInstanceOf(Error);
     const message = (caught as Error).message;
     expect(message).toContain(
-      "Node 'poll' field 'loop_group.until_bash' cannot resolve '$analze.output.state'"
+      "Node 'poll' field 'loop.until_bash' cannot resolve '$analze.output.state'"
     );
     expect(message).toContain(
       "references node 'analze', but no node with that id has produced output"
@@ -350,7 +353,7 @@ describe('substituteNodeOutputRefs', () => {
   });
 
   it('failed producer (#2713): whole-text $node.output throws instead of splicing stale output', () => {
-    // Mirrors a loop_group's failure paths: real, non-empty leftover text — not the
+    // Mirrors a loop's failure paths: real, non-empty leftover text — not the
     // '' a plain node's failure usually leaves — must never be spliced into a
     // consumer's prompt/bash body as though the producer had succeeded.
     const outputs = new Map([['corrections', makeOutput('failed', 'CORRECTIONS_APPLIED')]]);

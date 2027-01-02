@@ -142,7 +142,7 @@ function readRows(archonHome: string): Row[] {
   return readArchonDb(archonHome, database =>
     database
       .query<Row, []>(
-        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at'
+        'SELECT id, workflow_name, status, working_path, adopted_from_run_id, item_id, codebase_id, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
       )
       .all()
   );
@@ -441,12 +441,13 @@ mutates_checkout: false
 inputs:
   count: { required: true }
   flag: { required: true }
+  mode: { default: fast }
 nodes:
   - id: hold
     wait: { attention: hold, form: approval }
 `;
 
-test("a restart keeps the numbers and booleans a binding recorded as the run's inputs", async () => {
+test("a restart keeps the numbers and booleans a binding recorded as the run's inputs, and which were given", async () => {
   const setup = await setUp();
   const { repo, project, source, archonHome, rows } = setup;
   writeFileSync(join(source, '.archon', 'workflows', 'typed.yaml'), TYPED);
@@ -459,16 +460,46 @@ test("a restart keeps the numbers and booleans a binding recorded as the run's i
   // A binding start records the logical values beside the text map. The extra key stands
   // for one a newer binary writes: the restart must read past it.
   failBeforeCheckout(archonHome, started.id, {
-    inputs_values: { count: 7, flag: true },
+    inputs_values: { count: 7, flag: true, mode: 'fast' },
     written_by_a_newer_binary: { any: 'shape' },
   });
 
+  // The restart replays the recorded default, not the one the workflow has now.
+  writeFileSync(join(source, '.archon', 'workflows', 'typed.yaml'), TYPED.replace('fast', 'slow'));
   const next = await restartFromSh(setup, restartCommand(started.id));
   expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
   expect(JSON.parse(next?.metadata ?? '{}')).toMatchObject({
-    inputs: { count: '7', flag: 'true' },
-    inputs_values: { count: 7, flag: true },
+    inputs: { count: '7', flag: 'true', mode: 'fast' },
+    inputs_values: { count: 7, flag: true, mode: 'fast' },
+    dispatch: { supplied_inputs: ['count', 'flag'] },
   });
+});
+
+test('superseding a restart of a run that recorded no given inputs takes the default the workflow has now', async () => {
+  const setup = await setUp();
+  const { repo, project, source, archonHome, rows } = setup;
+  const write = (mode: string) =>
+    writeFileSync(
+      join(source, '.archon', 'workflows', 'typed.yaml'),
+      TYPED.replaceAll('{ required: true }', '{}').replace('fast', mode)
+    );
+  const flags = ['--workflow', '@restart-typed', '--project', project, '--source', source];
+  write('fast');
+  await start(archonHome, repo, 'try', [...flags, '--no-worktree']);
+  const [older] = rows();
+  if (!older) throw new Error('The first run left no row');
+  // What an older binary recorded of a run it dispatched with nothing supplied.
+  failBeforeCheckout(archonHome, older.id, { given_inputs: undefined });
+  expect(JSON.parse(rows()[0]?.metadata ?? '{}')).not.toHaveProperty('given_inputs');
+
+  write('slow');
+  const restarted = await restartFromSh(setup, restartCommand(older.id));
+  expect(JSON.parse(restarted?.metadata ?? '{}').inputs).toEqual({ mode: 'fast' });
+  endRun(archonHome, restarted?.id ?? '', 'failed');
+  await start(archonHome, repo, 'try', [
+    ...[...flags, '--no-worktree', '--supersedes', restarted?.id ?? ''],
+  ]);
+  expect(JSON.parse(rows().at(-1)?.metadata ?? '{}').inputs).toEqual({ mode: 'slow' });
 });
 
 /** Two registered git repositories under one scratch home. */

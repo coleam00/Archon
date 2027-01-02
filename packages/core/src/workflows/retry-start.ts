@@ -23,7 +23,10 @@ import {
   type StartGrant,
 } from '@archon/workflows/schemas/start-grant';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
-import { RefusedStartWithdrawnError } from '@archon/workflows/schemas/start-acceptance';
+import {
+  RefusedStartReplacedError,
+  RefusedStartWithdrawnError,
+} from '@archon/workflows/schemas/start-acceptance';
 import { recordedStart } from '@archon/workflows/recorded-starts';
 import { retryStartCommand, startSubject } from '@archon/workflows/start-commands';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -46,13 +49,7 @@ import {
 } from '@archon/workflows/schemas/binding-refusal';
 import { askingCheckoutNow, recordedCheckout } from './asks-settled';
 import { createEndedCheckout } from './ended-checkout';
-import {
-  getTriggersPath,
-  onForm,
-  readStartFiles,
-  refusedAcceptance,
-  type OnBinding,
-} from './run-ended';
+import { getTriggersPath, readStartFiles, refusedAcceptance, type OnBinding } from './run-ended';
 import { rebuildReads } from './rebuild-reads';
 import type { SourceAdmission } from './source-admission';
 import { rebuildStart, retryStartFile } from './waiting-start';
@@ -83,7 +80,7 @@ export type KeptMessageRetry = (
  * What a retry did. `retried`: its receipt is written, with the acceptance this call built, or
  * was before (a `replay`), and `snapshot` when the start was accepted as recorded rather
  * than checked against its trigger file. Otherwise nothing was written: the receipt is
- * unknown, the binding was not refused or its refused start was withdrawn, several were and none
+ * unknown, the binding was not refused or its refused start was withdrawn or replaced, several were and none
  * was named, or the start cannot be retried.
  */
 export type RetryRefusedStartResult =
@@ -106,7 +103,7 @@ type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
  *
  * With `grant`, an operator's act, the retry carries a grant of one more start past the start
  * limit that refused it (`acceptGrantedRetry`), which its admission uses. Only a refusal at a
- * start limit that still stops its item (`refusedStartStanding`) and was not retried already
+ * start limit that still stands on its item (`refusedStartStanding`) and was not retried already
  * can be granted; any other is `not_grantable` and nothing is written. A granted retry refused
  * again before admission (at the hand-off) is written as a plain retry, with no grant.
  */
@@ -165,7 +162,7 @@ async function retryRecordedStart(
   const { file } = found;
   // A start refused at the hand-off recorded none; read the source run's checkout again.
   const checkout =
-    onForm(file).checkout !== undefined && intent.checkoutFrom === undefined
+    file.trigger.checkout !== undefined && intent.checkoutFrom === undefined
       ? await checkoutNow(host, file, receipt.sourceActor?.id ?? '')
       : undefined;
   if (checkout && 'refused' in checkout)
@@ -173,7 +170,7 @@ async function retryRecordedStart(
       refusedAcceptance(
         file,
         retry,
-        { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
+        { reason: 'checkout_refused', detail: checkout.refused },
         intent.eventInputs
       ),
       false
@@ -204,7 +201,7 @@ async function retryRecordedStart(
 
 /**
  * The grant `act` makes of `binding`'s refused start (none without one), or why it cannot be
- * granted: it was not refused at a start limit, or it no longer stops its item
+ * granted: it was not refused at a start limit, or it no longer stands on its item
  * (`refusedStartStanding`).
  */
 async function grantable(
@@ -229,7 +226,7 @@ async function grantable(
   if (found.standing.state !== 'outstanding')
     return {
       kind: 'not_grantable',
-      message: `${refused} no longer stops its item: ${refusalStandingText(found.standing, found.item.key)}.`,
+      message: `${refused} no longer stands on its item: ${refusalStandingText(found.standing, found.item.key)}.`,
     };
   return { grant: { itemId: found.item.id, limitName: limit.name, act } };
 }
@@ -238,7 +235,7 @@ async function grantable(
  * Write the retry `acceptance`, with `grant` when it makes its one start (`acceptGrantedRetry`);
  * a retry refused again before its start, at the hand-off, carries none. A grant the store
  * refuses (`StartGrantRefusedError`) writes nothing and is `not_grantable`, and a start withdrawn
- * since it was read (`RefusedStartWithdrawnError`) is `not_refused`, as when read so.
+ * or replaced since it was read is `not_refused`, as when read so.
  */
 async function writeRetry(
   store: WorkflowHost['deps']['store'],
@@ -255,7 +252,7 @@ async function writeRetry(
   } catch (error) {
     if (error instanceof StartGrantRefusedError)
       return { kind: 'not_grantable', message: error.message };
-    if (error instanceof RefusedStartWithdrawnError)
+    if (error instanceof RefusedStartWithdrawnError || error instanceof RefusedStartReplacedError)
       return { kind: 'not_refused', message: error.message };
     throw error;
   }
@@ -316,10 +313,9 @@ export type MappingRetry = { bindingId: string } & (
 /**
  * A redelivery of a recorded delivery (`redelivered`, the source's acceptance of it again), by
  * its source or from its kept message, evaluates again each binding refused before its start was
- * recorded (`refusalRedelivers`):
- * by the source while mapping the event, or while its wake was resolved. Each goes through the
- * binding's current mapping and starts as the retry of its refusal, or is refused again with
- * the current reason. Every other binding of the delivery stays a replay: one it started, or
+ * recorded (`refusalRedelivers`): by the source while mapping the event, for its run-as user, or
+ * while its wake was resolved. Each goes through the binding's current mapping and starts as the
+ * retry of its refusal, or is refused again with the current reason. Every other binding of the delivery stays a replay: one it started, or
  * one refused for any other reason, which `archon start retry` starts. The retry's
  * once-key makes this at most one start per refusal, however often or concurrently the event is
  * delivered again; a retry refused again is followed along its `retries` chain, so the next
@@ -466,8 +462,11 @@ function matched(
   });
 }
 
-/** Says that the start asked for, the one named or the receipt's only one, was refused and then withdrawn. */
-function withdrawnRefusal(
+/**
+ * Says that the start asked for, the one named or the receipt's only one, was refused and then
+ * withdrawn, or replaced by later work.
+ */
+function endedRefusal(
   receipt: StartReceiptInspection,
   bindingId: string | undefined
 ): NotRetried | undefined {
@@ -475,6 +474,10 @@ function withdrawnRefusal(
     entry => bindingId === undefined || entry.bindingId === bindingId
   );
   if (asked === undefined || others.length > 0) return undefined;
+  if (asked.replaced) {
+    const { message } = new RefusedStartReplacedError(asked, asked.replaced.by);
+    return { kind: 'not_refused', message };
+  }
   if (!asked.withdrawn || asked.refusal === undefined) return undefined;
   const { message } = new RefusedStartWithdrawnError(asked);
   return { kind: 'not_refused', message };
@@ -485,8 +488,8 @@ function refusedBinding(
   receipt: StartReceiptInspection,
   bindingId: string | undefined
 ): StartBindingInspection | NotRetried {
-  const dropped = withdrawnRefusal(receipt, bindingId);
-  if (dropped) return dropped;
+  const ended = endedRefusal(receipt, bindingId);
+  if (ended) return ended;
   const statuses = [
     ...receipt.bindings.map(entry => `binding ${entry.bindingId} is ${entry.status}`),
     ...receipt.damagedBindings.map(entry => `binding ${entry.bindingId} does not read`),
@@ -538,14 +541,19 @@ export async function checkoutNow(
   const { store } = host.deps;
   const endedCheckout = hostEndedCheckout(host);
   const run = await store.getWorkflowRun(runId);
-  if (!('asksSettled' in file))
-    return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
-  const recorded = recordedCheckout(runId, run, file.asksSettled.workflowName);
-  if (!run || 'handoff' in recorded) return recorded;
-  const now = await askingCheckoutNow(run, endedCheckout, id => store.getWorkflowRun(id));
-  if (!('handoff' in now)) return now;
-  await store.updateWorkflowRun(run.id, { metadata: asksCheckoutMetadata(now) });
-  return { handoff: now.handoff };
+  switch (file.kind) {
+    case 'runEnded':
+    case 'runFailed':
+      return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
+    case 'asksSettled': {
+      const recorded = recordedCheckout(runId, run, file.trigger.workflowName);
+      if (!run || 'handoff' in recorded) return recorded;
+      const now = await askingCheckoutNow(run, endedCheckout, id => store.getWorkflowRun(id));
+      if (!('handoff' in now)) return now;
+      await store.updateWorkflowRun(run.id, { metadata: asksCheckoutMetadata(now) });
+      return { handoff: now.handoff };
+    }
+  }
 }
 
 /** The checkout a run ended on, read through `host`'s isolation records (`createEndedCheckout`). */

@@ -45,7 +45,7 @@ You do not need it to let runs read and write GitHub. That is the [forge plugin]
 
 ```
 @archon why does the login test fail?
-@archon /workflow run explain How are errors handled here?
+@archon run explain: how are errors handled here?
 ```
 
 - **Only comments count.** A mention in the text of an issue or pull request is ignored.
@@ -59,7 +59,7 @@ You do not need it to let runs read and write GitHub. That is the [forge plugin]
 
 ## GitHub Enterprise
 
-Set `GITHUB_URL=https://github.example.com` (only scheme, host and port), and map the host for the forge plugin as [forge](/reference/forge/) shows. The webhook goes to the same path. Cleanup of merged worktrees asks through `gh`, so log it in there too: `gh auth login --hostname github.example.com`.
+Set `GITHUB_URL=https://github.example.com` (only scheme, host and port), and map the host for the forge plugin as [forge](/reference/forge/) shows. The webhook goes to the same path.
 
 ## No reply
 

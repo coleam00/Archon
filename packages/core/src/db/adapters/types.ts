@@ -140,6 +140,14 @@ export interface SqlDialect {
   timestamp(at: Date): string;
 
   /**
+   * SQL expression that compares as a time, for a stored timestamp column or an ISO 8601
+   * parameter. Wrap both sides: SQLite stores `YYYY-MM-DD HH:MM:SS`, which as text sorts before
+   * every ISO `T...` time of the same day.
+   * @param expr - Timestamp column name or parameter placeholder
+   */
+  instant(expr: string): string;
+
+  /**
    * Column that orders rows of one table whose timestamps tie. SQLite records timestamps to the
    * second, so rows written in one second tie and `rowid` (insertion order) breaks the tie truly;
    * PostgreSQL records microseconds and `id` only settles an exact tie. Every read and write that
@@ -178,6 +186,15 @@ export interface SqlDialect {
    * @param path - Dot-separated object keys
    */
   jsonText(column: string, path: string): string;
+
+  /**
+   * SQL condition: the JSON value at a dotted key path is an array holding an object whose
+   * `name` is the parameter. False, never an error, for any other stored shape.
+   * @param column - JSON column, optionally table-qualified (`e.data`)
+   * @param path - Dot-separated object keys
+   * @param paramIndex - Parameter placeholder index
+   */
+  jsonArrayHasName(column: string, path: string, paramIndex: number): string;
 
   /**
    * SQL expression for a JSON object with the given top-level keys removed.

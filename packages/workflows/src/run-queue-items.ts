@@ -16,7 +16,8 @@ import {
   attentionRevision,
   pausedAttentionWait,
   pausedEventWait,
-  pausedUsageLimitWait,
+  pausedWait,
+  readSourceRelease,
   SUBRUN_METADATA_KEYS,
   type QueuedRunAttention,
   type WorkflowItem,
@@ -25,6 +26,8 @@ import {
 import { stalledStreams, type StalledAttention } from './stalled-streams';
 import { runItemRef } from './schemas/run-item-ref';
 import { limitFields } from './attention-queue-item';
+import { unreadableAnswer } from './stuck-run';
+import type { RunRecord } from './schemas/restart-from';
 import type { LimitFailure } from './node-record-reader';
 
 /**
@@ -58,6 +61,8 @@ export interface AttentionQueueItemSources {
   priority: boolean;
   /** For a usage-limit wait, what its node's failure record names, when it names a provider. */
   limit?: LimitFailure;
+  /** For an unreadable sub-run, its parent's record, when it was read (`readParentRecord`). */
+  parent?: RunRecord;
 }
 
 /** The fan-out position a child run records at spawn, or null when it is not a fan-out child. */
@@ -135,6 +140,11 @@ export function toAttentionQueueItems(
     : [pausedRunItem(run, attention, sources)];
 }
 
+/** When the pause a paused run is in began, or null when its row records no time for it. */
+function pausedSince(run: WorkflowRun): string | null {
+  return readSourceRelease(run.metadata)?.releasedAt ?? pausedWait(run)?.waitingSince ?? null;
+}
+
 /** The one item a paused run holds. */
 function pausedRunItem(
   run: WorkflowRun,
@@ -148,7 +158,7 @@ function pausedRunItem(
     priority: sources.priority,
     revision: wait === undefined ? 1 : attentionRevision(wait),
     labels: wait === undefined ? {} : attentionLabels(wait),
-    pausedAt: (wait ?? pausedUsageLimitWait(run))?.waitingSince ?? null,
+    pausedAt: pausedSince(run),
   };
   const held = heldRun(run, sources);
   switch (attention.kind) {
@@ -165,6 +175,7 @@ function pausedRunItem(
         ...(attention.recommendation !== undefined
           ? { recommendation: attention.recommendation }
           : {}),
+        ...(attention.artifacts !== undefined ? { artifacts: attention.artifacts } : {}),
         ...(attention.deadline !== undefined ? { deadline: attention.deadline } : {}),
       };
     case 'usage_limit':
@@ -184,6 +195,7 @@ function pausedRunItem(
         run: held,
         reason: attention.reason,
         detail: attention.detail,
+        ...unreadableAnswer(run, attention, sources.parent),
       };
   }
 }

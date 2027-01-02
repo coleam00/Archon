@@ -1,6 +1,6 @@
 ---
 title: Cost and tokens
-description: Read this when you read what a run cost, or how many tokens it used.
+description: Read this when you read what a run cost, how many tokens it used, or how long work waited for a provider's limit.
 category: reference
 area: workflows
 audience: [user, operator]
@@ -30,13 +30,13 @@ This is the total, with the runs that `workflow:` nodes started. Cost and tokens
 | `unknown` | Archon cannot say. Do not read it as zero |
 | `not_applicable` | No agent ran |
 
-`archon workflow get <run-id> --json` has the same under `usage`: `totals` with `usd`, `inputTokens` and `outputTokens`, and `coverage` with the state and gaps of each. A number that is not known is `null`.
+`archon workflow get <run-id> --json` has the same under `spend`: `usd`, `inputTokens` and `outputTokens`, and `coverage` with the state and gaps of each. A number that is not known is `null`.
 
 **Read the run's total. Do not add up rows.** The row of a loop or a fan-out repeats what the rows inside it say, so a plain sum counts it twice.
 
 ### While the run is going
 
-A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded, and a plain `loop:` records its rounds when it ends. A run that is cancelled or abandoned keeps what it had recorded, child runs included. When that could not be read, its number is `unknown`.
+A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded. A run that is cancelled, abandoned or stopped by a signal keeps what it had recorded, child runs included. When that could not be read, its number is `unknown`.
 
 So a node can report the cost of its own run. Put it after the last agent:
 
@@ -48,26 +48,41 @@ nodes:
     prompt: $ARGUMENTS
   - id: cost
     depends_on: [change]
-    bash: archon workflow get "$WORKFLOW_ID" --json | jq '.usage.totals.usd'
+    bash: archon workflow get "$WORKFLOW_ID" --json | jq '.spend.usd'
 ```
 
 It prints `null` when no cost is known. A dry run cannot test this node, because there is no run to read, and a container run cannot use it.
 
 ## What many runs cost
 
-- **One item:** `archon workflow runs --item <key>` prints the total of its runs.
+- **One item:** `archon item get --project <project> --item <key>` prints the total of its runs.
 - **A project's items over a week:** `archon workflow items --since 7d --json` has the spend of each run that has ended.
 - **By workflow:** no command adds it up. Do it yourself from the newest runs, without the child runs, which their parents already include:
 
 ```bash
-archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parent_run_id == null)]
-  | group_by(.workflow_name)[]
-  | {workflow: .[0].workflow_name, runs: length, usd: (map(.metadata.total_cost_usd // 0) | add)}'
+archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parentRunId == null)]
+  | group_by(.workflow)[]
+  | {workflow: .[0].workflow, runs: length, usd: (map(.spend.usd // 0) | add)}'
 ```
 
 A run without a cost counts as 0 here, so read the result as a floor. [`archon metrics`](/guides/metrics/) does not answer this: it covers only runs whose nodes return metric records.
 
 **No cap covers a day, a project or the install.** You can [cap one run](/guides/failure-and-resume/#cap-what-a-run-may-use), limit [how many go at once](/reference/capacity/), or stop new work with a [hold](/guides/starts/#hold-new-work).
+
+## How long work waited for a limit
+
+A run that hits a used-up quota or a lasting rate limit [waits and then goes on](/guides/failure-and-resume/#a-usage-limit-pauses-the-run). This lists those waits, also when they are over:
+
+```bash
+archon workflow limit-waits --since 7d
+```
+
+The first line has the count and the total time. Then each wait has its run and item, when it began and ended or that it still lasts, the provider, and whether it was a used-up quota or a rate limit. `--all` reads every project, and `--json` gives the same as data.
+
+- A wait is listed when any part of it is in the window. Only that part counts as time.
+- Runs that waited side by side add up, so the total can be longer than the window.
+- Waits from before Archon recorded the provider and the kind of limit say that they are not recorded.
+- Starts that a limit held back are not in the list, nor are the waits of deleted runs.
 
 ## What each provider reports
 

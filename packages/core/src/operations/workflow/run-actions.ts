@@ -9,66 +9,28 @@ import {
   runFilesRetiredMessage,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { capturedWorkflowLoadError } from '@archon/workflows/captured-workflow-load';
+import { startAgainOf } from '@archon/workflows/schemas/restart-from';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
   capturedSourceFailureMessage,
   type WorkflowSourceGoneError,
 } from '@archon/workflows/run-source';
-import { recordedSourceGone } from '@archon/workflows/workflow-source';
+import { otherHomeName } from '@archon/workflows/run-failed-text';
+import { locateRunSource } from '@archon/workflows/workflow-source';
 import {
   WorkflowNotResumableError,
   executionClaim,
   type IWorkflowStore,
 } from '@archon/workflows/store';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { restartRefusalOf } from '../../workflows/run-restart';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import type { RunActor } from '../run-authorization';
 import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { ResumeRefusedError } from './resume-refusal';
 import { probeRunExecutor } from './run-executor-probe';
-
-export interface WorkflowStatusData {
-  runs: DashboardWorkflowRun[];
-}
-
-/** How many active runs one listing page holds; the dashboard shows one page. */
-const ACTIVE_RUNS_PAGE = 50;
-
-/**
- * List running and paused workflow runs, optionally scoped to one codebase: one page, or with
- * `every`, every page, for a read whose answer must be complete.
- */
-export async function getWorkflowStatus(
-  ctx: OperationContext,
-  options?: { codebaseId?: string; every?: boolean }
-): Promise<WorkflowStatusData> {
-  const scope = options?.codebaseId ? { codebaseId: options.codebaseId } : {};
-  if (!options?.every) {
-    const { runs } = await ctx.store.listWorkflowRuns({
-      status: ['running', 'paused'],
-      limit: ACTIVE_RUNS_PAGE,
-      ...scope,
-    });
-    return { runs };
-  }
-  // The store caps a page whether or not a limit is passed, and its `total` counts every
-  // status, so the read walks pages until one comes back short.
-  const runs: WorkflowStatusData['runs'] = [];
-  for (let offset = 0; ; offset += ACTIVE_RUNS_PAGE) {
-    const page = await ctx.store.listWorkflowRuns({
-      status: ['running', 'paused'],
-      limit: ACTIVE_RUNS_PAGE,
-      offset,
-      ...scope,
-    });
-    runs.push(...page.runs);
-    if (page.runs.length < ACTIVE_RUNS_PAGE) break;
-  }
-  return { runs };
-}
 
 /**
  * Validate that a run can be resumed and return it.
@@ -77,11 +39,15 @@ export async function getWorkflowStatus(
  * A failed or paused run resumes. A `running` run, or a paused one asked to stop, resumes only
  * when no owner answers for it ({@link assertNoLiveOwner}). The store's resume then pins the
  * execution claim read here, so of two resumers only one wins.
+ *
+ * With `rerun` a run that waits for an answer resumes too: there is work to do. A wait outside
+ * the steps done again then asks the same question again.
  */
 export async function resumeWorkflow(
   ctx: OperationContext,
   runId: string,
-  actor: RunActor
+  actor: RunActor,
+  rerun?: RerunRequest
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
@@ -120,8 +86,11 @@ export async function resumeWorkflow(
   if (removed !== undefined) throw notResumableError(removed);
   // A bare resume continues a message-form wait with empty text. Any other form has no
   // answer to continue with.
-  const wait = pausedAttentionWait(run);
+  const wait = rerun === undefined ? pausedAttentionWait(run) : undefined;
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
+    // An answer is refused for the same reason (`withLoadRefusal`), so do not send anyone to it.
+    const unloadable = await capturedWorkflowLoadError(run);
+    if (unloadable !== undefined) throw unloadable;
     throw new ResumeRefusedError({
       kind: 'awaiting_answer',
       message:
@@ -133,19 +102,67 @@ export async function resumeWorkflow(
 }
 
 /**
- * `run`, admitted, unless its stored source is gone (then the resume fails it,
- * `failOnGoneSource`), or it has no checkout. A gone source is checked first, so a paused run
- * that lacks both is failed rather than left paused behind a resume that cannot work.
+ * `run`, admitted, unless its stored source is gone or not this home's (`assertSourceHere`), or
+ * it has no checkout. The source is checked first, so a paused run that lacks both is failed
+ * rather than left paused behind a resume that cannot work.
  */
 async function admitWithSource(
   ctx: OperationContext,
   run: WorkflowRun,
   refusal: 'no_checkout' | undefined
 ): Promise<WorkflowRun> {
-  const gone = await recordedSourceGone(run.metadata);
-  if (gone) return failOnGoneSource(ctx.store, run, gone);
+  await assertSourceHere(ctx.store, run);
   if (refusal === 'no_checkout') throw noCheckoutError(run);
   return run;
+}
+
+/**
+ * Refuse a resume of `run` whose stored workflow files this home cannot continue it from
+ * (`locateRunSource`). Only files that are gone settle the run (`failOnGoneSource`); a run of
+ * another home, or one that names none, is refused unchanged.
+ */
+export async function assertSourceHere(
+  store: Pick<
+    IWorkflowStore,
+    'canBeShared' | 'failWorkflowRun' | 'updateWorkflowRun' | 'getWorkflowRun'
+  >,
+  run: WorkflowRun
+): Promise<void> {
+  const source = await locateRunSource(store, run);
+  switch (source.kind) {
+    case 'here':
+      return;
+    case 'gone':
+      return failOnGoneSource(store, run, source.error);
+    case 'other_home':
+      throw new ResumeRefusedError({ kind: 'other_home', ...otherHome(run.id, source.host) });
+    case 'home_unknown':
+      throw new ResumeRefusedError({
+        kind: 'source_home_unknown',
+        message:
+          `Run ${run.id} was not continued: its workflow files are not on host ${hostname()} ` +
+          `(${source.path}), and it does not record which machine has them. It stays ` +
+          `${run.status}. Resume it on the machine that started it with ` +
+          `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', run.id)}\`, or abandon it with ` +
+          `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', run.id)}\` if the files are gone.`,
+      });
+  }
+}
+
+/** Whose run `runId` is when another Archon home stored its files, and how it goes on there. */
+export function otherHome(
+  runId: string,
+  host: string | undefined
+): { host?: string; message: string } {
+  return {
+    ...(host === undefined ? {} : { host }),
+    message:
+      `Run ${runId} was not continued from this Archon home (on host ${hostname()}): it belongs to ` +
+      `${otherHomeName(host)}, which has its workflow files. A wake pass there continues it once it is due, or ` +
+      `resume it there with \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}\`. If ` +
+      `that home is gone for good, abandon it with ` +
+      `\`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`.`,
+  };
 }
 
 /**
@@ -233,13 +250,13 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 
 /**
  * The command that starts a run again from its record (`archon workflow restart`), fresh,
- * without its completed nodes, or none when its record refuses a restart (`restartRefusalOf`):
+ * without its completed nodes, or none when its record refuses a restart (`startAgainOf`):
  * a `workflow:` sub-run, a run on a pull request's head, or an unreadable source record.
  */
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return restartRefusalOf(run) === undefined
+  return startAgainOf(run).from === 'record'
     ? spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)
     : undefined;
 }

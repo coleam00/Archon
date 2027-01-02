@@ -29,7 +29,7 @@ import { executeDagWorkflow } from '../../../dag-executor';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../event-emitter';
 import type { DagNode, WorkflowDefinition } from '../../../schemas';
 import { dagNodeSchema } from '../../../schemas';
-import { runWithRunRepository } from '../../../workflow-variables';
+import { runWithRunScope } from '../../../workflow-variables';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
 describe('executeDagWorkflow -- exec timeout outcomes', () => {
@@ -117,8 +117,9 @@ describe('executeDagWorkflow -- exec timeout outcomes', () => {
         cause: { kind: 'timeout' },
         type: kind,
       });
+      // First, and whole, so a failure here says why the consumer did not complete.
+      expect(events.filter(event => event.event_type === 'node_failed')).toEqual([]);
       expect(completed?.data?.node_output).toBe('fallback');
-      expect(events.some(event => event.event_type === 'node_failed')).toBe(false);
       expect(emitted).toContainEqual(
         expect.objectContaining({
           type: 'node_skipped',
@@ -291,11 +292,16 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     return call?.[2]?.timeout;
   }
 
+  // The body is a prompt, so the only node command here is the until_bash check itself.
   it('applies the node timeout to a loop until_bash subprocess', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-loop',
       timeout: 600_000,
-      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
+      loop: {
+        until_bash: 'true',
+        max_iterations: 1,
+        nodes: [{ id: 'step', prompt: 'Do a task.' }],
+      },
     });
 
     const execSpy = spyOnExec();
@@ -321,81 +327,15 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     }
   });
 
-  it('passes no deadline when a loop node declares no timeout', async () => {
-    const node = dagNodeSchema.parse({
-      id: 'my-loop-no-timeout',
-      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
-    });
-
-    const execSpy = spyOnExec();
-    try {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'working on it' };
-        yield { type: 'result', sessionId: 'loop-default-timeout-session' };
-      });
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: { name: 'dag-loop-default-timeout', nodes: [node] },
-          workflowRun: makeWorkflowRun(),
-        })
-      );
-
-      expect(untilBashTimeout(execSpy)).toBeUndefined();
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  // The loop_group predicate call site (groupBashPath). The body node is AI-only (prompt),
-  // not bash, so the ONLY node command here is the until_bash invocation itself.
-  it('applies the node timeout to a loop_group until_bash subprocess', async () => {
-    const node = dagNodeSchema.parse({
-      id: 'my-group',
-      timeout: 600_000,
-      loop_group: {
-        until_bash: 'true',
-        max_iterations: 1,
-        nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
-      },
-    });
-
-    const execSpy = spyOnExec();
-    try {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'working on it' };
-        yield { type: 'result', sessionId: 'group-timeout-session' };
-      });
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: { name: 'dag-group-timeout', nodes: [node] },
-          workflowRun: makeWorkflowRun('lg-timeout'),
-        })
-      );
-
-      expect(untilBashTimeout(execSpy)).toBe(600_000);
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  // A node that declares no timeout reaches runSubprocess with no deadline. The loop until_bash site is covered
-  // above and the resumed loop_group probe in the '#2707 step 3' escalation block.
+  // A node that declares no timeout reaches runSubprocess with no deadline.
   it.each([
     ['bash node', { id: 'b', bash: 'echo UNDECLARED' }],
     ['script node', { id: 's', script: 'console.log("UNDECLARED")', runtime: 'bun' }],
     [
-      'loop_group until_bash',
+      'loop until_bash',
       {
         id: 'g',
-        loop_group: {
+        loop: {
           until_bash: 'echo UNDECLARED',
           max_iterations: 1,
           nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
@@ -501,7 +441,7 @@ describe('subprocess credential redaction', () => {
 
     try {
       // The executor enters a container run with the unavailable marker.
-      await runWithRunRepository('', () =>
+      await runWithRunScope({ adoptedRunDir: undefined, repository: '', startCommit: null }, () =>
         executeDagWorkflow(
           dagOptions({
             deps: createMockDeps(store),
@@ -1041,64 +981,9 @@ describe('retained exec output', () => {
     );
   });
 
-  it('retains an until_bash probe per iteration it runs in', async () => {
-    // The probe is exactly the case the hand-rolled substitute could not cover: a
-    // non-zero exit is TOLERATED ("not done yet"), so nothing else in the run records
-    // why the loop kept going.
-    const logDir = join(testDir, 'until-bash-logs');
-    const counterPath = join(testDir, 'iterations');
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'working' };
-      yield { type: 'result', sessionId: 's-1' };
-    });
-    const workflowRun = makeWorkflowRun('retain-until-bash');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        conversationId: 'conv-retained-probe',
-        cwd: testDir,
-        workflow: {
-          name: 'retain-until-bash',
-          nodes: [
-            {
-              id: 'poll',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Keep working.',
-                max_iterations: 2,
-                // Iteration 1 prints and exits 1 (keep looping); iteration 2 exits 0.
-                until_bash: `printf 'x' >> ${JSON.stringify(counterPath)}; printf 'checked\\n'; printf 'not ready\\n' >&2; test "$(wc -c < ${JSON.stringify(counterPath)} | tr -d ' ')" -ge 2`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-        artifactsDir: join(testDir, 'until-bash-artifacts'),
-        stateDir: join(testDir, 'until-bash-state'),
-        logDir,
-      })
-    );
-
-    const rows = await readTranscript(logDir, workflowRun.id);
-    const probeRows = rows.filter(candidate => candidate.type === 'exec_output');
-    expect(probeRows.map(row => row.step)).toEqual(['poll-iteration-1', 'poll-iteration-2']);
-    for (const row of probeRows) {
-      expect(row.content).toBe('<until_bash>');
-      expect(row.stdout_tail).toBe('checked');
-      expect(row.stderr_tail).toBe('not ready');
-    }
-    // The tolerated non-zero exit is retained as such, not flattened into the success
-    // shape — that difference IS the answer to "why did the loop run again?".
-    expect(probeRows[0].exit_code).toBe(1);
-    expect(probeRows[1].exit_code).toBe(0);
-  });
-
-  it("retains a loop_group's until_bash probe under the group's own iteration key", async () => {
-    // loop_group resolves its own probe at a different call site than `loop:`, with its
-    // own iteration variable — a site that writes no per-iteration transcript row of any
-    // other kind, so this row is the only per-iteration evidence the group produces.
+  it("retains a loop's until_bash probe under the loop's own iteration key", async () => {
+    // The check writes no per-iteration transcript row of any other kind, so this row is the
+    // only per-iteration evidence the loop produces.
     const logDir = join(testDir, 'group-probe-logs');
     const counterPath = join(testDir, 'group-iterations');
     const workflowRun = makeWorkflowRun('retain-group-probe');
@@ -1114,7 +999,7 @@ describe('retained exec output', () => {
             {
               id: 'group',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 fresh_context: false,
                 until_bash: `printf 'x' >> ${JSON.stringify(counterPath)}; printf 'probe spoke\\n'; test "$(wc -c < ${JSON.stringify(counterPath)} | tr -d ' ')" -ge 2`,
@@ -1147,7 +1032,7 @@ describe('retained exec output', () => {
     expect(probeRows.map(row => row.exit_code)).toEqual([1, 0]);
     for (const row of probeRows) expect(row.stdout_tail).toBe('probe spoke');
 
-    // The group's body node is retained too, under its own bare id.
+    // The loop's body node is retained too, under its own bare id.
     expect(
       rows.filter(candidate => candidate.type === 'exec_output' && candidate.step === 'body')
     ).toHaveLength(2);
@@ -1489,7 +1374,7 @@ describe('exec result contracts (#2453)', () => {
   });
 });
 
-// Both kinds run, fail and complete through one runner (exec-run.ts). Fed the same
+// Both kinds run, fail and complete through one path (exec-attempt.ts, exec-run.ts). Fed the same
 // subprocess result, a bash node and a script node must write the same record.
 describe('bash and script nodes record one subprocess result the same way', () => {
   let testDir: string;
@@ -1594,4 +1479,27 @@ describe('bash and script nodes record one subprocess result the same way', () =
       runSpy.mockRestore();
     }
   });
+
+  it.skipIf(process.platform === 'win32').each([
+    ['bash', 'sh', 'kill -9 $$'],
+    ['script', 'bun', "process.kill(process.pid, 'SIGKILL')"],
+  ] as const)(
+    'a killed %s node records the signal in its error',
+    async (_kind, runtime, script) => {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'exec-killed', nodes: [{ id: 'run', kind: 'exec', runtime, script }] },
+          workflowRun: makeWorkflowRun(`exec-killed-${runtime}`),
+        })
+      );
+      const failed = store.createWorkflowEvent.mock.calls
+        .map(([event]) => event as { event_type: string; data?: Record<string, unknown> })
+        .find(event => event.event_type === 'node_failed')?.data;
+      expect(failed?.error).toContain("node 'run' failed [signal SIGKILL] running ");
+      expect(failed?.failure_kind).toBe('exec_failed');
+    }
+  );
 });

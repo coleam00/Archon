@@ -1,10 +1,14 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { App, SlashCommand } from '@slack/bolt';
-import { ErrorCode } from '@slack/web-api';
+import {
+  WebAPIHTTPError,
+  WebAPIPlatformError,
+  WebAPIRateLimitedError,
+  WebAPIRequestError,
+} from '@slack/web-api';
 import type { ChatContext } from '@archon/chat-contract';
 import { SlackAdapter, stripBotMention } from './adapter';
 import { SlackPlugin } from './plugin';
-import { descriptor } from './descriptor';
 import { StubSlack } from './test/slack';
 
 let slack: StubSlack;
@@ -41,9 +45,9 @@ const event = {
   user: 'U1',
   text: '<@UABC> hello <https://archon.diy|Archon>',
 };
-async function slash(text: string, kind = '/archon'): Promise<string[]> {
+async function slash(text: string, name = '/archon'): Promise<string[]> {
   const notes: string[] = [];
-  const handler = slack.commands.get(kind);
+  const handler = slack.commands.get(name);
   if (!handler) throw new Error('missing command');
   // Bolt supplies more fields; this fixture selects the ones the handler reads.
   await handler({
@@ -120,6 +124,69 @@ test('empty mentions and missing senders do not reach the host', async () => {
   await adapter.receive({ ...event, user: '' });
   expect(inbound).not.toHaveBeenCalled();
 });
+test('a mention and a direct message name their files, also without text', async () => {
+  await start();
+  const files = [{ id: 'F1', name: 'spec.pdf' }];
+  await slack.events.get('app_mention')!({ event: { ...event, files } });
+  await slack.events.get('message')!({ event: { ...event, text: '', files, channel_type: 'im' } });
+  expect(inbound.mock.calls.map(([message]) => message.files)).toEqual([
+    [{ id: 'F1' }],
+    [{ id: 'F1' }],
+  ]);
+});
+describe('reading a file', () => {
+  const requests: (string | null)[] = [];
+  let server: ReturnType<typeof Bun.serve>;
+  const file = (fields: object = {}) => ({
+    name: 'spec.txt',
+    mimetype: 'text/plain',
+    size: 8,
+    is_external: false,
+    url_private_download: server.url.toString(),
+    ...fields,
+  });
+  const read = (maxBytes = 100) => plugin.readFile({ id: 'F1', maxBytes });
+  beforeEach(async () => {
+    requests.length = 0;
+    server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        requests.push(request.headers.get('authorization'));
+        return new Response('the spec');
+      },
+    });
+    await start();
+  });
+  afterEach(() => server.stop(true));
+
+  test('its content is downloaded with the bot token', async () => {
+    slack.files.set('F1', file());
+    expect(await read()).toEqual({
+      status: 'read',
+      name: 'spec.txt',
+      mimeType: 'text/plain',
+      data: Buffer.from('the spec').toString('base64'),
+    });
+    expect(requests).toEqual(['Bearer bot']);
+  });
+  test('an external file gets no request, so never the token', async () => {
+    slack.files.set('F1', file({ is_external: true }));
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+    expect(requests).toEqual([]);
+  });
+  test('content of another size than Slack names, such as its login page, is not the file', async () => {
+    slack.files.set('F1', file({ size: 9 }));
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+  });
+  test('without the scope, the answer names it', async () => {
+    slack.failFiles = 'missing_scope';
+    expect(await read()).toMatchObject({
+      status: 'unavailable',
+      message: expect.stringContaining('files:read'),
+    });
+  });
+});
 test('display names are cached; failed lookups retry without leaking identities', async () => {
   await start();
   slack.failUser = new Error('U_SECRET C_SECRET Alice xoxb-secret');
@@ -153,22 +220,22 @@ test('RPC failure gives a generic delivery error without message or identity log
   expect(slack.posts[0]).toMatchObject({ text: expect.stringContaining('Could not deliver') });
   expect(JSON.stringify(logs.mock.calls)).not.toContain('private text');
 });
-test('slash commands seed threads and translate the registered workflow command', async () => {
-  await start();
-  expect((await slash('run assist', '/archon-workflow'))[0]).toContain(
-    '/archon-workflow run assist'
-  );
-  expect(slack.posts[0]).toMatchObject({
-    text: expect.stringContaining('/archon-workflow run assist'),
+for (const text of ['run assist', '']) {
+  test(`the removed /archon-workflow answers privately and starts nothing (${text || 'no text'})`, async () => {
+    await start();
+    const notes = await slash(text, '/archon-workflow');
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain('`/archon <message>`');
+    expect(notes[0]).toContain('`archon workflow run`');
+    expect(slack.posts).toHaveLength(0);
+    expect(slack.userLookups).toBe(0);
+    expect(inbound).not.toHaveBeenCalled();
   });
-  expect(inbound.mock.calls[0]?.[0]).toMatchObject({
-    conversationId: 'C1:msg-1',
-    text: '/workflow run assist',
-  });
-});
-test('ordinary slash commands use the same inbound flow', async () => {
+}
+test('/archon seeds a thread and delivers its text', async () => {
   await start();
-  await slash('hello');
+  expect((await slash('hello'))[0]).toContain('Running `hello`');
+  expect(slack.posts[0]).toMatchObject({ text: '<@U1> via /archon: hello' });
   expect(inbound.mock.calls[0]?.[0]).toMatchObject({ text: 'hello', conversationId: 'C1:msg-1' });
 });
 test('empty slash commands show help without seeding or dispatch', async () => {
@@ -204,27 +271,19 @@ test('markdown sends preserve threads', async () => {
     blocks: [{ type: 'markdown', text: 'hello' }],
   });
 });
-// Shaped like the errors @slack/web-api throws: a code, plus that code's own fields.
-const slackError = (code: ErrorCode, fields: object): Error =>
-  Object.assign(new Error(code), { code, ...fields });
 test('a Slack rejection of the blocks is re-posted as plain text', async () => {
   await start();
-  slack.failPost = slackError(ErrorCode.PlatformError, {
-    data: { ok: false, error: 'invalid_blocks' },
-  });
+  slack.failPost = new WebAPIPlatformError({ ok: false, error: 'invalid_blocks' });
   await plugin.send({ conversationId: 'C1', text: 'fallback' });
   expect(slack.posts).toHaveLength(1);
   expect(slack.posts[0]).toMatchObject({ channel: 'C1', text: 'fallback' });
   expect(slack.posts[0]).not.toHaveProperty('blocks');
 });
 for (const [name, error] of [
-  ['request error', slackError(ErrorCode.RequestError, { original: new Error('socket hang up') })],
-  ['HTTP 502', slackError(ErrorCode.HTTPError, { statusCode: 502 })],
-  ['rate limit', slackError(ErrorCode.RateLimitedError, { retryAfter: 1 })],
-  [
-    'non-block platform error',
-    slackError(ErrorCode.PlatformError, { data: { ok: false, error: 'channel_not_found' } }),
-  ],
+  ['request error', new WebAPIRequestError(new Error('socket hang up'))],
+  ['HTTP 502', new WebAPIHTTPError(502, 'Bad Gateway', {})],
+  ['rate limit', new WebAPIRateLimitedError(1)],
+  ['non-block platform error', new WebAPIPlatformError({ ok: false, error: 'channel_not_found' })],
 ] as const) {
   test(`a ${name} fails the send without a re-post`, async () => {
     await start();
@@ -307,23 +366,4 @@ test('footers are informational and no-op without cost or usage', async () => {
   slack.failPost = new Error('footer failure');
   await plugin.resultFooter({ conversationId: 'C1:1', cost: 0.01 });
   expect(logs).toHaveBeenCalled();
-});
-
-test('workflow registration and slash text follow the descriptor prefix', async () => {
-  const original = descriptor.workflowCommand.prefix;
-  descriptor.workflowCommand.prefix = '/test-workflow ';
-  try {
-    await start();
-    expect([...slack.commands.keys()]).toEqual(['/archon', '/test-workflow']);
-    expect((await slash('', '/test-workflow'))[0]).toBe(
-      "Usage: `/test-workflow <subcommand>` — `list`, `reload` or `run <name> <args>`. Run control (status, get, cancel, resume, abandon) and resetting saved sessions are `archon workflow <verb>` in the CLI, or the run's controls in the Web UI; a pause is answered with `archon workflow answer --ref <ref>`."
-    );
-    expect(await slash('run assist', '/test-workflow')).toEqual([
-      'Running `/test-workflow run assist` — see thread for output.',
-    ]);
-    expect(slack.posts[0]).toMatchObject({ text: '<@U1> ran `/test-workflow run assist`' });
-    expect(inbound.mock.calls[0]?.[0].text).toBe('/workflow run assist');
-  } finally {
-    descriptor.workflowCommand.prefix = original;
-  }
 });

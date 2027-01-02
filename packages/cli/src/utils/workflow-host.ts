@@ -1,4 +1,6 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { join } from 'node:path';
+import { archonBuild } from '@archon/git/archon-build';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import {
@@ -16,11 +18,10 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import type { StartedRun } from './install-hosts';
 import { trackerExit } from './tracker-exit';
 import {
-  engineChangedSinceLoad,
   type LoadedEngine,
   loadedEngine,
   recordLoadedEngine,
-} from './engine-fingerprint';
+} from '@archon/paths/engine-fingerprint';
 
 /**
  * A host that executes workflows: it can start, resume or pause runs, so this process owes
@@ -51,6 +52,8 @@ export async function createCliWorkflowHost(
 ): Promise<WorkflowHost> {
   const executesWorkflow = execution !== undefined;
   recordLoadedEngine();
+  // Before a run can wait here for hours while the checkout moves.
+  if (execution) await archonBuild();
   if (execution && !execution.preparesOnly) await trackerExit.prepare(execution.forgeTrustedEnv);
   // Set once the host exists: what a run's end starts runs through the whole host.
   let host: WorkflowHost | undefined;
@@ -61,9 +64,8 @@ export async function createCliWorkflowHost(
       await afterRunEnded(() => host, executorHost, execution?.onRunEndStarts)
     );
   };
-  const { createWorkflowDeps, initializeWorkflowGitHubAppAuth } = await import(
-    '@archon/core/workflows/store-adapter'
-  );
+  const { createWorkflowDeps } = await import('@archon/core/workflows/store-adapter');
+  const { initializeWorkflowGitHubAppAuth } = await import('@archon/core/github-auth/process-app');
   // Only a process that executes runs brings the App up, and so serves their credentials below;
   // any other command must not fail on bad App settings.
   const githubApp = executesWorkflow ? initializeWorkflowGitHubAppAuth() : null;
@@ -132,7 +134,6 @@ export async function startWrittenStarts(
         ...host,
         hostId,
         startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
-        engineChanged: engineChangedSinceLoad,
       },
       receiptIds
     ).catch((error: unknown) => {
@@ -146,14 +147,15 @@ export async function startWrittenStarts(
  * starts are after the close. Their receipts are durable either way: a preparation that refused
  * or that a fault stopped is recorded on its binding, which the operation reports, so the failure
  * is logged with the receipts rather than thrown over that report. It is logged at info: the
- * operation's translated refusal is what the operator reads, and the CLI prints warn and above by
- * default. One whose outcome the store did not take is thrown, since the binding says nothing of it.
+ * operation's translated refusal is what the operator reads. One whose outcome the store did not
+ * take is thrown, since the binding says nothing of it.
+ * It returns once no preparation is to be tried again (`followRetries`), which can take minutes.
  */
 export function startedHere(
   host: WorkflowHost,
   operation: 'start_retry' | 'trigger_retry_hand_off' | 'run_restart' | 'run_start' | 'item_order'
 ): (written: readonly SourceReceiptAcceptance[]) => Promise<void> {
-  return async written => {
+  const start = async (written: readonly SourceReceiptAcceptance[]): Promise<void> => {
     const { failures } = await startWrittenStarts(host, written);
     if (failures.length === 0) return;
     // Loaded only when a start failed, so one that did not pays nothing.
@@ -180,6 +182,13 @@ export function startedHere(
           `${startSubject(start)} is recorded, but whether it began is not known. Do not start it again. See where it stands: ${inspectStartCommand(start)}.`
       );
     throw new Error(`${recorded.join(' ')} The cause: ${drainFailureReasons(unrecorded)}`);
+  };
+  return async written => {
+    if (written.length === 0) return;
+    await start(written);
+    const { followRetries } = await import('./preparation-retries');
+    const receiptIds = written.map(({ receipt }) => receipt.id);
+    await followRetries(host.deps.store, receiptIds, () => start(written));
   };
 }
 
@@ -296,13 +305,10 @@ async function handOffToInstalledEngine(
         { err: error as Error, workflowRunId: runId, hostId },
         'run_end_drain.installed_engine_spawn_failed'
       );
-      // Logged, not thrown: a failed record must not keep the other hosts' drains from starting.
-      await recordHostDrain(host.deps.store, hostId, { error }).catch((recordError: unknown) => {
-        log.error(
-          { err: recordError as Error, workflowRunId: runId, hostId },
-          'resource_start.drain_record_failed'
-        );
-      });
+      tellOperator(
+        `The starts waiting for run ${runId} to end were not started on host ${hostId}: ${(error as Error).message}`
+      );
+      await recordHostDrain(host.deps.store, hostId, { error });
     }
   }
 }

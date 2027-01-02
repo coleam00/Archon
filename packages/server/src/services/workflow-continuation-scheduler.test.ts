@@ -10,8 +10,10 @@ import type { resumeWorkflowContinuation } from '@archon/core/workflows/continua
 import type { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
+const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
 const scan = mock<typeof wakeDueWorkflowContinuations>(async () => []);
 const NOT_ACCEPTED = {
   kind: 'refused',
@@ -128,6 +130,7 @@ test('routes a scheduled continuation to its execution destination and delivers 
     return {
       kind: 'accepted',
       run: freshRun,
+      workflow,
       settled: Promise.resolve({
         success: true,
         workflowRunId: due.id,

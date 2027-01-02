@@ -1,4 +1,3 @@
-import { restartReplacing } from '../lib/open-restart';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
 import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -9,7 +8,9 @@ import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
 import { RunPageActions } from '../components/RunPageActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
+import { AnsweredRunNotice } from '../components/AnsweredRunNotice';
 import { AttentionAnswerPanel } from '../components/AttentionAnswerPanel';
+import { StepSubRuns } from '../components/StepSubRuns';
 import { SubRunsBlock } from '../components/SubRunsBlock';
 import { RunGraphPanel } from '../components/RunGraphPanel';
 import { ReadFailure } from '../components/ReadFailure';
@@ -18,16 +19,23 @@ import { RunStartedLine, RunFinishedLine } from '../components/RunLifecycle';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useRunStreamSSE } from '../lib/sse';
 import { providerEventStore, useRunProviderEvents } from '../lib/provider-events';
-import { buildRunLog, LOG_FILTERS, type LogFilter } from '../lib/run-log';
-import { useEntity, invalidate, type EntityView } from '../store/cache';
+import { useBrowserPreference } from '../lib/browser-preference';
+import { buildRunLog, LOG_FILTERS, type RunLog } from '../lib/run-log';
+import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { projectPath, runMessageConversationId } from '../primitives/run';
+import {
+  hasEnded,
+  projectPath,
+  runMessageConversationId,
+  type WaitingStep,
+} from '../primitives/run';
 import { isRunLive } from '../lib/run-status';
 import { foldNodeRuns } from '../primitives/event';
+import { isWithin } from '../lib/loop-rounds';
 import type { Message } from '../primitives/message';
 import type { Project } from '../primitives/project';
-import type { ArtifactFile } from '../skills/runs';
+import type { RunArtifacts } from '../skills/runs';
 
 type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
 
@@ -45,50 +53,21 @@ type RunDetailView = Awaited<ReturnType<typeof skill.getRun>>;
  * answer it in place.
  *
  * Updates flow through SSE (lib/sse.ts) with a 30s safety-net refetch
- * for runs that are still running/paused, and for a failed run while its restart is open.
+ * for runs that are still running/paused or have a sub-run that has not ended, and for a failed run
+ * while something does its work again.
  */
 const TOGGLE_KEYS = {
   system: 'archon.console.showSystem',
   fullPaths: 'archon.console.showFullPaths',
 } as const;
+/** The stored values of a toggle: on and off. */
+const TOGGLE = ['1', '0'] as const;
 const LOG_FILTER_KEY = 'archon.console.logFilter';
 
 const NEAR_BOTTOM_PX = 120;
 
-function readToggle(key: string, defaultOn: boolean): boolean {
-  try {
-    const stored = localStorage.getItem(key);
-    if (stored === null) return defaultOn;
-    return stored === '1';
-  } catch {
-    return defaultOn;
-  }
-}
-
-function writeToggle(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
-}
-
-function readLogFilter(): LogFilter {
-  try {
-    const stored = localStorage.getItem(LOG_FILTER_KEY);
-    return LOG_FILTERS.find(f => f === stored) ?? 'all';
-  } catch {
-    return 'all';
-  }
-}
-
-function writeLogFilter(value: LogFilter): void {
-  try {
-    localStorage.setItem(LOG_FILTER_KEY, value);
-  } catch {
-    /* ignore */
-  }
-}
+/** One array while the run is not read, so that nothing built from it is built again. */
+const NO_ROUNDS: RunDetailView['loopRounds'] = [];
 
 interface RunDetailKeymap {
   goBack: () => void;
@@ -186,19 +165,22 @@ function useRunDetailData(runId: string | undefined) {
   // may have missed terminal events in the meantime. A 30s heartbeat refetch
   // while status is non-terminal catches that without being polling proper —
   // it stops the moment the run hits a terminal state. A failed run's page keeps it
-  // while a restart of the run is open: the restart's events do not name this run, so
-  // nothing else would bring Resume back once that restart ends or is withdrawn.
+  // while something does its work again (`repair`): the repairing run's events do not name
+  // this run, so nothing else would bring Resume back once that run fails or is cancelled,
+  // or what waits is withdrawn, or say that nothing is left to do once it completes. A run can
+  // also end before a sub-run it could not stop, whose status the page shows.
   const status = detail?.run.status;
   const live =
     status === 'running' ||
     status === 'paused' ||
-    (detail !== undefined && detail !== null && restartReplacing(detail.run) !== undefined);
+    Boolean(detail?.run.repair) ||
+    (detail?.subRuns?.some(subRun => !hasEnded(subRun.status)) ?? false);
   useEffect(() => {
     if (runId === undefined) return;
     if (!live) return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
-      invalidate(K.railAttention);
+      invalidate(K.attention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }
@@ -211,15 +193,17 @@ function useRunDetailData(runId: string | undefined) {
 
   // Surface the artifact count on the tab even when the user hasn't visited
   // the panel yet. Cheap call — the server walks one directory.
-  const { data: artifactFiles } = useEntity<ArtifactFile[]>(
+  const { data: artifacts } = useEntity<RunArtifacts>(
     runId !== undefined ? K.artifacts(runId) : 'noop:no-run-id',
     () =>
-      runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
+      runId !== undefined
+        ? skill.listRunArtifacts(runId)
+        : Promise.resolve({ files: [], unreadable: [] })
   );
 
   const stuck = useStuckRun(detail?.run);
 
-  return { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck };
+  return { detail, detailRead, projectId, projectRead, messages, artifacts, stuck };
 }
 
 function JumpToBottom({
@@ -263,6 +247,29 @@ function SubRunsGate({ run }: { run: RunDetailView['run'] }): ReactElement | nul
   );
 }
 
+/** The sub-runs no step of the log shows, or, for null, that the server could not read any. */
+function OtherSubRuns({
+  subRuns,
+  projectId,
+}: {
+  subRuns: RunLog['otherSubRuns'];
+  projectId: string | null;
+}): ReactElement | null {
+  if (subRuns === null)
+    return (
+      <p className="py-2 text-console-12 text-warning">
+        The sub-runs of this run could not be read.
+      </p>
+    );
+  if (subRuns.length === 0) return null;
+  return (
+    <section className="py-2">
+      <h2 className="text-console-12 font-semibold text-text-primary">Other sub-runs</h2>
+      <StepSubRuns subRuns={subRuns} projectId={projectId} />
+    </section>
+  );
+}
+
 /**
  * The attention wait answered in place, with the same panel and API call as the
  * runs page's banner, so a person who opened the run does not have to go back.
@@ -284,62 +291,20 @@ function AttentionGate({ run }: { run: RunDetailView['run'] }): ReactElement | n
   );
 }
 
-interface RunGraphViewProps {
-  run: RunDetailView['run'];
-  nodes: RunDetailView['nodes'];
-  projectId: string | undefined;
-  projectRead: EntityView<Project | null>;
-  selectedNodeId: string | null;
-  onNodeSelect: (nodeId: string) => void;
-}
-
-/** The graph needs the project's checkout to read the workflow; until then, say why it is missing. */
-function RunGraphView({
-  run,
-  nodes,
-  projectId,
-  projectRead: { data: project, error, refetch },
-  selectedNodeId,
-  onNodeSelect,
-}: RunGraphViewProps): ReactElement {
-  return (
-    <>
-      {error && (
-        <div className="p-6">
-          <ReadFailure retry={refetch}>Could not load project: {error.message}</ReadFailure>
-        </div>
-      )}
-      {project ? (
-        <RunGraphPanel
-          workflowName={run.workflow}
-          projectCwd={project.path}
-          nodes={nodes}
-          live={isRunLive(run)}
-          selectedNodeId={selectedNodeId}
-          onNodeSelect={onNodeSelect}
-        />
-      ) : !error ? (
-        <div className="p-6 text-console-12 text-text-tertiary">
-          {projectId === undefined
-            ? 'This run has no project. Its logs and artifacts are available in the other views.'
-            : 'Loading project…'}
-        </div>
-      ) : null}
-    </>
-  );
+/** Where a paused run waits; null for a run that does not. */
+function waitingStepOf(run: RunDetailView['run'] | undefined): WaitingStep | null {
+  return run?.status === 'paused' ? (run.wait ?? null) : null;
 }
 
 export function RunDetailPage(): ReactElement {
   const { runId } = useParams<{ projectId: string; runId: string }>();
   const navigate = useNavigate();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [logFilter, setLogFilter] = useState<LogFilter>(readLogFilter);
-  const [showSystem, setShowSystem] = useState<boolean>(() =>
-    readToggle(TOGGLE_KEYS.system, false)
-  );
-  const [showFullPaths, setShowFullPaths] = useState<boolean>(() =>
-    readToggle(TOGGLE_KEYS.fullPaths, false)
-  );
+  const [logFilter, setLogFilter] = useBrowserPreference(LOG_FILTER_KEY, LOG_FILTERS, 'all');
+  const [systemChoice, setSystemChoice] = useBrowserPreference(TOGGLE_KEYS.system, TOGGLE, '0');
+  const showSystem = systemChoice === '1';
+  const [pathsChoice, setPathsChoice] = useBrowserPreference(TOGGLE_KEYS.fullPaths, TOGGLE, '0');
+  const showFullPaths = pathsChoice === '1';
 
   // Hoisted above any early returns so the hook order stays stable.
   const scrollToNode = useCallback((nodeId: string): boolean => {
@@ -364,7 +329,7 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailRead, projectId, projectRead, messages, artifactFiles, stuck } =
+  const { detail, detailRead, projectId, projectRead, messages, artifacts, stuck } =
     useRunDetailData(runId);
   const { error: detailError, refetch: retryRun } = detailRead;
 
@@ -387,39 +352,62 @@ export function RunDetailPage(): ReactElement {
     for (const node of nodeOptions) providerEventStore.load(runId, node.id);
   }, [runId, nodeOptions]);
 
-  const { view, selectedNodeId, select } = useRunDetailSelection(
+  const loopRounds = detail?.loopRounds ?? NO_ROUNDS;
+  const { view, selectedNodeId, round, select } = useRunDetailSelection(
     nodeOptions,
+    loopRounds,
     detail !== undefined && detail !== null
   );
 
   // One build feeds both the stream and the toolbar counts, so they cannot disagree.
-  const runStatus = detail?.run.status;
-  const waitingNodeId = runStatus === 'paused' ? (detail?.run.wait?.nodeId ?? null) : null;
+  const waitingStep = waitingStepOf(detail?.run);
   const log = useMemo(
     () =>
       buildRunLog({
         messages: messages ?? [],
         events: detail?.events ?? [],
         nodes: detail?.nodes ?? [],
+        loopRounds,
+        round,
+        subRuns: detail?.subRuns ?? null,
         providerEvents,
         knownPaths: detail?.knownPaths ?? [],
         selectedNodeId,
         filter: logFilter,
         showSystem,
-        waitingNodeId,
+        waitingNodeId: waitingStep?.nodeId ?? null,
       }),
     [
       messages,
       detail?.events,
       detail?.nodes,
+      detail?.subRuns,
       detail?.knownPaths,
+      loopRounds,
+      round,
       providerEvents,
       selectedNodeId,
       logFilter,
       showSystem,
-      waitingNodeId,
+      waitingStep,
     ]
   );
+
+  // With a round chosen the log has only its steps, so the filter offers no others.
+  const shownNodes = useMemo(
+    () =>
+      round === null
+        ? nodeOptions
+        : nodeOptions.filter(option =>
+            loopRounds.some(
+              r => isWithin(r.loop_group_path, round) && r.nodes.some(n => n.node_id === option.id)
+            )
+          ),
+    [nodeOptions, loopRounds, round]
+  );
+
+  // Kept here, so that the graph opens as it was left after a look at another tab.
+  const [openBoxes, setOpenBoxes] = useState<ReadonlyMap<string, boolean>>(new Map());
 
   // Follow intent belongs to user navigation, not post-render geometry. Content
   // growth can make a pinned viewport look detached before an effect measures it.
@@ -496,24 +484,13 @@ export function RunDetailPage(): ReactElement {
     if (projectId !== undefined) navigate(projectPath(projectId));
     else navigate('/console');
   }, [navigate, projectId]);
-  const selectView = useCallback(
-    (next: DetailView): void => select(next, selectedNodeId),
-    [select, selectedNodeId]
-  );
+  const selectView = useCallback((next: DetailView): void => select({ view: next }), [select]);
   const cycleLogFilter = useCallback((): void => {
-    setLogFilter(v => {
-      const next = LOG_FILTERS[(LOG_FILTERS.indexOf(v) + 1) % LOG_FILTERS.length];
-      writeLogFilter(next);
-      return next;
-    });
-  }, []);
+    setLogFilter(LOG_FILTERS[(LOG_FILTERS.indexOf(logFilter) + 1) % LOG_FILTERS.length]);
+  }, [logFilter, setLogFilter]);
   const toggleSystem = useCallback((): void => {
-    setShowSystem(v => {
-      const next = !v;
-      writeToggle(TOGGLE_KEYS.system, next);
-      return next;
-    });
-  }, []);
+    setSystemChoice(showSystem ? '0' : '1');
+  }, [showSystem, setSystemChoice]);
   useRunDetailKeymap({
     goBack,
     selectView,
@@ -548,26 +525,23 @@ export function RunDetailPage(): ReactElement {
       view={view}
       onChangeView={selectView}
       logFilter={logFilter}
-      onChangeLogFilter={next => {
-        setLogFilter(next);
-        writeLogFilter(next);
-      }}
+      onChangeLogFilter={setLogFilter}
       showFullPaths={showFullPaths}
       onToggleFullPaths={next => {
-        setShowFullPaths(next);
-        writeToggle(TOGGLE_KEYS.fullPaths, next);
+        setPathsChoice(next ? '1' : '0');
       }}
       showSystem={showSystem}
       onToggleSystem={next => {
-        setShowSystem(next);
-        writeToggle(TOGGLE_KEYS.system, next);
+        setSystemChoice(next ? '1' : '0');
       }}
       toolCallCount={log.toolCallCount}
       messageCount={log.messageCount}
-      artifactCount={artifactFiles?.length ?? null}
-      nodeOptions={nodeOptions}
+      artifactCount={artifacts?.files.length ?? null}
+      nodeOptions={shownNodes}
       selectedNodeId={selectedNodeId}
-      onSelectNode={next => select(view, next)}
+      onSelectNode={node => select({ node })}
+      round={round}
+      onClearRound={() => select({ round: null })}
     />
   );
 
@@ -593,11 +567,14 @@ export function RunDetailPage(): ReactElement {
                   showSystem={showSystem}
                   fullPaths={showFullPaths}
                   knownPaths={detail.knownPaths}
+                  projectId={run.projectId}
                   live={
                     stuck === undefined && (run.status === 'running' || run.status === 'paused')
                   }
                 />
               </div>
+
+              <OtherSubRuns subRuns={log.otherSubRuns} projectId={run.projectId} />
 
               <RunFinishedLine run={run} />
 
@@ -616,17 +593,30 @@ export function RunDetailPage(): ReactElement {
     graph: (
       <>
         <div className="px-6">{toolbar}</div>
-        <RunGraphView
-          run={run}
-          nodes={nodes}
-          projectId={projectId}
-          projectRead={projectRead}
-          selectedNodeId={selectedNodeId}
-          onNodeSelect={(nodeId): void => {
-            pendingNodeIdRef.current = nodeId;
-            select('log', nodeId);
-          }}
-        />
+        {projectId === undefined ? (
+          // The server resolves a run's workflow through its project, so there is no graph to ask for.
+          <div className="p-6 text-console-12 text-text-tertiary">
+            This run has no project. Its logs and artifacts are available in the other views.
+          </div>
+        ) : (
+          <RunGraphPanel
+            runId={runId}
+            knownPaths={detail.knownPaths}
+            nodes={nodes}
+            loopRounds={loopRounds}
+            round={round}
+            onRoundChange={next => select({ round: next, node: null })}
+            waitingStep={waitingStep}
+            openBoxes={openBoxes}
+            onToggleBox={(key, open) => setOpenBoxes(boxes => new Map(boxes).set(key, open))}
+            live={isRunLive(run)}
+            selectedNodeId={selectedNodeId}
+            onNodeSelect={(nodeId, inRound): void => {
+              pendingNodeIdRef.current = nodeId;
+              select({ view: 'log', node: nodeId, round: inRound });
+            }}
+          />
+        )}
       </>
     ),
     artifacts: (
@@ -650,6 +640,7 @@ export function RunDetailPage(): ReactElement {
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
+        {stuck === undefined ? <AnsweredRunNotice run={run} className="mx-7.5 mb-3" /> : null}
         <RunPageActions key={run.id} run={run} stuck={stuck} />
       </section>
     </StreamContextProvider>

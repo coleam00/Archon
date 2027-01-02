@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, it, expect } from 'bun:test';
-import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
+import { isAgentNode, isLoopNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow, type ParseResult } from '../loader';
 import { resolveWorkflow } from '../graph-plan';
@@ -136,153 +136,123 @@ nodes:
   });
 
   for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
-    for (const selector of ['loop', 'outcome']) {
-      const parseSelected = (output_format: Record<string, unknown>, field = 'done') =>
-        parseWorkflow(
-          Bun.YAML.stringify({
-            name: 'composed-selector',
-            description: 'Composed boolean selector contract',
-            ...(selector === 'outcome' ? { returns: { node: 'result', outcome: field } } : {}),
-            nodes: [
-              {
-                id: 'result',
-                ...(selector === 'loop'
-                  ? { loop: { prompt: 'work', until_field: field, max_iterations: 2 } }
-                  : { prompt: 'work' }),
-                output_format,
-              },
-            ],
-          }),
-          'composed-selector.yaml'
-        );
-      const branch = {
-        type: 'object',
-        properties: { done: { type: 'boolean' } },
-        required: ['done'],
-      };
-      it(`accepts required ${keyword} booleans for ${selector} selectors`, () => {
-        for (const schema of [
-          { [keyword]: [branch] },
-          { type: 'object', properties: branch.properties, [keyword]: [{ required: ['done'] }] },
-          {
-            [keyword]: [
-              { ...branch, properties: { done: { type: 'boolean', const: true } } },
-              { ...branch, properties: { done: { type: 'boolean', const: false } } },
-            ],
-          },
-          { allOf: [{ type: 'object', required: ['done'] }, { properties: branch.properties }] },
-          { type: 'object', required: ['done'], [keyword]: [{ properties: branch.properties }] },
-          {
-            allOf: [
-              { type: 'object' },
-              { [keyword]: [{ properties: branch.properties, required: ['done'] }] },
-            ],
-          },
-          {
-            type: 'object',
-            properties: { done: { [keyword]: [{ type: 'boolean' }] } },
-            required: ['done'],
-          },
-        ]) {
-          expect(parseSelected(schema).error).toBeNull();
-        }
-      });
-      it(`handles boolean-schema branches in ${keyword} ${selector} selectors`, () => {
-        const neutral = keyword === 'allOf';
-        for (const schema of [
-          { [keyword]: [branch, neutral] },
-          {
-            type: 'object',
-            properties: branch.properties,
-            [keyword]: [{ required: ['done'] }, neutral],
-          },
-          {
-            type: 'object',
-            required: ['done'],
-            properties: { done: { [keyword]: [{ type: 'boolean' }, neutral] } },
-          },
-        ]) {
-          expect(parseSelected(schema).error).toBeNull();
-        }
-      });
-      if (keyword !== 'allOf') {
-        it(`rejects unconstrained and union-typed ${keyword} ${selector} alternatives`, () => {
-          for (const property of [{}, { type: ['boolean', 'string'] }]) {
-            for (const schema of [
-              { [keyword]: [branch, { ...branch, properties: { done: property } }] },
-              { ...branch, properties: { done: { [keyword]: [{ type: 'boolean' }, property] } } },
-              { allOf: [{ [keyword]: [branch, { ...branch, properties: { done: property } }] }] },
-            ]) {
-              const result = parseSelected(schema);
-              expect(result.workflow).toBeNull();
-              expect(result.error?.error).toContain('boolean');
-            }
-          }
-          expect(parseSelected({ [keyword]: [branch, true] }).workflow).toBeNull();
-          expect(parseSelected({ allOf: [branch, { [keyword]: [true, false] }] }).error).toBeNull();
-        });
+    const parseSelected = (output_format: Record<string, unknown>, field = 'done') =>
+      parseWorkflow(
+        Bun.YAML.stringify({
+          name: 'composed-selector',
+          description: 'Composed boolean selector contract',
+          returns: { node: 'result', outcome: field },
+          nodes: [{ id: 'result', prompt: 'work', output_format }],
+        }),
+        'composed-selector.yaml'
+      );
+    const branch = {
+      type: 'object',
+      properties: { done: { type: 'boolean' } },
+      required: ['done'],
+    };
+    it(`accepts required ${keyword} booleans for outcome selectors`, () => {
+      for (const schema of [
+        { [keyword]: [branch] },
+        { type: 'object', properties: branch.properties, [keyword]: [{ required: ['done'] }] },
+        {
+          [keyword]: [
+            { ...branch, properties: { done: { type: 'boolean', const: true } } },
+            { ...branch, properties: { done: { type: 'boolean', const: false } } },
+          ],
+        },
+        { allOf: [{ type: 'object', required: ['done'] }, { properties: branch.properties }] },
+        { type: 'object', required: ['done'], [keyword]: [{ properties: branch.properties }] },
+        {
+          allOf: [
+            { type: 'object' },
+            { [keyword]: [{ properties: branch.properties, required: ['done'] }] },
+          ],
+        },
+        {
+          type: 'object',
+          properties: { done: { [keyword]: [{ type: 'boolean' }] } },
+          required: ['done'],
+        },
+      ]) {
+        expect(parseSelected(schema).error).toBeNull();
       }
-      it(`rejects ${keyword} ${selector} selectors with type arrays excluding boolean`, () => {
-        for (const type of [['string'], ['string', 'null']]) {
+    });
+    it(`handles boolean-schema branches in ${keyword} selectors`, () => {
+      const neutral = keyword === 'allOf';
+      for (const schema of [
+        { [keyword]: [branch, neutral] },
+        {
+          type: 'object',
+          properties: branch.properties,
+          [keyword]: [{ required: ['done'] }, neutral],
+        },
+        {
+          type: 'object',
+          required: ['done'],
+          properties: { done: { [keyword]: [{ type: 'boolean' }, neutral] } },
+        },
+      ]) {
+        expect(parseSelected(schema).error).toBeNull();
+      }
+    });
+    if (keyword !== 'allOf') {
+      it(`rejects unconstrained and union-typed ${keyword} alternatives`, () => {
+        for (const property of [{}, { type: ['boolean', 'string'] }]) {
           for (const schema of [
-            { ...branch, properties: { done: { type } }, [keyword]: [{}] },
-            { [keyword]: [{ ...branch, properties: { done: { type } } }] },
-            { ...branch, properties: { done: { [keyword]: [{ type }] } } },
+            { [keyword]: [branch, { ...branch, properties: { done: property } }] },
+            { ...branch, properties: { done: { [keyword]: [{ type: 'boolean' }, property] } } },
+            { allOf: [{ [keyword]: [branch, { ...branch, properties: { done: property } }] }] },
           ]) {
             const result = parseSelected(schema);
             expect(result.workflow).toBeNull();
             expect(result.error?.error).toContain('boolean');
           }
         }
-      });
-      if (selector === 'loop' && keyword === 'allOf') {
-        it('preserves plain type arrays and allOf type arrays that permit booleans', () => {
-          for (const type of [['string'], ['boolean'], ['boolean', 'string']]) {
-            expect(parseSelected({ ...branch, properties: { done: { type } } }).error).toBeNull();
-          }
-          for (const type of [['boolean'], ['boolean', 'string']]) {
-            for (const schema of [
-              { ...branch, properties: { done: { type } }, allOf: [{}] },
-              { allOf: [{ ...branch, properties: { done: { type } } }] },
-              { ...branch, properties: { done: { allOf: [{ type }] } } },
-            ]) {
-              expect(parseSelected(schema).error).toBeNull();
-            }
-          }
-        });
-      }
-      it(`rejects optional, undeclared and non-boolean ${keyword} ${selector} selectors`, () => {
-        const rejected: [Record<string, unknown>, string, string][] = [
-          [{ [keyword]: [{ ...branch, required: [] }] }, 'done', 'required'],
-          [{ [keyword]: [branch] }, 'missing', 'not declared'],
-          [
-            { [keyword]: [{ ...branch, properties: { done: { type: 'string' } } }] },
-            'done',
-            'boolean',
-          ],
-        ];
-        if (keyword !== 'allOf') {
-          rejected.push(
-            [
-              { [keyword]: [branch, { type: 'string' }] },
-              'done',
-              selector === 'outcome' ? 'object' : 'required',
-            ],
-            [{ [keyword]: [branch, { ...branch, required: [] }] }, 'done', 'required'],
-            [
-              { [keyword]: [branch, { ...branch, properties: { done: { type: 'string' } } }] },
-              'done',
-              'boolean',
-            ]
-          );
-        }
-        for (const [schema, field, message] of rejected) {
-          const result = parseSelected(schema, field);
-          expect(result.workflow).toBeNull();
-          expect(result.error?.error).toContain(message);
-        }
+        expect(parseSelected({ [keyword]: [branch, true] }).workflow).toBeNull();
+        expect(parseSelected({ allOf: [branch, { [keyword]: [true, false] }] }).error).toBeNull();
       });
     }
+    it(`rejects ${keyword} selectors with type arrays excluding boolean`, () => {
+      for (const type of [['string'], ['string', 'null']]) {
+        for (const schema of [
+          { ...branch, properties: { done: { type } }, [keyword]: [{}] },
+          { [keyword]: [{ ...branch, properties: { done: { type } } }] },
+          { ...branch, properties: { done: { [keyword]: [{ type }] } } },
+        ]) {
+          const result = parseSelected(schema);
+          expect(result.workflow).toBeNull();
+          expect(result.error?.error).toContain('boolean');
+        }
+      }
+    });
+    it(`rejects optional, undeclared and non-boolean ${keyword} selectors`, () => {
+      const rejected: [Record<string, unknown>, string, string][] = [
+        [{ [keyword]: [{ ...branch, required: [] }] }, 'done', 'required'],
+        [{ [keyword]: [branch] }, 'missing', 'not declared'],
+        [
+          { [keyword]: [{ ...branch, properties: { done: { type: 'string' } } }] },
+          'done',
+          'boolean',
+        ],
+      ];
+      if (keyword !== 'allOf') {
+        rejected.push(
+          [{ [keyword]: [branch, { type: 'string' }] }, 'done', 'object'],
+          [{ [keyword]: [branch, { ...branch, required: [] }] }, 'done', 'required'],
+          [
+            { [keyword]: [branch, { ...branch, properties: { done: { type: 'string' } } }] },
+            'done',
+            'boolean',
+          ]
+        );
+      }
+      for (const [schema, field, message] of rejected) {
+        const result = parseSelected(schema, field);
+        expect(result.workflow).toBeNull();
+        expect(result.error?.error).toContain(message);
+      }
+    });
   }
 
   it.each([
@@ -401,33 +371,56 @@ nodes:
     expect(error?.error).toContain('collector node');
   });
 
-  it('rejects a loop_group because its declared output format is ignored at runtime', () => {
-    const { workflow, error } = parseWorkflow(
+  // A loop's output is its one output node's, so its contract is that node's.
+  const LOOP = (nodes: string, returns = 'returns: { node: rounds, outcome: green }') =>
+    parseWorkflow(
       `
-name: loop-group-outcome
-description: invalid outcome over a raw loop group result
-returns: { node: group, outcome: green }
+name: loop-outcome
+description: a loop whose last round decides
+${returns}
 nodes:
-  - id: group
-    output_format:
-      type: object
-      properties:
-        green: { type: boolean }
-      required: [green]
-    loop_group:
+  - id: rounds
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:
-        - id: author
-          prompt: author a result
+${nodes}
+  - id: after
+    depends_on: [rounds]
+    bash: echo $rounds.output.green
 `,
-      'loop-group-outcome.yaml'
+      'loop-outcome.yaml'
     );
+  const JUDGE = `
+        - id: judge
+          prompt: judge
+          output_format:
+            type: object
+            properties: { green: { type: boolean }, why: { type: string, minLength: 1 } }
+            required: [green, why]`;
 
+  it('takes the contract of a loop from its one output node, past an attention wait', () => {
+    const summary = 'returns: { node: rounds, outcome: green, summary: why }';
+    expect(LOOP(JUDGE, summary).error).toBeNull();
+    const asked = `${JUDGE}
+        - id: ask
+          depends_on: [judge]
+          wait: { attention: 'Again? $judge.output.why' }`;
+    expect(LOOP(asked).error).toBeNull();
+  });
+
+  it.each([
+    ['declares no schema', '\n        - { id: judge, prompt: judge }', 'green'],
+    ['is one of two output nodes', `${JUDGE}\n        - { id: other, bash: echo }`, 'green'],
+  ])('refuses a loop whose output node %s', (_case, nodes, field) => {
+    const { workflow, error } = LOOP(nodes);
     expect(workflow).toBeNull();
-    expect(error?.error).toContain('loop_group');
-    expect(error?.error).toContain('raw text');
-    expect(error?.error).toContain('collector node');
+    expect(error?.error).toContain(`'${field}'`);
+  });
+
+  it('refuses a field the output node of a loop does not declare', () => {
+    const { error } = LOOP(JUDGE.replaceAll('green', 'ready'), '');
+    expect(error?.error).toContain('$rounds.output.green');
   });
 });
 
@@ -484,7 +477,7 @@ nodes:${node}
     };
     expect(parseItemAsks([ask])).toEqual({ asks: [ask] });
     expect(parseItemAsks([{ ...ask, recommendation: { option: 'keep', why: 'x' } }])).toEqual({
-      problem: "[0].recommendation.option names 'keep', which is not one of the ask's options",
+      problems: ["[0].recommendation.option names 'keep', which is not one of the ask's options"],
     });
     expect(findPreparedStrictSchemaIssues(itemAsksJsonSchema())).toEqual([]);
   });
@@ -551,22 +544,25 @@ nodes:${node}
     );
   });
 
-  it('refuses a loop_group returns node, as returns.outcome does', () => {
-    const { error } = parseAsks(
-      'returns: { node: group, asks: asks }',
-      `
-  - id: group
-    output_format:
-      type: object
-      properties: {}
-    loop_group:
+  it('takes the asks of a loop from its output node, and refuses them on the loop itself', () => {
+    const rounds = (loopAsks: string) =>
+      parseAsks(
+        'returns: { node: rounds, asks: asks }',
+        `
+  - id: rounds${loopAsks}
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:
         - id: author
-          prompt: author a result`
-    );
-    expect(error?.error).toContain("returns.asks: 'asks' cannot select loop_group node 'group'");
+          prompt: author a result
+          output_format:
+            type: object
+            properties: { done: { type: boolean } }
+            required: [done]`
+      );
+    expect(rounds('').error).toBeNull();
+    expect(rounds('\n    asks: true').error?.error).toContain('asks: true is not supported');
   });
 });
 
@@ -731,7 +727,7 @@ nodes:
     );
     const unnamed = { ...ask, options, other: false as const };
     expect(opened).toEqual({ asks: [{ ...unnamed, name: 'route' }, unnamed, unnamed] });
-    if ('problem' in opened) throw new Error(opened.problem);
+    if ('problems' in opened) throw new Error(opened.problems.join('; '));
     expect(storedItemAskSchema.parse(opened.asks[0])).toEqual(opened.asks[0]);
   });
 
@@ -767,7 +763,9 @@ nodes:
       expect([name, 'asks' in parseItemAsks([asked(name)], { names: true })]).toEqual([name, ok]);
     }
     expect(parseItemAsks([asked('@scope/pkg'), asked('@scope/pkg')], { names: true })).toEqual({
-      problem: "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+      problems: [
+        "[1].name '@scope/pkg' is already the name of another ask; each name is used once",
+      ],
     });
   });
 
@@ -778,7 +776,7 @@ nodes:
       { id: 'take-as-is', does: 'd', cost: 'c' },
     ];
     expect(parseItemAsks([named, named], { names: ['route'], options })).toEqual({
-      problem: "[1].name 'route' is already the name of another ask; each name is used once",
+      problems: ["[1].name 'route' is already the name of another ask; each name is used once"],
     });
   });
 
@@ -890,16 +888,16 @@ nodes:${nodes}
   it('gives a loop body node the schema too', () => {
     const { workflow, error } = parse(`
   - id: verdict
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: 'true'
       nodes:${VERDICT.replace('id: verdict', 'id: judge').replaceAll('\n', '\n    ')}`);
     expect(error).toBeNull();
     if (workflow === null) throw new Error('Expected the workflow to load');
     const resolved = resolveWorkflow(workflow);
-    const group = resolved.nodes.find(node => node.id === 'verdict');
-    if (group === undefined || !isLoopGroupNode(group)) throw new Error('Expected the group');
-    const body = group.loop_group.nodes.find(node => node.id === 'judge');
+    const loop = resolved.nodes.find(node => node.id === 'verdict');
+    if (loop === undefined || !isLoopNode(loop)) throw new Error('Expected the loop');
+    const body = loop.loop.nodes.find(node => node.id === 'judge');
     expect(body?.output_format?.properties).toHaveProperty(
       'asks',
       itemAsksJsonSchema(workflow.result)
@@ -1220,19 +1218,19 @@ nodes:
     expect(error?.error).toContain("Node 'b' declares an output_format that cannot be compiled");
   });
 
-  it('does not compile the inert output_format on a loop_group itself', () => {
-    // The group's own schema governs nothing (warned and ignored), so a dangling $ref
+  it('does not compile the inert output_format on a loop itself', () => {
+    // The loop's own schema governs nothing (warned and ignored), so a dangling $ref
     // there must not reject the file; only enforced schemas are compiled at load.
     const result = parseWorkflow(
       `
 name: inert-group-schema
-description: A loop_group whose own schema is inert
+description: A loop whose own schema is inert
 nodes:
   - id: group
     output_format:
       type: object
       properties: { done: { $ref: '#/$defs/missing' } }
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 1
       nodes:
@@ -1245,14 +1243,14 @@ nodes:
     expect(result.workflow?.nodes).toHaveLength(1);
   });
 
-  it('rejects an uncompilable output_format on a loop_group body node', () => {
+  it('rejects an uncompilable output_format on a loop body node', () => {
     const { workflow, error } = parseWorkflow(
       `
 name: broken-body-contract
 description: a body node runs its own turn, so its schema must compile too
 nodes:
   - id: refine
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: 'true'
       nodes:

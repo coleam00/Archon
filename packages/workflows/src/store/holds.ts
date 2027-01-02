@@ -23,11 +23,11 @@ export type ConditionInput =
   | { kind: 'item_landed'; key: string }
   | { kind: 'pull_request_merged'; pullRequest: string; answer: PullRequestAnswer };
 
-/** A pull request to read, with the credential of the project whose item waits for it. */
+/** A pull request to read, with the credential of the project whose item it is read for. */
 export interface DuePullRequest {
   pullRequest: string;
   projectKey: string;
-  /** Whether a condition names it itself, and not only an awaited item's recorded change. */
+  /** Whether a condition names it itself, and it is not only an item's recorded change. */
   named: boolean;
 }
 
@@ -55,9 +55,10 @@ export interface IHoldStore {
   }): Promise<{ hold: Hold; alreadySet: boolean }>;
   /**
    * The conditions that need a person: each that can no longer be met, and each that waits for a
-   * pull request whose reads keep failing for a cause the forge does not call temporary.
+   * pull request whose reads keep failing for a cause the forge does not call temporary. With
+   * `itemId`, those on that item.
    */
-  listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]>;
+  listUnmetHolds(itemId?: string): Promise<{ hold: Hold; cause: UnmetHoldCause }[]>;
   /**
    * Hold the item until what `until` names is so (`readCondition`). It is kept beside a hold set
    * with `setHold` and beside other conditions; the same condition set again is kept as it was.
@@ -78,10 +79,11 @@ export interface IHoldStore {
    */
   liftMetHolds(): Promise<Hold[]>;
   /**
-   * The pull requests to read now, oldest wait first: what a condition waits for, and the
-   * recorded change of each item an awaited item has yet to land through. One read less than a
-   * minute ago, or backing off after a failure, is left out. It also forgets every pull request
-   * nothing waits for any more.
+   * The pull requests to read now. First, oldest wait first, what a condition waits for, and the
+   * recorded change of each item an awaited item has yet to land through: one read less than a
+   * minute ago, or backing off after a failure, is left out. Then a few of the recorded changes
+   * of other items with no merge, no live step and no end that holds, each at most once an hour.
+   * It also forgets every pull request it no longer has a reason to read.
    */
   duePullRequests(now: Date): Promise<DuePullRequest[]>;
   /**

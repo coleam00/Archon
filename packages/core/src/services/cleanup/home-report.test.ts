@@ -29,10 +29,7 @@ import type { StoreInspection } from './store-inspection';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
-    key,
-    process.env[key],
-  ])
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'].map(key => [key, process.env[key]])
 );
 let home: string;
 let repo: string;
@@ -43,8 +40,6 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = home;
   process.env.ARCHON_DOCKER = '';
   process.env.WORKSPACE_PATH = '';
-  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
-  process.env.DATABASE_URL = '';
   repo = join(getArchonWorkspacesPath(), 'owner', 'repo');
   other = join(getArchonWorkspacesPath(), 'owner', 'other');
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 14\n');
@@ -113,6 +108,7 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
   const inspection: StoreInspection = {
     kind: 'sqlite',
     store: {
+      canBeShared: () => false,
       getProjectByKey: async () => null,
       listRunFilesRetention: async days => {
         const past = runs.filter(run => run.ended > days);
@@ -130,6 +126,9 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
       countRunEventsPastRetention: async () => ({ kind: 'events', events: 9 }),
       deleteRunEventsPastRetention: async () => ({ kind: 'events', events: 9, next: null }),
       getCodebase: async () => null,
+      findStart: async () => null,
+      getStartReceipt: async () => null,
+      getResourceStartRequest: async () => null,
       getWorkflowRun: async runId =>
         Array.from({ length: 20 }, (_, n) => id(n + 1)).includes(runId)
           ? ({ id: runId } as never)
@@ -381,6 +380,75 @@ test('with retention off nothing is eligible, and orphans are still shown', asyn
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a folder locked by a run the next pass frees is measured and not reported as unread; one of a run not yet due is',
+  async () => {
+    const locked = (run: string) => join(getRunArtifactsDirForRoot(repo, run), 'locked');
+    await file(join(locked(id(1)), 'inside.txt'), 700);
+    const due = await lstatSum(getRunArtifactsDirForRoot(repo, id(1)));
+    const whole = await lstatSum(join(repo, 'artifacts'));
+    await chmod(locked(id(1)), 0o600);
+    const runs = [{ n: 1, root: repo, ended: 30 }];
+    const { inspection } = inspectionOf(runs);
+
+    const report = await readHomeReport(inspection);
+    expect(report.failed).toEqual([]);
+    expect(report.totals.artifacts).toMatchObject({ total: whole, eligible: due, complete: true });
+    expect(report.projects.map(project => project.eligibleRuns)).toEqual([1]);
+
+    await file(join(locked(id(2)), 'inside.txt'), 700);
+    await chmod(locked(id(2)), 0o600);
+    const later = await readHomeReport(
+      inspectionOf([...runs, { n: 2, root: repo, ended: 1 }]).inspection
+    );
+    expect(later.failed.map(({ path }) => path).sort()).toEqual([
+      getRunArtifactsDirForRoot(repo, id(2)),
+      locked(id(2)),
+    ]);
+    expect(later.totals.artifacts).toMatchObject({ eligible: due, complete: false });
+  }
+);
+
+for (const mode of [0o600, 0o000])
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    `a folder of mode ${mode.toString(8)} in a kept run or a worktree costs the report only its own files`,
+    async () => {
+      await file(join(getRunArtifactsDirForRoot(repo, id(1)), 'large.bin'), 50_000);
+      await file(join(repo, 'worktrees', 'large', 'large.bin'), 30_000);
+      const inRun = join(getRunArtifactsDirForRoot(repo, id(2)), 'locked');
+      const inWorktree = join(repo, 'worktrees', 'task', 'locked');
+      for (const name of ['a', 'b', 'c']) {
+        await file(join(inRun, name), 10);
+        await file(join(inWorktree, name), 20);
+      }
+      const artifacts = await lstatSum(join(repo, 'artifacts'));
+      const worktrees = await lstatSum(join(repo, 'worktrees'));
+      const { inspection } = inspectionOf([
+        { n: 1, root: repo, ended: 1 },
+        { n: 2, root: repo, ended: 1 },
+      ]);
+      const before = await readHomeReport(inspection);
+      expect(before.complete).toBe(true);
+
+      for (const folder of [inRun, inWorktree]) await chmod(folder, mode);
+      try {
+        const report = await readHomeReport(inspection);
+        expect(report.totals.artifacts).toMatchObject({ total: artifacts - 30, complete: false });
+        expect(report.totals.worktrees).toMatchObject({ total: worktrees - 60, complete: false });
+        expect(report.total).toBe(before.total - 90);
+        expect(report.complete).toBe(false);
+        for (const folder of [inRun, inWorktree]) {
+          expect(report.failed.filter(({ path }) => path === folder)).toEqual([
+            { path: folder, error: expect.stringContaining('EACCES') },
+          ]);
+          expect((await lstat(folder)).mode & 0o777).toBe(mode);
+        }
+      } finally {
+        for (const folder of [inRun, inWorktree]) await chmod(folder, 0o755);
+      }
+    }
+  );
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
   'a directory that cannot be read leaves the rest of the report, marked incomplete where it belongs',
   async () => {
     await file(getRunLogPathForRoot(repo, id(1)), 200);
@@ -408,24 +476,27 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
 );
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-  'an owner directory that cannot be listed is reported, and the readable owners are still measured',
+  'an owner directory and a project root that cannot be listed are each reported once, and the rest is still measured',
   async () => {
     await file(getRunLogPathForRoot(repo, id(1)), 200);
     const locked = join(getArchonWorkspacesPath(), 'locked');
     await mkdir(join(locked, 'project'), { recursive: true });
     // A file of the home's own, measured in `other` whatever discovery could not read.
     await file(join(home, 'notes.bin'), 1_000_000);
+    await mkdir(other, { recursive: true });
     await chmod(locked, 0o000);
+    await chmod(other, 0o000);
     try {
       const { inspection } = inspectionOf([{ n: 1, root: repo, ended: 30 }]);
       const report = await readHomeReport(inspection);
       expect(report.complete).toBe(false);
-      expect(report.failed.map(failure => failure.path)).toEqual([locked]);
+      expect(report.failed.map(failure => failure.path)).toEqual([locked, other]);
       expect(report.projects.map(project => project.key)).toContain('owner/repo');
       expect(report.totals.logs.eligible).toBe(200);
       expect(report.other).toBeGreaterThan(1_000_000);
     } finally {
       await chmod(locked, 0o755);
+      await chmod(other, 0o755);
     }
   }
 );

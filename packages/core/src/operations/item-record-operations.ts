@@ -10,14 +10,14 @@
  */
 import { InvalidBaseBranchError, validateBranchName } from '@archon/git';
 import { recordForgeMerge } from '@archon/workflows/item-merge-record';
-import { itemChangeSchema } from '@archon/workflows/schemas/item-change';
+import { itemChangeNumberSchema, itemChangeSchema } from '@archon/workflows/schemas/item-change';
 import {
   forgeMergeRecordSchema,
-  itemMergeAtSchema,
   itemMergeChangeSchema,
   itemMergeCommitSchema,
   itemMergeRecordedSchema,
 } from '@archon/workflows/schemas/item-merge';
+import { isoTime } from '@archon/provider-contract/iso-time';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
 import { itemAct } from './item-act';
@@ -85,7 +85,10 @@ const operation = operationOver<ItemRecordDeps>();
 
 /** Record the item's change, writing the item on first use; recording again replaces it. */
 const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
-  input: itemTargetSchema.extend({ change: itemMergeChangeSchema }),
+  input: itemTargetSchema.extend({
+    change: itemMergeChangeSchema,
+    number: itemChangeNumberSchema.optional(),
+  }),
   result: itemChangeSchema,
   refusals: { set: itemChangeRecordRefusals, codes: ['unknown_project', 'project_ambiguous'] },
   run: async (deps, input, actor, via) => {
@@ -97,6 +100,7 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
       projectKey: project.project.key,
       key: input.item,
       change: input.change,
+      number: input.number ?? null,
       fromRun,
     });
     return { ok: true, result };
@@ -105,14 +109,18 @@ const itemChangeRecord = operation(operatorDeclarations.itemChangeRecord, {
 
 /**
  * Record that the item's change merged. Recorded once: a second report keeps the first and
- * returns it with `recorded: false`. Given the branch it landed on, the landing is recorded
+ * returns it with `recorded: false`, and one of the item's current change still makes its pull
+ * request read as merged. Given the branch it landed on, the landing is recorded
  * too when the item has none, by the rule every forge-reported merge follows
  * (`recordForgeMerge`), and `outcome` says what was written.
  */
 const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
   input: itemTargetSchema.extend({
     change: itemMergeChangeSchema,
-    at: itemMergeAtSchema,
+    at: isoTime({
+      offset: true,
+      error: 'must be an ISO time with an offset, such as 2026-11-02T10:00:00Z',
+    }),
     commit: itemMergeCommitSchema.optional(),
     branch: z
       .string()
@@ -126,7 +134,7 @@ const itemMergeRecord = operation(operatorDeclarations.itemMergeRecord, {
     outcome: forgeMergeRecordSchema
       .optional()
       .describe(
-        'With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (nothing written)'
+        'With a branch: recorded (merge and landing written), landing_kept (merge written, the existing landing kept) or already_recorded (the merge and landing the item has are kept)'
       ),
   }),
   refusals: {

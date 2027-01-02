@@ -161,17 +161,19 @@ export function locateSkillNames(
   return { found, unreachable, missing: notFound.filter(name => !unreachable.includes(name)) };
 }
 
-export const SETTING_SOURCES = ['project', 'user'] as const;
+/**
+ * Claude's setting sources. `local` is a person's own settings for one repository. It holds no
+ * skill directory, so skill lookup reads only `project` and `user`.
+ */
+export const SETTING_SOURCES = ['project', 'user', 'local'] as const;
+export type SettingSource = (typeof SETTING_SOURCES)[number];
 
 /**
  * Claude's effective setting sources when neither the node nor the install config
  * names any. Workflow validation and the Claude provider both read this, so the
  * skill roots validation checks are the ones a run actually loads.
  */
-export const DEFAULT_SETTING_SOURCES: readonly (typeof SETTING_SOURCES)[number][] = [
-  'project',
-  'user',
-];
+export const DEFAULT_SETTING_SOURCES: readonly SettingSource[] = SETTING_SOURCES;
 
 /**
  * Normalize a raw `settingSources` value to the recognized entries, in order.
@@ -183,12 +185,12 @@ export const DEFAULT_SETTING_SOURCES: readonly (typeof SETTING_SOURCES)[number][
  *
  * Unrecognized entries are dropped rather than widening the result. Dropping
  * narrows, which is the safe direction; leaving the value unset would let a
- * single typo fall back to the permissive `['project','user']` default,
+ * single typo fall back to the default, which loads every source,
  * silently granting the ambient access the author was excluding.
  */
-export function parseSettingSources(raw: unknown): (typeof SETTING_SOURCES)[number][] | undefined {
+export function parseSettingSources(raw: unknown): SettingSource[] | undefined {
   if (!Array.isArray(raw)) return undefined;
-  return raw.filter((entry): entry is (typeof SETTING_SOURCES)[number] =>
+  return raw.filter((entry): entry is SettingSource =>
     SETTING_SOURCES.some(source => source === entry)
   );
 }

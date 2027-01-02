@@ -21,10 +21,15 @@ FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bb
 
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Pinned tool versions (bump deliberately; keep in sync with the version the
-# maintainer validated). CLAUDE_VERSION 'stable' / 'latest' / 'X.Y.Z' accepted.
-ARG CLAUDE_VERSION=2.1.211
-ARG BUN_VERSION=1.4.5
+# Pinned tool versions.
+# CLAUDE_VERSION is the Claude Code version the installed Agent SDK was released
+# with (`claudeCodeVersion` in its package.json): an older one can refuse a flag
+# the SDK passes. scripts/runner-image-claude-version.test.ts fails when they differ.
+# For another version, build with `--build-arg CLAUDE_VERSION=X.Y.Z` ('stable' and
+# 'latest' also work, unpinned).
+# BUN_VERSION is held to engines.bun by scripts/bun-version-consistency.test.ts.
+ARG CLAUDE_VERSION=2.1.358
+ARG BUN_VERSION=1.5.0
 ARG UV_VERSION=0.11.29
 
 # Runtime deps: git/bash/rsync for workflow work, ca-certificates+curl for the

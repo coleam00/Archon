@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { loadWorkflowRunConfigFile } from '@archon/core/config';
 import type { CliReaders } from '../utils/command-host';
@@ -17,13 +16,13 @@ import type {
   WorkflowRunConfigLayer,
 } from '@archon/workflows/schemas/run-config';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import type { JsonValue } from '@archon/workflows/output-ref';
-import {
-  parseInputAssignments,
-  WorkflowInputContractError,
-} from '@archon/workflows/workflow-inputs';
+import { assertInputNames } from '@archon/workflows/workflow-inputs';
 import { resolveTopLevelInputs } from '@archon/workflows/utils/workflow-requirements';
-import { liveSourceRoots, workflowSourceConfigFrom } from '@archon/workflows/workflow-source';
+import {
+  frozenPackSettingsSource,
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+} from '@archon/workflows/workflow-source';
 import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
 import {
   dryRunWorkflow,
@@ -33,8 +32,34 @@ import {
 } from '@archon/workflows/dry-run';
 import { readCliUserAiPrefs } from '../utils/cli-user-ai-prefs';
 import { writeJsonLine, writeStdout } from '../utils/stdout';
-import type { WorkflowRunOptions } from './workflow-shared';
 import type { PlainExit } from '../utils/exit-codes';
+import { worktreeSettingFiles } from '@archon/core/workflows/run-pack-settings';
+import {
+  DefinitionSourceError,
+  withLayeredDefinitions,
+  type ComposedDefinitions,
+} from '@archon/core/workflows/definition-source';
+import { dryRunDefinitions, findDryRunWorkflow, pinnedInPlace } from './workflow-run-definitions';
+
+export interface DryRunOptions {
+  quiet?: boolean;
+  /** Print the trace as JSON. */
+  json?: boolean;
+  /** YAML mapping of node ids to scalar or structured simulated outputs. */
+  stubsPath?: string;
+  /** Write a YAML stub scaffold, omitting child-workflow nodes, and exit. */
+  stubsInitPath?: string;
+  /** Fill reached AI/bash/script nodes missing stubs with validated placeholders, except code under execCode. */
+  defaultStubs?: boolean;
+  /** Execute reached unstubbed bash/script nodes locally, even with defaultStubs; explicit stubs win. */
+  execCode?: boolean;
+  /** Inputs by name, read from `--input` and `--input-file` as a start's are. */
+  inputs?: Readonly<Record<string, string>>;
+  /** Raw repeatable `--model name=spec` mappings. */
+  modelAssignments?: string[];
+  /** A local YAML file supplying a sparse configuration layer. */
+  configPath?: string;
+}
 
 export async function resolveDryRunEnvironment(
   host: CliReaders,
@@ -52,7 +77,7 @@ function resolveStubPath(cwd: string, path: string | undefined): string | undefi
 }
 
 /** Flag combinations a dry run refuses, checked before it reads anything. */
-function assertDryRunFlags(options: WorkflowRunOptions): void {
+function assertDryRunFlags(options: DryRunOptions): void {
   if (options.stubsInitPath !== undefined && options.stubsPath !== undefined) {
     throw new Error('--stubs-init cannot be combined with --stubs.');
   }
@@ -73,39 +98,6 @@ async function buildDryRunAiProfile(
   return resolveDryRunAiProfile(host.deps.providers, workflow, config, base, modelOverrides);
 }
 
-/**
- * The inputs a dry run supplies: `--input name=value` as typed, and `--input-file
- * name=path` as the file's exact contents (no trimming, unlike `$(cat file)`). Only the
- * explicit flag reads a file; a `--input` value that looks like a path stays a string.
- * The CLI route has already resolved each path from `--cwd`.
- *
- * @throws WorkflowInputContractError on a grammar error, a name given by both flags, or a
- *   file that cannot be read. Messages name the input and path, never the contents.
- */
-export async function readSuppliedInputs(
-  options: Pick<WorkflowRunOptions, 'inputs' | 'inputFiles'>
-): Promise<Record<string, JsonValue> | undefined> {
-  const supplied: Record<string, JsonValue> = options.inputs
-    ? parseInputAssignments(options.inputs)
-    : {};
-  for (const [name, path] of Object.entries(options.inputFiles ?? {})) {
-    if (Object.hasOwn(supplied, name)) {
-      throw new WorkflowInputContractError(
-        `Input '${name}' is given by both --input and --input-file: supply it once.`
-      );
-    }
-    try {
-      supplied[name] = await readFile(path, 'utf8');
-    } catch (error) {
-      const err = error as NodeJS.ErrnoException;
-      throw new WorkflowInputContractError(
-        `Cannot read --input-file for input '${name}' at '${path}': ${err.code ?? err.message}`
-      );
-    }
-  }
-  return Object.keys(supplied).length > 0 ? supplied : undefined;
-}
-
 /** Where a dry run reads its definitions, and its pack settings when they are a copy. */
 interface DryRunDefinitions {
   root: string;
@@ -114,15 +106,63 @@ interface DryRunDefinitions {
 }
 
 /**
- * `workflow dry-run`: trace the workflow through the simulator. No run is created.
- * Resolves to the exit code once the trace is written; throws for a failure before it.
+ * `workflow dry-run <name>`: trace the workflow through the simulator, on a host of its own. It
+ * writes no run and contacts no provider.
+ *
+ * It reads the definitions, pack settings included, that a worktree run of the checkout would:
+ * the base branch with the checkout's uncommitted changes on top, composed for the length of the
+ * dry run, unless the checkout is a folder project or in no repository, or its workflow pins
+ * itself in place.
  */
-export async function runDryRun(
+export async function workflowDryRunCommand(
+  cwd: string,
+  workflowName: string,
+  userMessage: string,
+  options: DryRunOptions
+): Promise<PlainExit> {
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const host = await createCliWorkflowHost();
+  const previewInPlace = async (): Promise<PlainExit> => {
+    const workflow = await findDryRunWorkflow(cwd, workflowName, options);
+    return await runDryRun(host, workflow, cwd, userMessage, options);
+  };
+  const previewComposed = async (
+    composed: ComposedDefinitions
+  ): Promise<PlainExit | 'in-place'> => {
+    const workflow = await findDryRunWorkflow(composed.root, workflowName, options);
+    if (workflow.worktree?.enabled === false) return 'in-place';
+    return await runDryRun(host, workflow, cwd, userMessage, options, {
+      root: composed.root,
+      packSettings: frozenPackSettingsSource(composed.packSettings),
+      settingFiles: worktreeSettingFiles(cwd, composed.packSettings.record),
+    });
+  };
+  const layered = await dryRunDefinitions(host, cwd);
+  if (layered === undefined) return await previewInPlace();
+  let outcome: PlainExit | 'in-place';
+  try {
+    outcome = await withLayeredDefinitions(layered, previewComposed);
+  } catch (error) {
+    if (
+      !(error instanceof DefinitionSourceError) ||
+      !(await pinnedInPlace(host, cwd, workflowName))
+    )
+      throw error;
+    outcome = 'in-place';
+  }
+  return outcome === 'in-place' ? await previewInPlace() : outcome;
+}
+
+/**
+ * Trace `workflow` through the simulator. Resolves to the exit code once the trace is written;
+ * throws for a failure before it.
+ */
+async function runDryRun(
   host: CliReaders,
   workflow: ResolvedWorkflow,
   cwd: string,
   userMessage: string,
-  options: WorkflowRunOptions,
+  options: DryRunOptions,
   /** Where a real run would read its definitions and settings: the checkout, or composed. */
   definitions: DryRunDefinitions = { root: cwd }
 ): Promise<PlainExit> {
@@ -136,18 +176,16 @@ export async function runDryRun(
     ? await loadWorkflowRunConfigFile(options.configPath)
     : undefined;
 
-  // The IDENTICAL invocation gate a real run passes through (#2610): parse
-  // `--input name=value`, validate against the declared `inputs:` contract, and fail
+  // The IDENTICAL invocation gate a real run passes through (#2610): refuse a name no
+  // workflow can declare, validate against the declared `inputs:` contract, and fail
   // with the same errors (undeclared key, missing required) before any trace output.
   // Only the supplied entries travel; the simulator layers pack settings and declared
   // defaults under them through `resolveRunStartInputs`, the merge a real run starts with.
-  const dryRunInputs = resolveTopLevelInputs(
-    workflow,
-    await readSuppliedInputs(options),
-    userMessage
-  );
+  assertInputNames(Object.keys(options.inputs ?? {}));
+  const dryRunInputs = resolveTopLevelInputs(workflow, options.inputs, userMessage);
 
-  // Relative stub paths resolve from `--cwd`, as the CLI reference states.
+  // Relative stub paths resolve from the checkout root, unlike every other path flag: the
+  // project gate has moved `cwd` there.
   const stubsPath = resolveStubPath(cwd, options.stubsPath);
   const stubsInitPath = resolveStubPath(cwd, options.stubsInitPath);
   if (stubsInitPath !== undefined) {

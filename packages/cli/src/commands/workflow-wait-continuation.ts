@@ -1,6 +1,7 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
-import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
+import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
@@ -12,7 +13,7 @@ import {
   workflowWaitDue,
   type WorkflowDeadlineWaitContext,
 } from '@archon/workflows/schemas/run-wait';
-import { getLog, resolveDiscoveryCwdForCodebase, type WorkflowRunOptions } from './workflow-shared';
+import { getLog } from './workflow-shared';
 
 /**
  * The durable cursor of a wait that this run's own process must wake. `attention`
@@ -55,14 +56,15 @@ export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefi
 export const WAIT_CONTINUATION_POLL_MS = 5_000;
 
 /**
- * Whether the store lists `run` as due for a wake pass now. It owns that rule, including when a
- * refused continuation may be tried again.
+ * Whether a wake pass on this host would take `run` now (`eligibleDueContinuations`), including
+ * when a refused continuation may be tried again.
  */
 export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
   try {
     // The whole list: this run could sit past the default page. `Date.now()` is the clock the
     // callers judge the wait's deadline by.
-    const due = await host.deps.store.listDueWorkflowContinuations(
+    const due = await eligibleDueContinuations(
+      host.deps.store,
       new Date(Date.now()),
       Number.MAX_SAFE_INTEGER
     );
@@ -71,6 +73,9 @@ export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise
     // This process may be the run's only waker, so a failed read must not end its wait. The next
     // poll asks again.
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.due_continuations_read_failed');
+    tellOperator(
+      `Could not read which waiting runs are due, and will look again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -121,49 +126,13 @@ export async function awaitDurableWaitDeadline(
   return 'resume';
 }
 
-/** The invocation parameters of one continuation attempt, in `executeResumedRun`'s shape. */
-export interface WaitResumeAttempt {
-  cwd: string;
-  workflowName: string;
-  userMessage: string;
-  options: WorkflowRunOptions;
-}
-
-/** Mirror `continueResumedRun`'s continuation options for a run this process owns. */
-export async function buildWaitResumeAttempt(
-  host: WorkflowHost,
-  run: WorkflowRun,
-  wait: DurableWaitCursor
-): Promise<WaitResumeAttempt> {
-  if (!run.working_path) {
-    throw new Error(
-      `Workflow run '${run.id}' has no working path recorded.\n` +
-        'Cannot determine where to resume. The run may be too old.'
-    );
-  }
-  const discoveryCwd = run.codebase_id
-    ? await resolveDiscoveryCwdForCodebase(host, run.id, run.codebase_id)
-    : undefined;
-  return {
-    cwd: run.working_path,
-    workflowName: run.workflow_name,
-    userMessage: run.user_message ?? '',
-    options: {
-      continuationRun: run,
-      continuationCursor: wait.cursor,
-      codebaseId: run.codebase_id ?? undefined,
-      discoveryCwd,
-    },
-  };
-}
-
 /**
- * The refusal in a cause chain of the loop's own wait continuation that means another actor
- * took run `ownWaitRunId` between segments, so this process says so and stops instead of
- * reporting a failure. The loop released the run while it slept, so any of these counts:
+ * Whether `refusal`, met by the wait loop's own continuation of run `ownWaitRunId`, means another
+ * actor took that run between segments, so this process says so and stops instead of reporting
+ * a failure. The loop released the run while it slept, so any of these counts:
  *
  * - `already_continuing`: another process won the claim and the row is `running`;
- * - a lost compare-and-swap on that run at any status: another actor completed, failed,
+ * - a lost claim on that run at any status: another actor completed, failed,
  *   cancelled or re-paused it after this loop's last poll. The poll returns `'stop'` for the
  *   same moved row, and the loop must exit the same way whichever of the two notices first;
  * - a collision on that run's live-owner endpoint: another process, typically serve's wake,
@@ -173,20 +142,22 @@ export async function buildWaitResumeAttempt(
  * refusal must reach the launcher's receipt, because nothing tells this process that the
  * endpoint's holder is executing the run rather than exiting after a pause (#7638).
  */
-export function supersedingRefusal(
-  error: unknown,
-  ownWaitRunId: string
-): ResumeRefusal | undefined {
-  const MAX_CAUSE_DEPTH = 5;
-  for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
-    const refusal = resumeRefusalOf(current);
-    if (refusal?.kind === 'already_continuing') return refusal;
-    if (refusal?.kind === 'not_resumable' && refusal.lostClaim?.runId === ownWaitRunId)
-      return refusal;
-    if (current instanceof RunLiveOwnerAlreadyOwnedError && current.runId === ownWaitRunId)
-      return refusal;
-    if (depth >= MAX_CAUSE_DEPTH) return undefined;
-    current = current.cause;
-  }
-  return undefined;
+export function takenOver(refusal: ResumeRefusal, ownWaitRunId: string): boolean {
+  return (
+    refusal.kind === 'already_continuing' ||
+    refusal.kind === 'live_owner' ||
+    (refusal.kind === 'not_resumable' && refusal.lostClaim?.runId === ownWaitRunId)
+  );
+}
+
+/** Say why this process leaves the run; else it reads as a resume that stopped midway. */
+export function reportTakenOver(
+  run: Pick<WorkflowRun, 'id' | 'workflow_name'>,
+  message: string
+): void {
+  getLog().info(
+    { runId: run.id, workflowName: run.workflow_name },
+    'cli.wait_continuation_superseded'
+  );
+  console.log(message);
 }

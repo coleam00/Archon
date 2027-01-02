@@ -6,9 +6,9 @@ import { join } from 'path';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { discoverWorkflows, liveSourceRoots } from './workflow-discovery';
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
-import { isLoopGroupNode, isLoopNode } from './schemas';
+import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
+import { isLoopNode } from './schemas';
 import type { DagNode } from './schemas';
 
 const tempDirectories: string[] = [];
@@ -16,7 +16,7 @@ const tempDirectories: string[] = [];
 test('discovery reports an inaccessible global workflow scope but tolerates a missing one', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-global-workflow-read-'));
   const globalWorkflows = join(root, 'workflows');
-  const sourceRoots = { ...liveSourceRoots(null), globalWorkflows };
+  const sourceRoots = { ...liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG), globalWorkflows };
   const realAccess = fs.access;
   let code = 'EACCES';
   const accessSpy = spyOn(fs, 'access').mockImplementation(async (path, mode) => {
@@ -101,7 +101,30 @@ describe('discoverWorkflows — nested included command compilation', () => {
     expect(result.workflows.map(item => item.workflow.name)).toContain('parent');
   });
 
-  test('pre-resolves a command block included below nested loop_group bodies', async () => {
+  test("compiles an included command from the project config's command folder", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
+    tempDirectories.push(cwd);
+    const workflowDir = join(cwd, '.archon', 'workflows');
+    await mkdir(workflowDir, { recursive: true });
+    await mkdir(join(cwd, 'tools', 'cmds'), { recursive: true });
+    await writeFile(join(cwd, 'tools', 'cmds', 'hello.md'), 'Hello from tools');
+    const block = { name: 'block', description: 'd', nodes: [{ id: 'greet', command: 'hello' }] };
+    const parent = { name: 'parent', description: 'd', nodes: [{ id: 'b', include: 'block' }] };
+    await writeFile(join(workflowDir, 'block.yaml'), JSON.stringify(block));
+    await writeFile(join(workflowDir, 'parent.yaml'), JSON.stringify(parent));
+
+    const { workflows, errors } = await discoverWorkflowsWithConfig(cwd, async () => ({
+      defaults: { loadDefaultWorkflows: false },
+      commands: { folder: 'tools/cmds' },
+    }));
+
+    expect(errors).toEqual([]);
+    expect(
+      workflows.find(({ workflow }) => workflow.name === 'parent')?.workflow.nodes[0]
+    ).toMatchObject({ source: { kind: 'inline', prompt: 'Hello from tools' } });
+  });
+
+  test('pre-resolves a command block included below nested loop bodies', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
     tempDirectories.push(cwd);
     const workflowDir = join(cwd, '.archon', 'workflows');
@@ -128,13 +151,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
         nodes: [
           {
             id: 'group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'inner',
-                  loop_group: {
+                  loop: {
                     until_bash: 'false',
                     max_iterations: 1,
                     nodes: [
@@ -160,13 +183,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
 
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(item => item.workflow.name === 'parent')?.workflow;
-    const group = parent?.nodes.find(node => node.id === 'group') as DagNode | undefined;
-    expect(group && isLoopGroupNode(group)).toBe(true);
-    if (!group || !isLoopGroupNode(group)) throw new Error('expected loop_group');
-    const inner = group.loop_group.nodes.find(node => node.id === 'inner') as DagNode | undefined;
-    expect(inner && isLoopGroupNode(inner)).toBe(true);
-    if (!inner || !isLoopGroupNode(inner)) throw new Error('expected nested loop_group');
-    expect(inner.loop_group.nodes).toEqual([
+    const loop = parent?.nodes.find(node => node.id === 'group') as DagNode | undefined;
+    expect(loop && isLoopNode(loop)).toBe(true);
+    if (!loop || !isLoopNode(loop)) throw new Error('expected loop');
+    const inner = loop.loop.nodes.find(node => node.id === 'inner') as DagNode | undefined;
+    expect(inner && isLoopNode(inner)).toBe(true);
+    if (!inner || !isLoopNode(inner)) throw new Error('expected nested loop');
+    expect(inner.loop.nodes).toEqual([
       expect.objectContaining({
         id: 'block__review',
         kind: 'agent',
@@ -175,7 +198,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
     ]);
   });
 
-  test('pre-resolves and compiles loop_group command files before include expansion', async () => {
+  test('pre-resolves and compiles loop command files before include expansion', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
     tempDirectories.push(cwd);
     const workflowDir = join(cwd, '.archon', 'workflows');
@@ -195,13 +218,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             depends_on: ['seed'],
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'repeat',
-                  loop: { command: 'nested-command', until_bash: 'false', max_iterations: 1 },
+                  command: 'nested-command',
                 },
               ],
             },
@@ -225,16 +248,11 @@ describe('discoverWorkflows — nested included command compilation', () => {
 
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(item => item.workflow.name === 'parent')?.workflow;
-    const group = parent?.nodes.find(node => node.id === 'inc__group') as DagNode | undefined;
-    const repeatNode = (group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined) as
-      | DagNode
-      | undefined;
-    const repeat = repeatNode && isLoopNode(repeatNode) ? repeatNode : undefined;
-    const compiled = repeat?.loop
-      ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
-      : undefined;
-    expect(compiled?.prompt).toBe('Read $inc__seed.output and continue.');
-    expect(repeat?.loop?.command).toBe('nested-command');
+    const loop = parent?.nodes.find(node => node.id === 'inc__group') as DagNode | undefined;
+    const repeat = loop && isLoopNode(loop) ? loop.loop.nodes[0] : undefined;
+    expect(repeat).toMatchObject({
+      source: { kind: 'inline', prompt: 'Read $inc__seed.output and continue.' },
+    });
   });
 
   test('rejects a command-body caller ref even when the parent has the same node id', async () => {
@@ -427,7 +445,14 @@ describe('INTEG-8 packaged command resolution', () => {
       await write(
         join(pack, 'loop', 'loop.yaml'),
         def('loop', [
-          { id: 'loop', loop: { command: 'check', until_bash: 'false', max_iterations: 2 } },
+          {
+            id: 'loop',
+            loop: {
+              until_bash: 'false',
+              max_iterations: 2,
+              nodes: [{ id: 'step', command: 'check' }],
+            },
+          },
         ])
       );
       await write(
@@ -435,7 +460,7 @@ describe('INTEG-8 packaged command resolution', () => {
         def('loop-caller', [{ id: 'group', include: 'loop' }])
       );
       const roots = {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, 'global'),
         globalCommands: join(cwd, 'global-commands'),
       };
@@ -450,24 +475,11 @@ describe('INTEG-8 packaged command resolution', () => {
       const { validateWorkflowResources } = await import('./validator');
       const name = (workflow: string) =>
         formatPackagedResourceReference({ source: 'project', pack: 'pack', workflow }, 'check');
-      const load = (ref: string) =>
-        loadCommandPrompt(
-          {
-            loadConfig: async () => ({
-              assistant: 'claude',
-              assistants: { claude: {}, codex: {} },
-              commands: {},
-            }),
-          },
-          cwd,
-          ref,
-          undefined,
-          roots
-        );
-      const scan = (ref: string) => resolveCommandContentForScan(roots, ref, {});
+      const load = (ref: string) => loadCommandPrompt(roots, ref);
+      const scan = (ref: string) => resolveCommandContentForScan(roots, ref);
       const validate = async (workflow: Parameters<typeof validateWorkflowResources>[0]) =>
         (await validateWorkflowResources(workflow, cwd, providerRegistry)).filter(
-          issue => issue.field === 'command' || issue.field === 'loop.command'
+          issue => issue.field === 'command'
         );
       return { cwd, roots, write, own, shared, loopOwn, discover, name, load, scan, validate };
     } catch (error) {
@@ -479,7 +491,7 @@ describe('INTEG-8 packaged command resolution', () => {
   test('CHECK-24 falls back to a flat shared prompt and silently prefers the own file', async () => {
     const fixture = await commandFixture();
     try {
-      const { cwd, write, own, shared, discover, name, load, scan, validate } = fixture;
+      const { write, own, shared, discover, name, load, scan, validate } = fixture;
       await write(shared, 'shared prompt');
       await write(join(shared, '..', 'nested', 'nested.md'), 'too deep');
       const nested = name('block').replace(/check$/, 'nested');
@@ -507,10 +519,8 @@ describe('INTEG-8 packaged command resolution', () => {
           expect(await validate(get(folder).workflow)).toEqual([]);
         }
         const loop = get('loop-caller').workflow.nodes[0];
-        expect(loop?.kind).toBe('loop');
-        if (!loop || !isLoopNode(loop)) throw new Error(`Expected compiled loop in ${cwd}`);
-        expect((loop.loop as LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]).toEqual({
-          prompt: 'shared prompt',
+        expect(loop).toMatchObject({
+          loop: { nodes: [{ source: { kind: 'inline', prompt: 'shared prompt' } }] },
         });
       };
       await check('shared prompt');
@@ -527,10 +537,13 @@ describe('INTEG-8 packaged command resolution', () => {
       const { write, own, shared, loopOwn, discover, name, load, validate } = fixture;
       const check = async (pattern: RegExp, reason: string) => {
         const { workflows, errors } = await discover();
-        expect(errors).toHaveLength(1);
-        expect(errors[0]?.filename).toBe('caller.yaml');
-        expect(errors[0]?.error).toMatch(pattern);
-        for (const target of ['block', 'loop', 'loop-caller']) {
+        // Only an include compiles the command, so only the includers fail to load.
+        expect(errors.map(error => error.filename).sort()).toEqual([
+          'caller.yaml',
+          'loop-caller.yaml',
+        ]);
+        for (const { error } of errors) expect(error).toMatch(pattern);
+        for (const target of ['block', 'loop']) {
           const entry = workflows.find(item => item.workflow.name === target);
           expect(entry).toBeDefined();
           expect((await validate(entry!.workflow))[0]).toMatchObject({
@@ -608,18 +621,11 @@ describe('INTEG-8 packaged command resolution', () => {
         anchor: { root: cwd, digest: 'fixture', config: roots.config },
       };
       const check = async (content: string, source: typeof roots | typeof frozenRoots = roots) => {
-        const deps: Parameters<typeof loadCommandPrompt>[0] = {
-          loadConfig: async () => ({
-            assistant: 'claude',
-            assistants: { claude: {}, codex: {} },
-            commands: {},
-          }),
-        };
-        expect(await loadCommandPrompt(deps, cwd, 'check', undefined, source)).toEqual({
+        expect(await loadCommandPrompt(source, 'check')).toEqual({
           success: true,
           content,
         });
-        expect(await resolveCommandContentForScan(source, 'check', {})).toEqual({
+        expect(await resolveCommandContentForScan(source, 'check')).toEqual({
           kind: 'found',
           path: 'check.md',
           content,
@@ -630,7 +636,9 @@ describe('INTEG-8 packaged command resolution', () => {
       await write(home, 'home');
       await write(bundled, 'bundled');
       await check('repository');
-      expect(await validateCommand('check', cwd)).toMatchObject({ valid: true });
+      expect(
+        await validateCommand('check', liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG))
+      ).toMatchObject({ valid: true });
       await fs.unlink(legacy);
       await check('home');
       // With the frozen default present too, home still comes first.
@@ -638,7 +646,7 @@ describe('INTEG-8 packaged command resolution', () => {
       await fs.unlink(home);
       await check('bundled', frozenRoots);
       await fs.unlink(bundled);
-      expect(await resolveCommandContentForScan(roots, 'check', {})).toBeNull();
+      expect(await resolveCommandContentForScan(roots, 'check')).toBeNull();
     } finally {
       await removeTempTree(fixture.cwd);
     }

@@ -24,6 +24,7 @@ shutdown of their platform connection after `serveChat` returns.
 | Plugin to host | `chat/inbound` | Accepted or rejected (`not_allowed`) |
 | Plugin to host | `chat/run_action` | Done, rejected, forbidden or refused |
 | Host to plugin | `chat/send` | `{}` |
+| Host to plugin | `chat/read_file` (`{id, maxBytes}`) | The file's name, type and base64 content, or `unavailable` with a message; requires `files` capability |
 | Host to plugin | `chat/result_footer` | `{}`; requires `resultFooter` capability |
 | Host to plugin | `chat/run_event` notification | Requires `runEvents` capability |
 | Host to plugin | `chat/attention_notice` | `{conversationId?}`; requires `attentionNotices` capability, and `stallNotices` for a `stalled` notice |
@@ -56,22 +57,34 @@ terminal event carries the kind of the node it failed at. The value is a display
 read from the stored record, never derived from the error text; a plugin shows it as
 given, including kinds added after it was built.
 The host routes events only to the plugin owning the run's conversation.
-An inbound message may carry the platform's `messageId`; a run that message starts, by a
-typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
+An inbound message may carry the platform's `messageId`; a run the assistant starts for that
+message carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
 can mark the message that started each run. A message that continues a run is not its
 trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
 run whose start event follows a host restart has none.
+
+An inbound message may name the files sent with it in `files`, each by an `id` that only the
+plugin understands. The host asks for each with `chat/read_file` after it checked the sender,
+when it handles the message, so the plugin downloads nothing for a stranger. The host owns
+which files are allowed, where they are stored and when they go. The `message` of an
+`unavailable` answer is posted in the conversation, and the assistant does not get the message.
+`serveChat` fails an answer with more than `maxBytes` of content. A host from before the field
+ignores `files`.
 
 `ChatAttentionNotice` goes to an install-level route the operator configured, not to
 a run's own conversation. `destination` is the route's opaque value. An `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
-`value` is never sent to a plugin. An `attention` notice carries `cliAnswer`: how to answer the pause from the CLI, spelled by
+`value` is never sent to a plugin. `other`, when present, is one more choice, answered in the
+person's own words: a control for it collects text, because the host refuses it without.
+It is not in `options`; a host from before the field sends none. An `attention` notice carries `cliAnswer`: how to answer the pause from the CLI, spelled by
 the host. `command` answers the pause by its ref, `see` lists the full question and every
 choice, and `choices` holds each choice the pause accepts with its label, optional `does`
 and whole command. A plugin shows commands whole, never cut; where it cannot fit every
-choice it shows `command` and `see` and summarises the rest. A host from before the field
-sends none. A `terminal` notice closes a run the route was told about, with the
+choice it shows `command` and `see` and summarises the rest. `artifacts`, when the question
+names files to read, holds one line of text for each: its path and the command that prints it,
+or why there was nothing to read. A plugin shows each line whole or leaves it out; `see` lists
+them all. A host from before either field sends none. A `terminal` notice closes a run the route was told about, with the
 `conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
 notice says a running run's open tool calls report no progress: the node, the time of the
 last progress and the tool names, never a title or command line. It is sent once per stall,
@@ -90,12 +103,8 @@ Unexpected host operation failures should become RPC errors, not a successful
 action result.
 
 The descriptor declares retention, streaming defaults and their environment key,
-an optional allowlist environment key, optional footer, run-event, attention-notice
-and stall-notice support, and
-`workflowCommand.prefix`. Hosts spell the chat `/workflow` commands (`list`, `run <name>`)
-as `prefix + command`; the prefix's trailing space is significant. A run operation
-(cancel, resume, approve and the rest) keeps the CLI spelling `archon workflow <command>`,
-because chat has no command that operates runs.
+an optional allowlist environment key, and optional file, footer, run-event, attention-notice
+and stall-notice support.
 
 ## Splitting a reply
 
@@ -111,10 +120,14 @@ limit minus room for the label. `limit` must be at least 2; a smaller one throws
 Within `CHAT_PLUGIN_PROTOCOL` (`archon-chat/<n>`), changes are additive: every
 message valid for the baseline shape stays valid for the current receiver.
 Plugins parse host messages without rejecting unknown fields, so behavior a plugin
-must honor is introduced behind a descriptor capability, as `resultFooter`,
+must honor is introduced behind a descriptor capability, as `files`, `resultFooter`,
 `runEvents`, `attentionNotices` and `stallNotices` are. Removing or narrowing a field, making one
 required, adding an enum value the receiver parses, or changing a field's meaning
-bumps the protocol.
+bumps the protocol. One removal does not: an optional descriptor field that no host reads
+any more. A plugin may still declare it, and the host ignores it. Two went this way:
+`capabilities.defaultWorkflowDispatch` and `workflowCommand`. An older host still reads
+such a field, so it refuses a plugin that declares it when a newer host wrote the plugin's
+receipt; updating the plugin with the older host writes the receipt again.
 
 `connectChat` and `inspectChat` read the protocol a plugin advertises before
 parsing its descriptor. A plugin on another protocol fails with
@@ -142,7 +155,7 @@ The runner installs fixture host handlers for sender ids `allowed` and `denied`.
 `PluginRemoteError` is exported from the conformance subpath for process-fixture
 drivers that carry a remote error through a separate control channel.
 It checks start success or typed failure, long sends, both sender outcomes,
-invalid-params without delivery, render-error containment, optional footer, an
+invalid-params without delivery, an optional file, render-error containment, optional footer, an
 optional attention notice and its terminal follow-up, an optional stall notice, and stdin closure. Each check has a bounded grace period (5 seconds by default).
 
 Generate the language-independent schema with

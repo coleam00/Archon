@@ -4,7 +4,7 @@
  * again, follows the file's start config: rebuilt when it is prepared, or taken from its
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -42,6 +43,7 @@ import type { RefusedStartFields } from '@archon/workflows/refused-start';
 import { keptMessageRetry } from './kept-message-retry';
 import { retryRefusedStart } from './retry-start';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
+import { createRunFailedStarts } from './run-failed';
 import { createSqlWorkflowHost } from './sql-host';
 import { startNamed } from './start-state';
 import { drainedHosts } from './trigger-host';
@@ -76,6 +78,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   await closeDatabase();
   if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = originalArchonHome;
@@ -286,6 +289,35 @@ test('a pending start whose trigger file now reads an input the ended workflow d
   expect(stopped.find(run => 'id' in run)?.metadata.item_stopped).toMatchObject({
     refused: [expect.objectContaining({ reason: 'inputs_unmapped', retryable: false })],
   });
+});
+
+test('a start its changed trigger file refuses is stored, and answers a retry, with a login in the reason masked', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+
+  await trigger(afterA({ issue: { input: 'https://user:hunter2@example.com/x' } }));
+  await setupped.pass();
+
+  const receipt = await setupped.store.getStartReceipt(receiptId);
+  const stopped = await setupped.store.listStoppedItemRuns();
+  const stop = stopped.find(run => 'id' in run)?.metadata.item_stopped;
+  const retry = await retryRefusedStart(
+    setupped.host,
+    keptMessageRetry(setupped.host, {}),
+    receiptId
+  );
+  // Before any `toMatchObject`: Bun's replaces each string an asymmetric matcher matched.
+  expect(JSON.stringify([receipt, stop, retry])).not.toContain('hunter2');
+  const reason = expect.stringContaining("reads 'https://***@example.com/x'");
+  expect(receipt?.bindings[0]).toMatchObject({
+    status: 'rejected',
+    error: reason,
+    refusal: { problem: reason, binding: { reason } },
+  });
+  expect(stop).toMatchObject({ refused: [{ binding: { reason } }] });
+  expect(retry).toMatchObject({ kind: 'not_retryable', message: reason });
 });
 
 test('an unchanged trigger file starts the start as its receipt froze it', async () => {
@@ -900,9 +932,9 @@ test('a start refused after its causing run was deleted is listed, with the reas
     "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [endedId]
   );
-  expect((await setupped.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
-    endedId,
-  ]);
+  expect(
+    (await setupped.store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+  ).toEqual([endedId]);
   await stage(['task']);
   await trigger(afterA({ task: { input: 'issue' } }));
   await setupped.pass();
@@ -915,6 +947,40 @@ test('a start refused after its causing run was deleted is listed, with the reas
   expect(await setupped.store.listRefusedStarts()).toMatchObject([
     { receiptId, workflow: 'stage-b', itemKey: 'issue-1' },
   ]);
+});
+
+test('on a replaced engine a refusal by the trigger file waits for the installed one, and an unreadable file is still tried', async () => {
+  const setupped = await setup();
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  const receiptId = await endA(setupped, 'Fix the login page');
+  const file = join(getTriggersPath(), 'stage-b.json');
+  const registered = await readFile(file, 'utf8');
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    await writeFile(file, '{ not json');
+    for (let pass = 0; pass < 2; pass += 1)
+      await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine.*stage-b\.json/),
+    });
+
+    await rm(file);
+    await expect(setupped.pass()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(await bindingIn(setupped, receiptId)).toMatchObject({
+      status: 'pending',
+      error: expect.stringMatching(/installed engine/),
+    });
+    expect(setupped.refusedStarts).toEqual([]);
+
+    await writeFile(file, registered);
+    changed.mockReturnValue(false);
+    await setupped.pass();
+    expect(setupped.started).toHaveLength(1);
+  } finally {
+    changed.mockRestore();
+  }
 });
 
 test('an unreadable trigger file of another source does not affect a start whose own file is found', async () => {
@@ -984,7 +1050,10 @@ async function settleAsk(
     ...runs,
     ...(handoff ? { id: handoff.runId } : {}),
     workflow_name: 'plan',
-    ...(handoff ? { metadata: asksCheckoutMetadata({ handoff, worktree: project }) } : {}),
+    metadata: {
+      inputs: { issue: 'Fix the login page' },
+      ...(handoff ? asksCheckoutMetadata({ handoff, worktree: project }) : {}),
+    },
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
@@ -1022,6 +1091,75 @@ test('a pending start of settled asks is rebuilt from the answers when its file 
   expect(status).toBe('admitted');
   expect(inputs).toMatchObject({ decision: expect.stringContaining('Keep the flag?') });
 });
+
+/** A failed run of stage-a on issue-1 given an issue, and the receipt its failure writes. */
+async function failA({ store, runs, onDeps }: Setup): Promise<string> {
+  const inputs = { issue: 'Fix the login page' };
+  const run = await store.createWorkflowRun({
+    ...runs,
+    workflow_name: 'stage-a',
+    metadata: { inputs },
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  const claimed = await store.getWorkflowRun(run.id);
+  if (!claimed) throw new Error('run missing');
+  const [receipt] = await createRunFailedStarts({
+    ...onDeps,
+    endedCheckout: () => Promise.reject(new Error('no checkout here')),
+    readItemAnswers: () => Promise.reject(new Error('no answers here')),
+  })({ run: claimed, declaredInputs: ['issue'], inputs, failure: 1 });
+  if (!receipt) throw new Error('no start matched');
+  await store.failWorkflowRun(run.id, 'boom');
+  return (await store.acceptStartReceipt(receipt)).receiptId;
+}
+
+// Each starts stage-b with an `issue` that is not the run's own input, until its file is edited.
+for (const [event, workflowName, first, cause] of [
+  ['runFailed', 'stage-a', { item: 'key' }, failA],
+  ['asksSettled', 'plan', { answers: true }, settleAsk],
+] as const) {
+  const reading = (issue: Record<string, unknown>) => ({
+    [event]: {
+      workflowName,
+      ...(event === 'asksSettled' ? { settled: 'any' } : {}),
+      inputs: { issue },
+    },
+  });
+  /** A pending start whose file is edited to read the run's input `name`, after a pass. */
+  const editedToRead = async (name: string) => {
+    const setupped = await setup();
+    await writeFile(
+      join(project, '.archon/workflows/plan.yaml'),
+      'name: plan\ndescription: Plan\ninputs:\n  issue: { required: true }\nnodes:\n  - id: a\n    bash: echo a\n'
+    );
+    await stage(['issue']);
+    await trigger(reading(first));
+    const receiptId = await cause(setupped);
+    await trigger(reading({ input: name }));
+    await setupped.pass();
+    return { setupped, receiptId };
+  };
+
+  test(`a pending ${event} start whose file now reads an undeclared input is refused`, async () => {
+    const { setupped, receiptId } = await editedToRead('isue');
+    expect(setupped.started).toEqual([]);
+    expect(setupped.refusedStarts).toMatchObject([{ receiptId, reason: 'inputs_unmapped' }]);
+    expect((await setupped.store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+      status: 'rejected',
+      error: expect.stringContaining(
+        `input 'issue' reads 'isue', which '${workflowName}' does not declare`
+      ),
+    });
+  });
+
+  test(`a pending ${event} start whose file now reads a declared input starts with it`, async () => {
+    const { setupped, receiptId } = await editedToRead('issue');
+    expect(await startedInputs(setupped, receiptId)).toEqual({
+      status: 'admitted',
+      inputs: { issue: 'Fix the login page' },
+    });
+  });
+}
 
 test('a pending start of settled asks whose file newly takes a checkout without a hand-off is refused', async () => {
   const setupped = await setup();
@@ -1300,4 +1438,74 @@ test('a reason the store does not take is reported as unrecorded, without the fa
     ).catch((caught: unknown) => caught)
   );
   expect(unrecordedFaults([error])).toEqual([new Error('disk full')]);
+});
+
+/** A drain of 'host' by a process of its own; with `fault`, preparing any start fails with it. */
+async function passOfNewProcess({ started }: Setup, fault?: string): Promise<void> {
+  const host = createSqlWorkflowHost();
+  const store = fault
+    ? {
+        ...host.deps.store,
+        completeStartBindingPreparation: async () => {
+          throw new Error(fault);
+        },
+      }
+    : host.deps.store;
+  await drainResourceStartHost({
+    ...host,
+    deps: { ...host.deps, store },
+    hostId: 'host',
+    startAdmitted: async id => {
+      started.push(id);
+      return null;
+    },
+  });
+}
+
+/** One pending start of stage-b. */
+async function onePending(setupped: Setup): Promise<string> {
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  return endA(setupped, 'one');
+}
+
+test('a start whose preparation failed once is started by a later process, at its time, and never listed', async () => {
+  const setupped = await setup();
+  const receiptId = await onePending(setupped);
+
+  await passOfNewProcess(setupped, 'the fetch failed');
+  const put = await bindingIn(setupped, receiptId);
+  expect(put).toMatchObject({
+    status: 'pending',
+    error: 'the fetch failed',
+    retry: { attempts: 1 },
+  });
+  expect(await listedHosts(setupped)).toEqual([]);
+  await passOfNewProcess(setupped);
+  expect(setupped.started).toEqual([]);
+
+  setSystemTime(new Date(put?.retry?.at ?? ''));
+  await passOfNewProcess(setupped);
+  expect(setupped.started).toEqual([put?.startId ?? '']);
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({ error: null, retry: null });
+});
+
+test('a start whose preparation goes on failing is refused once with the last reason, and can be retried', async () => {
+  const setupped = await setup();
+  const receiptId = await onePending(setupped);
+
+  for (const attempt of [1, 2, 3]) {
+    await passOfNewProcess(setupped, `fault ${String(attempt)}`);
+    const { status, retry } = (await bindingIn(setupped, receiptId)) ?? {};
+    expect({ status, attempts: retry?.attempts }).toEqual({ status: 'pending', attempts: attempt });
+    setSystemTime(new Date(retry?.at ?? ''));
+  }
+  await expect(passOfNewProcess(setupped, 'fault 4')).rejects.toThrow();
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({
+    status: 'rejected',
+    refusal: { reason: 'launch_preparation_failed', problem: 'fault 4' },
+  });
+  expect(
+    await retryRefusedStart(setupped.host, keptMessageRetry(setupped.host, {}), receiptId)
+  ).toMatchObject({ kind: 'retried' });
 });

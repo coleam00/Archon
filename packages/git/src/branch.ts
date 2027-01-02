@@ -1,12 +1,14 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { lstat } from 'fs/promises';
 import { join } from 'path';
 import { isMissingPathError } from '@archon/paths/missing-path';
-import { GitFailure, RemoteUnreadableError } from './errors';
+import { commitOf, isAncestor } from './commits';
+import { exitedUnclassified, GitFailure, RemoteUnreadableError } from './errors';
 import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { fetchWithRetry } from './fetch';
-import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
+import { GIT_TIMEOUT_MS, GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, BranchName, WorktreePath } from './types';
 import { toBranchName } from './types';
 import { runWorktreeCommand } from './worktree-command';
@@ -249,24 +251,27 @@ export async function hasUncommittedChanges(
       { workingPath, err, code: err.code },
       'uncommitted_changes_check_failed_assuming_dirty'
     );
+    tellOperator(
+      `Git could not say whether ${workingPath} has uncommitted changes, so it is taken to have some: ${err.message}`
+    );
     return true;
   }
 }
 
 /**
- * Check if a branch has been merged into main.
+ * Check if a branch has been merged into `base`, a ref or a commit.
  *
  * Returns false for a confirmed non-repository; other failures propagate.
  */
 export async function isBranchMerged(
   repoPath: RepoPath,
   branchName: BranchName,
-  mainBranch: BranchName
+  base: string
 ): Promise<boolean> {
   try {
     const stdout = await runWorktreeCommand(repoPath, {
       run: 'list-merged-branches',
-      into: mainBranch,
+      into: base,
     });
     const mergedBranches = stdout.split('\n').map(b => b.trim().replace(/^\* /, ''));
     return mergedBranches.includes(branchName);
@@ -275,19 +280,19 @@ export async function isBranchMerged(
     if (error instanceof GitFailure && error.kind === 'not_repository') return false;
 
     // Unexpected errors (permission denied, corruption) - propagate so callers can report
-    getLog().error({ err: error, repoPath, branchName, mainBranch }, 'branch_merge_check_failed');
-    throw new Error(
-      `Failed to check if ${branchName} is merged into ${mainBranch}: ${err.message}`,
-      { cause: error }
-    );
+    getLog().error({ err: error, repoPath, branchName, base }, 'branch_merge_check_failed');
+    throw new Error(`Failed to check if ${branchName} is merged into ${base}: ${err.message}`, {
+      cause: error,
+    });
   }
 }
 
 /**
- * Check if a branch is patch-equivalent to the upstream (e.g. squash-merged).
+ * Check if a branch is patch-equivalent to the upstream, commit by commit. A squash of
+ * several commits is not; `readContentLanding` sees that one.
  *
  * Uses `git cherry <upstream> <branch>` which lists branch commits not in upstream:
- *   - `- <sha>` means the patch IS already in upstream (squash-merged / cherry-picked)
+ *   - `- <sha>` means the patch IS already in upstream (cherry-picked, or a squash of one commit)
  *   - `+ <sha>` means the patch is NOT in upstream (genuinely unmerged)
  *
  * Returns true if every reported commit is patch-equivalent and no merge commit
@@ -336,50 +341,15 @@ export async function isPatchEquivalent(
 }
 
 /**
- * Check if a ref is an ancestor of HEAD in the given working directory.
- *
- * Returns true if ancestorRef is an ancestor of HEAD (worktree is based on that branch).
- * Returns false if it is not (base branch mismatch detected).
- * A confirmed non-repository returns false; missing refs and other failures
- * propagate so callers can distinguish a mismatch from an unverifiable check.
- */
-export async function isAncestorOf(
-  workingPath: RepoPath | WorktreePath,
-  ancestorRef: string
-): Promise<boolean> {
-  try {
-    await execFileAsync('git', [
-      '-C',
-      workingPath,
-      'merge-base',
-      '--is-ancestor',
-      ancestorRef,
-      'HEAD',
-    ]);
-    return true;
-  } catch (error) {
-    const err = error as Error & { code?: number | string; stderr?: string };
-    // exit code 1 = not an ancestor — expected case
-    if (error instanceof GitFailure && error.code === 1) return false;
-    if (error instanceof GitFailure && error.kind === 'not_repository') return false;
-
-    getLog().error({ err: error, workingPath, ancestorRef }, 'branch.ancestor_check_failed');
-    throw new Error(
-      `Failed to check if ${ancestorRef} is ancestor of HEAD at ${workingPath}: ${(err as Error).message}`,
-      { cause: error }
-    );
-  }
-}
-
-/**
  * Whether `rev` (a branch ref, or a worktree's `HEAD`) is `headSha` or an ancestor
  * of it, i.e. whether a PR whose head is `headSha` carried every commit on `rev`.
  * `workingPath` is the checkout the revision is read in.
  *
  * The head commit may have been pushed from elsewhere (a bot fix, a maintainer
  * push) and never fetched here, so when the object is missing it is fetched by
- * SHA from `remote` first. A failed fetch or an unanswerable ancestry check
- * throws: the caller cannot tell "no" from "unknown" and must not guess.
+ * SHA from `remote` first. An unreadable repository, a failed fetch or an
+ * unanswerable ancestry check throws: the caller cannot tell "no" from "unknown"
+ * and must not guess.
  */
 export async function isRevCoveredBy(
   workingPath: RepoPath | WorktreePath,
@@ -387,7 +357,7 @@ export async function isRevCoveredBy(
   headSha: string,
   remote: string
 ): Promise<boolean> {
-  if (!(await hasCommitObject(workingPath, headSha))) {
+  if ((await commitOf(workingPath, headSha)) === undefined) {
     try {
       await fetchWithRetry(workingPath, ['--no-tags', remote, headSha], { timeout: 60000 });
     } catch (error) {
@@ -398,49 +368,12 @@ export async function isRevCoveredBy(
       );
     }
   }
-  return isCommitAncestor(workingPath, rev, headSha);
-}
-
-/** Exit status of `git cat-file -e <sha>^{commit}`: 0 means the commit is here. */
-async function hasCommitObject(repoPath: RepoPath | WorktreePath, sha: string): Promise<boolean> {
   try {
-    await execFileAsync('git', ['-C', repoPath, 'cat-file', '-e', `${sha}^{commit}`], {
-      timeout: 10000,
-    });
-    return true;
-  } catch {
-    // Any non-zero exit sends us to the fetch, which fails loudly if the
-    // repository itself is the problem.
-    return false;
-  }
-}
-
-/**
- * Whether `ancestor` is reachable from `descendant` (a commit counts as its own
- * ancestor). Read from `git merge-base --is-ancestor`'s exit status: 0 yes, 1 no.
- * Anything else throws. Kept apart from `isAncestorOf`, which maps a missing ref to
- * false: here false means "unmerged work", and cleanup must not reach it by guessing.
- */
-async function isCommitAncestor(
-  repoPath: RepoPath | WorktreePath,
-  ancestor: string,
-  descendant: string
-): Promise<boolean> {
-  try {
-    await execFileAsync(
-      'git',
-      ['-C', repoPath, 'merge-base', '--is-ancestor', ancestor, descendant],
-      {
-        timeout: 10000,
-      }
-    );
-    return true;
+    return await isAncestor(workingPath, rev, headSha);
   } catch (error) {
-    const err = error as Error & { code?: number | string };
-    if (err.code === 1 || err.code === '1') return false;
     throw new GitFailure(
       'coverage_ancestry',
-      `Failed to check whether ${ancestor} is an ancestor of ${descendant} at ${repoPath}: ${err.message}`,
+      `Failed to check whether ${rev} is an ancestor of ${headSha} at ${workingPath}: ${(error as Error).message}`,
       error
     );
   }
@@ -520,29 +453,23 @@ export async function getCurrentBranchStrict(
 /** Verify an exact local branch ref without treating Git failures as absence. */
 export async function localBranchExists(
   repoPath: RepoPath,
-  branchName: BranchName
+  branchName: BranchName,
+  timeout: number = GIT_TIMEOUT_MS
 ): Promise<boolean> {
   try {
-    return await refExists(repoPath, `refs/heads/${branchName}`);
+    await execFileAsync(
+      'git',
+      ['-C', repoPath, 'show-ref', '--verify', '--quiet', `refs/heads/${branchName}`],
+      { timeout }
+    );
+    return true;
   } catch (error) {
+    if (exitedUnclassified(error, [1])) return false;
     const err = error as Error;
     throw new Error(
       `Failed to verify local branch '${branchName}' at ${repoPath}: ${err.message}`,
       { cause: error }
     );
-  }
-}
-
-async function refExists(repoPath: RepoPath, ref: string): Promise<boolean> {
-  try {
-    await execFileAsync('git', ['-C', repoPath, 'show-ref', '--verify', '--quiet', ref], {
-      timeout: 10000,
-    });
-    return true;
-  } catch (error) {
-    const err = error as Error & { code?: number | string };
-    if (err.code === 1 || err.code === '1') return false;
-    throw error;
   }
 }
 
@@ -571,7 +498,12 @@ export async function countCommitsNotReachedBy(
     const { stdout } = await execFileAsync(
       'git',
       ['-C', workingPath, 'rev-list', '--count', '--ignore-missing', '--stdin'],
-      { timeout: 10000, input: [...revs, '--not', ...tips].join('\n') }
+      // Git before 2.42 rejects `--not` over `--stdin` (`options not supported in --stdin mode`);
+      // `^<tip>` exclusion syntax works across all supported Git versions with `--ignore-missing`.
+      {
+        timeout: 10000,
+        input: [...revs, ...tips.map(tip => `^${tip}`)].join('\n'),
+      }
     );
     return parseInt(stdout.trim(), 10);
   } catch (error) {

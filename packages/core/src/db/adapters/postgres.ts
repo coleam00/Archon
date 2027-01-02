@@ -1,6 +1,7 @@
 /**
  * PostgreSQL adapter using pg Pool
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
@@ -25,7 +26,7 @@ import {
   postgresTables,
 } from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
-import { onDroppedConnection } from '../postgres-pool';
+import { onDroppedConnection, readZonelessInSessionZone } from '../postgres-pool';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
@@ -115,9 +116,7 @@ SELECT
  * process nobody reads (the wake job, `--json`). `recreateMissingTables` is the way back.
  */
 type SchemaState =
-  | { kind: 'current' }
-  | { kind: 'behind' }
-  | { kind: 'tables_lost'; tables: string[] };
+  { kind: 'current' } | { kind: 'behind' } | { kind: 'tables_lost'; tables: string[] };
 
 /** SQLSTATEs Postgres asks the client to retry: deadlock victim, serialization failure. */
 const RETRYABLE_SQLSTATES = new Set(['40P01', '40001']);
@@ -254,6 +253,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       max: 10,
       idleTimeoutMillis: 0,
       connectionTimeoutMillis: 10000,
+      onConnect: readZonelessInSessionZone,
       ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     });
 
@@ -480,6 +480,9 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
         { err: e instanceof Error ? e : new Error(String(e)) },
         'db.postgres_push_triggers_install_failed'
       );
+      tellOperator(
+        `PostgreSQL refused to install Archon's notification triggers, so changes are noticed by polling: ${(e as Error).message}`
+      );
       return false;
     }
   }
@@ -637,6 +640,10 @@ export const postgresDialect: SqlDialect = {
     return at.toISOString();
   },
 
+  instant(expr: string): string {
+    return `${expr}::timestamptz`;
+  },
+
   jsonMerge(column: string, paramIndex: number): string {
     // Non-object values (JSON null, array, scalar, or SQL NULL) read as {} everywhere,
     // so merge into {} instead: `||` on a non-object concatenates into an array and hides
@@ -662,6 +669,16 @@ export const postgresDialect: SqlDialect = {
     const keys = path.split('.');
     const last = keys.length - 1;
     return column + keys.map((key, i) => `${i === last ? '->>' : '->'}'${key}'`).join('');
+  },
+
+  jsonArrayHasName(column: string, path: string, paramIndex: number): string {
+    const value =
+      column +
+      path
+        .split('.')
+        .map(key => `->'${key}'`)
+        .join('');
+    return `${value} @> jsonb_build_array(jsonb_build_object('name', $${String(paramIndex)}::text))`;
   },
 
   jsonRemove(column: string, ...keys: string[]): string {

@@ -1,13 +1,13 @@
 /**
  * The pass that records the start each clock rule is owed (`clock-rules`). The server's tick and the
- * wake's observation both run it; the receipt, unique per source and delivery id, makes one start of
+ * wake's observation both run it (`watched-rules`); the receipt, unique per source and delivery id, makes one start of
  * a time whoever comes first.
  */
 import { readRecordedStart, type RecordedStart } from '@archon/workflows/recorded-starts';
 import { clockRules } from './clock-rules';
 import { fireBinding } from './fire-binding';
 import type { WorkflowHost } from './host-store';
-import { getTriggersPath, readClockBindings } from './trigger-files';
+import type { ClockBinding } from './trigger-files';
 
 /** A start a pass recorded; a drain of `hostId` starts it. */
 export interface ClockStart extends RecordedStart {
@@ -15,8 +15,8 @@ export interface ClockStart extends RecordedStart {
   hostId: string;
 }
 
-/** Why a pass could not record a start. Nothing was recorded, so the next pass tries again. */
-export interface ClockFailure {
+/** Why a rule's start could not be recorded. Nothing was, so it is tried again. */
+export interface RuleFailure {
   file: string;
   error: string;
 }
@@ -30,11 +30,11 @@ export interface ClockFailure {
 export async function startOwedClockTimes(
   host: Pick<WorkflowHost, 'deps' | 'records'>,
   drains: (hostId: string) => boolean,
+  bindings: readonly ClockBinding[],
   now: Date
-): Promise<{ started: ClockStart[]; failures: ClockFailure[] }> {
-  const { bindings } = await readClockBindings(getTriggersPath());
+): Promise<{ started: ClockStart[]; failures: RuleFailure[] }> {
   const started: ClockStart[] = [];
-  const failures: ClockFailure[] = [];
+  const failures: RuleFailure[] = [];
   for (const { file, last, standing } of await clockRules(host.deps.store, bindings, now)) {
     if (standing !== 'owed' || !drains(file.binding.hostId)) continue;
     try {
@@ -60,22 +60,20 @@ export async function startOwedClockTimes(
   return { started, failures };
 }
 
-/**
- * `startOwedClockTimes` for a process that repeats it every few seconds: `news` are the failures
- * the pass before did not have, so one that stays is said once.
- */
-export function clockPass(
-  host: Pick<WorkflowHost, 'deps' | 'records'>,
-  drains: (hostId: string) => boolean
-): (
-  now: Date
-) => Promise<{ started: ClockStart[]; failures: ClockFailure[]; news: ClockFailure[] }> {
+/** What a process that repeats a pass reports of it: `news` are the failures the pass before did not have. */
+export interface RulePass<Start> {
+  started: Start[];
+  failures: RuleFailure[];
+  news: RuleFailure[];
+}
+
+/** Tells of the failures a pass had which of them the pass before did not, so one that stays is said once. */
+export function failureNews(): (failures: readonly RuleFailure[]) => RuleFailure[] {
   let told = new Set<string>();
-  const key = ({ file, error }: ClockFailure): string => JSON.stringify([file, error]);
-  return async now => {
-    const pass = await startOwedClockTimes(host, drains, now);
-    const news = pass.failures.filter(failure => !told.has(key(failure)));
-    told = new Set(pass.failures.map(key));
-    return { ...pass, news };
+  const key = ({ file, error }: RuleFailure): string => JSON.stringify([file, error]);
+  return failures => {
+    const news = failures.filter(failure => !told.has(key(failure)));
+    told = new Set(failures.map(key));
+    return news;
   };
 }

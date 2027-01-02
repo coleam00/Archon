@@ -360,7 +360,9 @@ export function shouldRunEveryJob(
  * The jobs a pull request leaves to the push, each with the paths that bring it back onto the
  * pull request because the job exists to check them. Only paths a short list can name are here.
  *   - `windows-set` (`windows-tests`) and `macos`: platform-dependent code is spread across the
- *     packages, so no list names it and only `shouldRunEveryJob` selects these.
+ *     packages, so no list names all of it and the rest waits for the push. `macos` names one
+ *     part, the process table reader and its tests: it reads macOS kernel structures at fixed
+ *     offsets, which no Linux job runs.
  *   - `docker-build`: the image recipe, its entrypoint, and the scripts the build and its
  *     tests run. The image also copies every package, which is why the push builds it.
  *   - `serve-binary`: the scripts that build and compile the release binaries, the docs they embed, and the release smoke entry
@@ -368,7 +370,11 @@ export function shouldRunEveryJob(
  */
 const PUSH_ONLY_MODES = {
   'windows-set': [],
-  macos: [],
+  macos: [
+    'packages/paths/src/process-table.ts',
+    'packages/paths/src/process-table.test.ts',
+    'packages/core/src/services/leftover-processes.integration.test.ts',
+  ],
   'docker-build': [
     'Dockerfile',
     '.dockerignore',

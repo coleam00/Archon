@@ -1,216 +1,124 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-import type { MessageRow } from './messages';
-import type { SqlDialect } from './adapters/types';
-import { sqliteDialect } from './adapters/sqlite';
+import { describe, expect, test } from 'bun:test';
+import { useScratchHomeDatabase } from '../test/scratch-home-database';
+import { getDatabase } from './connection';
+import { addMessage, getRecentWorkflowResultMessages, listMessages } from './messages';
 
-const mockQuery = createMockQuery();
-const mockGetDialect = mock<() => SqlDialect>(() => mockPostgresDialect);
+// Order, custom limits and timestamps are in messages.order.integration.test.ts.
+useScratchHomeDatabase();
 
-// Mock the connection module before importing the module under test
-mock.module('./connection', () => ({
-  pool: {
-    query: mockQuery,
-  },
-  getDialect: mockGetDialect,
-}));
+async function insertConversation(): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
+     VALUES ('test', $1) RETURNING id`,
+    [crypto.randomUUID()]
+  );
+  return rows[0].id;
+}
 
-// Mock @archon/paths to avoid lazy logger initialization issues in tests
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => ({
-    fatal: mock(() => undefined),
-    error: mock(() => undefined),
-    warn: mock(() => undefined),
-    info: mock(() => undefined),
-    debug: mock(() => undefined),
-    trace: mock(() => undefined),
-  })),
-}));
-
-import { addMessage, listMessages, getRecentWorkflowResultMessages } from './messages';
+const workflowResult = { workflowName: 'plan', runId: 'run-1' };
 
 describe('messages', () => {
-  beforeEach(() => {
-    mockQuery.mockClear();
-  });
-
-  const mockMessage: MessageRow = {
-    id: 'msg-123',
-    conversation_id: 'conv-456',
-    role: 'user',
-    content: 'Hello, world!',
-    metadata: '{}',
-    user_id: null,
-    created_at: '2025-01-01T00:00:00.000Z',
-  };
-
   describe('addMessage', () => {
-    test('calls pool.query with correct SQL and parameters', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockMessage]));
+    test("stores a user's message, with the user, that reads back as it was returned", async () => {
+      const conversation = await insertConversation();
+      await getDatabase().query(`INSERT INTO remote_agent_users (id) VALUES ('alice')`);
 
-      const result = await addMessage('conv-456', 'user', 'Hello, world!');
+      const added = await addMessage(conversation, 'user', 'Hello, world!', undefined, 'alice');
 
-      expect(result).toEqual(mockMessage);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_messages (conversation_id, role, content, metadata, user_id, created_at)
-     VALUES ($1, $2, $3, $4, $5, NOW())
-     RETURNING *`,
-        ['conv-456', 'user', 'Hello, world!', '{}', null]
-      );
+      expect(added).toMatchObject({
+        conversation_id: conversation,
+        role: 'user',
+        content: 'Hello, world!',
+        metadata: '{}',
+        user_id: 'alice',
+      });
+      expect(await listMessages(conversation)).toEqual([added]);
     });
 
-    test('includes metadata as JSON string when provided', async () => {
-      const messageWithMetadata: MessageRow = {
-        ...mockMessage,
-        metadata: '{"toolCalls":[{"name":"read"}],"error":null}',
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([messageWithMetadata]));
-
+    test('stores an assistant message with its metadata and no user', async () => {
+      const conversation = await insertConversation();
       const metadata = { toolCalls: [{ name: 'read' }], error: null };
-      const result = await addMessage('conv-456', 'assistant', 'Done.', metadata);
 
-      expect(result).toEqual(messageWithMetadata);
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), [
-        'conv-456',
-        'assistant',
-        'Done.',
-        JSON.stringify(metadata),
-        null,
-      ]);
+      await addMessage(conversation, 'assistant', 'Done.', metadata);
+
+      const [stored] = await listMessages(conversation);
+      expect(stored).toMatchObject({ role: 'assistant', content: 'Done.', user_id: null });
+      expect(JSON.parse(stored.metadata)).toEqual(metadata);
     });
 
-    test('persists userId when provided', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockMessage]));
+    test('reports an insert that stored nothing', async () => {
+      const conversation = await insertConversation();
+      await getDatabase().query(
+        `CREATE TRIGGER ignore_messages BEFORE INSERT ON remote_agent_messages
+         BEGIN SELECT RAISE(IGNORE); END`
+      );
 
-      await addMessage('conv-456', 'user', 'Hi there', undefined, 'user-uuid-1');
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), [
-        'conv-456',
-        'user',
-        'Hi there',
-        '{}',
-        'user-uuid-1',
-      ]);
-    });
-
-    test('throws wrapped error when INSERT returns no rows', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await expect(addMessage('conv-456', 'user', 'Hello')).rejects.toThrow(
-        'Failed to persist message: INSERT returned no rows (conversation: conv-456)'
+      await expect(addMessage(conversation, 'user', 'Hello')).rejects.toThrow(
+        `Failed to persist message: INSERT returned no rows (conversation: ${conversation})`
       );
     });
 
-    test('propagates query errors', async () => {
-      mockQuery.mockRejectedValueOnce(new Error('connection refused'));
-
-      await expect(addMessage('conv-456', 'user', 'Hello')).rejects.toThrow('connection refused');
+    test('reports an insert the database refuses', async () => {
+      await expect(addMessage('unknown', 'user', 'Hello')).rejects.toThrow('FOREIGN KEY');
     });
   });
 
   describe('listMessages', () => {
-    test('returns rows from query result in chronological order', async () => {
-      const messages: MessageRow[] = [
-        mockMessage,
-        { ...mockMessage, id: 'msg-124', role: 'assistant', content: 'Hi!' },
-      ];
-      // DB returns newest-first (DESC); listMessages reverses to chronological
-      mockQuery.mockResolvedValueOnce(createQueryResult([...messages].reverse()));
-
-      const result = await listMessages('conv-456');
-
-      expect(result).toEqual(messages);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `SELECT * FROM remote_agent_messages
-     WHERE conversation_id = $1
-     ORDER BY created_at DESC, id DESC
-     LIMIT $2`,
-        ['conv-456', 200]
+    test('returns the newest 200 messages of that conversation, oldest first', async () => {
+      const conversation = await insertConversation();
+      await getDatabase().query(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 201)
+         INSERT INTO remote_agent_messages (conversation_id, role, content, created_at)
+         SELECT $1, 'user', CAST(i AS TEXT), datetime('2026-01-01', '+' || i || ' seconds') FROM n`,
+        [conversation]
       );
-    });
+      await addMessage(await insertConversation(), 'user', 'elsewhere');
 
-    test('respects custom limit parameter', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      const listed = await listMessages(conversation);
 
-      await listMessages('conv-456', 50);
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), ['conv-456', 50]);
+      expect(listed.map(message => message.content)).toEqual(
+        Array.from({ length: 200 }, (_, i) => String(i + 2))
+      );
     });
   });
 
   describe('getRecentWorkflowResultMessages', () => {
-    beforeEach(() => {
-      mockGetDialect.mockClear();
+    test('returns the workflow results of that conversation, newest first', async () => {
+      const conversation = await insertConversation();
+      const first = await addMessage(conversation, 'assistant', 'first', { workflowResult });
+      const second = await addMessage(conversation, 'assistant', 'second', { workflowResult });
+      await addMessage(conversation, 'user', 'plain');
+      await addMessage(conversation, 'assistant', 'other metadata', { toolCalls: [] });
+      await addMessage(conversation, 'assistant', 'null result', { workflowResult: null });
+      await addMessage(await insertConversation(), 'assistant', 'elsewhere', { workflowResult });
+
+      const results = await getRecentWorkflowResultMessages(conversation);
+
+      expect(results.map(({ id, content }) => ({ id, content }))).toEqual([
+        { id: second.id, content: 'second' },
+        { id: first.id, content: 'first' },
+      ]);
+      expect(JSON.parse(results[0].metadata)).toEqual({ workflowResult });
     });
 
-    test('uses PostgreSQL JSON extraction syntax on PostgreSQL', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+    test('returns the newest three by default', async () => {
+      const conversation = await insertConversation();
+      for (const content of ['1', '2', '3', '4']) {
+        await addMessage(conversation, 'assistant', content, { workflowResult });
+      }
 
-      await getRecentWorkflowResultMessages('conv-1');
+      const results = await getRecentWorkflowResultMessages(conversation);
 
-      const sql = mockQuery.mock.calls[0]?.[0] as string;
-      expect(sql).toContain("metadata->>'workflowResult'");
-      expect(sql).toContain('ORDER BY created_at DESC, id DESC');
-      expect(sql).not.toContain('json_extract');
+      expect(results.map(message => message.content)).toEqual(['4', '3', '2']);
     });
 
-    test('uses SQLite JSON extraction syntax on SQLite', async () => {
-      mockGetDialect.mockReturnValueOnce(sqliteDialect);
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+    test('returns an empty list when the query fails', async () => {
+      const conversation = await insertConversation();
+      await addMessage(conversation, 'assistant', 'result', { workflowResult });
+      await getDatabase().query('DROP TABLE remote_agent_messages');
 
-      await getRecentWorkflowResultMessages('conv-1');
-
-      const sql = mockQuery.mock.calls[0]?.[0] as string;
-      expect(sql).toContain("json_extract(metadata, '$.workflowResult')");
-      expect(sql).toContain('ORDER BY created_at DESC, rowid DESC');
-      expect(sql).not.toContain("->>'" + 'workflowResult');
-    });
-
-    test('passes correct parameters: conversationId and limit', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getRecentWorkflowResultMessages('conv-42', 5);
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), ['conv-42', 5]);
-    });
-
-    test('default limit is 3', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
-
-      await getRecentWorkflowResultMessages('conv-1');
-
-      expect(mockQuery).toHaveBeenCalledWith(expect.any(String), ['conv-1', 3]);
-    });
-
-    test('returns empty array on query error (non-throwing contract)', async () => {
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
-      mockQuery.mockRejectedValueOnce(new Error('connection refused'));
-
-      const result = await getRecentWorkflowResultMessages('conv-1');
-
-      expect(result).toEqual([]);
-    });
-
-    test('returns rows from successful query', async () => {
-      const row: MessageRow = {
-        id: 'msg-1',
-        conversation_id: 'conv-1',
-        role: 'assistant',
-        content: 'Workflow summary here.',
-        metadata: '{"workflowResult":{"workflowName":"plan","runId":"run-1"}}',
-        user_id: null,
-        created_at: '2026-01-01T00:00:00Z',
-      };
-      mockGetDialect.mockReturnValueOnce(mockPostgresDialect);
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-
-      const result = await getRecentWorkflowResultMessages('conv-1');
-
-      expect(result).toEqual([row]);
+      expect(await getRecentWorkflowResultMessages(conversation)).toEqual([]);
     });
   });
 });

@@ -37,6 +37,7 @@ import type { WorkflowDefinition, AgentNode, DagNode, ResolvedWorkflow } from '.
 import { resolveWorkflow } from './graph-plan';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import { collapseWorkflowScope } from './include/workflow-scope';
 import { assertRunCapabilities, walkProviderInvokingNodes } from './dag/capability-preflight';
 import { makeTestResolvedWorkflow, runStart as providerRunStart } from './test-utils';
@@ -94,6 +95,10 @@ afterEach(async () => {
   else process.env.ARCHON_DOCKER = originalArchonDocker;
 });
 
+/** The test project's live roots with bundled commands off. */
+const noDefaults = () =>
+  liveSourceRoots(tmpDir, { ...DEFAULT_WORKFLOW_SOURCE_CONFIG, load_default_commands: false });
+
 /** A workflow as discovery hands it to validation: its own scope collapsed onto its nodes. */
 function makeWorkflow(
   name: string,
@@ -135,7 +140,7 @@ describe('validateWorkflowResources — command nodes', () => {
     ]);
   });
 
-  test('an empty loop or packaged command is an error on its node and field', async () => {
+  test('an empty loop body or packaged command is an error on its node and field', async () => {
     await createCommandFile('turn', ' \n');
     const packCommands = join(tmpDir, '.archon', 'workflows', 'team-pack', 'release', 'commands');
     await mkdir(packCommands, { recursive: true });
@@ -147,16 +152,19 @@ describe('validateWorkflowResources — command nodes', () => {
     const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
-        { id: 'repeat', loop: { command: 'turn', until_bash: 'true', max_iterations: 1 } },
+        {
+          id: 'repeat',
+          loop: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'step', command: 'turn' }] },
+        },
         { id: 'ship', command: publish },
       ],
     });
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const located = issues
-      .filter(i => i.level === 'error' && (i.field === 'command' || i.field === 'loop.command'))
+      .filter(i => i.level === 'error' && i.field === 'command')
       .map(({ nodeId, field }) => [nodeId, field]);
     expect(located).toEqual([
-      ['repeat', 'loop.command'],
+      ['step', 'command'],
       ['ship', 'command'],
     ]);
   });
@@ -181,7 +189,7 @@ describe('validateWorkflowResources — command nodes', () => {
       { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'asist' } } as DagNode,
     ]);
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      loadDefaultCommands: false,
+      sourceRoots: noDefaults(),
     });
     const errors = issues.filter(i => i.level === 'error' && i.field === 'command');
     expect(errors).toHaveLength(1);
@@ -257,7 +265,7 @@ describe('workflowTargetIssues', () => {
     });
   const messages = (...workflows: ResolvedWorkflow[]): Record<string, string[]> =>
     Object.fromEntries(
-      [...workflowTargetIssues(workflows)].map(([name, issues]) => [
+      [...workflowTargetIssues(workflows, [])].map(([name, issues]) => [
         name,
         issues.map(issue => `${issue.level} ${issue.nodeId}: ${issue.message}`),
       ])
@@ -480,75 +488,6 @@ describe('validateWorkflowResources — portable model refs', () => {
 });
 
 // =============================================================================
-// validateWorkflowResources — loop.command (mirrors command-node coverage)
-// =============================================================================
-
-describe('validateWorkflowResources — loop.command', () => {
-  // Helper: build a loop node carrying `loop.command`. We bypass the parser via
-  // `as DagNode` for parity with the command-node tests above, which lets the
-  // validator branch be exercised directly even for inputs the schema would
-  // reject (e.g. an unsafe `loop.command` name).
-  function makeLoopCommandNode(id: string, loopCommand: string): DagNode {
-    return {
-      id,
-      kind: 'loop',
-      loop: {
-        command: loopCommand,
-        until_bash: 'true',
-        max_iterations: 5,
-        fresh_context: false,
-      },
-    } as unknown as DagNode;
-  }
-
-  // --- Home-scoped resolution: mirrors the equivalent command-node test path.
-  // Uses the same ARCHON_HOME swap as the existing home-scope block so the
-  // walks of repo / home / bundled all see the temp dirs.
-  describe('home-scoped loop.command', () => {
-    let homeDir: string;
-    const originalArchonHome = process.env.ARCHON_HOME;
-    const originalArchonDocker = process.env.ARCHON_DOCKER;
-
-    beforeEach(async () => {
-      homeDir = await mkdtemp(join(tmpdir(), 'validator-loop-home-'));
-      process.env.ARCHON_HOME = homeDir;
-      delete process.env.ARCHON_DOCKER;
-    });
-
-    afterEach(async () => {
-      await rm(homeDir, { recursive: true, force: true });
-      if (originalArchonHome === undefined) {
-        delete process.env.ARCHON_HOME;
-      } else {
-        process.env.ARCHON_HOME = originalArchonHome;
-      }
-      if (originalArchonDocker === undefined) {
-        delete process.env.ARCHON_DOCKER;
-      } else {
-        process.env.ARCHON_DOCKER = originalArchonDocker;
-      }
-    });
-
-    async function createHomeCommand(name: string, content = '# Home helper'): Promise<void> {
-      const dir = join(homeDir, 'commands');
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, `${name}.md`), content);
-    }
-
-    test('resolves a loop.command placed under ~/.archon/commands/', async () => {
-      await createHomeCommand('only-in-home-loop');
-      const workflow = makeWorkflow('test', [makeLoopCommandNode('step1', 'only-in-home-loop')]);
-      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-        loadDefaultCommands: false,
-      });
-      const errors = issues.filter(i => i.level === 'error');
-      expect(errors.filter(error => error.field === 'loop.command')).toEqual([]);
-      expect(errors.map(error => error.field)).toEqual(['provider']);
-    });
-  });
-});
-
-// =============================================================================
 // validateWorkflowResources — MCP validation
 // =============================================================================
 
@@ -724,14 +663,14 @@ nodes:
     expect(fileIssues.filter(i => i.field === 'mcp')).toEqual([]);
   });
 
-  test('a loop_group mcp file is not checked; the run never loads it', async () => {
+  test('a loop mcp file is not checked; the run never loads it', async () => {
     const mcpPath = join(tmpDir, 'bad.json');
     await writeFile(mcpPath, '{"tool": {"command": "npx", "env": {"PORT": 3000}}}');
     const workflow = makeWorkflow('test', [
       dagNodeSchema.parse({
         id: 'group',
         mcp: mcpPath,
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
@@ -750,20 +689,33 @@ nodes:
 describe('validateCommand', () => {
   test('error for empty command file', async () => {
     await createCommandFile('empty-cmd', '   \n  ');
-    const result = await validateCommand('empty-cmd', tmpDir, { loadDefaultCommands: false });
+    const result = await validateCommand('empty-cmd', noDefaults());
     expect(result.valid).toBe(false);
     expect(result.issues[0].field).toBe('content');
   });
 
+  test('error for a command file that names a variable Archon no longer fills', async () => {
+    await createCommandFile('fix', 'Fix this: $CONTEXT');
+    const { issues } = await validateCommand('fix', noDefaults());
+    expect(issues).toEqual([
+      {
+        level: 'error',
+        field: 'content',
+        message:
+          "Command 'fix' names '$CONTEXT', which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead",
+      },
+    ]);
+  });
+
   test('error for invalid command name', async () => {
-    const result = await validateCommand('../escape', tmpDir);
+    const result = await validateCommand('../escape', noDefaults());
     expect(result.valid).toBe(false);
     expect(result.issues[0].field).toBe('name');
   });
 
   test('error for missing command with suggestions', async () => {
     await createCommandFile('assist');
-    const result = await validateCommand('asist', tmpDir, { loadDefaultCommands: false });
+    const result = await validateCommand('asist', noDefaults());
     expect(result.valid).toBe(false);
     expect(result.issues[0].suggestions).toContain('assist');
   });
@@ -777,7 +729,7 @@ describe('discoverAvailableCommands', () => {
   test('returns sorted list', async () => {
     await createCommandFile('zebra');
     await createCommandFile('alpha');
-    const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
+    const commands = await discoverAvailableCommands(noDefaults());
     expect(commands).toEqual(['alpha', 'zebra']);
   });
 
@@ -789,7 +741,7 @@ describe('discoverAvailableCommands', () => {
       await mkdir(commandsDir, { recursive: true });
       await fsSymlink(join(sourceDir, 'linked.md'), join(commandsDir, 'linked.md'));
 
-      const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
+      const commands = await discoverAvailableCommands(noDefaults());
 
       expect(commands).toContain('linked');
     } finally {
@@ -797,13 +749,16 @@ describe('discoverAvailableCommands', () => {
     }
   });
 
-  test('loadDefaultCommands: false suppresses bundled commands', async () => {
+  test('load_default_commands: false suppresses bundled commands', async () => {
     const bundled = formatPackagedResourceReference(
       { source: 'bundled', pack: 'fake', workflow: 'review' },
       'check'
     );
-    const withDefaults = await validateCommand(bundled, tmpDir, { loadDefaultCommands: true });
-    const without = await validateCommand(bundled, tmpDir, { loadDefaultCommands: false });
+    const withDefaults = await validateCommand(
+      bundled,
+      liveSourceRoots(tmpDir, DEFAULT_WORKFLOW_SOURCE_CONFIG)
+    );
+    const without = await validateCommand(bundled, noDefaults());
     expect(withDefaults.valid).toBe(true);
     expect(without.valid).toBe(false);
   });
@@ -818,7 +773,7 @@ describe('discoverAvailableCommands', () => {
 
     test('resolveCommand (via validateCommand) finds home-scoped commands when repo has none', async () => {
       await createHomeCommand('only-in-home');
-      const result = await validateCommand('only-in-home', tmpDir, { loadDefaultCommands: false });
+      const result = await validateCommand('only-in-home', noDefaults());
       expect(result.valid).toBe(true);
     });
 
@@ -826,7 +781,7 @@ describe('discoverAvailableCommands', () => {
       // The home copy is empty, so the result is valid only when the repo copy wins.
       await createHomeCommand('shared', '');
       await createCommandFile('shared', '# Repo version');
-      const result = await validateCommand('shared', tmpDir, { loadDefaultCommands: false });
+      const result = await validateCommand('shared', noDefaults());
       expect(result.valid).toBe(true);
     });
   });
@@ -988,7 +943,7 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
   ])('a child that needs a message, started with %p, is a warning: %p', (fields, warned) => {
     const node = dagNodeSchema.parse({ id: 'sub', workflow: 'fix', ...fields });
     const issues =
-      workflowTargetIssues([makeWorkflow('parent', [node]), child]).get('parent') ?? [];
+      workflowTargetIssues([makeWorkflow('parent', [node]), child], []).get('parent') ?? [];
     expect(issues).toEqual(
       warned
         ? [
@@ -1001,10 +956,57 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
         : []
     );
   });
+
+  test.each([
+    [{ with: { version: 1.1 } }, ['error']],
+    [{ with: { version: '1.10' } }, []],
+    [{ with: { version: '$plan.output' } }, []],
+    [{ fan_out: { items: '$plan.output', as: 'version' } }, []],
+  ])('a pack setting of the child, given by %p, is reported as %p', (fields, levels) => {
+    const packed = makeWorkflow('packed', [dagNodeSchema.parse({ id: 'a', bash: 'true' })], '', {
+      inputs: { version: {} },
+      pack: {
+        key: 'kit',
+        source: 'project',
+        workflow: 'packed',
+        // Excludes the text of a reference, which must not be what is checked.
+        settings: { version: { type: 'enum', values: ['1.10'] } },
+      },
+    });
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: 'packed', ...fields });
+    const issues = workflowTargetIssues([makeWorkflow('parent', [node]), packed], []);
+    expect((issues.get('parent') ?? []).map(issue => String(issue.level))).toEqual(levels);
+  });
+
+  const loadError = {
+    filename: 'fix.yaml',
+    workflowName: 'fix',
+    error: "Node 'a' depends_on unknown node 'nope'",
+    errorType: 'validation_error' as const,
+  };
+  test.each([
+    ['did not load', 'fix', [], true],
+    ['no file provides', 'not-found', [], false],
+    ['loads beside a broken copy', 'fix', [makeTestResolvedWorkflow({ name: 'fix' })], false],
+  ])('a child that %s', (_case, target, loaded, warned) => {
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: target });
+    const issues = workflowTargetIssues([makeWorkflow('parent', [node]), ...loaded], [loadError]);
+    expect(issues.get('parent') ?? []).toEqual(
+      warned
+        ? [
+            expect.objectContaining({
+              level: 'warning',
+              nodeId: 'sub',
+              message: expect.stringContaining(loadError.error),
+            }),
+          ]
+        : []
+    );
+  });
 });
 
 describe('scriptRuntimesOf', () => {
-  test('collects each runtime once, through loop_group bodies, and skips bash', () => {
+  test('collects each runtime once, through loop bodies, and skips bash', () => {
     const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
@@ -1013,7 +1015,7 @@ describe('scriptRuntimesOf', () => {
         { id: 'sh', bash: 'echo hi' },
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'py', script: 'print(1)', runtime: 'uv' }],
@@ -1302,24 +1304,15 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     expect(issues.filter(i => i.message.includes('wrapping'))).toHaveLength(0);
   });
 
-  test('warns on single-quoted output refs in loop and loop_group until_bash', async () => {
+  test('warns on a single-quoted output ref in until_bash', async () => {
     // until_bash substitutes through the same pre-quoting path, so the single-quoted
-    // form is as wrong there as in a bash body. The loop_group case uses the
-    // $LOOP_PREV grammar, which the lint has to look for separately — a plain
+    // form is as wrong there as in a bash body. This one uses the $LOOP_PREV grammar, which the lint has to look for separately — a plain
     // $id.output pattern does not match it.
     const workflow = makeWorkflow('test', [
       {
-        id: 'loop-single',
-        prompt: 'produce output',
-        kind: 'loop',
-        loop: {
-          until_bash: "status='$emit.output.status'",
-        },
-      } as unknown as DagNode,
-      {
         id: 'group-single',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: "status='$LOOP_PREV.probe.output.status'",
           max_iterations: 2,
           nodes: [{ id: 'probe', kind: 'exec', runtime: 'sh', script: 'echo pending' }],
@@ -1329,24 +1322,23 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const warnings = issues.filter(i => i.level === 'warning');
     expect(warnings.map(warning => [warning.nodeId, warning.field])).toEqual([
-      ['loop-single', 'loop.until_bash'],
-      ['group-single', 'loop_group.until_bash'],
+      ['group-single', 'loop.until_bash'],
     ]);
   });
 
-  test('warns on double-quoted output refs in top-level and nested loop_groups', async () => {
+  test('warns on double-quoted output refs in top-level and nested loops', async () => {
     const workflow = makeWorkflow('test', [
       {
         id: 'outer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'test "$inner.output.state" = done',
           max_iterations: 2,
           nodes: [
             {
               id: 'inner',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'test "$LOOP_PREV.probe.output.state" != "pending"',
                 max_iterations: 2,
                 nodes: [{ id: 'probe', kind: 'exec', runtime: 'sh', script: 'echo pending' }],
@@ -1360,10 +1352,10 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     const warnings = issues.filter(i => i.level === 'warning');
     // Every warning is listed, not just the ones on the expected field: a body node is
     // reached once through the validator's own flattening, so the lint must not also
-    // walk into loop_group bodies and report `inner` a second time under a nested path.
+    // walk into loop bodies and report `inner` a second time under a nested path.
     expect(warnings.map(warning => [warning.nodeId, warning.field])).toEqual([
-      ['outer', 'loop_group.until_bash'],
-      ['inner', 'loop_group.until_bash'],
+      ['outer', 'loop.until_bash'],
+      ['inner', 'loop.until_bash'],
     ]);
     expect(warnings.every(warning => warning.message.includes('wrapping'))).toBe(true);
   });
@@ -1437,7 +1429,7 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].hint).not.toContain('.agents');
   });
 
-  test('a loop_group skill is not checked; its body nodes skills still are', async () => {
+  test('a loop skill is not checked; its body nodes skills still are', async () => {
     await stageSkill(tmpDir, '.agents', 'my-skill');
     const workflow = makeWorkflow(
       'test',
@@ -1445,7 +1437,7 @@ describe('validateWorkflowResources — skills search roots', () => {
         dagNodeSchema.parse({
           id: 'group',
           skills: ['my-skill'],
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
@@ -1821,15 +1813,15 @@ describe('validateWorkflowResources — skills search roots', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — output_format compiles', () => {
-  test('no issue for the inert output_format on a loop_group itself', async () => {
-    // The loader and this pass must agree: a group's own schema governs nothing, so a
+  test('no issue for the inert output_format on a loop itself', async () => {
+    // The loader and this pass must agree: a loop's own schema governs nothing, so a
     // dangling $ref there is not a contract failure here either.
     const workflow = makeWorkflow('test', [
       {
         id: 'group',
         kind: 'loop_group',
         output_format: { type: 'object', properties: { done: { $ref: '#/$defs/missing' } } },
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [{ id: 'work', kind: 'exec', runtime: 'sh', script: 'echo done' }],
@@ -1934,13 +1926,13 @@ describe('validateWorkflowResources — strict-schema compatibility', () => {
     expect(errors[0].hint).toContain('["object","null"]');
   });
 
-  test('loop_group provider becomes the body provider during validation', async () => {
+  test('loop provider becomes the body provider during validation', async () => {
     const workflow = makeWorkflow('test', [
       {
         id: 'group',
         kind: 'loop_group',
         provider: 'codex',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [makeAgent('body', { output_format: looseSchema })],
@@ -2065,15 +2057,14 @@ describe('validateWorkflowResources — loose output schemas', () => {
     ]);
   });
 
-  test('checks enforced exec and loop schemas and body nodes, skipping inert kinds and wait', async () => {
+  test('checks enforced exec schemas and body nodes, skipping inert kinds and wait', async () => {
     const nodes = [
       { id: 'bash', bash: 'echo {}' },
       { id: 'script', script: 'console.log("{}")', runtime: 'bun' },
-      { id: 'loop', loop: { prompt: 'decide', until_bash: 'exit 0', max_iterations: 1 } },
       { id: 'halt', cancel: 'stop' },
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'decide', output_format: looseSchema }],
@@ -2091,7 +2082,6 @@ describe('validateWorkflowResources — loose output schemas', () => {
     expect(issues.filter(i => i.field === 'output_format').map(i => i.nodeId)).toEqual([
       'bash',
       'script',
-      'loop',
       'body',
     ]);
   });
@@ -2192,13 +2182,13 @@ describe('validateWorkflowResources — provider resolution', () => {
     }
   );
 
-  test('loop_group children use the group provider or report their own missing provider', async () => {
+  test('loop children use the loop provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {
       const workflow = makeWorkflow('test', [
         dagNodeSchema.parse({
           id: 'group',
           provider,
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             nodes: [{ id: 'draft', prompt: 'Write the change.' }],
@@ -2748,12 +2738,12 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     ).toEqual([{ level: 'warning', nodeId: 'step', field: 'context' }]);
   });
 
-  test('the workflow persist_sessions default reaches top-level nodes, not loop_group bodies', async () => {
+  test('the workflow persist_sessions default reaches top-level nodes, not loop bodies', async () => {
     const body = { id: 'body', prompt: 'Write.', model: '@stateless' };
     const issues = await validate(
       [
         { id: 'top', prompt: 'Write.', model: '@stateless' },
-        { id: 'group', loop_group: { until_bash: 'true', max_iterations: 2, nodes: [body] } },
+        { id: 'group', loop: { until_bash: 'true', max_iterations: 2, nodes: [body] } },
       ],
       { persist_sessions: true }
     );
@@ -2812,10 +2802,10 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   ])(
     'a fan-out block reused under %s and %s is checked once per occurrence',
     async (first, second) => {
-      const group = (id: string, provider: string) => [
+      const loop = (id: string, provider: string) => [
         `  - id: ${id}`,
         `    provider: ${provider}`,
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
@@ -2830,8 +2820,8 @@ describe('validateWorkflowResources — what the run decides about the resolved 
             'name: reuse',
             'description: d',
             'nodes:',
-            ...group('g1', first),
-            ...group('g2', second),
+            ...loop('g1', first),
+            ...loop('g2', second),
             '    depends_on: [g1]',
           ],
         },
@@ -2969,7 +2959,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       expect(runStart).toThrow(message);
     });
 
-    test('a body consumer of an enclosing source is judged on the provider its group gives it', async () => {
+    test('a body consumer of an enclosing source is judged on the provider its loop gives it', async () => {
       const { issues, runStart } = await validateAndStartWithTiers(
         [
           'nodes:',
@@ -2978,7 +2968,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
           '  - id: g',
           '    depends_on: [a]',
           '    model: large',
-          '    loop_group:',
+          '    loop:',
           '      until_bash: "true"',
           '      max_iterations: 1',
           '      nodes:',
@@ -2996,10 +2986,10 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       expect(runStart).toThrow(message);
     });
 
-    test('sibling loop_group bodies that reuse a source id pair within their own body', async () => {
-      const group = (id: string, model: string) => [
+    test('sibling loop bodies that reuse a source id pair within their own body', async () => {
+      const loop = (id: string, model: string) => [
         `  - id: ${id}`,
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "true"',
         '      max_iterations: 1',
         '      nodes:',
@@ -3013,7 +3003,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         '          context: { resume: s }',
       ];
       const { issues, runStart } = await validateAndStartWithTiers(
-        ['nodes:', ...group('g1', 'large'), ...group('g2', "'@claude'"), '    depends_on: [g1]'],
+        ['nodes:', ...loop('g1', 'large'), ...loop('g2', "'@claude'"), '    depends_on: [g1]'],
         codexLarge
       );
 

@@ -11,7 +11,8 @@ import {
   type RunCancelReason,
 } from '../schemas/run-terminal-reason';
 import { CONTINUATION_RETRY_METADATA_KEY } from '../schemas/continuation-retry';
-import type { ExecutionOwnerRecord } from '../schemas/run-metadata';
+import { EXECUTION_CLAIM_METADATA_KEY, executionClaim } from '../schemas/execution-claim';
+import { CANCELLED_REASON_METADATA_KEY, type ExecutionOwnerRecord } from '../schemas/run-metadata';
 import {
   OPERATOR_PAUSE_METADATA_KEY,
   operatorPause,
@@ -20,7 +21,7 @@ import {
   type OperatorPauseRecord,
 } from '../schemas/operator-pause';
 import type { WorkflowRun } from '../schemas/workflow-run';
-import type { WorkflowRunStatus } from '../schemas/run-status';
+import { CANCELLATION_NOOP_WORKFLOW_STATUSES, type WorkflowRunStatus } from '../schemas/run-status';
 import {
   STOP_REQUEST_METADATA_KEY,
   readRunStopRequest,
@@ -36,6 +37,7 @@ import {
   type SourceRelease,
   type WorkflowWaitContext,
 } from '../schemas/workflow-run';
+import type { WaitLimitRecord } from '../schemas/wait-limit';
 import type { WorkflowWaitResult } from '../schemas/wait-node';
 import { attentionAskRecord } from './attention-writes';
 import type { NodeStateEventInput, ObservabilityEventInput } from './event-types';
@@ -80,8 +82,66 @@ export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'ap
  * is opaque and only the issuing store reads it; null means the pass has reached the end.
  */
 export type RunEventRetentionBatch =
-  | { kind: 'events'; events: number; next: string | null }
-  | { kind: 'append_only' };
+  { kind: 'events'; events: number; next: string | null } | { kind: 'append_only' };
+
+/**
+ * Old-run cleanup and retention methods on `IWorkflowStore`. Kept in `run-writes.ts` so every
+ * store contract stays documented in full without pushing `store.ts` past its line ceiling.
+ */
+export interface IRunRetentionStore {
+  /**
+   * Delete one bounded batch of at most `options.limit` terminal workflow runs older than
+   * `olderThanDays` days, except those kept by the retention guards. Returns the deleted rows
+   * so the caller can remove each batch's files right after it commits, and leaves orphaned
+   * archived event copies for `deleteOrphanedArchivedEvents`.
+   */
+  deleteOldWorkflowRuns(
+    olderThanDays: number,
+    options: { limit: number }
+  ): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /** All terminal workflow runs eligible for deletion now, by the retention guards. Reads only. */
+  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /**
+   * Preview of the complete cleanup: live and archived events of all eligible old runs, plus
+   * orphaned archived copies left behind by earlier run deletions. Reads only.
+   */
+  countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention>;
+  /**
+   * One bounded batch removing archived event copies whose owning run no longer exists,
+   * examining at most `limit` ordered rows (or selecting at most `limit` legacy NULL-order
+   * rows) from `after` (null to start) and preserving the event-order high-water mark before
+   * deleting any row. A caller repeats with `next` until it is null.
+   */
+  deleteOrphanedArchivedEvents(batch: {
+    after: string | null;
+    limit: number;
+  }): Promise<RunEventRetentionBatch>;
+  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
+  listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
+  /**
+   * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
+   * call eligible, re-checking every guard in the write; returns exactly the ids it stamped.
+   * The row and its events stay, and a run it returns can no longer be resumed or adopted,
+   * so the caller may remove its files. A run claimed once is never returned again.
+   */
+  retireRunFiles(runIds: readonly string[], olderThanDays: number): Promise<{ runIds: string[] }>;
+  /**
+   * How many rows retention would delete (`DISPOSABLE_PROVIDER_EVENT_TYPES`), in the events
+   * table or its archive, of every run `listRunFilesRetention` would call eligible, whether
+   * or not its files were retired. Reads only.
+   */
+  countRunEventsPastRetention(olderThanDays: number): Promise<RunEventRetention>;
+  /**
+   * One bounded batch of the deletion `countRunEventsPastRetention` counts, for good: it
+   * examines at most `limit` rows from `after` (null to start), deletes those the rule
+   * matches with their archive copies, and checks the guards again inside its transaction.
+   * A caller repeats with `next` until it is null.
+   */
+  deleteRunEventsPastRetention(
+    olderThanDays: number,
+    batch: { after: string | null; limit: number }
+  ): Promise<RunEventRetentionBatch>;
+}
 
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
@@ -95,22 +155,29 @@ export interface WorkflowWaitCompletion {
 /**
  * How a wait pause reaches the event feed. `nodeEvent` is the node's own state row, for a
  * node whose re-entry reads it (a `children` wait's `node_suspended`): it commits in the
- * pause's transaction, so a resume never finds the pause without it.
+ * pause's transaction, so a resume never finds the pause without it. `limit` is what a
+ * provider-limit wait waits for; no other kind of wait has one.
  */
 export type WorkflowWaitPause =
-  | { kind: 'started'; stepName: string; nodeEvent?: NodeStateEventInput }
+  | {
+      kind: 'started';
+      stepName: string;
+      nodeEvent?: NodeStateEventInput;
+      limit?: WaitLimitRecord;
+    }
   | { kind: 'continued' };
 
 /**
  * The audit row of a new wait pause, written in the pause's transaction by every store.
  * An attention wait records the labels it opened with and its ask record
  * (`attentionAskRecord`), which is what `countAttentionWaitStarts` counts once the wait
- * is answered and its context is gone.
+ * is answered and its context is gone. A provider-limit wait records its limit, which
+ * `readLimitWaits` lists.
  */
 export function waitStartedEvent(
   workflowRunId: string,
   wait: WorkflowWaitContext,
-  stepName: string
+  { stepName, limit }: Extract<WorkflowWaitPause, { kind: 'started' }>
 ): ObservabilityEventInput {
   return {
     workflow_run_id: workflowRunId,
@@ -124,6 +191,7 @@ export function waitStartedEvent(
           ? { child_run_ids: wait.childRunIds }
           : { resume_at: wait.resumeAt }),
       ...(wait.kind === 'event' ? { event: wait.event } : {}),
+      ...(wait.kind === 'quota' ? limit : {}),
     },
   };
 }
@@ -142,13 +210,7 @@ export function waitContinuedEvent(
 }
 
 export const DETACHED_LAUNCH_METADATA_KEY = 'cli_detached_launch_token';
-export const EXECUTION_CLAIM_METADATA_KEY = 'execution_claim';
-
-/** The initial execution has no token; resumes mint one so old executors cannot release a later claim. */
-export function executionClaim(metadata: Record<string, unknown>): string | null {
-  const claim = metadata[EXECUTION_CLAIM_METADATA_KEY];
-  return typeof claim === 'string' ? claim : null;
-}
+export { EXECUTION_CLAIM_METADATA_KEY, executionClaim };
 
 /** The statuses a failure under `expectedExecutionClaim` ends: `paused` only with `pausedUnderClaim`. */
 export function claimedFailureStatuses(
@@ -260,9 +322,11 @@ export function operatorPauseRequestWrite(
 
 /**
  * What every store's `requestRunStop` does to `run`, decided under its lock: nothing when no
- * executor can be running its nodes, nothing but report the pending request when one is,
- * otherwise write `requested` as the run's request. A paused run counts: a gate pauses the row
- * while the nodes beside it still run, and the caller asked the run's process, not its row.
+ * executor can be running its nodes, nothing but report the pending request when one stands,
+ * otherwise write `requested` as the run's request. The first request stands, except that one made
+ * for the run replaces an inherited one, which a resume of the parent would take back. A paused run
+ * counts: a gate pauses the row while the nodes beside it still run, and the caller asked the run's
+ * process, not its row.
  */
 export function runStopRequestWrite(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
@@ -270,7 +334,7 @@ export function runStopRequestWrite(
 ): { request: RunStopRequest; metadata?: Record<string, unknown> } | undefined {
   if (run.status !== 'running' && run.status !== 'paused') return undefined;
   const pending = readRunStopRequest(run.metadata);
-  if (pending !== undefined) return { request: pending };
+  if (pending && (!pending.inherited || requested.inherited)) return { request: pending };
   return { request: requested, metadata: { [STOP_REQUEST_METADATA_KEY]: requested } };
 }
 
@@ -348,6 +412,22 @@ export function waitCompletionEvents(
   };
 }
 
+/**
+ * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
+ * ITSELF (so the cancel is attributable and, unlike a user's out-of-band cancel,
+ * recoverable on resume). `fan_out_orphan`: a child whose `child_index` fell out of range
+ * when the item list shrank. `fan_out_checkout_check`: a child whose checkout or
+ * checkout-sharing store access failed before it ran any node (run-admission.ts).
+ *
+ * `fan_out_sibling` and `fan_out_gate` are READ-ONLY legacy. `fan_out_sibling` marked an
+ * in-flight sibling cancelled once an earlier revision's fail-fast sealed the node's fate;
+ * `fan_out_gate` marked a child cancelled because it paused, before a paused child could
+ * wait as its own run (#4044). Nothing writes either any more. They stay in the list on
+ * purpose: a run from before the upgrade has rows carrying them, and dropping them would
+ * make those children read as user-cancelled: terminal, never re-driven, so the parent
+ * would fail every resume with no way back. Delete them only once no resumable run can
+ * predate the change.
+ */
 export const FAN_OUT_CANCEL_REASONS = [
   'fan_out_gate',
   'fan_out_sibling',
@@ -355,6 +435,12 @@ export const FAN_OUT_CANCEL_REASONS = [
   'fan_out_checkout_check',
 ] as const;
 export type FanOutCancelReason = (typeof FAN_OUT_CANCEL_REASONS)[number];
+
+/** Whether `run` was cancelled by the fan-out path itself, so a resume of its parent runs it again. */
+export function isRecoverableFanOutCancel(run: Pick<WorkflowRun, 'status' | 'metadata'>): boolean {
+  const tag = run.metadata[CANCELLED_REASON_METADATA_KEY];
+  return run.status === 'cancelled' && FAN_OUT_CANCEL_REASONS.some(reason => reason === tag);
+}
 
 /**
  * A cancellation's event details; a `cancel:` node always names itself and gives its reason,
@@ -387,16 +473,22 @@ export interface RunEndUsage {
 }
 
 /**
- * What a won cancellation writes of the run's spend, decided on the locked `run` as it was before
- * the cancel: nothing for a failed run that keeps the total it stored (`keptRunUsage`). Any other
- * run whose spend could not be read gets unknown tokens and no cost, so no older total stands for
- * it. Every store commits it with the cancel, the rows before the terminal event.
+ * What a won `end` writes of the run's spend, decided on the locked `run` as it was before it:
+ * nothing for a failed run that keeps the total it stored (`keptRunUsage`). Any other run whose
+ * spend could not be read gets unknown tokens and no cost, so no older total stands for it. Every
+ * store commits it with the end, the rows before the terminal event.
+ *
+ * A live run that fails keeps a stored total as a failed one does, but only over rows that were
+ * read: unread, the total may be from before a resume.
  */
 export function runEndUsageWrite(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
-  usage: RunEndUsage | undefined
+  usage: RunEndUsage | undefined,
+  end: 'cancelled' | 'failed' = 'cancelled'
 ): { metadata: Record<string, unknown>; rows: RunEndUsage['rows'] } | undefined {
-  if (usage === undefined || keptRunUsage(run, usage.figures) !== undefined) return undefined;
+  if (usage === undefined) return undefined;
+  const status = end === 'failed' && usage.figures !== undefined ? 'failed' : run.status;
+  if (keptRunUsage({ ...run, status }, usage.figures) !== undefined) return undefined;
   const figures = usage.figures ?? { tokensUnknown: true };
   return { metadata: serializeReplacedRunUsage(figures), rows: usage.rows };
 }
@@ -411,8 +503,26 @@ export interface WorkflowCancellationOptions {
    */
   pendingOnly?: true;
   /**
+   * Cancel only the execution with this claim, so a run resumed since it was read is left to that
+   * resume; null matches the initial execution, and a mismatch writes nothing.
+   */
+  expectedExecutionClaim?: string | null;
+  /**
    * The `cancel:` node's completion. The store commits it only when it writes `cancelled_by_node`,
    * before the terminal event so the terminal record shows the node finished, and hands it back.
    */
   nodeEvent?: NodeStateEventInput;
+}
+
+/** Whether a cancel may end `run` as it is now, decided by every store under the run's lock. */
+export function cancellationApplies(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  options: WorkflowCancellationOptions | undefined
+): boolean {
+  if (CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(run.status)) return false;
+  if (options?.pendingOnly && run.status !== 'pending') return false;
+  return (
+    options?.expectedExecutionClaim === undefined ||
+    executionClaim(run.metadata) === options.expectedExecutionClaim
+  );
 }

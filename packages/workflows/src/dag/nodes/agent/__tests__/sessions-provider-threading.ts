@@ -119,51 +119,7 @@ export function registerProviderThreadingTests() {
       expect(mockSendQueryDag.mock.calls[1][2]).toBe('sess-a');
     });
 
-    it('node after a loop node on a DIFFERENT provider gets a fresh session', async () => {
-      mockSendQueryDag.mockImplementation(async function* (prompt: string) {
-        if (prompt.includes('Iterate')) {
-          yield { type: 'agent_message_chunk', text: 'all done' };
-          yield { type: 'result', sessionId: 'loop-sess' };
-        } else {
-          yield { type: 'agent_message_chunk', text: 'downstream done' };
-          yield { type: 'result', sessionId: 'sess-after' };
-        }
-      });
-
-      await runWorkflow(
-        'conv-prov-bound-loop',
-        {
-          name: 'dag-provider-boundary-loop',
-          nodes: [
-            {
-              id: 'work',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Iterate until done.',
-                until_bash: 'true',
-                max_iterations: 3,
-              },
-            },
-            {
-              id: 'after',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'Summarize' },
-              depends_on: ['work'],
-              provider: 'codex',
-            },
-          ],
-        },
-        makeWorkflowRun('provider-boundary-loop-run')
-      );
-
-      // 1 loop iteration + 1 downstream call.
-      expect(mockSendQueryDag.mock.calls.length).toBe(2);
-      // Downstream codex node must NOT resume the loop's claude session.
-      expect(mockSendQueryDag.mock.calls[1][2]).toBeUndefined();
-    });
-
-    it('node after a loop node on the SAME provider still threads the loop session', async () => {
+    it("an unmarked node after a loop does not continue the loop's conversation", async () => {
       mockSendQueryDag.mockImplementation(async function* (prompt: string) {
         if (prompt.includes('Iterate')) {
           yield { type: 'agent_message_chunk', text: 'all done' };
@@ -181,12 +137,18 @@ export function registerProviderThreadingTests() {
           nodes: [
             {
               id: 'work',
-              kind: 'loop',
+              kind: 'loop_group',
               loop: {
                 fresh_context: false,
-                prompt: 'Iterate until done.',
                 until_bash: 'true',
                 max_iterations: 3,
+                nodes: [
+                  {
+                    id: 'step',
+                    kind: 'agent',
+                    source: { kind: 'inline', prompt: 'Iterate until done.' },
+                  },
+                ],
               },
             },
             {
@@ -201,10 +163,10 @@ export function registerProviderThreadingTests() {
       );
 
       expect(mockSendQueryDag.mock.calls.length).toBe(2);
-      expect(mockSendQueryDag.mock.calls[1][2]).toBe('loop-sess');
+      expect(mockSendQueryDag.mock.calls[1][2]).toBeUndefined();
     });
 
-    it('loop_group body: provider boundaries stay fresh within and across iterations', async () => {
+    it('loop body: provider boundaries stay fresh within and across iterations', async () => {
       // Body: x (claude) -> y (codex), fresh_context: false. y emits DONE on iteration 2.
       // No call may ever receive a resume id: x->y is a provider boundary within the
       // iteration, and each cross-iteration handoff (y's codex cursor into x, x's claude
@@ -230,7 +192,7 @@ export function registerProviderThreadingTests() {
             {
               id: 'fixer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,
@@ -264,7 +226,7 @@ export function registerProviderThreadingTests() {
       }
     });
 
-    it('loop_group body: same-provider chain still threads within and across iterations', async () => {
+    it('loop body: same-provider chain still threads within and across iterations', async () => {
       // Body: x -> y, both claude, fresh_context: false. Threading expectations:
       // iter1: x fresh, y resumes x's session; iter2 seeds y's iter-1 session into x,
       // then y resumes x's iter-2 session.
@@ -289,7 +251,7 @@ export function registerProviderThreadingTests() {
             {
               id: 'fixer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,

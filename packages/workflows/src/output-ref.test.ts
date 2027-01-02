@@ -24,6 +24,7 @@ import {
 } from './output-ref';
 import { buildTruncationMarker, hasTruncationMarker } from './utils/output-truncation';
 import type { NodeOutput } from './schemas';
+import { makeInputScope } from './test-utils';
 
 /** Resolve with the canonical reference text, as a `$node.output.field` template would. */
 function resolveField(node: NodeOutput, nodeId: string, field: string) {
@@ -172,10 +173,10 @@ describe('input value and template resolution', () => {
       object: { nested: true },
     };
     for (const [name, value] of Object.entries(inputs)) {
-      expect(resolveInputValue(name, inputs)).toBe(value);
-      expect(substituteTemplate(`value=$INPUTS.${name}`, [inputRefToken(inputs)])).toBe(
-        `value=${typeof value === 'string' ? value : JSON.stringify(value)}`
-      );
+      expect(resolveInputValue(name, makeInputScope(inputs))).toBe(value);
+      expect(
+        substituteTemplate(`value=$INPUTS.${name}`, [inputRefToken(makeInputScope(inputs))])
+      ).toBe(`value=${typeof value === 'string' ? value : JSON.stringify(value)}`);
     }
   });
 
@@ -186,9 +187,10 @@ describe('input value and template resolution', () => {
       ['toString', {}, ' This run has no declared inputs.'],
       ['missing', undefined, ' This run has no declared inputs.'],
     ] as const) {
+      const scope = inputs && makeInputScope(inputs);
       const error = new Error(`Unknown input '$INPUTS.${name}'.${suffix}`);
-      expect(() => resolveInputValue(name, inputs)).toThrow(error);
-      expect(() => substituteTemplate(`$INPUTS.${name}`, [inputRefToken(inputs)])).toThrow(error);
+      expect(() => resolveInputValue(name, scope)).toThrow(error);
+      expect(() => substituteTemplate(`$INPUTS.${name}`, [inputRefToken(scope)])).toThrow(error);
     }
   });
 });
@@ -253,7 +255,7 @@ describe('resolveNodeOutputField — producer failed (#2713)', () => {
   });
 
   it("throws producer-failed even when the failed producer's leftover output is real, valid JSON", () => {
-    // Mirrors a loop_group's failure paths: lastIterationOutput is real, non-empty text
+    // Mirrors a loop's failure paths: lastIterationOutput is real, non-empty text
     // that happens to be valid JSON — exactly the shape that let the failed producer's
     // stale output silently resolve before this fix (run 6607bf20 / #2696).
     const failed: NodeOutput = {

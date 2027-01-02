@@ -3,6 +3,8 @@ import {
   InvalidConfigError,
   readForgeBlock,
 } from '@archon/core/config/config-file';
+import { EnvSettingError } from '@archon/paths/env-setting-error';
+import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -28,11 +30,11 @@ import {
   type CliForgeItemRecord,
   type CliForgeResponse,
 } from '@archon/forge';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import { OWN_DOCUMENT_SUBCOMMANDS } from '../accepted-flags';
 import { wordRefusal } from '../dispatch-guards';
 import { readCallingNode } from '../utils/calling-node';
-import { readDataFile } from '../utils/data-file';
+import { readDataFile, UsageError } from '../utils/data-file';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 import type { CliCommandHost } from '../utils/command-host';
@@ -174,7 +176,8 @@ function interruptibleLimitWait(
 
 interface ForgeCommandOptions {
   data?: string;
-  dataFile?: string;
+  /** `--data-file`, and the directory a relative path is read from. */
+  dataFile?: { path: string; cwd: string };
   configPath?: string;
   trustedEnv?: NodeJS.ProcessEnv;
 }
@@ -268,7 +271,7 @@ async function readForgeInput(
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
-  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+  if (subcommand === undefined || !Object.hasOwn(OWN_DOCUMENT_SUBCOMMANDS.forge, subcommand))
     throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {
@@ -277,7 +280,9 @@ async function readForgeInput(
   // Authored content — a pull-request body, a review comment — reaches the
   // operation through a file so it never appears in this process's argv.
   const source =
-    options.dataFile !== undefined ? await readDataFile(options.dataFile) : options.data;
+    options.dataFile !== undefined
+      ? await readDataFile(options.dataFile.path, options.dataFile.cwd)
+      : options.data;
   const supplied: unknown = source !== undefined ? JSON.parse(source) : {};
   if (typeof supplied !== 'object' || supplied === null || Array.isArray(supplied)) {
     throw new Error('--data must be a JSON object');
@@ -332,14 +337,24 @@ async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): 
  * credential source, read the way dispatch reads them, and for a remote or repository
  * whose plugin advertises `pr.view` one read with that credential. The read is not audited: a check runs before the run it
  * guards exists.
+ *
+ * It may act as the install's GitHub App, which no other operation here may: it returns neither
+ * content nor a token. A call with a run's identity does not get the App, because the engine
+ * asks here whether the run's own credential works, and the App would answer for a run that
+ * has none. That keeps the answer correct; it is not a security boundary.
  */
 async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, env, write } = context;
   const request = cliForgeCheckRequestSchema.parse({ ...supplied, op, operationId });
+  // Loaded here because it brings the config loader, which no other forge call needs.
+  const githubApp = carriesRunGitHubIdentity(env)
+    ? undefined
+    : (await import('@archon/core/github-auth/process-app')).hostGitHubApp;
   const check = await checkForgeAccess(request, {
     ...input.discovery,
     credentialEnv: env,
+    githubApp,
   });
   if (!check.ok) {
     const { error, unsupported, remedy } = check;
@@ -451,7 +466,7 @@ async function recordRunFacts(
   if (context.attempt.limitWaitInterrupted)
     await announceLimitWaitEnded(audit.operation, runId, context);
   if (response.ok && response.result.op === 'pr.create') {
-    await recordRunChangeFact(runId, response.result.value.pr.url, context, record);
+    await recordRunChangeFact(runId, response.result.value.pr, context, record);
     return record;
   }
   const merge = runMergeFacts(response);
@@ -486,19 +501,19 @@ async function recordRunFacts(
 /** The pull request a run's `pr.create` opened, recorded as its item's change. */
 async function recordRunChangeFact(
   runId: string,
-  url: string,
+  pr: Parameters<typeof recordRunChange>[1],
   context: ForgeCommandContext,
   record: RunRecord
 ): Promise<void> {
   try {
     const recordChange =
       context.dependencies.recordChange ?? (await import('./forge-merge-record')).recordRunChange;
-    await recordChange(runId, url, context.env);
+    await recordChange(runId, { url: pr.url, number: pr.number }, context.env);
   } catch (error) {
     record.failed = true;
     const reason = error instanceof Error ? error.message : String(error);
     record.stderr.push(
-      `Forge operation ${context.operationId} opened ${url} but it could not be recorded as the item's change: ${reason}`
+      `Forge operation ${context.operationId} opened ${pr.url} but it could not be recorded as the item's change: ${reason}`
     );
   }
 }
@@ -570,12 +585,15 @@ function failureResponse(
 
 function failureMessage(error: unknown, dispatched: boolean): string {
   if (dispatched) return 'Forge dispatch failed; reconcile the operation before retrying it';
-  if (error instanceof UnknownForgeSubcommandError) return error.message;
+  if (error instanceof UnknownForgeSubcommandError || error instanceof UsageError)
+    return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
+  // A bad environment setting, such as the GitHub App's key, is named the same way.
   if (
     error instanceof ForgeConfigError ||
     error instanceof InvalidConfigError ||
-    error instanceof ConfigParseError
+    error instanceof ConfigParseError ||
+    error instanceof EnvSettingError
   )
     return error.message;
   if (error instanceof SyntaxError) return 'Invalid JSON input or configuration';

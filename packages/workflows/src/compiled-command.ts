@@ -1,5 +1,4 @@
 import type {
-  AuthoredDagNode,
   AuthoredNode,
   BindingDirective,
   DagNode,
@@ -7,90 +6,150 @@ import type {
   TriggerRule,
   WorkflowBase,
 } from './schemas';
-import { isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
+import { isIncludeDirective, isLoopNode } from './schemas';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
 import type { WorkflowPack } from './schemas/pack-settings';
+import type { OpenSetting } from './pack-setting-value';
+import type { AskDeclaration } from './schemas/ask-option';
 
-/** Engine-private per-node metadata attached during load-time include expansion.
- * Symbols survive object spreads but stay out of YAML, JSON, API payloads, and
- * persisted workflow definitions.
+const ENGINE_METADATA = Symbol('archon.engine-metadata');
+
+/**
+ * What the engine knows about a step that its author did not write, attached during
+ * load-time include expansion. One record under one private symbol: the symbol survives an
+ * object spread but stays out of YAML, JSON, API payloads, and persisted workflow
+ * definitions.
  *
- * A symbol does NOT ride `structuredClone`, so every payload declared here has to be
- * re-attached by `cloneNodeWithEngineMetadata` below. A payload that carries refs must
- * also be re-walked by BOTH rewrite passes (`rewriteNodeOutputRefs`, `applyInputsMacro`).
- * A payload that misses either works at one nesting level and silently vanishes at two. */
-export const COMPILED_LOOP_COMMAND = Symbol('archon.compiled-loop-command');
+ * A new value needs a field here and the functions that read and attach it. Copying a step
+ * (`cloneNodeWithEngineMetadata`) copies the whole record, so the value survives any depth
+ * of including. Two kinds of field need more:
+ *   - one that holds steps is copied like `composedFanOutBody`, because `structuredClone`
+ *     drops the records of the steps inside it;
+ *   - one that holds `$id.output` or `$INPUTS` refs must be visited by BOTH rewrite passes
+ *     (`rewriteNodeOutputRefs`, `applyInputsMacro`), or its refs keep their old names.
+ */
+interface NodeEngineMetadata {
+  /**
+   * The node-local `with:` map a command node carried before include expansion compiled
+   * its body into an inline prompt (#2964). Holds refs: both rewrite passes visit it.
+   *
+   * Composition materializes a command node so the block's refs can be namespaced and its
+   * declared inputs bound, which leaves `with:` — a field the schema admits only on the
+   * `command` source variant, so an author cannot write it on a prompt node (#2478) —
+   * with nowhere to live on the result. Dropping it silently unbound every name the node
+   * supplied itself: the compiled body's `$INPUTS.<name>` reached the model as a literal
+   * token, or as an empty string when a decoy input had been declared to get past the
+   * missing-input check. The executor and the dry-run simulator resolve this payload for a
+   * materialized node exactly as they resolve `source.with` for an unmaterialized one, so
+   * a binding means the same thing standalone and composed.
+   */
+  composedBindings?: ComposedBindings;
+  /**
+   * The include ids a command-sourced node can read, each mapped to that include's primary
+   * sink (#3972). A command body is not a template slot: it is read only when the node runs
+   * standalone, or when an including workflow compiles it, and by then expansion has replaced
+   * every include node, so a body's `$<include>.output` would name nothing. Both readers
+   * rename those refs through this map first, exactly as expansion renamed an inline prompt's.
+   *
+   * Its values are ids in the node's own workflow and never need namespacing: an including
+   * workflow consumes the map when it compiles the body, and drops it.
+   */
+  includeOutputAliases?: IncludeOutputAliases;
+  /** A composed node keeps the directory of its declaring home YAML, not its includer's. */
+  homeMcpDirectory?: string;
+  /**
+   * A composed fan-out node's `with:` names that a same-pack include forwarded implicitly
+   * as the run's own pack setting (`<name>: $INPUTS.<name>`). See ComposedNodeMeta.forwarded.
+   */
+  forwardedFanOutWith?: readonly string[];
+  /**
+   * A composed fan-out node's body, as composition instantiates it once at load. Width is
+   * runtime data, but the commands and providers the body's nodes reach are not, so
+   * admission and the provider walk check them before any node runs. Every instance runs
+   * these nodes under its own prefix.
+   */
+  composedFanOutBody?: readonly DagNode[];
+  /**
+   * The properties of a node's output that hold engine asks, each with the declaration its asks
+   * are held to. `withEngineResultSchemas` records it where it adds the ask schema, because the
+   * schema alone does not say that a property named `asks` is the engine's, and cannot hold every
+   * rule of an ask. The output check reads it (`validateNodeOutput`). A map, since an inlined
+   * returns node can carry its block's asks property and its includer's.
+   */
+  engineAsks?: EngineAsks;
+  /**
+   * The node fields the collapse wrote from the node's own workflow scope, rather than the
+   * node declaring them. Resolution reads a value the same either way; this record is what
+   * lets a report say where the author wrote it: a provider pushed onto a node is not the
+   * node's own `provider:` to warn about, and a field the provider ignores is changed at
+   * workflow level. Absent on a node the collapse wrote nothing onto.
+   */
+  workflowScopedFields?: readonly WorkflowScopedField[];
+  /**
+   * Where the node was authored. Its `inputs` hold refs and its `boundaries` hold refs and
+   * node ids: both rewrite passes visit them.
+   */
+  composed?: ComposedNodeMeta;
+  /**
+   * The caller's `with:` entry that chose a block node's resume source, recorded when an
+   * include replaces `$INPUTS.<name>` with a node id. A bad source fails the resume checks
+   * of the workflow that chose it, and those errors name this entry, which that workflow's
+   * author wrote, rather than only the block's internal node. The include id is the one in
+   * that workflow, so an outer include does not rename it.
+   */
+  sessionArgument?: SessionArgument;
+}
 
-export type CompiledLoopCommand =
-  | { prompt: string; error?: never }
-  | { prompt?: never; error: string };
+interface NodeWithEngineMetadata {
+  [ENGINE_METADATA]?: Readonly<NodeEngineMetadata>;
+}
 
-export interface LoopWithCompiledCommand {
-  [COMPILED_LOOP_COMMAND]?: CompiledLoopCommand;
+function readEngineMetadata(node: object): Readonly<NodeEngineMetadata> | undefined {
+  return (node as NodeWithEngineMetadata)[ENGINE_METADATA];
 }
 
 /**
- * The node-local `with:` map a command node carried before include expansion compiled
- * its body into an inline prompt (#2964).
- *
- * Composition materializes a command node so the block's refs can be namespaced and its
- * declared inputs bound, which leaves `with:` — a field the schema admits only on the
- * `command` source variant, so an author cannot write it on a prompt node (#2478) —
- * with nowhere to live on the result. Dropping it silently unbound every name the node
- * supplied itself: the compiled body's `$INPUTS.<name>` reached the model as a literal
- * token, or as an empty string when a decoy input had been declared to get past the
- * missing-input check. The executor and the dry-run simulator resolve this payload for a
- * materialized node exactly as they resolve `source.with` for an unmaterialized one, so
- * a binding means the same thing standalone and composed.
+ * Set one field, or drop it with `undefined`. Always puts a NEW record on the node:
+ * `{ ...node }` shares the record with its source, so writing into it would change both.
  */
-export const COMPOSED_BINDINGS = Symbol('archon.composed-bindings');
+function setEngineMetadata<K extends keyof NodeEngineMetadata>(
+  node: object,
+  field: K,
+  value: NodeEngineMetadata[K]
+): void {
+  const current = readEngineMetadata(node);
+  if (value === undefined && current?.[field] === undefined) return;
+  const next: NodeEngineMetadata = { ...current };
+  if (value === undefined) delete next[field];
+  else next[field] = value;
+  (node as NodeWithEngineMetadata)[ENGINE_METADATA] = next;
+}
 
 export type ComposedBindings = Record<string, JsonValue | BindingDirective>;
 
-export interface NodeWithComposedBindings {
-  [COMPOSED_BINDINGS]?: ComposedBindings;
-}
-
-/** Read a node's surviving node-local bindings. One accessor, so the cast lives in one place. */
+/** Read a node's surviving node-local bindings. */
 export function readComposedBindings(node: object): ComposedBindings | undefined {
-  return (node as NodeWithComposedBindings)[COMPOSED_BINDINGS];
+  return readEngineMetadata(node)?.composedBindings;
 }
 
-/** Attach the bindings a materialized command node must keep. @see COMPOSED_BINDINGS */
+/** Attach the bindings a materialized command node must keep. */
 export function attachComposedBindings(node: object, bindings: ComposedBindings): void {
-  (node as NodeWithComposedBindings)[COMPOSED_BINDINGS] = bindings;
+  setEngineMetadata(node, 'composedBindings', bindings);
 }
-
-/**
- * The include ids a command-sourced node can read, each mapped to that include's primary
- * sink (#3972). A command body is not a template slot: it is read only when the node runs
- * standalone, or when an including workflow compiles it, and by then expansion has replaced
- * every include node, so a body's `$<include>.output` would name nothing. Both readers
- * rename those refs through this map first, exactly as expansion renamed an inline prompt's.
- *
- * Its values are ids in the node's own workflow and never need namespacing: an including
- * workflow consumes the map when it compiles the body, and drops it.
- */
-const INCLUDE_OUTPUT_ALIASES = Symbol('archon.include-output-aliases');
 
 export type IncludeOutputAliases = Readonly<Record<string, string>>;
 
-interface NodeWithIncludeOutputAliases {
-  [INCLUDE_OUTPUT_ALIASES]?: IncludeOutputAliases;
-}
-
 export function readIncludeOutputAliases(node: object): IncludeOutputAliases | undefined {
-  return (node as NodeWithIncludeOutputAliases)[INCLUDE_OUTPUT_ALIASES];
+  return readEngineMetadata(node)?.includeOutputAliases;
 }
 
-/** Attach or drop a node's alias map. @see INCLUDE_OUTPUT_ALIASES */
+/** Attach or drop a node's alias map. */
 export function setIncludeOutputAliases(
   node: object,
   aliases: IncludeOutputAliases | undefined
 ): void {
-  if (aliases === undefined) delete (node as NodeWithIncludeOutputAliases)[INCLUDE_OUTPUT_ALIASES];
-  else (node as NodeWithIncludeOutputAliases)[INCLUDE_OUTPUT_ALIASES] = aliases;
+  setEngineMetadata(node, 'includeOutputAliases', aliases);
 }
 
 /**
@@ -109,55 +168,38 @@ export function resolveIncludeOutputAliases(node: object, body: string): string 
     );
 }
 
-// A composed node keeps the directory of its declaring home YAML, not its includer's.
-const HOME_MCP_DIRECTORY = Symbol('archon.home-mcp-directory');
-
-interface NodeWithHomeMcpDirectory {
-  [HOME_MCP_DIRECTORY]?: string;
-}
-
 export function readHomeMcpDirectory(node: object): string | undefined {
-  return (node as NodeWithHomeMcpDirectory)[HOME_MCP_DIRECTORY];
+  return readEngineMetadata(node)?.homeMcpDirectory;
 }
 
 export function attachHomeMcpDirectory(node: object, directory: string): void {
-  (node as NodeWithHomeMcpDirectory)[HOME_MCP_DIRECTORY] = directory;
-}
-
-// A composed fan-out node's `with:` names that a same-pack include forwarded implicitly
-// as the run's own pack setting (`<name>: $INPUTS.<name>`). See ComposedNodeMeta.forwarded.
-const FORWARDED_FAN_OUT_WITH = Symbol('archon.forwarded-fan-out-with');
-
-interface NodeWithForwardedFanOutWith {
-  [FORWARDED_FAN_OUT_WITH]?: string[];
+  setEngineMetadata(node, 'homeMcpDirectory', directory);
 }
 
 export function readForwardedFanOutWith(node: object): readonly string[] {
-  return (node as NodeWithForwardedFanOutWith)[FORWARDED_FAN_OUT_WITH] ?? [];
+  return readEngineMetadata(node)?.forwardedFanOutWith ?? [];
 }
 
 export function attachForwardedFanOutWith(node: object, names: readonly string[]): void {
-  const target = node as NodeWithForwardedFanOutWith;
-  if (names.length > 0) target[FORWARDED_FAN_OUT_WITH] = [...names];
-  else delete target[FORWARDED_FAN_OUT_WITH];
-}
-
-// A composed fan-out node's body, as composition instantiates it once at load. Width is
-// runtime data, but the commands and providers the body's nodes reach are not, so
-// admission and the provider walk check them before any node runs. Every instance runs
-// these nodes under its own prefix.
-const COMPOSED_FAN_OUT_BODY = Symbol('archon.composed-fan-out-body');
-
-interface NodeWithComposedFanOutBody {
-  [COMPOSED_FAN_OUT_BODY]?: readonly DagNode[];
+  setEngineMetadata(node, 'forwardedFanOutWith', names.length > 0 ? [...names] : undefined);
 }
 
 export function readComposedFanOutBody(node: object): readonly DagNode[] | undefined {
-  return (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY];
+  return readEngineMetadata(node)?.composedFanOutBody;
 }
 
 export function attachComposedFanOutBody(node: object, body: readonly DagNode[]): void {
-  (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY] = body;
+  setEngineMetadata(node, 'composedFanOutBody', body);
+}
+
+export type EngineAsks = Readonly<Record<string, AskDeclaration>>;
+
+export function readEngineAsks(node: object): EngineAsks | undefined {
+  return readEngineMetadata(node)?.engineAsks;
+}
+
+export function attachEngineAsks(node: object, asks: EngineAsks): void {
+  setEngineMetadata(node, 'engineAsks', asks);
 }
 
 /**
@@ -190,40 +232,22 @@ export const WORKFLOW_SCOPED_FIELDS = [
 /** A node field the collapse can write from its workflow's scope. */
 export type WorkflowScopedField = (typeof WORKFLOW_SCOPED_FIELDS)[number][1];
 
-/**
- * The node fields the collapse wrote from the node's own workflow scope, rather than the
- * node declaring them. Resolution reads a value the same either way; this record is what
- * lets a report say where the author wrote it: a provider pushed onto a node is not the
- * node's own `provider:` to warn about, and a field the provider ignores is changed at
- * workflow level. Absent on a node the collapse wrote nothing onto.
- */
-const WORKFLOW_SCOPED = Symbol('archon.workflow-scoped-fields');
-
-interface NodeWithWorkflowScopedFields {
-  [WORKFLOW_SCOPED]?: readonly WorkflowScopedField[];
-}
-
 export function readWorkflowScopedFields(node: object): readonly WorkflowScopedField[] {
-  return (node as NodeWithWorkflowScopedFields)[WORKFLOW_SCOPED] ?? [];
+  return readEngineMetadata(node)?.workflowScopedFields ?? [];
 }
 
-/** Record the fields the collapse wrote onto a node. @see WORKFLOW_SCOPED */
+/** Record the fields the collapse wrote onto a node. */
 export function attachWorkflowScopedFields(
   node: object,
   fields: readonly WorkflowScopedField[]
 ): void {
-  const target = node as NodeWithWorkflowScopedFields;
-  if (fields.length > 0) target[WORKFLOW_SCOPED] = [...fields];
-  else delete target[WORKFLOW_SCOPED];
+  setEngineMetadata(node, 'workflowScopedFields', fields.length > 0 ? [...fields] : undefined);
 }
 
-/** The node's value of `field` came from its workflow's scope. @see WORKFLOW_SCOPED */
+/** The node's value of `field` came from its workflow's scope. */
 export function isWorkflowScoped(node: object, field: WorkflowScopedField): boolean {
   return readWorkflowScopedFields(node).includes(field);
 }
-
-/** @see ComposedNodeMeta */
-export const COMPOSED_NODE = Symbol('archon.composed-node');
 
 /**
  * The caller-level predicate that decides whether one include instance is active.
@@ -236,6 +260,13 @@ interface ComposedBlockBoundaryBase {
   dependsOn: string[];
   entryTriggerRules: [TriggerRule, ...TriggerRule[]];
   when?: string;
+  /**
+   * The values this include gives to settings of the block's pack that were not known at load.
+   * Each node checks them before it runs, and an outer include that makes one known checks it
+   * then. They hold refs: both rewrite passes visit them through the template walker. Absent on
+   * a loop body, whose loop was checked before it, in the scope the refs are written for.
+   */
+  settings?: Record<string, OpenSetting>;
 }
 
 export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
@@ -260,7 +291,7 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *  - `origin` — the authoring workflow's name. Write-once (innermost wins), so a
  *    node nested three files deep still names the file that declared it.
  *  - `nodeId` — the node's id as written in `origin`, before any include prefixed it.
- *    Write-once like `origin`. A loop_group body node records its own id.
+ *    Write-once like `origin`. A loop body node records its own id.
  *  - `includes` — the include node ids that brought this node in, as each includer
  *    wrote them, outermost first. Cumulative like `boundaries`: each outer level
  *    prepends its own.
@@ -272,8 +303,9 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *    block. The executor clears the sequential session cursor at it, so the block's
  *    first AI node begins as coldly as it would standalone, even when the block starts
  *    with a `bash:` or `script:` node.
- *  - `boundaries` — caller-level activation predicates for enclosing include instances,
- *    outermost first. Non-entry descendants enforce them before their local trigger rule.
+ *  - `boundaries` — every enclosing include instance, outermost first, each with its
+ *    caller-level activation predicate; one with no `dependsOn` and no `when` always runs.
+ *    Non-entry descendants enforce them before their local trigger rule.
  *  - `pack` — the pack the authoring workflow was loaded from, which `$PACK_DIR` names.
  *    Write-once like `origin`, and absent when that workflow is not in a pack: the
  *    includer's pack is never this node's.
@@ -291,17 +323,17 @@ export interface ComposedNodeMeta {
   pack?: Pick<WorkflowPack, 'source' | 'key'>;
   inputs?: Record<string, JsonValue>;
   blockSessionStart?: true;
-  boundaries?: ComposedBlockBoundary[];
+  boundaries: ComposedBlockBoundary[];
   forwarded?: string[];
 }
 
-export interface NodeWithComposedMeta {
-  [COMPOSED_NODE]?: ComposedNodeMeta;
+/** Read a node's composition record. */
+export function readComposedMeta(node: object): ComposedNodeMeta | undefined {
+  return readEngineMetadata(node)?.composed;
 }
 
-/** Read a node's composition record. One accessor, so the symbol cast lives in one place. */
-export function readComposedMeta(node: object): ComposedNodeMeta | undefined {
-  return (node as NodeWithComposedMeta)[COMPOSED_NODE];
+export function attachComposedMeta(node: object, meta: ComposedNodeMeta): void {
+  setEngineMetadata(node, 'composed', meta);
 }
 
 export interface IncludeCommandReadError {
@@ -329,79 +361,46 @@ export function isIncludeCommandReadError(
   return value?.kind === 'read_error';
 }
 
-/**
- * The caller's `with:` entry that chose a block node's resume source, recorded when an
- * include replaces `$INPUTS.<name>` with a node id. A bad source fails the resume checks
- * of the workflow that chose it, and those errors name this entry, which that workflow's
- * author wrote, rather than only the block's internal node. The include id is the one in
- * that workflow, so an outer include does not rename it.
- */
-const SESSION_ARGUMENT = Symbol('archon.session-argument');
-
 export interface SessionArgument {
   readonly include: string;
   readonly input: string;
 }
 
-interface NodeWithSessionArgument {
-  [SESSION_ARGUMENT]?: SessionArgument;
-}
-
 export function readSessionArgument(node: object): SessionArgument | undefined {
-  return (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
+  return readEngineMetadata(node)?.sessionArgument;
 }
 
-/** Attach or drop a node's session argument. @see SESSION_ARGUMENT */
+/** Attach or drop a node's session argument. */
 export function setSessionArgument(node: object, argument: SessionArgument | undefined): void {
-  if (argument === undefined) delete (node as NodeWithSessionArgument)[SESSION_ARGUMENT];
-  else (node as NodeWithSessionArgument)[SESSION_ARGUMENT] = argument;
+  setEngineMetadata(node, 'sessionArgument', argument);
 }
 
-/** `structuredClone` a node and re-attach every engine-private payload declared above,
- * including on loop_group body nodes. */
+/** `structuredClone` a node together with its engine metadata, including on loop
+ * body nodes. */
 export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T {
   const clone = structuredClone(node);
-  preserveEngineMetadata(node, clone);
+  copyEngineMetadata(node, clone);
   return clone;
 }
 
-function preserveEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
+/** `structuredClone` drops symbol keys, so the record is copied onto the clone here. */
+function copyEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
   if (isIncludeDirective(source) || isIncludeDirective(target)) return;
-  const homeMcpDirectory = readHomeMcpDirectory(source);
-  if (homeMcpDirectory !== undefined) attachHomeMcpDirectory(target, homeMcpDirectory);
-  const meta = readComposedMeta(source);
-  if (meta !== undefined) {
-    (target as DagNode & NodeWithComposedMeta)[COMPOSED_NODE] = structuredClone(meta);
-  }
-  const bindings = readComposedBindings(source);
-  if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
-  setIncludeOutputAliases(target, readIncludeOutputAliases(source));
-  setSessionArgument(target, readSessionArgument(source));
-  attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
-  attachWorkflowScopedFields(target, readWorkflowScopedFields(source));
-  // Each copy gets its own body: a block included at two sites runs in two scopes, and
-  // the provider walk and the validator key what they resolve by node object.
-  const fanOutBody = readComposedFanOutBody(source);
-  if (fanOutBody !== undefined) {
-    attachComposedFanOutBody(target, fanOutBody.map(cloneNodeWithEngineMetadata));
-  }
-  preserveCompiledLoopCommand(source, target);
-  if (isLoopGroupNode(source) && isLoopGroupNode(target)) {
-    for (const [index, sourceChild] of source.loop_group.nodes.entries()) {
-      const targetChild = target.loop_group.nodes[index];
-      if (targetChild !== undefined) preserveEngineMetadata(sourceChild, targetChild);
+  const metadata = readEngineMetadata(source);
+  if (metadata !== undefined) {
+    const { composedFanOutBody, ...rest } = metadata;
+    const copy: NodeEngineMetadata = structuredClone(rest);
+    // Each copy gets its own body: a block included at two sites runs in two scopes, and
+    // the provider walk and the validator key what they resolve by node object.
+    if (composedFanOutBody !== undefined) {
+      copy.composedFanOutBody = composedFanOutBody.map(cloneNodeWithEngineMetadata);
     }
+    (target as NodeWithEngineMetadata)[ENGINE_METADATA] = copy;
   }
-}
-
-function preserveCompiledLoopCommand(source: AuthoredDagNode, target: AuthoredDagNode): void {
   if (isLoopNode(source) && isLoopNode(target)) {
-    const compiled = (source.loop as typeof source.loop & LoopWithCompiledCommand)[
-      COMPILED_LOOP_COMMAND
-    ];
-    if (compiled !== undefined) {
-      (target.loop as typeof target.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND] =
-        structuredClone(compiled);
+    for (const [index, sourceChild] of source.loop.nodes.entries()) {
+      const targetChild = target.loop.nodes[index];
+      if (targetChild !== undefined) copyEngineMetadata(sourceChild, targetChild);
     }
   }
 }

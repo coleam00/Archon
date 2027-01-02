@@ -22,6 +22,10 @@ They prove the wiring: which nodes run, what text they get, how the run ends. Th
 
 `archon validate workflows <name>` checks the file, the references between nodes, the commands, scripts and MCP files it names, the providers, the pack's settings and its rules. Read the warnings too: an unknown key only warns, and the workflow then runs without it. For a stage that a rule of its pack starts, it also warns about each outcome that would leave the item stopped, unless [`returns.stops`](/guides/items-and-stages/#a-stage-ends-with-an-outcome) lists it.
 
+An agent in Archon's chat, or [connected over MCP](/guides/mcp-connector/), runs the same check with the `workflowValidate` operation. On the command line that is `archon validate workflows <name> --project <project>`, from any directory. It reads the project's registered checkout, or the worktree that `--checkout` names.
+
+With `--json`, `checked` says which files the check read: the commit, and the definition files that are not committed. Workflows from your Archon home are not part of that commit. A start reads the project's base branch, so a workflow that is committed only on another branch can pass here and still be missing in a start.
+
 It does not prove that a rule will start the workflow. For that, see [triggers](/guides/triggers/).
 
 ## Dry-run
@@ -44,7 +48,7 @@ implement: Added the flag.
 test: { passed: true, output: 12 pass }
 ```
 
-The trace shows for each node whether it ran, why it was skipped, its text with everything filled in, and the provider and model it would use. It ends with two results. `Simulation outcome` says whether the walk completed, failed, paused or was cancelled. `Authored outcome` says what the workflow decided, if it declares an [outcome](/guides/results/#give-the-workflow-a-result).
+The trace shows for each node whether it ran, why it was skipped, its text, and the provider and model it would use. A prompt's text has every value filled in. In a `bash` node, Archon's variables and `$INPUTS.<name>` show as reads of the environment, such as `${BASE_BRANCH+"$BASE_BRANCH"}`, not as their values. `$ARGUMENTS` stays as written in `bash` and `script`. It ends with two results. `Simulation outcome` says whether the walk completed, failed, paused or was cancelled. `Authored outcome` says what the workflow decided, if it declares an [outcome](/guides/results/#give-the-workflow-a-result).
 
 - A node that is reached without a stub fails the dry run. `--default-stubs` fills in placeholders for agent, `bash` and `script` nodes.
 - A `workflow:` node always needs a stub that you write: the scaffold leaves it out. With `fan_out`, give a list with one result per item.
@@ -53,6 +57,16 @@ The trace shows for each node whether it ran, why it was skipped, its text with 
 - An `include:` with `fan_out` cannot be dry-run, also not with a stub. Test the included workflow by itself.
 
 `--exec-code` runs the `bash` and `script` nodes that have no stub, and the `until_bash` checks of loops. They run on your machine, in this checkout, with your environment. Use it only for code you trust. Three things stay inside the dry run: [state documents](#test-steps-that-keep-state), and notices and [trigger fires](#test-steps-that-fire-a-rule), which it lists instead of sending. Other `archon` commands that can change your install [are refused](#test-steps-that-call-other-archon-commands).
+
+A step ends as it does in a run: the same output, skip or error, and the same end of a loop. So:
+
+- **Without a `timeout` it runs until it ends.** A `bash` or `script` node or an `until_bash` check that hangs also hangs the dry run or the fixture. Give a node that can hang a `timeout`. With `on_timeout: skip`, a timed-out step is skipped as in a run.
+- **It can read [`$NODE_OUTCOMES_FILE` and `$TYPED_ARTIFACTS_FILE`](/reference/variables/#report-what-other-nodes-did)**, which list what the dry run produced so far, stubs included. A generated placeholder is not listed. After a node that got one, both variables are empty: a body that names them fails, and `outcomes()` throws. The reason of the failed step names the nodes that need a stub.
+- **`retry:` applies, without the wait.** The trace shows how often the step ran, such as `[2 attempts]`, and the last failure.
+- **`mutates_checkout: false` is enforced.** A step that changes the checkout fails. That includes a new untracked file, which a run alone in its worktree moves aside; a dry run moves nothing.
+- **[Artifact pointers](/guides/results/#return-a-large-file) are checked.** One that names a missing file fails the step.
+
+With `--exec-code`, the trace shows `[REDACTED]` for each secret Archon knows, also under `--json`. The next step still gets the real value. In the reason of a failure, a secret shorter than 8 characters, or only a part of a secret, can still show.
 
 ## Keep tests as fixtures
 
@@ -77,10 +91,10 @@ The `fixture:` block takes these keys:
 | Key | What it checks or sets |
 |---|---|
 | `expect` | How the walk ends: `completed` (default), `failed`, `paused` or `cancelled` |
-| `fail-node` | Needed with `expect: failed`: the node that must fail, or the exact list. A failure in a loop body is two: the node and its group |
+| `fail-node` | Needed with `expect: failed`: the node that must fail, or the exact list. A failure in a loop body is two: the node and its loop |
 | `authored` | The outcome the workflow must decide |
 | `reached` | Nodes that must complete. A node that is meant to fail goes in `fail-node`, not here |
-| `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check |
+| `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check. To check a [value that a `bash` node reads from the environment](#dry-run), run the node with `exec-code: true` and check its `outputs` |
 | `outputs` | What a `bash` or `script` node that ran must return, or part of it; [see below](#check-what-a-script-returned) |
 | `returns` | What the workflow must return, or part of it; [see below](#check-what-a-script-returned) |
 | `inputs` | Values for the workflow's inputs |
@@ -89,7 +103,7 @@ The `fixture:` block takes these keys:
 | `session-continues` | Which node's session a `context: { resume }` node continues |
 | `state` | The state documents that code finds, by name. Needs `exec-code: true` |
 
-Beside the block, `exec-code: true` runs code as `--exec-code` does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network. Its calls to `archon` [cannot change your install](#test-steps-that-call-other-archon-commands).
+Beside the block, `exec-code: true` runs code as [`--exec-code`](#dry-run) does, but in a scratch worktree of your last commit. Uncommitted files are not in it. It is not a sandbox: the code can still reach your machine and the network. Its calls to `archon` [cannot change your install](#test-steps-that-call-other-archon-commands).
 
 ### Check what a script returned
 
@@ -116,7 +130,7 @@ node 'check' output.answer: expected "", got "Refused answer"
 - In a loop, the last round counts.
 - Values that Archon knows as secrets are masked in the message.
 
-Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
+Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop`, check the node inside it. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
 
 ### Loops
 
@@ -135,6 +149,8 @@ after: done
 ```
 
 The last entry repeats when there are more rounds.
+
+When the rounds run out, `archon workflow dry-run --exec-code` shows how the last `until_bash` check ended: its exit code and the end of what it printed, with secrets masked. That tells a check that said "not yet" from one that cannot run. `archon workflow test` shows only the exit code, also for a fixture that passes through `on_exhausted: complete`.
 
 ### Test steps that keep state
 
@@ -189,7 +205,7 @@ Fire (not sent) from decide: rule "review-kit/review-by-hand", inputs {"change":
 In code that a dry run or a fixture executes, `archon` cannot change your install:
 
 - **Commands that only read work.** They read your real install: `archon workflow get`, `archon item list`, `archon hold list`.
-- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 1 and says that it does not work in a dry run. To test the steps after it, stub the node that calls it.
+- **Commands that can change the install are refused.** `archon hold set`, `archon item title-set`, `archon project add`, `archon trigger add` or a command that starts a run changes nothing, exits 2 and says that it does not work in a dry run. With `--json`, `refusal.code` is `dry_run`. To test the steps after it, stub the node that calls it.
 - **`archon forge` still reaches the forge.** A comment or a merge it makes is real.
 
 This holds for the `archon` command. A request that the code sends to a running Archon server still changes the install.
@@ -203,3 +219,5 @@ A fixture that never failed proves little. Break the workflow once, for example 
 `archon workflow try --workflow <name> --project <project> --source .` starts a real run with the workflow files of this directory, committed or not. This one calls models and costs money.
 
 To test a fan-out for free, copy the workflow, replace each agent with a `bash:` node that prints an answer, and start the copy with `workflow try`. It writes real state, so use a project made for testing.
+
+To keep a try out of your install's lists and attention, for example a stage that asks questions, give it a home of its own: set `ARCHON_HOME` to a new folder, register the project there with `archon project add`, and install the agent plugins it needs. Logins stored in your usual home do not come along: without one of its own, an agent uses the login of its own CLI. Its runs, items and questions are then only in that home. `archon forge` still writes to the real forge.

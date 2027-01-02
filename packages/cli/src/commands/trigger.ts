@@ -1,9 +1,12 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { resolve } from 'node:path';
-import { assertKnownRunAsUser, fireBinding } from '@archon/core/workflows/fire-binding';
+import {
+  assertKnownRunAsUser,
+  fireBinding,
+  FireRefusedError,
+} from '@archon/core/workflows/fire-binding';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
-import { clockTimes } from '@archon/core/workflows/clock-times';
-import { getTriggersPath, readClockBindings } from '@archon/core/workflows/trigger-files';
+import { nextClockTime } from '@archon/core/workflows/clock-times';
+import { getTriggersPath, readWatchedBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
 import { startStateOf, type StartState } from '@archon/core/workflows/start-state';
@@ -29,8 +32,8 @@ import {
   type FireFlagOptions,
 } from './trigger-fire-flags';
 import { unservedCommand } from '../routes/context';
-import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
+import { writeJsonLine } from '../utils/stdout';
+import { addTriggerFile, removeTriggerFile, setTriggerClock } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
 import { cliRunAsUser } from '../utils/cli-run-as';
@@ -40,22 +43,24 @@ import {
   readCallingPack,
   readCallingSimulation,
 } from '../utils/calling-node';
+import { type ClockFlags, clockSettingsOf } from './clock-flags';
 import { executeStart } from './start';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
 import { scheduleTimer } from './trigger-schedule';
+import { answerFire, awaitOthersPreparation, drainReceipt, receiptHolds } from './trigger-receipt';
+
+import { wholeNumber } from '../utils/command-flags';
+import { drainHosts } from '../utils/install-hosts';
 import {
-  answerFire,
-  awaitOthersPreparation,
-  drainReceipt,
+  followRetries,
   PREPARATION_WAIT,
   type PreparationWait,
-  receiptHolds,
-} from './trigger-receipt';
-
-import { drainHosts } from '../utils/install-hosts';
+} from '../utils/preparation-retries';
 import { spawnAdmitted } from '../utils/spawn-admitted';
 import type { PlainExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
+import { WrongUse } from '../utils/wrong-use';
 
 /** `trigger fire`'s drain of one host: it throws, so the fire can tell its receipt's faults. */
 export function drainHost(
@@ -70,11 +75,12 @@ export function drainHost(
   });
 }
 
-type TriggerOptions = FireFlagOptions & {
-  host?: string;
-  limit?: string;
-  requireBindings?: boolean;
-};
+type TriggerOptions = FireFlagOptions &
+  ClockFlags & {
+    host?: string;
+    limit?: string;
+    requireBindings?: boolean;
+  };
 
 /**
  * Hands an admitted request to its executor and names the process running it, or null when
@@ -109,15 +115,17 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * null.
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
- * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
+ * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null. `itemsLimits` are
+ * its queued starts that the items limit of their resource holds, each with that limit and number.
  * `damagedBindings` are its bindings that do not read, never prepared or run.
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
   const receipts = await host.deps.store.listStartReceipts(
-    options.limit === undefined ? undefined : Number(options.limit)
+    options.limit === undefined ? undefined : wholeNumber('--limit <n>', options.limit)
   );
   const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();
+  const itemsLimited = await host.deps.store.listItemsLimitedStarts();
   await writeJsonLine(
     await Promise.all(
       receipts.map(async receipt => {
@@ -138,6 +146,12 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           )
             ? runLimit && { limit: runLimit.limit, live: runLimit.live }
             : null,
+          itemsLimits: itemsLimited.filter(({ requestId }) =>
+            bindings.some(
+              binding =>
+                binding.requestStatus === 'queued' && binding.disposition?.requestId === requestId
+            )
+          ),
         };
       })
     )
@@ -223,6 +237,12 @@ async function firingNode(
   return { node, run, pack: readCallingPack(env.WORKFLOW_ID, env) };
 }
 
+/** Rethrows what stopped a fire, a refusal of `fireBinding`'s as the command's. */
+function rethrowFireRefusal(error: unknown): never {
+  if (!(error instanceof FireRefusedError) || error.code === 'priority_without_item') throw error;
+  throw refused('trigger fire', { code: error.code, message: error.message });
+}
+
 async function triggerFire(
   host: WorkflowHost,
   options: TriggerOptions,
@@ -250,23 +270,29 @@ async function triggerFire(
     startOverrides: recorded => fireStartOverrides(options, layer, recorded),
     caller: firing ? { kind: 'run', ...firing.node } : byTimer ? { kind: 'timer' } : null,
   });
-  await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
-  await awaitOthersPreparation(host, receipt.receiptId, wait);
+  const prepare = async (): Promise<void> => {
+    await drainReceipt(host, receipt.receiptId, hostId => drainHost(host, hostId, dispatch));
+    await awaitOthersPreparation(host, receipt.receiptId, wait);
+  };
+  await prepare();
+  await followRetries(host.deps.store, [receipt.receiptId], prepare);
   await answerFire(host, receipt.receiptId);
 }
 
 /**
- * Drains one host and prints one JSON document: each run it started, each start it refused, and
- * the cause of its failure when a later drain can still clear one. Either of the last two makes
- * it exit 1. Starting work is all this command does, and no later drain prepares or names a
- * refused start, so it is reported here with what starts it again.
+ * Drains one host and prints one JSON document: each run it started, each start it refused,
+ * each start whose preparation failed and is tried again later, and the cause of its failure when
+ * a later drain can still clear one. Any of the last three makes it exit 1: starting work is all
+ * this command does, and that work did not start. No later drain prepares or names a refused
+ * start, so it is reported here with what starts it again. One that is tried again is no failure
+ * of the host (`drained` stays true), since attention lists every waiting start of a failed host.
  */
 async function triggerDrain(
   host: WorkflowHost,
   options: TriggerOptions,
   dispatch: TriggerDispatch
 ): Promise<PlainExit | void> {
-  if (!options.host) throw new Error('Usage: archon trigger drain --host <configured-host>');
+  if (!options.host) throw new WrongUse();
   const { holds } = await host.deps.store.listHolds();
   // A start a hold keeps is not admitted; the drain starts the rest.
   if (holds.length > 0)
@@ -274,8 +300,9 @@ async function triggerDrain(
       `Holds are set (${describeHolds(holds)}); the drain starts only what no hold keeps. See archon hold list.\n`
     );
   const drained = await drainHosts(host, [options.host], dispatch);
-  const { refusedStarts, failures } = queuedStartDrainOf(drained);
-  for (const { lines } of refusedStarts)
+  const { refusedStarts, retryingStarts, failures } = queuedStartDrainOf(drained);
+  const unstarted = [...refusedStarts, ...retryingStarts];
+  for (const { lines } of unstarted)
     process.stderr.write(`Draining host ${options.host}: ${lines.join('\n  ')}\n`);
   // One host fails at most once. Worded as the cause the drain records for attention.
   const [failure] = failures;
@@ -288,9 +315,10 @@ async function triggerDrain(
     holds,
     startedRuns: drained.startedRuns,
     refusedStarts,
+    retryingStarts,
     ...(error === undefined ? {} : { error }),
   });
-  if (error !== undefined || refusedStarts.length > 0) return 1;
+  if (error !== undefined || unstarted.length > 0) return 1;
 }
 
 async function scheduleTrigger(
@@ -304,42 +332,55 @@ async function scheduleTrigger(
   // fire's own `--config` is a run config layer, which is where the two commands differ.
   const bindingFile = options.binding ?? options.config;
   if (!bindingFile || (operation !== 'install' && operation !== 'remove' && operation !== 'status'))
-    throw new Error(
-      'Usage: archon trigger schedule <install|remove|status> --config <timer-binding.json>'
-    );
+    throw new WrongUse();
   const config = await loadFireConfig(bindingFile);
   await scheduleTimer({
     operation,
     config,
-    configPath: resolve(bindingFile),
+    configPath: bindingFile,
     schedules,
     assertKnownRunAsUser: () => assertKnownRunAsUser(host, config),
   });
 }
 
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [file, ...rest] = args;
-  if (file === undefined || rest.length > 0) throw new Error('Usage: archon trigger add <file>');
-  const added = await addTriggerFile(host.deps.store, resolve(file));
-  await recordByHand(resolve(file));
-  await writeJsonLine({ added, ...(await addedClock(added)) });
+  const [file] = args;
+  if (file === undefined) throw new WrongUse();
+  const added = await addTriggerFile(host.deps.store, file);
+  await recordByHand(file);
+  await writeJsonLine({ added, ...(await addedRule(added)) });
 }
 
-/** When a file just added starts next, if it is a clock rule; one that does not read says why. */
-async function addedClock(added: string): Promise<{ clock?: { next: string; timeZone: string } }> {
-  const { bindings, unread } = await readClockBindings(getTriggersPath());
-  for (const { file, reason, fix } of unread)
-    if (file === added) await writeStderr(`${reason}. It starts nothing. Fix: ${fix}\n`);
-  const rule = bindings.find(({ file }) => file === added);
-  if (rule === undefined) return {};
-  const { next } = clockTimes(rule.clock, new Date());
-  return { clock: { next: next.scheduledFor, timeZone: rule.clock.timeZone } };
+/** When a file just added starts, if it is a clock or attention rule. */
+async function addedRule(added: string): Promise<{
+  clock?: { next: string; timeZone: string };
+  attention?: { minIntervalSeconds: number };
+}> {
+  const { clock, attention } = await readWatchedBindings(getTriggersPath());
+  const timed = clock.find(({ file }) => file === added);
+  if (timed !== undefined) return { clock: nextClockTime(timed.clock, new Date()) };
+  const watching = attention.find(({ file }) => file === added);
+  return watching === undefined
+    ? {}
+    : { attention: { minIntervalSeconds: watching.attention.minIntervalSeconds } };
+}
+
+async function setTrigger(
+  host: WorkflowHost,
+  args: string[],
+  { at, days, timeZone }: ClockFlags
+): Promise<void> {
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
+  if (at === undefined && days === undefined && timeZone === undefined)
+    throw new WrongUse('Pass what to set: --at, --days or --time-zone.');
+  const chosen = clockSettingsOf({ at, days, timeZone });
+  await writeJsonLine(await setTriggerClock(host.deps.store, id, chosen));
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0)
-    throw new Error('Usage: archon trigger remove <binding-id>');
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
   await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 
@@ -355,8 +396,10 @@ export interface TriggerDependencies {
 }
 
 /**
- * `archon trigger` from its route, on a workflow host of its own that executes workflows: each
- * admitted run starts in its own detached `start execute` process.
+ * `archon trigger` from its route, on a workflow host of its own. `fire` and `drain` start work,
+ * each admitted run in its own detached `start execute` process, so their host prepares the item
+ * tracker first and this process makes its pass at exit. Every other action only reads, or edits
+ * rules and timers, so its host leaves the tracker alone.
  *
  * A fire from code a dry run executes gets no host: the install's store is not its run's, and
  * nothing may start.
@@ -370,10 +413,14 @@ export async function cliTriggerCommand(
   const simulation = action === 'fire' ? readCallingSimulation(process.env) : undefined;
   if (simulation !== undefined) {
     const { simulateFire } = await import('./trigger-fire-simulated');
-    return simulateFire(simulation.storeRoot, options, process.env);
+    return simulateFire(simulation.storeRoot, options, process.env).catch(rethrowFireRefusal);
   }
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost({ forgeTrustedEnv: context.forgeTrustedEnv });
+  const startsWork = action === 'fire' || action === 'drain';
+  const host = await createCliWorkflowHost({
+    forgeTrustedEnv: context.forgeTrustedEnv,
+    ...(startsWork ? {} : { preparesOnly: true as const }),
+  });
   return triggerCommand(host, action, args, options, {
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
   });
@@ -404,6 +451,8 @@ export async function triggerCommand(
       return triggerList(host, options);
     case 'add':
       return addTrigger(host, args);
+    case 'set':
+      return setTrigger(host, args, options);
     case 'remove':
       return removeTrigger(host, args);
     case 'check':
@@ -418,7 +467,7 @@ export async function triggerCommand(
         dependencies.env ?? process.env,
         dependencies.preparationWait ?? PREPARATION_WAIT,
         dependencies.schedules ?? {}
-      );
+      ).catch(rethrowFireRefusal);
     case 'drain':
       return triggerDrain(host, options, dispatch);
     case 'schedule':

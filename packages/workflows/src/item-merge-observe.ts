@@ -15,7 +15,10 @@
 import { createLogger } from '@archon/paths';
 import { recordForgeMerge, type ForgeMergeFacts, type ForgeMergeRecord } from './item-merge-record';
 import { readArchonCliCommand } from '@archon/paths/cli-command';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+} from '@archon/paths/github-token-env';
 import {
   mergeFactsOf,
   pullRequestAt,
@@ -58,6 +61,7 @@ export type ItemMergeStore = Pick<
   | 'getItem'
   | 'getItemChange'
   | 'getItemMerge'
+  | 'listItemPullRequests'
   | 'recordItemMerge'
   | 'getItemLanding'
   | 'recordItemLanding'
@@ -78,7 +82,8 @@ interface Unobserved {
  * script nodes do: `archon forge` through `ARCHON_CLI_COMMAND`, with `runEnv`, the env
  * those nodes run with, the identity handoff, which keeps the CLI's env files from
  * replacing the run's GitHub credential, and `WORKFLOW_ID`, so each read is audited on the
- * run. It runs in the run's checkout. `runEnv` is read only when the forge is.
+ * run. The git credential is this process's own, because the run's is refused once the run
+ * has ended. It runs in the run's checkout. `runEnv` is read only when the forge is.
  */
 export function observeRunItemMerge(
   store: ItemMergeStore & Pick<IWorkflowStore, 'getCodebase'>,
@@ -96,6 +101,7 @@ export function observeRunItemMerge(
         return { unavailable: 'this host publishes no ARCHON_CLI_COMMAND for the forge' };
       const env = {
         ...(await runEnv()),
+        [GIT_CREDENTIAL_ENV_KEY]: process.env[GIT_CREDENTIAL_ENV_KEY],
         [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1',
         WORKFLOW_ID: run.id,
       };
@@ -109,9 +115,9 @@ export function observeRunItemMerge(
 /**
  * Observe the merge of the run's item's change. An item with no change (and no
  * `checkout_handoff.branch` with a project remote) makes no forge call, and neither does one
- * whose merge is on record with its landing branch, or is the merge of another change, so a
- * later observation of the same merge changes nothing. A merge of this change whose landing
- * is missing is read again, so the landing is filled. `forge` is asked only when the forge is
+ * whose change already reads as merged and, when that is the item's first merge, has its
+ * landing branch, so a later observation of the same merge changes nothing. A first merge whose
+ * landing is missing is read again, so the landing is filled. `forge` is asked only when the forge is
  * read. Never throws: what it could not do is an `item_merge_observed` event on the run, and
  * the next run end on the item tries again.
  */
@@ -190,7 +196,8 @@ async function resolveObservation(
   const item = await store.getItem(itemId);
   if (item === null) return null;
   const read = await readMerge(change, await forge(), call);
-  return read === 'not_merged' ? null : { item, change, read };
+  // Recorded under the item's own text for the change, so the store knows it as that change.
+  return read === 'not_merged' ? null : { item, change, read: { ...read, change } };
 }
 
 async function resolveBranchObservation(
@@ -226,10 +233,11 @@ async function alreadyObserved(
   change: string
 ): Promise<boolean> {
   const merge = await store.getItemMerge(itemId);
-  return (
-    merge !== null &&
-    ('type' in merge || merge.change !== change || (await store.getItemLanding(itemId)) !== null)
-  );
+  if (merge === null) return false;
+  if ('type' in merge) return true;
+  if (merge.change === change) return (await store.getItemLanding(itemId)) !== null;
+  // The item's first merge is an earlier change's: this one's may still be to record.
+  return (await store.listItemPullRequests([itemId])).get(itemId)?.merged === true;
 }
 
 /** The run's way to the forge, or why it has none. */

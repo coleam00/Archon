@@ -23,19 +23,19 @@ export function registerComposedSessionInputTests(
       from: string,
       depends_on: string[] = []
     ) => ({ id, include: target, with: { implementor: from }, depends_on });
-    // Each round starts a process and nested rounds multiply, so only the groups that prove
+    // Each round starts a process and nested rounds multiply, so only the loops that prove
     // which session a later iteration continues run twice.
-    const group = (
+    const loop = (
       id: string,
       nodes: unknown[],
       depends_on: string[] = [],
       until_bash = 'true'
-    ) => ({ id, depends_on, loop_group: { max_iterations: 2, until_bash, nodes } });
+    ) => ({ id, depends_on, loop: { max_iterations: 2, until_bash, nodes } });
     const twoRounds = (id: string, nodes: unknown[], depends_on: string[] = []) =>
-      group(id, nodes, depends_on, 'test "$LOOP_PREV_OUTPUT" = continue');
+      loop(id, nodes, depends_on, 'test "$LOOP_PREV_OUTPUT" = continue');
     const leaf = wf('leaf', [fix('fix')], { inputs });
     const forward = wf('forward', [staticInclude('leaf', 'leaf', inherited)], { inputs });
-    const nested = wf('nested', [group('inner', [staticInclude('deep', 'forward', inherited)])], {
+    const nested = wf('nested', [loop('inner', [staticInclude('deep', 'forward', inherited)])], {
       inputs,
     });
     const ownLoop = wf('own', [twoRounds('own-loop', [fix('fix')])], { inputs });
@@ -65,7 +65,7 @@ export function registerComposedSessionInputTests(
         [
           local,
           fix('local-fix__fix', 'local', ['local']),
-          group('nested__inner', [fix('deep__leaf__fix', 'audit')], ['local-fix__fix']),
+          loop('nested__inner', [fix('deep__leaf__fix', 'audit')], ['local-fix__fix']),
         ],
         ['draft__fix']
       ),

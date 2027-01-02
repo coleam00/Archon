@@ -3,13 +3,14 @@ import type { DagNode, EffortLevel, WorkflowDefinition } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
 import type { ResolutionOrigin } from '../node-model-resolution';
 import type { IgnoredFieldContext } from '../dag/provider-resolution';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
 import type { ValidationConfig, ValidationIssue } from './types';
 
 /** One `validateWorkflowResources` call: its inputs, and the issues found so far. */
 export interface ResourceValidation {
   cwd: string;
-  /** Where commands and scripts are read: `config.sourceRoot`, else `cwd`. */
-  sourceRoot: string;
+  /** Where commands and scripts are read: `config.sourceRoots`, else `cwd` with default settings. */
+  sourceRoots: LiveWorkflowSourceRoots;
   providers: ProviderRegistry;
   config: ValidationConfig | undefined;
   defaultProvider: string | undefined;

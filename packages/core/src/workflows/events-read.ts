@@ -2,9 +2,10 @@
  * The one read of an install's events, behind `archon event list`, its API route and
  * `archon trigger check`: every owned source and event binding by project, with the workflow
  * it starts, how it is served, when it was last read and what is wrong with it; the clock rules with
- * their next and last time; the fire-only
- * trigger files with the command that starts each; and the watchers that run them. It loads
- * each source's plugin to ask what its bindings are, and starts and records nothing.
+ * their next and last time; the attention rules with their last start and how many open entries wait
+ * (`waiting`); the fire-only trigger files with the command that starts each; and the watchers that
+ * run them. It loads each source's plugin to ask what its bindings are, and starts and records
+ * nothing.
  */
 import { z } from 'zod';
 import { currentProcessOwner, isPidProvablyGone } from '@archon/paths/process-owner';
@@ -13,7 +14,7 @@ import {
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
-import { recordedStart } from '@archon/workflows/recorded-starts';
+import { readRecordedStart, recordedStart } from '@archon/workflows/recorded-starts';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { shellWord } from '@archon/paths/shell-word';
@@ -25,11 +26,14 @@ import {
   registeredProjectForPath,
   type resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
+import { bindingRefusal, knownUserIn } from './binding-acceptance';
 import {
   type EventBindingFile,
+  eventFileFault,
   eventFileFaults,
   eventFileIds,
   type EventFiles,
+  eventStartOf,
   readEventFiles,
 } from './event-files';
 import {
@@ -45,12 +49,18 @@ import {
   latestBindingReads,
   readEventWatchers,
   type RecordedEventWatcher,
+  webhookAddressSchema,
 } from './event-watchers';
 import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
 import { oldSourcesNotices, oldSourcesUses, type OldSourcesUse } from './old-event-sources';
 import { deliveryReceiptId } from './seen-markers';
-import { getTriggersPath, readClockBindings, readFireOnlyBindings } from './trigger-files';
+import {
+  type AttentionBinding,
+  getTriggersPath,
+  readFireOnlyBindings,
+  readWatchedBindings,
+} from './trigger-files';
 import { readWakeLastPass, wakerPassPath } from './wake-last-pass';
 
 const repoSchema = z.object({ host: z.string(), path: z.string() });
@@ -77,14 +87,24 @@ export const listedEventBindingSchema = z.object({
   /** Whether a watcher's reads start it, and how often its source is polled. */
   observed: z.boolean().nullable(),
   everySeconds: z.number().nullable(),
-  /** Whether a signed delivery to a server starts it by itself. */
+  /** Whether a signed delivery starts it by itself: only one to `archon serve` does. */
   delivered: z.boolean().nullable(),
+  /**
+   * Which of its events reach it through a watcher's webhook address, which only makes a read
+   * happen at once: `some` when a read covers part of them and the rest are `delivered`, `none`
+   * when no read covers any, and `refused` when a read does but its source takes no deliveries
+   * there. Null when no running watcher has such an address, or the binding is not described.
+   */
+  addressTakes: z.enum(['all', 'some', 'none', 'refused']).nullable(),
+  /** What the address does not take of it, and why, as a sentence; null when nothing is to say. */
+  addressNote: z.string().nullable(),
   /** The running watchers that still run the version they loaded, when its files do not load. */
   keptBy: z.array(z.string()),
   /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
   reason: z.string().nullable(),
   lastRead: z.string().nullable(),
   lastFailure: z.object({ at: z.string(), error: z.string() }).nullable(),
+  /** Why its file does not load, or, when it does, why this install refuses every start of it. */
   fault: triggerFileReportSchema.nullable(),
 });
 export type ListedEventBinding = z.infer<typeof listedEventBindingSchema>;
@@ -123,6 +143,23 @@ const listedClockRuleSchema = z.object({
 });
 export type ListedClockRule = z.infer<typeof listedClockRuleSchema>;
 
+const listedAttentionRuleSchema = z.object({
+  bindingId: z.string(),
+  file: z.string(),
+  workflow: z.string(),
+  cwd: z.string(),
+  pack: triggerProvenanceSchema.nullable(),
+  /** The shortest time between two starts of the rule. */
+  minIntervalSeconds: z.number(),
+  /** The rule's latest start: when it was recorded, its id and its receipt; null before its first. */
+  last: z
+    .object({ recordedAt: z.string(), startId: startIdSchema, receiptId: z.string() })
+    .nullable(),
+  /** How many open entries wait, not counting any the last start was told of, as the last look left them. */
+  waiting: z.number(),
+});
+export type ListedAttentionRule = z.infer<typeof listedAttentionRuleSchema>;
+
 export const eventsReadSchema = z.object({
   directory: z.string(),
   sources: z.array(
@@ -145,6 +182,8 @@ export const eventsReadSchema = z.object({
       events: z.array(listedEventBindingSchema),
       /** The trigger files with `clock` that read; one that does not is in attention. */
       clocks: z.array(listedClockRuleSchema),
+      /** The trigger files with `attention` that read; one that does not is in attention. */
+      attention: z.array(listedAttentionRuleSchema),
       fires: z.array(fireBindingSchema),
     })
   ),
@@ -157,9 +196,14 @@ export const eventsReadSchema = z.object({
       record: z.string(),
       /** How the files it last read differ from the ones there now. */
       differences: z.array(z.string()),
+      /** Where it takes signed deliveries, or why it does not; null for one without an address. */
+      webhookAddress: webhookAddressSchema.nullable(),
     })
   ),
-  /** The files that do not load as they are, each with its fix; the others are unaffected. */
+  /**
+   * The files that do not load as they are, and the bindings whose every start is refused, each
+   * with its fix; the others are unaffected.
+   */
   faults: z.array(triggerFileReportSchema),
   /** What still names the hand-written sources file, which nothing reads. */
   oldSources: z.array(triggerFileReportSchema),
@@ -173,8 +217,13 @@ export interface EventsReadDeps {
   /** What an `archon:` module names on this host. */
   bundled: BundledSourcePlugins;
   codebases: Parameters<typeof resolveCodebaseForPath>[1];
-  /** Where a clock rule's start is looked up. */
-  store: Pick<IWorkflowStore, 'hasStartReceiptForDelivery' | 'getStartReceipt'>;
+  /** Where the starts of clock and attention rules are looked up. */
+  store: Pick<
+    IWorkflowStore,
+    'hasStartReceiptForDelivery' | 'getStartReceipt' | 'readAttentionRule'
+  >;
+  /** Where the bindings' run-as users are looked up. */
+  users: Parameters<typeof knownUserIn>[0];
 }
 
 const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
@@ -311,6 +360,26 @@ function reasonOf(
     : null;
 }
 
+/** Which of a binding's events a webhook address takes: those one of its reads covers. */
+function addressPart(
+  source: LoadedSource | undefined,
+  { reads, delivered }: DescribedBinding
+): Pick<ListedEventBinding, 'addressTakes' | 'addressNote'> {
+  if (reads.length === 0)
+    return { addressTakes: 'none', addressNote: 'the webhook address does not take its events' };
+  if (source?.bells === undefined)
+    return {
+      addressTakes: 'refused',
+      addressNote: `the webhook address refuses its deliveries: ${source?.noBells ?? "its source's plugin does not ring for them"}`,
+    };
+  return delivered
+    ? {
+        addressTakes: 'some',
+        addressNote: 'the webhook address takes only its events that a read covers',
+      }
+    : { addressTakes: 'all', addressNote: null };
+}
+
 /** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
 function describedPart(
   source: LoadedSource | undefined,
@@ -334,9 +403,26 @@ function describedPart(
   };
 }
 
+/** By file, each binding whose run-as user this install does not know, as a fault of its file. */
+async function unknownUserFaults(
+  bindings: readonly EventBindingFile[],
+  users: EventsReadDeps['users']
+): Promise<Map<string, TriggerFileReport>> {
+  const isKnownUser = knownUserIn(users);
+  const faults = new Map<string, TriggerFileReport>();
+  for (const file of bindings) {
+    const start = eventStartOf(file);
+    const refusal = start && (await bindingRefusal(start.binding, isKnownUser, start));
+    if (refusal)
+      faults.set(file.file, { ...eventFileFault(file, refusal.problem), fix: refusal.fix });
+  }
+  return faults;
+}
+
 function listedBinding(
   file: EventBindingFile,
   set: EventSetSnapshot,
+  userFaults: ReadonlyMap<string, TriggerFileReport>,
   reads: ReturnType<typeof latestBindingReads>,
   watchers: readonly RecordedEventWatcher[]
 ): ListedEventBinding {
@@ -348,18 +434,25 @@ function listedBinding(
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
   const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  const hasAddress = watchers.some(
+    ({ watcher }) =>
+      watcher.webhookAddress !== undefined && eventWatcherStanding(watcher) === 'running'
+  );
   return {
     sourceInstanceId,
     bindingId,
     file: file.file,
     ...describedPart(source, description),
+    ...(hasAddress && description
+      ? addressPart(source, description)
+      : { addressTakes: null, addressNote: null }),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     keptBy,
     reason: reasonOf(fault, keptBy, source, description),
     lastRead: last?.lastRead ?? null,
     lastFailure: last?.lastFailure ?? null,
-    fault: fault ?? null,
+    fault: fault ?? userFaults.get(file.file) ?? null,
   };
 }
 
@@ -386,10 +479,31 @@ async function listedClockRule(
   };
 }
 
+/** An attention rule as it is listed, from what it remembers. */
+async function listedAttentionRule(
+  { file, sourceInstanceId, binding, pack, attention }: AttentionBinding,
+  store: EventsReadDeps['store']
+): Promise<ListedAttentionRule> {
+  const memory = await store.readAttentionRule(sourceInstanceId);
+  const { bindingId, launch } = binding;
+  const last = memory?.lastStart ?? null;
+  return {
+    ...{ bindingId, file, workflow: launch.workflowName, cwd: launch.cwd, pack: pack ?? null },
+    minIntervalSeconds: attention.minIntervalSeconds,
+    last: last && {
+      recordedAt: last.at,
+      startId: (await readRecordedStart(store, last.receiptId, bindingId)).startId,
+      receiptId: last.receiptId,
+    },
+    waiting: memory?.entries.filter(({ standing }) => standing === 'waiting').length ?? 0,
+  };
+}
+
 /** `entries` by the project registered at each one's checkout, unregistered ones last. */
 async function byProject(
   events: readonly ListedEventBinding[],
   clocks: readonly ListedClockRule[],
+  attention: readonly ListedAttentionRule[],
   fires: EventsRead['projects'][number]['fires'],
   codebases: EventsReadDeps['codebases']
 ): Promise<EventsRead['projects']> {
@@ -413,6 +527,7 @@ async function byProject(
       project,
       events: [],
       clocks: [],
+      attention: [],
       fires: [],
     };
     groups.set(project?.id ?? null, group);
@@ -420,6 +535,7 @@ async function byProject(
   };
   for (const event of events) (await groupOf(event.cwd)).events.push(event);
   for (const clock of clocks) (await groupOf(clock.cwd)).clocks.push(clock);
+  for (const rule of attention) (await groupOf(rule.cwd)).attention.push(rule);
   for (const fire of fires) (await groupOf(fire.cwd)).fires.push(fire);
   return [...groups.values()].sort((a, b) =>
     a.project === null || b.project === null
@@ -435,13 +551,17 @@ export async function readEvents(
 ): Promise<EventsRead> {
   const set = await createEventSet({ host: 'read', bundled: deps.bundled }).refresh();
   const files = await readEventFiles();
+  const userFaults = await unknownUserFaults(files.bindings, deps.users);
   const watchers = await readEventWatchers();
   const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
-  const { bindings: clockFiles } = await readClockBindings(getTriggersPath());
+  const watched = await readWatchedBindings(getTriggersPath());
   const clocks = await Promise.all(
-    (await clockRules(deps.store, clockFiles, new Date())).map(rule =>
+    (await clockRules(deps.store, watched.clock, new Date())).map(rule =>
       listedClockRule(rule, deps.store)
     )
+  );
+  const attention = await Promise.all(
+    watched.attention.map(rule => listedAttentionRule(rule, deps.store))
   );
   const fires = (await readFireOnlyBindings(getTriggersPath())).map(({ file, config }) => ({
     bindingId: config.binding.bindingId,
@@ -467,8 +587,9 @@ export async function readEvents(
           ]
     ),
     projects: await byProject(
-      files.bindings.map(file => listedBinding(file, set, reads, watchers)),
+      files.bindings.map(file => listedBinding(file, set, userFaults, reads, watchers)),
       clocks,
+      attention,
       fires,
       deps.codebases
     ),
@@ -479,8 +600,9 @@ export async function readEvents(
       at: watcher.at,
       record: path,
       differences: eventFileDifferences(watcher, files),
+      webhookAddress: watcher.webhookAddress ?? null,
     })),
-    faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
+    faults: distinct([...set.faults, ...userFaults.values(), ...recordedFaults(watchers, files)]),
     oldSources: distinct([
       ...oldSourcesNotices([...(await oldSourcesUses()), ...uses]),
       ...recordedNotices(watchers),

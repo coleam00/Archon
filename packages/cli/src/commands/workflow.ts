@@ -8,16 +8,10 @@ import type { CliCommandHost } from '../utils/command-host';
 import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
 import { resolveRunIdArg } from './workflow-shared';
 
-export {
-  WORKFLOW_ITEMS_USAGE,
-  WORKFLOW_NOTICE_USAGE,
-  WORKFLOW_RESULT_USAGE,
-} from './workflow-command-usage';
-
 // Each subcommand loads its own module on first call. A static re-export would make
 // every `archon workflow` invocation load every command's graph, workflow discovery
 // and the loader included; scripts/check-cli-import-boundary.ts holds that line.
-type RunOwnedModule = typeof import('./workflow-run-owned');
+type DryRunModule = typeof import('./workflow-dry-run');
 type GetModule = typeof import('./workflow-get');
 type QueryModule = typeof import('./workflow-query');
 type ItemRunsModule = typeof import('./workflow-item-runs');
@@ -29,29 +23,24 @@ type OperatorOperationsModule = typeof import('./operator-operations');
 type ControlModule = typeof import('./workflow-control');
 
 export async function workflowDryRunCommand(
-  ...args: Parameters<RunOwnedModule['workflowDryRunCommand']>
-): ReturnType<RunOwnedModule['workflowDryRunCommand']> {
-  return (await import('./workflow-run-owned')).workflowDryRunCommand(...args);
+  ...args: Parameters<DryRunModule['workflowDryRunCommand']>
+): ReturnType<DryRunModule['workflowDryRunCommand']> {
+  return (await import('./workflow-dry-run')).workflowDryRunCommand(...args);
 }
 export async function workflowTryCommand(
   ...args: Parameters<OperatorOperationsModule['workflowTryCommand']>
 ): ReturnType<OperatorOperationsModule['workflowTryCommand']> {
   return (await import('./operator-operations')).workflowTryCommand(...args);
 }
-export async function workflowGetCommand(
-  ...args: Parameters<GetModule['workflowGetCommand']>
-): ReturnType<GetModule['workflowGetCommand']> {
-  return (await import('./workflow-get')).workflowGetCommand(...args);
+export async function writeRunEvents(
+  ...args: Parameters<GetModule['writeRunEvents']>
+): ReturnType<GetModule['writeRunEvents']> {
+  return (await import('./workflow-get')).writeRunEvents(...args);
 }
 export async function workflowLogsCommand(
   ...args: Parameters<QueryModule['workflowLogsCommand']>
 ): ReturnType<QueryModule['workflowLogsCommand']> {
   return (await import('./workflow-query')).workflowLogsCommand(...args);
-}
-export async function workflowRunsCommand(
-  ...args: Parameters<QueryModule['workflowRunsCommand']>
-): ReturnType<QueryModule['workflowRunsCommand']> {
-  return (await import('./workflow-query')).workflowRunsCommand(...args);
 }
 export async function workflowStatusCommand(
   ...args: Parameters<QueryModule['workflowStatusCommand']>
@@ -137,7 +126,6 @@ export async function workflowEventEmitCommand(
     event_type: eventType,
     data,
   });
-  // createWorkflowEvent is non-throwing (fire-and-forget) — the event may not
-  // have been persisted if the DB was unavailable. Check server logs if missing.
+  // createWorkflowEvent does not throw: when the event was not stored, it says so itself.
   console.log(`Event submitted (best-effort): ${eventType} for run ${resolvedId}`);
 }

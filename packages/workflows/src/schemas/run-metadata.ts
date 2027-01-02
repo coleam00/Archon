@@ -16,6 +16,8 @@ import {
 import { runStopReasonSchema, type RunStopReason } from './run-terminal-reason';
 import { workflowSourceSchema } from './workflow';
 import { fileSettingRefusalSchema } from './pack-settings';
+import { installedPackRecordSchema } from './installed-pack-record';
+import { readEntries } from './read-entries';
 import { runDefinitionsSchema, runPackSettingsSchema } from './run-definitions';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import { recordedRouteSchema } from './refusal-route';
@@ -264,13 +266,12 @@ export const stoppedLimitSchema = z.object({
 export type StoppedLimit = z.infer<typeof stoppedLimitSchema>;
 
 /**
- * Why a start was refused before launch. At the hand-off a run's end or settled asks make:
- * the checkout could not be handed on (`checkout_refused`), a mapped input named nothing
- * (`inputs_unmapped`), or the items it links to could not be read or hold no such link
- * (`link_refused`). In preparation: the cause when the engine types it (`no_default_provider`,
- * `no_provider_installed`, `file_setting_missing`, `workflow_unknown`, `inputs_missing`,
- * `item_missing`, `container_unavailable`), else the stage that failed, as the binding's `error` stores it.
- * Never the exception text, which can hold secret values.
+ * Why a start was refused before launch. At the hand-off a run's end or settled asks make: no
+ * checkout to hand on, a mapped input that named nothing, linked items that could not be read or
+ * hold no such link, or declarations that could not be read (`launch_preparation_failed`, also a
+ * rebuilt start that no longer binds its cause). In preparation: the cause when the engine types
+ * it, else the stage that failed, as the binding's `error` stores it. Never the exception text,
+ * which can hold secret values: that goes, masked, in `problem`.
  */
 export const startRefusalReasonSchema = z.enum([
   'checkout_refused',
@@ -298,7 +299,7 @@ export const storedRefusalReasonSchema = z.string().min(1);
  * A trigger file that cannot do what it binds: the file, why, and the command that fixes it.
  * One that does not read at all (`handOffIncomplete`, `unread_trigger_files`), or a binding
  * that reads but cannot start, such as one naming a workflow its project no longer has
- * (`binding` on a refusal). `trigger-files.ts` in core writes every one.
+ * (`binding` on a refusal). `trigger-files.ts` and `trigger-fixes.ts` in core write every one.
  */
 export const triggerFileReportSchema = z.object({
   file: z.string(),
@@ -308,8 +309,8 @@ export const triggerFileReportSchema = z.object({
 export type TriggerFileReport = z.infer<typeof triggerFileReportSchema>;
 
 /**
- * The file that made a start and the command that fixes it: a refusal of that start reports
- * this file and never another.
+ * The file that made a start, and its fix for a start whose workflow is not there: that refusal
+ * reports this file and never another.
  */
 export const bindingSourceSchema = triggerFileReportSchema.omit({ reason: true });
 export type BindingSource = z.infer<typeof bindingSourceSchema>;
@@ -323,6 +324,7 @@ export const handoffRefusalSchema = z.object({
   reason: startRefusalReasonSchema,
   /** Set when the binding itself cannot start, such as one reading an undeclared input. */
   binding: triggerFileReportSchema.optional(),
+  problem: z.string().optional(), // What failed (`storedProblem`), when no `binding` says it.
   /** Set for a wake refused while it mapped: what moves it on (`recordedRouteSchema`). */
   route: recordedRouteSchema.optional(),
 });
@@ -398,14 +400,6 @@ export function readItemStopped(metadata: Record<string, unknown>): ItemStopped 
     ...(readRefused.length > 0 ? { refused: readRefused } : {}),
     ...(readUnread.length > 0 ? { handOffIncomplete: readUnread } : {}),
   };
-}
-
-/** The entries of `value` that read as `schema`; anything else is dropped. */
-function readEntries<T>(value: unknown, schema: z.ZodType<T>): T[] {
-  return (Array.isArray(value) ? value : []).flatMap(entry => {
-    const read = schema.safeParse(entry);
-    return read.success ? [read.data] : [];
-  });
 }
 
 export const CANCELLED_REASON_METADATA_KEY = 'cancelled_reason';
@@ -521,8 +515,7 @@ function readOwnerRecord(raw: unknown): ExecutionOwnerRecord | undefined {
 export const START_EXECUTOR_METADATA_KEY = 'start_executor';
 
 export type StartExecutorRecord =
-  | ({ kind: 'handed_off' } & ExecutionOwnerRecord)
-  | { kind: 'hand_off_failed' };
+  ({ kind: 'handed_off' } & ExecutionOwnerRecord) | { kind: 'hand_off_failed' };
 
 /** Typed view of the start-executor record; undefined when none was written or it does not read. */
 export function readStartExecutor(
@@ -628,8 +621,8 @@ export function readSourceRelease(
 export const RUN_DISPATCH_METADATA_KEY = 'dispatch';
 
 export const runDispatchMetadataSchema = z.object({
-  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and
-   *  repos where auto-detection failed), which is why absence is carried by the key. */
+  /** The resolved `$BASE_BRANCH`. Empty string is a real outcome (folder projects, and repos
+   *  where auto-detection failed); only a prepared start's record lacks it (`dispatch-source`). */
   base_branch: z.string(),
   /** Discovery source, for run attribution and telemetry categorization. */
   source: workflowSourceSchema.optional(),
@@ -653,9 +646,9 @@ export const runDispatchMetadataSchema = z.object({
   inputs_resolved: z.literal(true).optional(),
   /**
    * Names of the inputs the run was supplied with (`--input`, `runStart`'s `inputs`, a
-   * parent's `with:`), as opposed to the pack settings and declared defaults `inputs` also
-   * holds. A re-run restores only these, so an unsupplied input keeps taking its default.
-   * Absent on rows from older builds.
+   * parent's `with:`, the superseded run's), as opposed to the pack settings and declared
+   * defaults `inputs` also holds. A re-run and a superseding run restore only these, so an
+   * unsupplied input keeps taking its default. Absent when there are none, and on older rows.
    */
   supplied_inputs: z.array(z.string()).optional(),
 });
@@ -740,11 +733,9 @@ export const workflowSourceMetadataSchema = z.object({
   origin: z.string().refine(p => isAbsolute(p), { message: 'must be an absolute path' }),
   captured_at: z.string(),
   /**
-   * Content digest of the capture, mirrored from its manifest.
-   *
-   * Duplicated onto the run row on purpose: it is what lets a reader inspect a run's
-   * source identity — and compare two runs — without touching the capture directory,
-   * which may since have been reclaimed. Verification still reads the manifest.
+   * Content digest of the capture, mirrored from its manifest on purpose: a reader can inspect
+   * a run's source identity, and compare two runs, without the capture directory, which may
+   * since have been reclaimed. Verification still reads the manifest.
    */
   digest: z.string(),
   /**
@@ -754,6 +745,8 @@ export const workflowSourceMetadataSchema = z.object({
   source_config: workflowSourceConfigSchema.optional(),
   /** Key of the store entry `root` links to, checked on resume; absent before the store. */
   store_key: z.string().optional(),
+  /** `store-id` of the home holding `root` (`locateRunSource`); absent before it was recorded. */
+  home_id: z.string().optional(),
   file_count: z.number(),
   byte_count: z.number(),
   /**
@@ -766,6 +759,11 @@ export const workflowSourceMetadataSchema = z.object({
    * of a folder project, and one prepared before settings were captured.
    */
   pack_settings: runPackSettingsSchema.optional(),
+  /**
+   * The installed pack the run's workflow came from; absent for any other, and on older runs.
+   * One this build cannot read is dropped: an unreadable source record refuses a resume.
+   */
+  installed_pack: installedPackRecordSchema.optional().catch(undefined),
 });
 
 export type WorkflowSourceMetadata = z.infer<typeof workflowSourceMetadataSchema>;

@@ -1,16 +1,22 @@
 /**
  * Chat conversations on real SQLite, the real engine and the server's real resource-start
  * host, for the chat-start integration tests: every message typed goes through core
- * `handleMessage` under its conversation's lock, as a chat host delivers it, and a
- * `/workflow` start goes through the operator table's `runStart`, which this server's host
- * drains (`createServerResourceStartHost`), as the server wires it (`serverOperatorDeps`).
+ * `handleMessage` under its conversation's lock, as a chat host delivers it, and is answered by
+ * the real chat turn with a scripted provider in the model's place (`scriptAssistant`). A start
+ * its `runStart` tool makes is drained by this server's host (`createServerResourceStartHost`),
+ * as the server wires it (`serverOperatorDeps`).
  */
 import { afterEach, beforeEach, expect, mock } from 'bun:test';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
-import { ConversationLockManager, handleMessage, type IPlatformAdapter } from '@archon/core';
+import {
+  type AttachedFile,
+  ConversationLockManager,
+  handleMessage,
+  type IPlatformAdapter,
+} from '@archon/core';
 import { createCodebase } from '@archon/core/db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
@@ -29,12 +35,15 @@ import {
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
+import { clearRegistry, getRegistration, registerProvider } from '@archon/providers/registry';
+import type { IAgentProvider, NativeTool } from '@archon/providers/types';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
   createServerResourceStartHost,
   type ServerResourceStartHost,
 } from '../services/resource-start-hosting';
+import { serverContinueRun } from '../services/workflow-resume-service';
 
 /** Pauses at two attention waits, in the project checkout, so it holds that checkout. */
 export const GATED = `name: gated
@@ -147,10 +156,11 @@ export function useChatStartFixture(): void {
     ])
       await writeFile(join(project, '.archon', 'workflows', `${name}.yaml`), body);
     // The drain starts in a git project's checkout, or in a worktree cut from it.
-    initGitProject();
+    initGitProject(project);
   });
 
   afterEach(async () => {
+    clearRegistry();
     await closeDatabase();
     for (const [key, value] of [
       ['ARCHON_HOME', saved.home],
@@ -165,24 +175,70 @@ export function useChatStartFixture(): void {
 }
 
 /**
- * Make the project a git repository on `main` with one commit, pushed to a local origin, so
+ * Make `checkout` a git repository on `main` with one commit, pushed to a local origin, so
  * a completed run's worktree is kept only for what it holds that no remote has.
  */
-function initGitProject(): void {
-  const origin = join(root, 'origin.git');
+export function initGitProject(checkout: string): void {
+  const origin = `${checkout}-origin.git`;
   for (const [cwd, args] of [
     [root, ['init', '-q', '--bare', '--initial-branch=main', origin]],
-    [project, ['init', '-q', '--initial-branch=main']],
-    [project, ['add', '-A']],
-    [project, ['commit', '-q', '-m', 'base']],
-    [project, ['remote', 'add', 'origin', origin]],
-    [project, ['push', '-q', 'origin', 'main']],
+    [checkout, ['init', '-q', '--initial-branch=main']],
+    [checkout, ['add', '-A']],
+    [checkout, ['commit', '-q', '-m', 'base']],
+    [checkout, ['remote', 'add', 'origin', origin]],
+    [checkout, ['push', '-q', 'origin', 'main']],
   ] as const) {
     const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd,
     });
     expect(git.exitCode, git.stderr.toString()).toBe(0);
   }
+}
+
+/** Calls one of the chat turn's tools and returns its answer. */
+type AssistantCall = (
+  tool: string,
+  input: Record<string, unknown>
+) => Promise<Record<string, unknown>>;
+
+/** Put a scripted provider in the model's place: `act` is what it does in each reply from now on. */
+export function scriptAssistant(act: (call: AssistantCall) => Promise<void>): void {
+  const claude = getRegistration('claude');
+  const scripted: IAgentProvider = {
+    getType: () => 'claude',
+    getCapabilities: () => claude.capabilities,
+    listModels: () => Promise.reject(new Error('the chat asks for no model list')),
+    checkCredential: () => Promise.reject(new Error('the chat checks no credential')),
+    async *sendQuery(_prompt, _cwd, _session, options) {
+      const tools: readonly NativeTool[] = options?.nativeTools ?? [];
+      // A query without the chat's tools is the one that titles the conversation.
+      if (tools.length > 0)
+        await act(async (name, input) => {
+          const tool = tools.find(candidate => candidate.name === name);
+          if (tool === undefined) throw new Error(`the turn has no ${name} tool`);
+          return JSON.parse(await tool.handler(input)) as Record<string, unknown>;
+        });
+      yield { type: 'agent_message_chunk', text: 'Done as asked.' };
+      yield { type: 'result', sessionId: 'session-1' };
+    },
+  };
+  clearRegistry();
+  registerProvider({ ...claude, factory: () => scripted });
+}
+
+/**
+ * Script the assistant to start `workflow` in the project `project` once per reply. The returned
+ * function gives the last start's answer, as the assistant reads it.
+ */
+export function scriptStart(workflow: string): () => Record<string, unknown> {
+  let answer: Record<string, unknown> | undefined;
+  scriptAssistant(async call => {
+    answer = await call('runStart', { workflow, project: 'project', message: 'go' });
+  });
+  return () => {
+    if (answer === undefined) throw new Error(`the assistant started no ${workflow}`);
+    return answer;
+  };
 }
 
 export interface Sent {
@@ -218,7 +274,9 @@ export interface Chat {
   /** The operator deps chat starts over, for a start made outside chat. */
   operatorDeps: OperatorDeps;
   /** Type `text` in the Slack thread, or in the web conversation; resolves once handled. */
-  type: (text: string, where?: 'slack' | 'web') => Promise<void>;
+  type: (text: string, where?: 'slack' | 'web', attachedFiles?: AttachedFile[]) => Promise<void>;
+  /** Ask the assistant there to start `workflow`; resolves to its `runStart` tool's answer. */
+  start: (workflow: string, where?: 'slack' | 'web') => Promise<Record<string, unknown>>;
   /** Every run the host started has settled: its executor ended and its end was delivered. */
   settled: () => Promise<void>;
 }
@@ -226,7 +284,7 @@ export interface Chat {
 /**
  * Operator deps as the server builds them (`serverOperatorDeps`) over real SQLite and the real
  * engine: a `runStart` is recorded for this server's resource-start host and drained at once,
- * streaming to `platforms`. `submitted` keeps each run's result, so a test can wait for every
+ * streaming to `platforms`, and a resumed run continues there. `submitted` keeps each run's result, so a test can wait for every
  * run it started before its database closes.
  */
 export function drainingOperatorDeps(
@@ -255,6 +313,7 @@ export function drainingOperatorDeps(
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
+    continueRun: serverContinueRun(platforms, { sendMessage: async () => {} }),
     hostWaking: 'wakes',
     drainsHost: hostId => hostId === HOST_ID,
     ...runStartDeps(host, {
@@ -289,13 +348,14 @@ export async function openChat(): Promise<Chat> {
 
   const started: RunStarted[] = [];
   const locks = new ConversationLockManager();
-  const type: Chat['type'] = (text, where = 'slack') => {
+  const type: Chat['type'] = (text, where = 'slack', attachedFiles) => {
     const conversationId = where === 'slack' ? THREAD : WEB;
     return new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(conversationId, async () => {
           await handleMessage(platforms[where], conversationId, text, {
             operatorDeps,
+            attachedFiles,
             actor: { kind: 'user', userId },
             onRunStarted: start => started.push(start),
           });
@@ -333,6 +393,11 @@ export async function openChat(): Promise<Chat> {
     serverStarts,
     operatorDeps,
     type,
+    start: async (workflow, where) => {
+      const answer = scriptStart(workflow);
+      await type(`run ${workflow}`, where);
+      return answer();
+    },
     settled,
   };
 }

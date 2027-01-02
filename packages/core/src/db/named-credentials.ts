@@ -15,6 +15,7 @@
  * (The filename avoids a `key(s).ts` / `token(s).ts` basename, which a local secret-guard
  * hook blocks.)
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getDatabase, getDialect, pool } from './connection';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -354,12 +355,20 @@ async function readCredentialRow(id: string): Promise<StoredCredential> {
  * run would, so the answer is the one the run would meet. A needed refresh saves its
  * rotation only while the original credential remains stored. Exhausted save attempts after
  * changing the refresh token report `unusable`; a superseded rotation reports `check_failed`
- * because the winning stored credential has not been verified.
+ * because the winning stored credential has not been verified. A setup token is `not_checked`:
+ * it carries no expiry and has no refresh to ask the vendor with.
  */
 export async function getCredentialStatus(id: string): Promise<CredentialStatus> {
   const stored = await readCredential(id);
   if (stored.state !== 'usable') return stored;
-  return stored.storedStatus ?? { state: 'usable', source: 'archon' };
+  const { credential, storedStatus } = stored;
+  if (credential.kind === 'oauth' && isLongLivedAccessToken(credential.rawCreds))
+    return {
+      state: 'not_checked',
+      source: 'archon',
+      evidence: 'This is a Claude setup token, and Archon cannot see when it expires.',
+    };
+  return storedStatus ?? { state: 'usable', source: 'archon' };
 }
 
 interface CredentialRef {
@@ -503,6 +512,9 @@ async function saveRotatedOAuthCredentials(
     } catch (err) {
       if (attempt === 2) {
         getLog().error({ err: err as Error, ...ref }, 'credential.oauth_resave_failed');
+        tellOperator(
+          `The refreshed ${ref.vendor} credential '${ref.name}' could not be saved: ${(err as Error).message}`
+        );
       }
     }
   }

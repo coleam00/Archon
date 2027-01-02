@@ -29,6 +29,10 @@ export const homeHelp: HelpGroup = {
       'Shrink the SQLite database file, with the server and every waker stopped'
     ),
     operationEntry(
+      'installHealth',
+      'Check the health of the install without the folder you are in, as a remote agent reads it; archon doctor also checks that folder'
+    ),
+    operationEntry(
       'databaseRecreateTables',
       'Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup'
     ),
@@ -40,7 +44,7 @@ export const homeHelp: HelpGroup = {
       description:
         'Manage the OS timer that backs up the install to a directory and keeps its newest backups there',
       prints:
-        'what it did, or for status the job, its settings and its last run;\nwith --json, { ok, action, ... } with the same facts',
+        'what it did, or for status the job, its settings, its last run and a start the\nscheduler refused;\nwith --json, { ok, action, ... } with the same facts',
       deletes:
         "with remove, the timer and its last-result record, never a backup. Each timed run, once\nits own backup checked, deletes this schedule's backups beyond --keep",
       scopedFlags: [

@@ -2,21 +2,19 @@ import { z } from 'zod';
 import Ajv from 'ajv';
 import { mkdir, open } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { validateStructuredOutput } from '../structured-output';
+import { validateNodeOutput } from '../structured-output';
 import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
   isHaltNode,
   isComposeFanOutNode,
-  isLoopGroupNode,
-  definedOutputPaths,
   isLoopNode,
+  definedOutputPaths,
   isWaitNode,
   isWorkflowNode,
   type DagNode,
   type NodeOutput,
   type ResolvedWorkflow,
 } from '../schemas';
-import { loopIterationCompletes } from './loop-completion';
 import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
@@ -270,17 +268,8 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
   }
 
   const value = schemaPlaceholder(node.output_format, node.output_format);
-  if (isLoopNode(node) && node.loop.until_field !== undefined) {
-    if (!isRecord(value)) {
-      throw new Error(
-        `Cannot generate dry-run stub for node '${node.id}': loop.until_field requires an object-typed output_format`
-      );
-    }
-    value[node.loop.until_field] = true;
-  }
-
   let compileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, message => {
+  const validation = validateNodeOutput(node, value, message => {
     compileError = message;
   });
   if (compileError !== undefined) {
@@ -304,13 +293,10 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
 function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
   try {
     assertAuthoredStubSatisfiesSchema(node, stub);
+    return true;
   } catch {
     return false;
   }
-  if (isLoopNode(node)) {
-    return loopIterationCompletes(node.loop, completedOutput(node, stub)).kind !== 'incomplete';
-  }
-  return true;
 }
 
 /**
@@ -322,13 +308,11 @@ function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
  * `completedOutput` unexamined. Without it a fixture keeps passing while the schema it
  * stands in for moves, and the suite's green stops meaning the real run would certify.
  * Throwing here is what the surrounding catch turns into a failed node, so the fixture
- * reports the schema errors rather than a downstream symptom.
+ * names the node whose stub is wrong rather than a downstream symptom. The message leaves
+ * the errors out: they can quote the stub, whose contents stay out of a fixture report.
  *
  * `stubFor` runs this check for every authored stub except those of time and event waits,
- * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone. The check sat at the two
- * hydration sites first and one of them was missed — the loop one, which is the one that
- * matters most: `loop:` is how a workflow declares an iterated verdict, so its schema is
- * usually the contract a composition is built on.
+ * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone.
  */
 export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStubValue): void {
   if (node.output_format === undefined) return;
@@ -347,7 +331,7 @@ export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStu
     }
   }
   let compileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, message => {
+  const validation = validateNodeOutput(node, value, message => {
     compileError = message;
   });
   if (compileError !== undefined) {
@@ -368,12 +352,12 @@ function collectsStub(node: DagNode): boolean {
     isHaltNode(node) ||
     isWorkflowNode(node) ||
     isComposeFanOutNode(node) ||
-    isLoopGroupNode(node)
+    isLoopNode(node)
   );
 }
 
 /** Build the complete static stub map for an already-expanded workflow definition. */
-export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStubs {
+export async function createDryRunStubScaffold(workflow: ResolvedWorkflow): Promise<DryRunStubs> {
   const stubs = new Map<string, { candidates: DryRunStubValue[]; consumers: DagNode[] }>();
   const visit = (nodes: readonly DagNode[]): void => {
     for (const node of nodes) {
@@ -387,23 +371,33 @@ export function createDryRunStubScaffold(workflow: ResolvedWorkflow): DryRunStub
           existing.consumers.push(node);
         }
       }
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   visit(workflow.nodes);
-  return Object.fromEntries(
-    [...stubs].map(([id, entry]) => {
-      const value = entry.candidates.find(candidate =>
-        entry.consumers.every(consumer => stubSatisfiesNode(consumer, candidate))
+  const scaffold: [string, DryRunStubValue][] = [];
+  for (const [id, { candidates, consumers }] of stubs) {
+    const value = await sharedStub(candidates, consumers);
+    if (value === undefined) {
+      throw new Error(
+        `Cannot generate dry-run scaffold: nodes sharing stub key '${id}' require incompatible values`
       );
-      if (value === undefined) {
-        throw new Error(
-          `Cannot generate dry-run scaffold: nodes sharing stub key '${id}' require incompatible values`
-        );
-      }
-      return [id, value];
-    })
-  );
+    }
+    scaffold.push([id, value]);
+  }
+  return Object.fromEntries(scaffold);
+}
+
+/** The first candidate that every node reading the stub accepts. */
+async function sharedStub(
+  candidates: readonly DryRunStubValue[],
+  consumers: readonly DagNode[]
+): Promise<DryRunStubValue | undefined> {
+  for (const candidate of candidates) {
+    const accepted = await Promise.all(consumers.map(node => stubSatisfiesNode(node, candidate)));
+    if (accepted.every(Boolean)) return candidate;
+  }
+  return undefined;
 }
 
 /** Write a scaffold without ever overwriting an existing fixture. */
@@ -411,7 +405,7 @@ export async function writeDryRunStubScaffold(
   workflow: ResolvedWorkflow,
   path: string
 ): Promise<DryRunStubs> {
-  const stubs = createDryRunStubScaffold(workflow);
+  const stubs = await createDryRunStubScaffold(workflow);
   await mkdir(dirname(path), { recursive: true });
   let handle;
   try {

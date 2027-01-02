@@ -675,10 +675,15 @@ export function listHolds(): Promise<Holds> {
 }
 
 /** See `IResourceStartStore.listUnmetHolds`. */
-export function listUnmetHolds(): Promise<{ hold: Hold; cause: UnmetHoldCause }[]> {
+export function listUnmetHolds(itemId?: string): Promise<{ hold: Hold; cause: UnmetHoldCause }[]> {
   return readHoldsNow(async query => {
     const stored = await readStoredHolds(query);
-    const judged = await conditionJudge(query, stored, holdItemChains(query))(stored.holds);
+    // The judge keeps every stored hold: a condition can wait on another item's.
+    const asked =
+      itemId === undefined
+        ? stored.holds
+        : stored.holds.filter(({ target }) => target.scope === 'item' && target.item.id === itemId);
+    const judged = await conditionJudge(query, stored, holdItemChains(query))(asked);
     return judged.flatMap(({ hold, cause }) => (cause === null ? [] : [{ hold, cause }]));
   });
 }

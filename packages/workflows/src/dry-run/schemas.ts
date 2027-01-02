@@ -8,7 +8,16 @@ import {
   attentionRecommendationSchema,
 } from '../schemas/wait-node';
 import { workflowNoticeDataSchema } from '../workflow-notice';
+import { artifactPointerSchema } from '../schemas/artifact-pointer';
 import { dryRunFireSchema } from './fires';
+
+// The result is what a dry run shows, its secrets masked, so a text here can be longer than
+// the wait or notice it came from allows, and an option id can hold `[REDACTED]`. The limits
+// on both were checked where the wait was resolved and the notice emitted.
+const shownNoticeSchema = workflowNoticeDataSchema.extend({
+  text: z.string(),
+  labels: z.record(z.string(), z.string()),
+});
 
 /**
  * Where a node's provider/model will come from at run time.
@@ -39,12 +48,24 @@ const dryRunResolutionSchema = z.object({
 });
 export type DryRunResolution = z.infer<typeof dryRunResolutionSchema>;
 
+/** How a loop's last `until_bash` check ended, when it exited nonzero. */
+const loopCheckSchema = z.object({
+  exitCode: z.number().int(),
+  /** What the check printed: masked and capped like a failed `bash:` node's reason. */
+  diagnostic: z.string(),
+});
+export type LoopCheck = z.infer<typeof loopCheckSchema>;
+
 const dryRunTraceBaseSchema = z.object({
   nodeId: z.string(),
   nodeType: z.enum(WORKFLOW_NODE_TYPES),
   resolvedText: z.string().optional(),
   output: z.string().optional(),
   iteration: z.number().int().positive().optional(),
+  /** How often a step with a `retry:` ran; absent for a step nothing was executed for. */
+  attempts: z.number().int().positive().optional(),
+  /** Present when a loop ran out of rounds and `--exec-code` ran its `until_bash`. */
+  lastCheck: loopCheckSchema.optional(),
   /** Present for nodes that take an AI turn; absent for bash/script/wait/cancel. */
   resolution: dryRunResolutionSchema.optional(),
   /**
@@ -63,8 +84,12 @@ const dryRunTraceBaseSchema = z.object({
   attentionAsk: z
     .object({
       form: attentionFormSchema,
-      options: z.array(attentionOptionSchema.omit({ value: true })).optional(),
-      recommendation: attentionRecommendationSchema.optional(),
+      options: z
+        .array(attentionOptionSchema.omit({ value: true }).extend({ id: z.string() }))
+        .optional(),
+      recommendation: attentionRecommendationSchema.extend({ option: z.string() }).optional(),
+      /** The files the question names. A dry run writes none, so it does not look for them. */
+      artifacts: z.array(artifactPointerSchema).optional(),
       labels: attentionLabelsSchema.optional(),
       other: z.literal(true).optional(),
     })
@@ -122,7 +147,7 @@ export const dryRunResultSchema = z.object({
   toleratedMissingStubs: z.array(z.string()),
   unusedStubs: z.array(z.string()),
   /** The notices executed code emitted, in order. None was sent. */
-  notices: z.array(workflowNoticeDataSchema),
+  notices: z.array(shownNoticeSchema),
   /** The trigger fires executed code asked for, in order. None was sent, so nothing started. */
   fires: z.array(dryRunFireSchema),
   summary: z.string().optional(),

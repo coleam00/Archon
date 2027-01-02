@@ -14,7 +14,7 @@
  * came from (`pack`) and a digest of what the pack wrote. An event file holds the plugin's
  * binding under `binding` and what `--labellers` chose under `settings`, and `archon event add`
  * registers it. A timer is scheduled with
- * `archon trigger schedule install`. A run-ended or asks-settled file is read from the
+ * `archon trigger schedule install`. A clock, run-ended or asks-settled file is read from the
  * triggers directory: `trigger add` registers one. A fire-only file is what a run or an
  * operator passes to `archon trigger fire`; it is registered too, so `archon event list` shows
  * the command that fires it, and `archon item order` finds one with `order`. `--apply` brings the
@@ -27,7 +27,7 @@
  */
 import { createHash } from 'node:crypto';
 import { access } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import {
   defaultGithubSource,
   githubSourceBinding,
@@ -37,8 +37,6 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { loadWorkflowRunConfigFile } from '@archon/core/config/run-config';
-import * as codebaseDb from '@archon/core/db/codebases';
-import { getUserById } from '@archon/core/db/users';
 import { knownUserIn } from '@archon/core/workflows/binding-acceptance';
 import {
   registeredProjectForPath,
@@ -50,6 +48,7 @@ import {
   launchProjectKey,
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
+import { onBindingOf } from '@archon/core/workflows/trigger-files';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   asksSettledOptions,
@@ -65,14 +64,25 @@ import {
   type PackCopy,
   packCopies,
   type PackGraph,
+  PackNotFoundError,
   bindingWorkflowNames,
-  packWorkflowName,
+  qualifiedPackWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
-import { listInstalledPacks, liveSourceRoots } from '@archon/workflows/workflow-source';
-import { arrowText, groupLines } from './pack-graph-text';
-import { createCliGithubDeps } from '../utils/command-host';
+import {
+  bindingNameProblems,
+  packBindingScope,
+  type BindableWorkflows,
+} from '@archon/workflows/pack-binding-rule';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  explicitSourceRoots,
+  listInstalledPacks,
+  liveSourceRoots,
+  looseFilesOfPack,
+} from '@archon/workflows/workflow-source';
+import { arrowText, groupLines, roleLines } from './pack-graph-text';
+import { createCliCommandHost, createCliGithubDeps } from '../utils/command-host';
 import { writeJsonLine } from '../utils/stdout';
 import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
 import type { TriggerProvenance } from '@archon/workflows/schemas/trigger-provenance';
@@ -81,9 +91,10 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
+import { copyLines, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { writeGenerated } from './pack-replaced-files';
+import { clockFile } from './pack-apply-clocks';
 import { assertRunChecks, assertRunChecksSupported } from './pack-run-checks';
 import { generatedDigest, generatedPart, isLabelBinding } from './pack-generated';
 import { type Generated, nextSteps } from './pack-next-steps';
@@ -95,14 +106,17 @@ import {
   type PackApplyPlan,
   planLines,
 } from './pack-apply';
+import { installedTimers } from '../triggers/installed-timers';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
+import { refused } from '../utils/print-refusal';
 import {
+  assertFlagsUsed,
   defaultedLines,
   type PackBindingsOptions,
   type Target,
   targetFrom,
-  USAGE,
 } from './pack-target';
+import { WrongUse } from '../utils/wrong-use';
 
 export type { PackBindingsOptions } from './pack-target';
 
@@ -260,8 +274,8 @@ function generate(
   if (kinded.kind === 'asks_settled' || kinded.kind === 'run_ended')
     return onFiles(id, kinded, pack, target, intent, fromRun);
   const path = bindingPath(target, id);
-  // A timer and a fire-only binding are the same `trigger fire --binding` file; only the
-  // timer carries a schedule.
+  // A timer, a clock and a fire-only binding are the same `trigger fire --binding` file; only
+  // the first two carry what starts them.
   const fireConfig = {
     version: 1,
     sourceInstanceId: bindingName(target, id),
@@ -271,21 +285,16 @@ function generate(
   switch (kinded.kind) {
     case 'fire':
       return [fireOnlyFile(id, path, kinded.binding, fireConfig)];
-    case 'timer':
-      return [
-        {
-          id,
-          kind: kinded.kind,
-          path,
-          document: {
-            ...fireConfig,
-            schedule: {
-              intervalSeconds: kinded.binding.schedule.interval_seconds,
-              runAtLoad: false,
-            },
-          },
-        },
-      ];
+    case 'timer': {
+      const intervalSeconds = kinded.binding.schedule.interval_seconds;
+      const document = { ...fireConfig, schedule: { intervalSeconds, runAtLoad: false } };
+      return [{ id, kind: kinded.kind, path, document }];
+    }
+    case 'clock': {
+      const { timeZone } = target;
+      const document = clockFile(fireConfig, kinded.binding, { copy: path, timeZone });
+      return [{ id, kind: kinded.kind, path, document }];
+    }
     case 'event':
       return [
         {
@@ -405,12 +414,7 @@ function assertLoadable(
   }
   const result = triggerConfigSchema.safeParse(document);
   if (!result.success) return refuse('trigger file', problemsText(result.error));
-  const { sourceInstanceId, binding, on } = result.data;
-  if (on?.runEnded !== undefined)
-    return { file: path, sourceInstanceId, binding, runEnded: on.runEnded };
-  if (on?.asksSettled !== undefined)
-    return { file: path, sourceInstanceId, binding, asksSettled: on.asksSettled };
-  return undefined;
+  return onBindingOf(path, result.data);
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -427,10 +431,12 @@ interface DeclaredPack {
   key: string;
   copies: Awaited<ReturnType<typeof packCopies>>;
   bindings: Readonly<Record<string, PackBinding>>;
-  /** The workflow names a binding may name (`packBindingScope`), as it must spell them. */
-  workflowNames: readonly string[];
+  /** The workflows a binding may name (`packBindingScope`), as it must spell them. */
+  bindable: BindableWorkflows;
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
+  /** Why a workflow file in the pack's folder is not one of its workflows (`looseFilesOfPack`). */
+  looseFiles: readonly string[];
   /** The installed copy's commit; undefined for a pack read or installed from a folder. */
   version?: string;
 }
@@ -446,7 +452,9 @@ async function installedVersion(
 ): Promise<string | undefined> {
   const [copy, ...others] = loaded;
   if (copy === undefined || others.length > 0 || copy.source !== 'installed') return undefined;
-  const { packs } = await listInstalledPacks(liveSourceRoots(cwd).installed);
+  const { packs } = await listInstalledPacks(
+    liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG).installed
+  );
   const record = packs.find(pack => pack.key === copy.key)?.record;
   return record && 'commit' in record ? record.commit : undefined;
 }
@@ -456,19 +464,23 @@ async function findPack(
   packKey: string,
   explicitSource: boolean
 ): Promise<DeclaredPack> {
-  const discovered = await loadWorkflows(cwd, loadConfig);
-  const workflows = packWorkflows(discovered, packKey, cwd);
-  const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  const explicit = explicitSource ? await explicitSourceRoots(cwd, loadConfig) : undefined;
+  const discovered = await loadWorkflows(cwd, loadConfig, explicit);
+  const roots = explicit ?? liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
+  const looseFiles = await looseFilesOfPack(roots, packKey);
+  const workflows = packWorkflows(discovered, packKey, cwd, looseFiles);
+  const copies = await packCopies(discovered, roots, packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   // A pack that declares no bindings has an empty set: what an apply brings the files to.
-  const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
+  const scope = await packBindingScope(roots, workflows, discovered.errors);
   const version = await installedVersion(cwd, copies.loaded);
   return {
     key: packKey,
     copies,
     bindings: scope?.bindings ?? {},
-    workflowNames: scope?.names ?? [],
+    bindable: scope ?? { names: [], unloaded: [], loadErrors: [] },
     workflows: workflows.map(entry => entry.workflow),
+    looseFiles,
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -479,38 +491,23 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
   const ids = only.split(',').map(id => id.trim());
   const unknown = ids.filter(id => !Object.hasOwn(pack.bindings, id));
   if (unknown.length > 0)
-    throw new Error(
-      `--only names ${unknown.map(id => `'${id}'`).join(', ')}, which pack '${pack.key}' does not declare. It declares: ${declared.join(', ')}.`
-    );
+    throw refused('pack bindings', {
+      code: 'unknown_binding',
+      message: `--only names ${unknown.map(id => `'${id}'`).join(', ')}, which pack '${pack.key}' does not declare. It declares: ${declared.join(', ')}.`,
+    });
   return [...new Set(ids)];
+}
+
+/** Refuses a binding that names a workflow it cannot, with every such name in one error. */
+function assertBindable(pack: DeclaredPack, id: string, declared: readonly string[]): void {
+  const problems = bindingNameProblems(pack.key, id, declared, pack.bindable);
+  if (problems.length > 0) throw new Error([...problems, ...pack.looseFiles].join('\n'));
 }
 
 /** An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name. */
 function workflowNameFor(pack: DeclaredPack, id: string, declared: string): string {
-  const name = packWorkflowName(pack.workflowNames, declared);
-  if (name === undefined) throw new Error(packBindingWorkflowMissing(pack.key, id, declared));
-  return name;
-}
-
-/**
- * Which copy of the pack was read, and every other copy in reach with how to choose it.
- * A binding discovered from `--workflow-source` refuses an installed workflow, so with an
- * explicit source the hint for an installed copy drops the flag.
- */
-function copyLines(
-  packKey: string,
-  { loaded, otherCopies }: { loaded: readonly PackCopy[]; otherCopies: readonly PackCopy[] },
-  source: string,
-  explicitSource: boolean
-): string[] {
-  const choose = (copy: PackCopy): string =>
-    copy.source === 'installed' && explicitSource
-      ? `Drop --workflow-source and name '${copy.key}' to use it.`
-      : `Name '${copy.key}' to use it.`;
-  return [
-    ...loaded.map(copy => loadedLine(packKey, copy, source)),
-    ...otherCopies.map(copy => `${otherCopyLine(copy, source)} ${choose(copy)}`),
-  ];
+  assertBindable(pack, id, [declared]);
+  return qualifiedPackWorkflowName(pack.bindable.names, declared);
 }
 
 /**
@@ -552,7 +549,7 @@ async function generateChecked(
     if (binding === undefined) continue;
     await assertSiblingFiles(id, binding, ids, target);
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
-    for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
+    assertBindable(pack, id, bindingWorkflowNames(binding));
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);
@@ -590,7 +587,7 @@ function writtenLine(
   const files = `${count} binding file${count === 1 ? '' : 's'} for ${target.repo.host}/${target.repo.path}`;
   if (plan === undefined)
     return `Wrote ${files} to ${target.outDir}. Nothing is registered or scheduled yet.`;
-  const registered = `its run-ended, asks-settled and fire-only files to ${plan.triggers.directory} and its event bindings to ${plan.events.directory}`;
+  const registered = `its clock, run-ended, asks-settled and fire-only files to ${plan.triggers.directory} and its event bindings to ${plan.events.directory}`;
   return dryRun
     ? `Dry run: would write ${files} to ${target.outDir}, apply ${registered}, and bring ${target.outDir} and its timers in step. Nothing was written, registered or scheduled:`
     : `Wrote ${files} to ${target.outDir}, applied ${registered}, and brought ${target.outDir} and its timers in step:`;
@@ -617,12 +614,13 @@ async function packBindings(
   const pack = await findPack(source, packKey, explicitSource);
   // Writing nothing is a mistake, but applying nothing retires every binding the pack dropped.
   if (Object.keys(pack.bindings).length === 0 && !options.apply)
-    throw new Error(
-      [
+    throw refused('pack bindings', {
+      code: 'no_bindings',
+      message: [
         `Pack '${packKey}' declares no bindings in its .pack/pack.yaml.`,
         ...copyLines(packKey, pack.copies, source, explicitSource),
-      ].join('\n')
-    );
+      ].join('\n'),
+    });
   const dryRun = options.dryRun === true;
   const { generated, runChecksSkipped } = await generateChecked(
     pack,
@@ -631,10 +629,7 @@ async function packBindings(
     { checkRuns: !dryRun }
   );
   const limited = limitedBy(target, generated);
-  if (target.labellers !== undefined && limited.length === 0)
-    throw new Error(
-      `--labellers limits who may start a binding by adding a label, but none of the bindings written (${[...new Set(generated.map(item => item.id))].join(', ')}) is started by a label. Nothing was written.`
-    );
+  assertFlagsUsed(target, generated, limited);
 
   const plan = options.apply
     ? await applyPack(
@@ -642,12 +637,14 @@ async function packBindings(
           generated,
           runAsUserId: target.runAsUserId,
           scope: { key: pack.key, repository: `${repo.host}/${repo.path}` },
+          cwd: target.cwd,
           outDir: target.outDir,
           force: options.force === true,
           scheduleNew: options.schedule === true,
           dryRun,
           runChecksSkipped,
           labellers: target.labellers,
+          timeZone: target.timeZone,
           source: options.source,
           defaultSource: defaultGithubSource,
         },
@@ -697,9 +694,6 @@ async function packBindings(
   );
 }
 
-const GRAPH_USAGE =
-  'Usage: archon pack graph <pack> [--cwd <checkout>] [--workflow-source <dir>] [--json]';
-
 /** The graph as plain lines; `--json` prints the read itself, which is the contract. */
 function graphText(graph: PackGraph, source: string, explicitSource: boolean): string {
   const lines = [
@@ -713,6 +707,7 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
   lines.push(...groupLines(graph));
   lines.push('', `Arrows: ${String(graph.arrows.length)}`);
   for (const arrow of graph.arrows) lines.push(arrowText(arrow));
+  lines.push(...roleLines(graph));
   // `stops` counts an arrow to an observing stage as starting no step.
   const nothing = graph.stages.flatMap(stage => {
     const stops =
@@ -737,19 +732,26 @@ function graphText(graph: PackGraph, source: string, explicitSource: boolean): s
   return lines.join('\n');
 }
 
-async function packGraph(packKey: string, options: PackBindingsOptions): Promise<void> {
-  const cwd = resolve(options.cwd ?? process.cwd());
-  const workflowSource =
-    options.workflowSource === undefined ? undefined : resolve(options.workflowSource);
+async function packGraph(
+  packKey: string,
+  options: PackBindingsOptions,
+  schedules: NativeScheduleOptions
+): Promise<void> {
+  const { cwd = process.cwd(), workflowSource } = options;
+  const { deps, records } = await createCliCommandHost();
   const graph = await readPackGraph(
     cwd,
     packKey,
     {
-      loadConfig,
+      loadConfig: deps.loadConfig,
+      providers: deps.providers,
+      getUserAiPrefs: deps.getUserAiPrefs,
       triggersDirectory: getTriggersPath,
-      projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, codebaseDb)),
-      projectOf: cwd => registeredProjectForPath(cwd, codebaseDb),
-      isKnownUser: knownUserIn({ getUserById }),
+      timerFiles: async () =>
+        (await installedTimers(schedules)).flatMap(({ configPath }) => configPath ?? []),
+      projectKeyOf: launchProjectKey(cwd => registeredProjectKeyForPath(cwd, records.codebases)),
+      projectOf: cwd => registeredProjectForPath(cwd, records.codebases),
+      isKnownUser: knownUserIn(records.users),
       githubDeps: createCliGithubDeps,
     },
     workflowSource === undefined ? {} : { workflowSource }
@@ -758,7 +760,7 @@ async function packGraph(packKey: string, options: PackBindingsOptions): Promise
   else console.log(graphText(graph, workflowSource ?? cwd, workflowSource !== undefined));
 }
 
-/** `schedules` is the scheduler `bindings --apply` reads and changes; by default this host's. */
+/** `schedules` is the scheduler `graph` reads and `bindings --apply` also changes; by default this host's. */
 export async function packCommand(
   subcommand: string | undefined,
   args: readonly string[],
@@ -766,11 +768,14 @@ export async function packCommand(
   schedules: NativeScheduleOptions = {}
 ): Promise<void> {
   const [packKey] = args;
-  if (subcommand === 'graph') {
-    if (!packKey || args.length !== 1) throw new Error(GRAPH_USAGE);
-    await packGraph(packKey, options);
-    return;
+  const graph = subcommand === 'graph';
+  if ((!graph && subcommand !== 'bindings') || !packKey) throw new WrongUse();
+  try {
+    if (graph) await packGraph(packKey, options, schedules);
+    else await packBindings(packKey, options, schedules);
+  } catch (error) {
+    if (!(error instanceof PackNotFoundError)) throw error;
+    const refusal = { code: 'unknown_pack', message: error.message } as const;
+    throw refused(graph ? 'pack graph' : 'pack bindings', refusal);
   }
-  if (subcommand !== 'bindings' || !packKey || args.length !== 1) throw new Error(USAGE);
-  await packBindings(packKey, options, schedules);
 }

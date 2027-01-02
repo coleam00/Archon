@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { checkoutObservationSchema } from './checkout-observation';
 import { workflowRunOutcomeSchema, workflowRunStatusSchema } from './run-status';
-import { readRunStopReason } from './run-metadata';
+import { readRunStopReason, SUBRUN_METADATA_KEYS } from './run-metadata';
 
 export * from './run-status';
 export * from './run-wait';
@@ -164,6 +164,16 @@ export const workflowRunSchema = z.object({
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 
 /**
+ * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
+ * the spawning node's id stays in the metadata, so a child stays a child.
+ */
+export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): boolean {
+  return (
+    run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
+  );
+}
+
+/**
  * Why a run whose files retention retired cannot be resumed, recovered, adopted or have its
  * source read; undefined for a run whose files were never retired. The one wording every
  * refusal uses, so each names retention rather than a missing file. It says the files were
@@ -181,7 +191,7 @@ export function runFilesRetiredMessage(
   );
 }
 
-/** What {@link recordedResumeRefusal} can answer; the run API serves it as `resume_refusal`. */
+/** What {@link recordedResumeRefusal} can answer. */
 export const recordedResumeRefusalSchema = z.enum([
   'files_retired',
   'source_unavailable',
@@ -196,7 +206,7 @@ export type RecordedResumeRefusal = z.infer<typeof recordedResumeRefusalSchema>;
  * or one that could not be captured; the link is never recreated, and a resume without a
  * record would run live source); or it has no checkout to continue in, as a run that failed
  * before its checkout was prepared. Undefined when the record allows one. The resume route,
- * attention (`readFailedResume`), chat's continuation candidates and the run API's `resume_refusal`
+ * attention (`readFailedResume`), chat's continuation candidates and the run lists' `resume_refusal`
  * all read it, so none offers a resume the route refuses from the record. The route still
  * checks status, owner, waits and the source on disk.
  */
@@ -211,18 +221,25 @@ export function recordedResumeRefusal(
 
 /**
  * Why a failed run cannot be resumed from this host (`readFailedResume`): what its
- * record refuses, its worktree was released (`checkout_released`) or is not on this host
- * (`checkout_missing`), or a resume would only fail again, at its run budget
- * (`budget_refused`) or at a `loop_group`'s used-up `max_iterations`, or at such a limit in
- * a `workflow:` child from an installed pack, which a resume keeps as it was (`child_limit`).
+ * record refuses, its worktree or container was released (`checkout_released`) or is not on this host
+ * (`checkout_missing`), its workflow files are another Archon home's (`other_home`) or are not
+ * here with no record of whose they are (`source_home_unknown`), or a plain resume would only
+ * fail again, at its run budget (`budget_refused`) or at a loop's used-up `max_iterations`, or
+ * at such a limit in a `workflow:` child from an installed pack, which a resume keeps as it was
+ * (`child_limit`), or on a cancelled sub-run, which a resume takes as it ended (`child_cancelled`),
+ * or this version no longer loads the workflow it started with (`workflow_not_loadable`).
  */
 export const failedResumeRefusalSchema = z.enum([
   ...recordedResumeRefusalSchema.options,
   'checkout_released',
   'checkout_missing',
+  'other_home',
+  'source_home_unknown',
   'budget_refused',
   'max_iterations',
   'child_limit',
+  'child_cancelled',
+  'workflow_not_loadable',
 ]);
 export type FailedResumeRefusal = z.infer<typeof failedResumeRefusalSchema>;
 

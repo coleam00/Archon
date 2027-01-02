@@ -3,8 +3,9 @@ import { archonHomeEnv, type AgentHomeEnv } from '@archon/paths/archon-paths';
 import { archonCliShimPath } from '@archon/paths/cli-command';
 import { CHILD_TELEMETRY_OFF } from '@archon/paths/telemetry-env';
 import type { NodeProcessIdentity } from './schemas/node-execution';
+import type { EngineControlledVariable } from './engine-controlled-variables';
 import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
-import { currentNodeScratchDir, currentPackDir, currentRunRepository } from './workflow-variables';
+import { currentNodeScratchDir, currentPackDir, currentRunScope } from './workflow-variables';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
 
 /** The part of a node's execution record its own process may read. */
@@ -23,10 +24,9 @@ export interface ExecNodeEnvironmentContext {
   logDir: string;
   workflowId: string;
   baseBranch: string;
+  docsDir: string;
   userMessage: string;
   loopPrevOutput: string;
-  issueContext?: string;
-  adoptedRunDir?: string | undefined;
   /**
    * This invocation's typed-artifact listing. Required so a real invocation cannot
    * forget it and hand its script an empty pointer; only a caller with no listing
@@ -51,30 +51,33 @@ export function buildExecNodeEnvironment(context: ExecNodeEnvironmentContext): N
   for (const group of USER_CONTROLLED_VARIABLES) {
     for (const name of group.names) userVariables[name] = context[group.source] ?? '';
   }
-  const env: Record<string, string> = {
+  // Read from the run's scope rather than passed by each caller, so no exec path can forget
+  // one. Undefined only outside a run, where the reserved-name set below is computed.
+  const run = currentRunScope();
+  const engineVariables: Record<EngineControlledVariable, string> = {
     ARTIFACTS_DIR: context.artifactsDir,
     STATE_DIR: context.stateDir,
-    LOG_DIR: context.logDir,
-    ADOPTED_RUN_DIR: context.adoptedRunDir ?? '',
-    // Read from the dispatch scope rather than passed by each caller, so no exec path can
-    // forget it. Empty for a workflow outside a pack, as ADOPTED_RUN_DIR is without one;
-    // a pack the run's source does not hold fails the node instead of reading ''.
+    ADOPTED_RUN_DIR: run?.adoptedRunDir ?? '',
+    // From the dispatch scope, for the same reason. Empty for a workflow outside a pack, as
+    // ADOPTED_RUN_DIR is without one; a pack the run's source does not hold fails the node
+    // instead of reading ''.
     PACK_DIR: packDirEnvValue(currentPackDir()),
     // From the dispatch scope too. Empty only outside dispatch, where the reserved-name
     // set below is computed; every node invocation runs inside the scope.
     NODE_SCRATCH_DIR: currentNodeScratchDir() ?? '',
-    // $WORKFLOW_ID substitutes into the body, but a heredoc'd python/node block
-    // reads os.environ and found it missing while its siblings above were all
-    // present. Deliver it the same way.
     WORKFLOW_ID: context.workflowId,
     BASE_BRANCH: context.baseBranch,
-    ...userVariables,
-    // The listing path, delivered like the other engine-reserved keys: configured
-    // project env and node bindings spread before this bag, so neither can shadow it.
+    RUN_START_COMMIT: run?.startCommit ?? '',
+    DOCS_DIR: context.docsDir,
     TYPED_ARTIFACTS_FILE: context.typedArtifactsFile,
     NODE_OUTCOMES_FILE: context.nodeOutcomesFile,
-    // From the run's scope too; empty outside it and in a container run.
-    ARCHON_RUN_REPOSITORY: currentRunRepository() ?? '',
+  };
+  // Configured project env and node bindings spread before this bag, so neither can shadow it.
+  const env: Record<string, string> = {
+    ...engineVariables,
+    LOG_DIR: context.logDir,
+    ...userVariables,
+    ARCHON_RUN_REPOSITORY: run?.repository ?? '',
     ARCHON_RUN_ENV_KEYS: '',
     // `{}` until env delivery writes the run values to their files (env-delivery.ts).
     [ENV_FILES_KEY]: '{}',
@@ -199,6 +202,7 @@ export const EXEC_NODE_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set(
       logDir: '',
       workflowId: '',
       baseBranch: '',
+      docsDir: '',
       userMessage: '',
       loopPrevOutput: '',
       typedArtifactsFile: '',

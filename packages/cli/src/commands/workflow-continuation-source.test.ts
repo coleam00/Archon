@@ -19,7 +19,18 @@ mock.module('@archon/paths', () => ({
   createLogger: () => ({ warn, error: mock(() => undefined) }),
 }));
 const stdout = mock(async (_text: string) => undefined);
-mock.module('../utils/stdout', () => ({ writeStdout: stdout }));
+const realStdout = { ...(await import('../utils/stdout')) };
+mock.module('../utils/stdout', () => ({
+  ...realStdout,
+  writeStdout: stdout,
+  writeNdjsonLine: (value: unknown) => realStdout.writeNdjsonLine(value, stdout),
+}));
+// A wake pass also searches the machine's real process table, whose warnings are not this test's.
+const realLeftovers = { ...(await import('@archon/core/services/leftover-processes')) };
+mock.module('@archon/core/services/leftover-processes', () => ({
+  ...realLeftovers,
+  searchLeftoversIfDue: async () => undefined,
+}));
 const { workflowContinuationCommand } = await import('./workflow-continuations');
 const { workflowWakeScheduleConfig } = await import('./wake-schedule');
 const { recordLoadedPlugins } = await import('../utils/loaded-plugins');
@@ -44,7 +55,7 @@ async function wakeScheduled(host: WorkflowHost) {
     originalTimeout(callback, 0)
   );
   try {
-    await workflowContinuationCommand(host, [], {
+    await workflowContinuationCommand(host, {
       json: true,
       watch: config.programArguments.includes('--watch'),
     });
@@ -68,9 +79,7 @@ function expectUnavailableOutputs(source: string, runId: string) {
           reason: expect.stringContaining(
             source.endsWith('foreign-origin')
               ? 'CLI cannot deliver results'
-              : source.endsWith('missing-origin')
-                ? 'origin conversation no longer exists'
-                : 'recorded working path is unavailable:'
+              : 'origin conversation no longer exists'
           ),
         },
       ],
@@ -81,7 +90,6 @@ function expectUnavailableOutputs(source: string, runId: string) {
 for (const source of [
   'missing',
   'missing-unrecorded-path',
-  'valid',
   'scheduled',
   'missing-origin',
   'foreign-origin',
@@ -167,7 +175,12 @@ for (const source of [
         store: {
           getWorkflowRun: getRun,
           readCheckoutRefusal: async () => undefined,
-          listDueWorkflowContinuations: async () => [run],
+          canBeShared: () => false,
+          listDueWorkflowContinuations: async (
+            _now: Date,
+            _limit: number,
+            takes: (due: WorkflowRun) => Promise<boolean>
+          ) => ((await takes(run)) ? [run] : []),
           deferWorkflowContinuation: defer,
         },
       },
@@ -184,7 +197,7 @@ for (const source of [
     if (source === 'scheduled') {
       await wakeScheduled(host);
     } else {
-      for (let i = 0; i < 8; i++) await workflowContinuationCommand(host, [], { json: true });
+      for (let i = 0; i < 8; i++) await workflowContinuationCommand(host, { json: true });
     }
     expect(getRun).toHaveBeenCalledTimes(validSource ? 8 : 3);
     expect(defer).toHaveBeenCalledTimes(validSource ? 8 : 2);

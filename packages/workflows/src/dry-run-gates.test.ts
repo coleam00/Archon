@@ -16,7 +16,7 @@ describe('dry-run waits', () => {
     });
 
     expect(result.outcome).toBe('paused');
-    expect(createDryRunStubScaffold(workflow)).toEqual({});
+    expect(await createDryRunStubScaffold(workflow)).toEqual({});
     expect(result.trace).toEqual([
       {
         nodeId: 'delay',
@@ -143,7 +143,7 @@ describe('dry-run waits', () => {
         nodes: [
           {
             id: 'poll',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash: '[ $hold.output.status = satisfied ]',
               nodes: [{ id: 'hold', wait: { event: 'checks.done', deadline_ms: 5 } }],
@@ -592,7 +592,7 @@ describe('dry-run waits', () => {
             id: 'group',
             depends_on: ['pause'],
             trigger_rule: 'all_done',
-            loop_group: {
+            loop: {
               until_bash: 'exit 1',
               max_iterations: 1,
               nodes: [{ id: 'pause', wait: { attention: 'Please decide' } }],
@@ -611,13 +611,13 @@ describe('dry-run waits', () => {
 // The wait is the body's sole terminal sink, the one place a loop body may pause.
 const suspension = { wait: { attention: 'Please decide' } } as const;
 for (const failed of [true, false]) {
-  test(`loop-group wait ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
+  test(`loop wait ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
     const workflow = makeTestWorkflow({
       name: 'failure-before-suspension',
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 1',
             max_iterations: 2,
             nodes: [

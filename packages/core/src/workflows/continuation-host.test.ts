@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowResumeCursor } from '@archon/workflows/store';
+import { takeDue, type WorkflowResumeCursor } from '@archon/workflows/store';
+const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
 const mockWarn = mock((_fields: unknown, _message: string) => undefined);
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -25,6 +27,12 @@ const { WorkflowSourceUnavailableError, loadWorkflowSource, DEFAULT_WORKFLOW_SOU
 const mockListDueWorkflowContinuations = mock(
   async (_now: Date, _limit: number) => [] as WorkflowRun[]
 );
+/** The due rows the mock lists, narrowed by `takes` as every store narrows them. */
+const listDueWorkflowContinuations: IWorkflowStore['listDueWorkflowContinuations'] = async (
+  now,
+  limit = 25,
+  takes
+) => takeDue(await mockListDueWorkflowContinuations(now, limit), limit, takes);
 const mockDeferWorkflowContinuation = mock(async () => undefined);
 const mockUpdateWorkflowRun = mock(async () => undefined);
 const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true }));
@@ -32,13 +40,16 @@ const mockExpireAttentionWait = mock<IWorkflowStore['expireAttentionWait']>(asyn
   expired: true,
 }));
 const store = {
-  listDueWorkflowContinuations: mockListDueWorkflowContinuations,
+  canBeShared: () => false,
+  listDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
   expireAttentionWait: mockExpireAttentionWait,
   updateWorkflowRun: mockUpdateWorkflowRun,
   failWorkflowRun: mockFailWorkflowRun,
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
+const { ResumeAiNotReadyError } = await import('@archon/core/workflows/resume-ai');
+const { WorkflowCredentialPreflightError } = await import('@archon/workflows/run-preflight');
 
 async function scanDueWorkflowContinuations(
   now: Date,
@@ -49,6 +60,7 @@ async function scanDueWorkflowContinuations(
       ? {
           kind: 'accepted',
           run,
+          workflow,
           settled: Promise.resolve({ success: true, workflowRunId: run.id }),
         }
       : { kind: 'unavailable', reason: 'test unavailable' }
@@ -283,7 +295,8 @@ describe('continuation host scanner', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       'wait-poison',
       '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -302,6 +315,7 @@ test('reports deferral failure while admitting other rows', async () => {
       return {
         kind: 'accepted',
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true, workflowRunId: candidate.id }),
       };
     }
@@ -346,7 +360,8 @@ describe('a refused continuation keeps the wake report kinds', () => {
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
       id,
       kind === 'waiting_for_capacity' ? '2026-08-24T11:00:00.000Z' : '2026-08-24T11:01:00.000Z',
-      timeCursor
+      timeCursor,
+      undefined
     );
   });
 });
@@ -412,6 +427,70 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
 
+  test.each([
+    [
+      'a missing login drops',
+      new WorkflowCredentialPreflightError(
+        { provider: 'claude', vendor: 'anthropic' },
+        'not connected'
+      ),
+      true,
+    ],
+    ['a busy database keeps', new Error('database is locked'), false],
+  ])('%s the scheduled resume of a failed run', async (_case, cause, dropped) => {
+    const failed = run('ai-quota', 'failed', {
+      scheduled_resume: {
+        reason: 'quota',
+        resumeAt: '2026-08-24T11:00:00.000Z',
+        deadlineAt: '2026-08-25T11:00:00.000Z',
+        attempt: 1,
+        maxAttempts: 2,
+        error: 'usage limit reached',
+      },
+    });
+    mockListDueWorkflowContinuations.mockResolvedValue([failed]);
+    mockUpdateWorkflowRun.mockClear();
+    const error = new ResumeAiNotReadyError(failed, cause);
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: { kind: 'ai_not_ready', message: error.message },
+      error,
+    }));
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledTimes(dropped ? 1 : 0);
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(dropped ? 0 : 1);
+  });
+
+  test('a failed run whose user lacks a required connection loses its scheduled resume', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('unconnected-quota', 'failed', {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-08-24T11:00:00.000Z',
+          deadlineAt: '2026-08-25T11:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 2,
+          error: 'usage limit reached',
+        },
+      }),
+    ]);
+    const outcomes = await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: {
+        kind: 'requirement_unmet',
+        message: 'connect first',
+        requirement: 'github',
+        userId: 'user-a',
+      },
+    }));
+    expect(outcomes).toEqual([
+      { runId: 'unconnected-quota', kind: 'requirement_unmet', message: 'connect first' },
+    ]);
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('unconnected-quota', {
+      metadata: { scheduled_resume: null },
+    });
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
   test('a run whose resume found its stored source gone is reported failed and not deferred', async () => {
     mockListDueWorkflowContinuations.mockResolvedValue([run('gone', 'paused', { wait: timeWait })]);
     const outcomes = await wakeDueWorkflowContinuations(store, now, async () => ({
@@ -435,25 +514,43 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
   });
 
+  const scheduled_resume = {
+    reason: 'quota',
+    resumeAt: '2026-08-24T11:00:00.000Z',
+    deadlineAt: '2026-08-25T11:00:00.000Z',
+    attempt: 1,
+    maxAttempts: 2,
+    error: 'usage limit reached',
+  };
   // No record says which host's disk holds a checkout: another host may still own the run.
-  test('a run whose working path is missing on this host is left as it is and retried', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([
-      run('elsewhere', 'paused', { wait: timeWait }),
-    ]);
-    const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
-      kind: 'refused',
-      refusal: {
+  test.each([
+    ['paused', { wait: timeWait }],
+    ['failed', { scheduled_resume }],
+  ] as const)(
+    'a %s run whose directory is missing on this host is retried, and says why',
+    async (status, metadata) => {
+      mockListDueWorkflowContinuations.mockResolvedValue([run('elsewhere', status, metadata)]);
+      const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
+        kind: 'refused',
+        refusal: {
+          kind: 'checkout_missing',
+          path: '/tmp/worktree',
+          message: 'gone',
+          restartCommand: 'archon workflow restart --run elsewhere',
+        },
+      }));
+      expect(outcome).toMatchObject({
+        runId: 'elsewhere',
         kind: 'checkout_missing',
-        path: '/tmp/worktree',
         message: 'gone',
-        restartCommand: 'archon workflow restart --run elsewhere',
-      },
-    }));
-    expect(outcome).toMatchObject({ runId: 'elsewhere', kind: 'unavailable', reason: 'gone' });
-    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
-    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
-    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
-  });
+      });
+      expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+      expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+      expect(mockDeferWorkflowContinuation.mock.calls).toMatchObject([
+        ['elsewhere', expect.any(String), {}, { reason: 'checkout_missing', message: 'gone' }],
+      ]);
+    }
+  );
 });
 
 test('a row waiting for capacity is deferred and keeps its outcome', async () => {
@@ -476,7 +573,8 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   expect(mockDeferWorkflowContinuation).toHaveBeenCalledWith(
     'full',
     '2026-08-24T11:00:00.000Z',
-    timeCursor
+    timeCursor,
+    undefined
   );
 });
 
@@ -541,6 +639,7 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
       return {
         kind: 'accepted' as const,
         run: candidate,
+        workflow,
         settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
       };
     });
@@ -560,7 +659,8 @@ for (const read of ['manifest', 'directory', 'file'] as const) {
         expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
           candidate.id,
           new Date(now.getTime() + 60_000).toISOString(),
-          timeCursor
+          timeCursor,
+          undefined
         );
       } finally {
         reader.mockRestore();
@@ -610,6 +710,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };
@@ -632,7 +733,8 @@ test('temporary discovery reads keep retrying through resolution and recover', a
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     } finally {
       reader.mockRestore();
@@ -739,20 +841,19 @@ for (const replacement of [false, true]) {
   });
 }
 
-test('blocked rows do not starve later continuations in the same database', async () => {
-  const candidates = Array.from({ length: 26 }, (_, i) =>
+test('a run this host gave up on is left out of its pass, and the others are taken', async () => {
+  const candidates = Array.from({ length: 3 }, (_, i) =>
     run(`queue-${i}`, 'paused', {
       wait: timeWait,
     })
   );
-  mockListDueWorkflowContinuations.mockImplementation(async (_now: Date, limit: number) =>
-    candidates.slice(0, limit)
-  );
+  mockListDueWorkflowContinuations.mockResolvedValue(candidates);
   const resume = mock(async (candidate: WorkflowRun) =>
-    candidate.id === 'queue-25'
+    candidate.id === 'queue-2'
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : {
@@ -771,7 +872,7 @@ test('blocked rows do not starve later continuations in the same database', asyn
     resume
   );
   expect(resume).toHaveBeenCalledTimes(1);
-  expect(outcomes).toEqual([expect.objectContaining({ runId: 'queue-25', kind: 'accepted' })]);
+  expect(outcomes).toEqual([expect.objectContaining({ runId: 'queue-2', kind: 'accepted' })]);
 });
 
 test('a manually recovered run can wake at its next occurrence and warns only once per process', async () => {
@@ -819,6 +920,7 @@ test('a manually recovered run can wake at its next occurrence and warns only on
     return {
       kind: 'accepted' as const,
       run: resumed,
+      workflow,
       settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
     };
   });
@@ -889,6 +991,7 @@ async function discoveryRecoveryFixture(
       ? {
           kind: 'accepted' as const,
           run: candidate,
+          workflow,
           settled: Promise.resolve({ success: true as const, workflowRunId: candidate.id }),
         }
       : { kind: 'unavailable' as const, reason: result.message, sourceError: result.sourceError };
@@ -910,7 +1013,8 @@ async function expectDiscoveryRecovery(
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
-        timeCursor
+        timeCursor,
+        undefined
       );
     }
   } finally {
@@ -953,7 +1057,7 @@ for (const scope of ['packaged', 'project', 'configured'] as const) {
                 ? [
                     {
                       id: 'group',
-                      loop_group: {
+                      loop: {
                         until_bash: 'true',
                         max_iterations: 1,
                         nodes: [{ id: 'act', command: commandName }],

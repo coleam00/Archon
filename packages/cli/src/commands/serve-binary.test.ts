@@ -81,6 +81,8 @@ describe('binary server download and launch', () => {
       '4567',
       '--web-dist',
       join(binaryRoot, 'web-dist', 'dev'),
+      '--log-level',
+      'info',
     ]);
     expect(consoleLogSpy.mock.calls.flat().join(' ')).toContain(
       `vdev (${serverBytes.length} bytes)`
@@ -164,7 +166,7 @@ describe('binary server download and launch', () => {
     const selectedPath = join(binaryRoot, 'server', '1.2.3', selectedAsset);
     fetchSpy.mockImplementation(async () => new Response(serverBytes));
     await downloadServer('1.2.3', selectedPath, selectedAsset, serverHash);
-    expect(fetchSpy).toHaveBeenCalledWith(
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
       `https://github.com/coleam00/Archon/releases/download/v1.2.3/${selectedAsset}`
     );
     expect(readFileSync(selectedPath)).toEqual(Buffer.from(serverBytes));

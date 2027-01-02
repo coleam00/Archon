@@ -59,10 +59,13 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
     reason: 'Derived IDatabase query method, not a Claude streaming query.',
   },
   {
-    file: 'packages/isolation/src/pr-state.test.ts',
-    name: 'ExecResult',
-    kind: 'independent',
-    reason: 'Git subprocess test result with stdout/stderr, not Pi extension execution output.',
+    file: 'packages/paths/src/skills.ts',
+    name: 'SettingSource',
+    kind: 'boundary',
+    reason:
+      'Derived from the list config, workflow nodes and validation read at runtime; the paths package stays SDK-free. A source Claude does not know fails where the provider passes the list to the SDK.',
+    sdkModule: '@anthropic-ai/claude-agent-sdk',
+    comparison: 'sdk-subset',
   },
   {
     file: 'packages/provider-contract/src/agent-provider.ts',

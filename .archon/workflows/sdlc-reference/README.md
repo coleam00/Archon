@@ -140,7 +140,7 @@ archon plugin add coleam00/Archon/plugins/forge-github
 ```bash
 archon project add --path .
 archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> --input issue=<n>
-archon workflow runs --item issue-<n>
+archon item get --project <project> --item issue-<n>
 ```
 
 Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. When land ends `waiting`, run it again once the checks have finished. A stage started by hand gets no earlier answers or returned report: pass them with `--input answers=...` and, to the build, `--input returned=...`, or register the bindings, which do. See and answer what a stage asks:
@@ -177,7 +177,7 @@ Each agent names an alias and a tier to fall back to, so nothing needs setting. 
 archon ai alias set @planner claude opus --effort high
 ```
 
-The aliases are `@triage`, `@planner`, `@implementer`, `@review` and `@merge`.
+The aliases are `@triage`, `@planner`, `@implementer`, `@review` and `@merge`. `archon pack graph sdlc-reference` shows the model each one runs on and what set it.
 
 ## Build your own
 
@@ -279,6 +279,6 @@ git clone --depth 1 https://github.com/coleam00/Archon.git archon-source
 cp -R archon-source/.archon/workflows/sdlc-reference .archon/workflows/<your-pack>
 ```
 
-Rename the workflows and the resources first, in the YAML files and in `.pack/pack.yaml`: a binding matches a run by its workflow's name, so two packs with a stage called `sdlc-plan` in one project would start each other's stages. Then change the prompts, where most of what you need is a sentence. `bun test ./.archon/workflows/<your-pack>` runs the gate's test and `archon workflow test .archon/workflows/<your-pack>` the dry runs.
+Rename the workflows, their YAML files and the resources first, also in `.pack/pack.yaml`. A project file replaces the bundled one of the same file name, and two different files with one workflow name do not load (`Duplicate workflow name`). Then change the prompts, where most of what you need is a sentence. `bun test ./.archon/workflows/<your-pack>` runs the gate's test and `archon workflow test .archon/workflows/<your-pack>` the dry runs.
 
 How this pack is written, and why, is in [`CONSTITUTION.md`](CONSTITUTION.md).

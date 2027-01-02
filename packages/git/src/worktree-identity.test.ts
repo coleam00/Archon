@@ -1,10 +1,11 @@
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, type Mock, describe, expect, spyOn, test } from 'bun:test';
-import { mkdtemp, mkdir as realMkdir, realpath, writeFile } from 'fs/promises';
+import { mkdtemp, mkdir as realMkdir, realpath, rename, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
-import { join, resolve } from 'path';
+import { join, relative, resolve } from 'path';
 import type * as Git from './index';
 import { clearLogger, output, git, mockLogger, repo } from './test-fixtures/git-harness';
+import { listWorktreePaths, reconnectWorktree } from './worktree-link';
 
 const trackTempRoot = trackTempRoots();
 
@@ -109,6 +110,33 @@ describe('git utilities', () => {
         }
       });
     }
+  });
+
+  describe('reconnectWorktree', () => {
+    test('mends a worktree whose links are relative after its repository moved', async () => {
+      execSpy.mockRestore();
+      const root = await realpath(testDir);
+      const before = join(root, 'code', 'demo');
+      const after = join(root, 'demo2');
+      const checkout = git.toWorktreePath(join(root, 'trees', 'b1'));
+      const run = (path: string, ...args: string[]) =>
+        git.execFileAsync('git', ['-C', path, ...args]);
+      await realMkdir(before, { recursive: true });
+      await run(before, 'init', '-q');
+      const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+      await run(before, ...identity, 'commit', '-q', '--allow-empty', '-m', 'init');
+      await run(before, 'worktree', 'add', '-q', checkout);
+      // What `worktree.useRelativePaths` writes, on a Git that does not have it yet too.
+      const entry = join(before, '.git', 'worktrees', 'b1');
+      await writeFile(join(checkout, '.git'), `gitdir: ${relative(checkout, entry)}\n`);
+      await writeFile(join(entry, 'gitdir'), `${relative(entry, join(checkout, '.git'))}\n`);
+      await rename(before, after);
+
+      expect(await reconnectWorktree(checkout, git.toRepoPath(after))).toBe('reconnected');
+
+      await git.verifyWorktreeOwnership(checkout, git.toRepoPath(after));
+      expect(await listWorktreePaths(git.toRepoPath(after))).toEqual([checkout]);
+    });
   });
 
   describe('getCanonicalRepoPath', () => {
@@ -408,6 +436,24 @@ describe('git utilities', () => {
         )
       ).rejects.toThrow(/not a git-worktree reference/);
     });
+
+    test.each([
+      ['timeout', 'there', 'ownership_unverified'],
+      ['unclassified', 'there', 'ownership_unverified'],
+      ['unclassified', 'gone', 'repository_gone'],
+      ['not_repository', 'there', 'not_repository'],
+    ] as const)(
+      'when git fails with %s and the linked directory is %s, the kind is %s',
+      async (failure, target, kind) => {
+        const linked = join(testDir, 'linked');
+        if (target === 'there') await realMkdir(linked);
+        await writeFile(join(testDir, '.git'), `gitdir: ${linked}\n`);
+        execSpy.mockRejectedValue(new git.GitFailure(failure, 'git failed'));
+        await expect(
+          git.verifyWorktreeOwnership(git.toWorktreePath(testDir), git.toRepoPath(testDir))
+        ).rejects.toMatchObject({ kind });
+      }
+    );
 
     test('preserves original error via `cause` chain on fs errors', async () => {
       await expect(

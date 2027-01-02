@@ -15,7 +15,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as archonGit from '@archon/git';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { observeCheckout, recordCheckoutSample, sampleCheckout } from './checkout-observation';
+import {
+  observeCheckout,
+  recordCheckoutSample,
+  sampleCheckout,
+  runGit,
+} from './checkout-observation';
 import {
   checkoutManifestSchema,
   type CheckoutManifest,
@@ -203,12 +208,7 @@ describe('checkout observation', () => {
         rmSync(join(dir, 'removed.txt'));
         writeFileSync(join(dir, 'added.txt'), 'added\n');
       }
-      const result = Bun.spawnSync(['git', '--no-optional-locks', ...args], {
-        cwd,
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      return { code: result.exitCode, stdout: result.stdout };
+      return runGit(cwd, args);
     });
     const observation = await recordCheckoutSample(sample, {
       runId: 'run-1',

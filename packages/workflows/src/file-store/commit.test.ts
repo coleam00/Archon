@@ -112,6 +112,26 @@ test('a cancelled fan-out child on a released checkout is not recovered', async 
   );
   expect((await store.getWorkflowRun(run.id))?.status).toBe('cancelled');
 });
+test("a sub-run's released checkout names its parent's restart only when the record of the parent allows one", async () => {
+  const root = roots(await mkdtemp(join(tmpdir(), 'file-commit-')));
+  const store = await createFileWorkflowStore({ root, isCheckoutReleased: async () => true });
+  const named = async (metadata: Record<string, unknown>) => {
+    const parent = await store.createWorkflowRun({
+      workflow_name: 'parent',
+      user_message: '',
+      metadata,
+    });
+    const child = await store.createWorkflowRun({
+      workflow_name: 'child',
+      user_message: '',
+      parent_run_id: parent.id,
+    });
+    const refusal = await store.readCheckoutRefusal(child.id);
+    return refusal?.restartCommand?.replace(parent.id, 'parent');
+  };
+  expect(await named({})).toBe('archon workflow restart --run parent');
+  expect(await named({ pr_head: { pr: { number: 7 } } })).toBeUndefined();
+});
 test('retraction hides only cancelled fan-out events without rewriting the log', async () => {
   const { store, run, dir } = await fixture();
   await store.claimPendingWorkflowRun(run.id);
@@ -157,9 +177,9 @@ test('cleanup deletes old runs without reading any run event log under the lock'
   await Bun.sleep(2);
   const reads = spyOn(commitModule, 'readRunState');
   try {
-    expect((await store.deleteOldWorkflowRuns(0)).runs.map(deleted => deleted.id)).toEqual([
-      run.id,
-    ]);
+    expect(
+      (await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs.map(deleted => deleted.id)
+    ).toEqual([run.id]);
     expect(reads).not.toHaveBeenCalled();
   } finally {
     reads.mockRestore();
@@ -259,7 +279,7 @@ test('cleanup reserves the run ID for the store lifetime', async () => {
   const committed = await store.listWorkflowEvents(run.id);
   const remove = async (target: typeof store) => {
     await Bun.sleep(2);
-    await target.deleteOldWorkflowRuns(0);
+    await target.deleteOldWorkflowRuns(0, { limit: 100 });
   };
   await remove(store);
   const archivePath = join(root, 'archived-runs', run.id, 'log.jsonl');
@@ -455,4 +475,26 @@ test('legacy snapshots and log replay without phase time retain creation across 
   expect(resumed.started_at).toEqual(new Date('2020-01-01'));
   expect(resumed.active_phase_started_at).toBeInstanceOf(Date);
   expect(await (await createFileWorkflowStore({ root })).getWorkflowRun(run.id)).toEqual(resumed);
+});
+
+test('a run whose files do not read is reported in the run list and hides no other', async () => {
+  const { root, store, run } = await fixture();
+  const healthy = await store.createWorkflowRun({
+    workflow_name: 'healthy',
+    user_message: '',
+    codebase_id: 'project',
+  });
+  for (const file of ['run.json', 'log.jsonl'])
+    await writeFile(join(root, 'runs', run.id, file), '{"private-sentinel"\n');
+  const listed = await store.listRuns({ limit: 10 });
+  // Its start is not known, so it comes last, and the place it leaves still pages.
+  expect(listed.map(({ position }) => position.id)).toEqual([healthy.id, run.id]);
+  expect(listed[1]?.run).toEqual({ type: 'degraded', reason: 'run_unreadable', runId: run.id });
+  expect(await store.listRuns({ after: listed[1]?.position, limit: 10 })).toEqual([]);
+  expect(await store.countRuns({})).toMatchObject({ all: 2, pending: 1 });
+  // Its project and status are not known either, so a list by one of them leaves it out.
+  expect(await store.listRuns({ codebaseId: 'project', limit: 10 })).toHaveLength(1);
+  expect(await store.listRuns({ statuses: ['pending'], limit: 10 })).toHaveLength(1);
+  expect(await store.countRuns({ codebaseId: 'project' })).toMatchObject({ all: 1 });
+  expect(await store.listOpenRunCandidates({})).toEqual([]);
 });

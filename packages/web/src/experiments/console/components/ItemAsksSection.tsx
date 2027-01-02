@@ -2,8 +2,7 @@ import { useState, type ReactElement } from 'react';
 import { Link } from 'react-router';
 import { AttentionAnswerForm } from './AttentionAnswerPanel';
 import * as skill from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import { attentionChanged } from '../lib/changes';
 import { runDetailPath, type ItemAsk, type RunsAttention } from '../primitives/run';
 
 /** An ask this console answered in this browser session, kept to show it as answered. */
@@ -126,7 +125,7 @@ export function ItemAsksSection({
   );
 }
 
-/** Records the answer to an ask and refreshes the attention list. */
+/** Records the answer to an ask. The run that left it has completed, so no run changed. */
 async function answer(
   ask: ItemAsk,
   onAnswered: (record: AnsweredAsk) => void,
@@ -135,7 +134,7 @@ async function answer(
 ): Promise<void> {
   await skill.answerAttentionItem(ask.ref, choose, text);
   onAnswered({ ask, choose, text });
-  invalidate(K.runsAttention);
+  attentionChanged();
 }
 
 function AskedIn({ ask }: { ask: ItemAsk }): ReactElement | null {

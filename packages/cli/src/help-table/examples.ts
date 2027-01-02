@@ -46,15 +46,15 @@ export const orderedExamples: ExampleHelp[] = [
     owner: { command: 'project', subcommand: 'add' },
   },
   {
-    text: 'archon project config <id|name> --json',
+    text: 'archon project config <id|name|key> --json',
     owner: { command: 'project', subcommand: 'config' },
   },
   {
-    text: 'archon project set --project <id|name> --clear-base-branch',
+    text: 'archon project set --project <id|name|key> --clear-base-branch',
     owner: { command: 'project', subcommand: 'set' },
   },
   {
-    text: 'archon project remove --project <id|name> --json',
+    text: 'archon project remove --project <id|name|key> --json',
     owner: { command: 'project', subcommand: 'remove' },
   },
   {

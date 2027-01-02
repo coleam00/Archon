@@ -4,16 +4,10 @@
  * `archon workflow get/status --verbose` renders, and the `nodes` array their
  * `--json` form emits.
  */
-import { describe, expect, it, spyOn } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { WORKFLOW_EVENT_TYPES } from '@archon/workflows/store';
-import {
-  formatSkipCause,
-  NODE_SUMMARY_EVENT_TYPES,
-  buildNodeSummaries,
-  buildRunNodes,
-  printVerboseNodes,
-} from './workflow-node-summaries';
+import { buildNodeSummaries } from '@archon/workflows/run-nodes';
+import { formatSkipCause, verboseNodeLines } from './workflow-node-summaries';
 
 function event(
   id: string,
@@ -50,25 +44,20 @@ describe('buildNodeSummaries', () => {
       'upstream skipped: original-skip',
       'timeout',
     ];
-    const log = spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      for (const [index, cause] of causes.entries()) {
-        expect(formatSkipCause(cause)).toBe(expected[index]!);
-        const detail =
-          cause.kind === 'condition_parse_error'
-            ? 'condition evaluation error: $INPUTS.missing'
-            : expected[index];
-        const rendered = `${detail} [include 'cycle.["review_qa"]', workflow 'review-block']`;
-        expect(formatSkipCause({ ...cause, boundary })).toBe(rendered);
-        printVerboseNodes([
-          event(`skip-${index}`, 'node_skipped', 'review__node', '2026-11-12T10:00:00Z', {
-            cause: { ...cause, boundary },
-          }),
-        ]);
-        expect(log).toHaveBeenCalledWith(`    - review__node (${rendered})`);
-      }
-    } finally {
-      log.mockRestore();
+    for (const [index, cause] of causes.entries()) {
+      expect(formatSkipCause(cause)).toBe(expected[index]!);
+      const detail =
+        cause.kind === 'condition_parse_error'
+          ? 'condition evaluation error: $INPUTS.missing'
+          : expected[index];
+      const rendered = `${detail} [include 'cycle.["review_qa"]', workflow 'review-block']`;
+      expect(formatSkipCause({ ...cause, boundary })).toBe(rendered);
+      const lines = verboseNodeLines([
+        event(`skip-${index}`, 'node_skipped', 'review__node', '2026-11-12T10:00:00Z', {
+          cause: { ...cause, boundary },
+        }),
+      ]);
+      expect(lines).toContain(`    - review__node (${rendered})`);
     }
   });
 
@@ -83,18 +72,13 @@ describe('buildNodeSummaries', () => {
   });
 
   it('keeps human output limited to the preview', () => {
-    const log = spyOn(console, 'log').mockImplementation(() => {});
-    try {
-      printVerboseNodes([
-        event('output', 'node_completed', 'work', '2026-11-10T10:00:00.000Z', {
-          node_output: `${'x'.repeat(200)}hidden suffix`,
-        }),
-      ]);
-      expect(log).toHaveBeenCalledWith(`        Output: ${'x'.repeat(200)}...`);
-      expect(log.mock.calls.flat().join(' ')).not.toContain('hidden suffix');
-    } finally {
-      log.mockRestore();
-    }
+    const lines = verboseNodeLines([
+      event('output', 'node_completed', 'work', '2026-11-10T10:00:00.000Z', {
+        node_output: `${'x'.repeat(200)}hidden suffix`,
+      }),
+    ]);
+    expect(lines).toContain(`        Output: ${'x'.repeat(200)}...`);
+    expect(lines.join(' ')).not.toContain('hidden suffix');
   });
 
   it('resets a retried node to its current running attempt', () => {
@@ -411,49 +395,6 @@ describe('buildNodeSummaries resume resets', () => {
   }
 });
 
-describe('buildRunNodes', () => {
-  const graph = { terminal_graph: { node_ids: ['plan', 'implement', 'review'] } };
-
-  it('lists every declared node in declared order, pending until an event reaches it', () => {
-    const nodes = buildRunNodes({ metadata: graph }, [
-      event('implement-started', 'node_started', 'implement', '2026-09-27T10:00:05.000Z'),
-      event('plan-started', 'node_started', 'plan', '2026-09-27T10:00:00.000Z'),
-      event('plan-completed', 'node_completed', 'plan', '2026-09-27T10:00:04.000Z'),
-    ]);
-
-    expect(nodes.map(node => [node.nodeId, node.state])).toEqual([
-      ['plan', 'completed'],
-      ['implement', 'running'],
-      ['review', 'pending'],
-    ]);
-    expect(nodes[2]).toEqual({ nodeId: 'review', state: 'pending' });
-  });
-
-  it('appends a node that ran without being declared after the declared ones', () => {
-    const nodes = buildRunNodes({ metadata: graph }, [
-      event('loop-body', 'node_started', 'plan.step', '2026-09-27T10:00:00.000Z'),
-      event('plan-started', 'node_started', 'plan', '2026-09-27T10:00:01.000Z'),
-    ]);
-
-    expect(nodes.map(node => [node.nodeId, node.state])).toEqual([
-      ['plan', 'running'],
-      ['implement', 'pending'],
-      ['review', 'pending'],
-      ['plan.step', 'running'],
-    ]);
-  });
-
-  it('reports only the folded nodes when the run recorded no graph', () => {
-    const nodes = buildRunNodes({ metadata: {} }, [
-      event('plan-started', 'node_started', 'plan', '2026-09-27T10:00:00.000Z'),
-    ]);
-
-    expect(nodes).toEqual([
-      { nodeId: 'plan', state: 'running', startedAt: '2026-09-27T10:00:00.000Z' },
-    ]);
-  });
-});
-
 describe('buildNodeSummaries session ids', () => {
   const at = (second: number): string => `2026-10-03T10:00:${String(second).padStart(2, '0')}.000Z`;
 
@@ -550,24 +491,5 @@ describe('buildNodeSummaries - failed bash/script node structured fields', () =>
     expect(summary).toMatchObject({ state: 'failed' });
     expect(summary).not.toHaveProperty('output');
     expect(summary).not.toHaveProperty('exitCode');
-  });
-});
-
-describe('NODE_SUMMARY_EVENT_TYPES', () => {
-  it('names every event type the fold reads: fetching only those changes nothing', () => {
-    // One row of every event type, each carrying fields the fold would pick up.
-    const log = WORKFLOW_EVENT_TYPES.map((type, i) =>
-      event(String(i), type, 'work', `2026-10-03T10:00:${String(i).padStart(2, '0')}.000Z`, {
-        session_id: `session-${type}`,
-        iteration: 1,
-        node_output: 'out',
-        error: 'boom',
-      })
-    );
-    const read = new Set<string>(NODE_SUMMARY_EVENT_TYPES);
-
-    expect(buildNodeSummaries(log.filter(row => read.has(row.event_type)))).toEqual(
-      buildNodeSummaries(log)
-    );
   });
 });

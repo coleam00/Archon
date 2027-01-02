@@ -6,16 +6,17 @@
 import type { RunEndedFacts } from './deps';
 import { observesItem } from './schemas/item-role';
 import type { AuthoredNode, DagNode, NodeOutput, RunCompletedOutcome } from './schemas';
+import { outputContractNode } from './schemas/loop-body';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { readSubrunMetadata } from './schemas/run-metadata';
 import { outputRefText, resolveNodeOutputField, type JsonValue } from './output-ref';
 import { workflowRunOutcomeSchema } from './schemas/run-status';
+import { declaredInputNames } from './workflow-inputs';
 
 /** The two forms an outcome property may take: a boolean, or a string with an `enum`. */
 export type OutcomeForm =
-  | { readonly kind: 'boolean' }
-  | { readonly kind: 'enum'; readonly values: readonly string[] };
+  { readonly kind: 'boolean' } | { readonly kind: 'enum'; readonly values: readonly string[] };
 
 function plainObject(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -41,7 +42,8 @@ export function stringEnumValues(
 }
 
 /**
- * The declared outcome: its field and form, read from the returns node's `output_format`.
+ * The declared outcome: its field and form, read from the `output_format` behind the
+ * returns node (`outputContractNode`).
  * Undefined when the workflow declares no outcome. A boolean form is assumed when the
  * property is not a string enum; the load-time contract has already refused anything else.
  */
@@ -53,7 +55,9 @@ export function declaredOutcome(
   const field = workflow.result?.outcome;
   if (field === undefined || workflow.returns === undefined) return undefined;
   const node = workflow.nodes.find(candidate => candidate.id === workflow.returns);
-  const schema = node !== undefined && 'output_format' in node ? node.output_format : undefined;
+  const contract = node && outputContractNode(node);
+  const schema =
+    contract !== undefined && 'output_format' in contract ? contract.output_format : undefined;
   const values = schema === undefined ? undefined : stringEnumValues(schema, field);
   return { field, form: values === undefined ? { kind: 'boolean' } : { kind: 'enum', values } };
 }
@@ -112,10 +116,7 @@ export function runEndedFacts(
   if (declared === undefined) throw new Error(`Workflow '${workflow.name}' declares no outcome`);
   return {
     run: workflowRun,
-    declaredInputs: [
-      ...Object.keys(workflow.inputs ?? {}),
-      ...Object.keys(workflow.pack?.settings ?? {}),
-    ],
+    declaredInputs: declaredInputNames(workflow),
     outcomeForm: declared.form,
     outcome,
     result,

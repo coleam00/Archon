@@ -11,7 +11,7 @@ import { registerInProcessProviders, registerPiProvider } from '@archon/provider
 import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
-import * as providerAuth from './setup-provider-auth';
+import * as claudeResolver from '@archon/providers/claude/binary-resolver';
 import * as doctorModule from './doctor';
 import * as prompts from '@clack/prompts';
 import * as platformRegistry from '@archon/core/platforms/registry';
@@ -295,7 +295,7 @@ describe('setup provider selection', () => {
       const confirm = spyOn(prompts, 'confirm').mockImplementation(
         async options => options.message === 'Run `archon doctor` now to verify your setup?'
       );
-      const detect = spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+      const detect = spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
       const info = spyOn(prompts.log, 'info').mockImplementation(() => undefined);
       const install = mock(async (_ids: readonly string[]) => undefined);
       const diagnose = mock(async (id: string) => [
@@ -390,7 +390,7 @@ describe('setup default assistant on a rerun', () => {
     spyOn(prompts, 'text').mockResolvedValue('');
     spyOn(prompts, 'note').mockImplementation(() => undefined);
     spyOn(prompts, 'cancel').mockImplementation(() => undefined);
-    spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
     spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
     const originalCollect = collectAIConfig;
     spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
@@ -546,7 +546,7 @@ describe('setup docs path target', () => {
     const confirm = spyOn(prompts, 'confirm').mockImplementation(
       async options => !options.message.startsWith('Run `archon doctor`')
     );
-    const detect = spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    const detect = spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
     const info = spyOn(prompts.log, 'info').mockImplementation(() => undefined);
     const originalCollect = collectAIConfig;
     const collect = spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
@@ -621,8 +621,6 @@ describe('setup with a Pi login over a saved key', () => {
 });
 
 describe('setup from the real Pi questions', () => {
-  const cancelled = Symbol('cancelled');
-
   /**
    * Runs setup with the real collectAIConfig and collectPiConfig for Pi, picking xAI and
    * Pi's login. `modelAnswer` answers the saved-model question; every saved-key question
@@ -633,7 +631,7 @@ describe('setup from the real Pi questions', () => {
   async function runPiLoginSetup(
     home: string,
     repo: string,
-    modelAnswer?: 'keep' | 'switch' | typeof cancelled
+    modelAnswer?: 'keep' | 'switch' | typeof prompts.CANCEL_SYMBOL
   ): Promise<{
     code: number;
     messages: string[];
@@ -658,7 +656,6 @@ describe('setup from the real Pi questions', () => {
         throw new Error(`Unexpected prompt: ${options.message}`);
       return match[1];
     }) as typeof prompts.select);
-    const isCancel = spyOn(prompts, 'isCancel').mockImplementation(value => value === cancelled);
     const originalCollect = collectAIConfig;
     const collect = spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
       originalCollect(
@@ -686,7 +683,7 @@ describe('setup from the real Pi questions', () => {
         platformQuestions: platforms.mock.calls.length,
       };
     } finally {
-      for (const spy of [select, isCancel, collect, policies, platforms, confirm, note, cancel])
+      for (const spy of [select, collect, policies, platforms, confirm, note, cancel])
         spy.mockRestore();
       if (savedHome === undefined) delete process.env.ARCHON_HOME;
       else process.env.ARCHON_HOME = savedHome;
@@ -741,7 +738,11 @@ describe('setup from the real Pi questions', () => {
     writeFileSync(join(home, 'config.yaml'), configYaml);
     writeFileSync(join(home, '.env'), envFile);
 
-    const { code, messages, platformQuestions } = await runPiLoginSetup(home, root, cancelled);
+    const { code, messages, platformQuestions } = await runPiLoginSetup(
+      home,
+      root,
+      prompts.CANCEL_SYMBOL
+    );
 
     expect(code).toBe(0);
     expect(messages.some(m => m.startsWith('How do you want Pi to authenticate'))).toBe(false);
@@ -762,7 +763,9 @@ describe('setup from the real Pi questions', () => {
 
     expect(code).toBe(1);
     expect(messages).toEqual(['What would you like to do?']);
-    expect(cancels.some(m => m.includes(configPath) && m.includes('tiers.bad'))).toBe(true);
+    expect(
+      cancels.some(m => m.includes(configPath) && m.includes('tiers: Unrecognized key: "bad"'))
+    ).toBe(true);
     expect(readFileSync(configPath, 'utf8')).toBe(configYaml);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
   });

@@ -2,9 +2,6 @@ import {
   mockLogger,
   mockRunLiveOwnerClose,
   mockStartRunLiveOwner,
-  mockFolderBackendDestroy,
-  mockFolderBackendPrepare,
-  mockFolderBackendReleaseImages,
   testRunParents,
   commitTestEvent,
   createTestWorkflowHost,
@@ -12,20 +9,10 @@ import {
   setFailTestFeedReads,
   resetCommittedTestEvents,
 } from '../test-support/workflow-command-harness';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
-import { getArchonHome, getRunArtifactsDirForRoot } from '@archon/paths';
-import * as isolation from '@archon/isolation';
-import { realReleaseRunVerificationImages } from '../test-support/workflow-harness-checkout';
-import { hostname, tmpdir } from 'node:os';
-import type { ReleaseVerificationImages } from '@archon/workflows/deps';
-import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { createFileWorkflowStore } from '@archon/workflows/file-store';
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import { WorkflowExecutionHandoffError } from '@archon/workflows/engine-port';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEvent } from '@archon/provider-contract';
 import { resolveWorkflow } from '@archon/workflows/graph-plan';
 import {
@@ -36,11 +23,9 @@ import {
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import type { NodeStateRecord } from '@archon/workflows/schemas/node-execution';
-import { makeTestWorkflowWithSource, NO_RUN_HOLDS } from '@archon/workflows/test-utils';
+import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { usageEvents } from '../test-support/usage-fixtures';
-import { executeResumedRun } from './workflow-run-owned';
-import type { WorkflowRunOptions } from './workflow-shared';
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
+import { resumeOwned } from '../test-support/resume-owned';
 import { presentRunResult, workflowEventLine } from './workflow-run-output';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { deadlineWaitCursor } from '@archon/workflows/store';
@@ -48,46 +33,12 @@ import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/exit-codes'
 
 const trackTempRootsForOutput = trackTempRoots();
 
-/**
- * Resume the failed run `test-run-id` in this process: the executor every rendering path here
- * runs through. Its row records no checkout and no conversation, so it reports headless;
- * `run` overrides the row.
- */
+/** Resume the failed run `test-run-id` in this process. Its row records no conversation. */
 function runOwned(
   host: ReturnType<typeof createTestWorkflowHost>,
-  cwd: string,
-  workflowName: string,
-  message: string,
-  options: Omit<WorkflowRunOptions, 'continuationRun'> = {},
-  run: Partial<WorkflowRun> = {}
+  workflowName: string
 ): Promise<void> {
-  return executeResumedRun(host, cwd, workflowName, message, {
-    continuationRun: makeContinuationRun({
-      id: 'test-run-id',
-      workflow_name: workflowName,
-      working_path: null,
-      conversation_id: null,
-      codebase_id: null,
-      status: 'failed',
-      ...run,
-    }),
-    ...options,
-  });
-}
-
-/** A folder project's container run, resumed over the container its row records. */
-const CONTAINER_RUN: Partial<WorkflowRun> = {
-  metadata: { isolation: 'container', isolation_env_id: 'container-env-1' },
-};
-
-/** The next container restart answers with a running container. */
-function restartsContainer(): void {
-  mockFolderBackendPrepare.mockResolvedValueOnce({
-    cwd: '/test/path',
-    execContext: { kind: 'container', containerId: 'container-1' },
-    envId: 'container-env-1',
-    overlayMode: 'fuse',
-  });
+  return resumeOwned(host, { id: 'test-run-id', workflow_name: workflowName });
 }
 
 it('foreground output says when a node waits for a provider slot and when it takes one', () => {
@@ -193,24 +144,12 @@ it('foreground output identifies a refused tool without changing ordinary failur
   expect(silentRefusal).not.toContain(': undefined');
 });
 
-/** An output root in which `runId` recorded a verification build, as `docker build --iidfile` does. */
-async function recordedBuildRoot(runId: string): Promise<string> {
-  const { VERIFICATION_IMAGE_RECORD_DIR } = await import(
-    '../../../core/src/services/cleanup/run-verification-images'
-  );
-  const root = trackTempRootsForOutput(await mkdtemp(join(getArchonHome(), 'archon-cli-images-')));
-  const dir = join(getRunArtifactsDirForRoot(root, runId), VERIFICATION_IMAGE_RECORD_DIR);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'check'), 'sha256:built');
-  return root;
-}
-
-describe('executeResumedRun — progress rendering', () => {
+describe('a resumed run — progress rendering', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
 
   function setupWorkflowMocks(withAuthoredOutcome = false): void {
-    // The discovery and project a resume reads, queued for each test
+    // The discovery a resume reads, queued for each test
     const discoverMock = require('@archon/workflows/workflow-discovery')
       .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     const workflow = withAuthoredOutcome
@@ -235,13 +174,6 @@ describe('executeResumedRun — progress rendering', () => {
     discoverMock.mockResolvedValueOnce({
       workflows: [workflow],
       errors: [],
-    });
-
-    const codebaseDb = require('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-1',
-      name: 'test-repo',
-      default_cwd: '/test/path',
     });
   }
 
@@ -271,7 +203,7 @@ describe('executeResumedRun — progress rendering', () => {
     try {
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await runOwned(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, 'plan');
       return undefined;
     } catch (error) {
       return error;
@@ -301,7 +233,7 @@ describe('executeResumedRun — progress rendering', () => {
         ? null
         : { ...mockWorkflowRun, id: 'run-ask', status: 'paused', metadata };
     };
-    await runOwned(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, 'plan');
     return consoleSpy.mock.calls.flat().join('\n');
   }
 
@@ -333,198 +265,6 @@ describe('executeResumedRun — progress rendering', () => {
     consoleSpy.mockRestore();
     stderrSpy.mockRestore();
   });
-
-  // Whether a run built images comes from its recorded --iidfile build, never its
-  // isolation: an unrecorded run stays silent with Docker down, a recorded one reports.
-  it.each([
-    ['host', 'unrecorded'],
-    ['host', 'recorded'],
-    ['container', 'recorded'],
-    ['isolation-container', 'recorded'],
-  ] as const)(
-    'warns about a %s inventory failure only for a recorded run (%s)',
-    async (kind, record) => {
-      setupWorkflowMocks();
-      const { executeWorkflow } = require('@archon/workflows/executor');
-      (executeWorkflow as ReturnType<typeof mock>).mockResolvedValueOnce({
-        success: true,
-        workflowRunId: 'test-run-id',
-      });
-      const { mockWorkflowRun } = await import('../../../core/src/test/mocks/workflow-run');
-      const { createRunResourceRelease } = await import(
-        '../../../core/src/services/cleanup/run-verification-images'
-      );
-      const container = kind !== 'host';
-      const outputRoot =
-        record === 'recorded'
-          ? await recordedBuildRoot('test-run-id')
-          : trackTempRootsForOutput(await mkdtemp(join(getArchonHome(), 'archon-cli-images-')));
-      const row = {
-        ...mockWorkflowRun,
-        id: 'test-run-id',
-        status: 'completed' as const,
-        output_root: outputRoot,
-        metadata: {
-          execution_owner: { host: hostname(), pid: process.pid },
-          ...(container ? { isolation: 'container', isolation_env_id: 'env-a' } : {}),
-        },
-      };
-      const calls: string[][] = [];
-      const runner: isolation.DockerRunner = async args => {
-        calls.push(args);
-        if (args[0] === 'container' && kind !== 'isolation-container') {
-          return { stdout: '', stderr: '' };
-        }
-        throw new Error('Cannot connect to the Docker daemon');
-      };
-      const release = spyOn(isolation, 'releaseRunVerificationImages').mockImplementation(
-        (id, env) => realReleaseRunVerificationImages(id, env, runner)
-      );
-      const warning = spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const host = createTestWorkflowHost();
-        host.deps.releaseRunResources = createRunResourceRelease(
-          { ...NO_RUN_HOLDS, getWorkflowRun: async () => row },
-          container ? (id, env) => realReleaseRunVerificationImages(id, env, runner) : undefined
-        );
-        const error = await runOwned(host, '/test/path', 'plan', 'hello', {}).catch(
-          (err: unknown) => err
-        );
-        const text = warning.mock.calls.flat().join(' ');
-        if (record === 'unrecorded') {
-          expect(error).toBeUndefined();
-          expect(text).not.toContain('verification image');
-          expect(text).not.toContain('inconclusive');
-          expect(calls).toEqual([]);
-          return;
-        }
-        if (container) {
-          expect(error).toBeInstanceOf(Error);
-          expect(resolveCliExitCode(error)).toBe(1);
-          expect(text).toContain('retained verification images');
-        } else {
-          expect(error).toBeUndefined();
-          expect(text).toContain('inventory failed');
-        }
-      } finally {
-        warning.mockRestore();
-        release.mockRestore();
-      }
-    }
-  );
-
-  it.each([false, true])(
-    'uses the run container backend for foreground cleanup (failure=%s)',
-    async fails => {
-      const { discoverWorkflowsWithConfig } = require('@archon/workflows/workflow-discovery');
-      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
-        errors: [],
-      });
-      const codebaseDb = require('@archon/core/db/codebases');
-      (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-        id: 'cb-folder',
-        name: 'folder',
-        default_cwd: '/test/path',
-        default_branch: null,
-        kind: 'folder',
-      });
-      const { executeWorkflow } = require('@archon/workflows/executor');
-      (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
-        async (
-          ...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>
-        ) => {
-          expect(args[7]?.container?.backend.releaseVerificationImages).toEqual(
-            expect.any(Function)
-          );
-          return { success: true, workflowRunId: 'test-run-id' };
-        }
-      );
-      const { hostname } = await import('node:os');
-      const { mockWorkflowRun } = await import('../../../core/src/test/mocks/workflow-run');
-      const { createRunResourceRelease } = await import(
-        '../../../core/src/services/cleanup/run-verification-images'
-      );
-      const row = {
-        ...mockWorkflowRun,
-        id: 'test-run-id',
-        status: 'completed' as const,
-        output_root: await recordedBuildRoot('test-run-id'),
-        metadata: {
-          execution_owner: { host: hostname(), pid: process.pid },
-          isolation: 'container',
-          isolation_env_id: 'container-env-1',
-        },
-      };
-      const host = createTestWorkflowHost();
-      host.deps.store.getWorkflowRun = async () => row;
-      const defaultRelease = mock(async () => {
-        throw new Error('wrong daemon');
-      });
-      host.deps.releaseRunResources = createRunResourceRelease(
-        { ...NO_RUN_HOLDS, getWorkflowRun: async () => row },
-        defaultRelease
-      );
-      const failure = new Error('backend cleanup failed');
-      mockFolderBackendReleaseImages.mockClear();
-      mockFolderBackendReleaseImages.mockImplementation(async () => {
-        if (fails) throw failure;
-      });
-      try {
-        restartsContainer();
-        const error = await runOwned(host, '/test/path', 'assist', 'go', {}, CONTAINER_RUN).catch(
-          (err: unknown) => err
-        );
-        if (fails) {
-          expect(error).toMatchObject({ cause: failure });
-          expect(resolveCliExitCode(error)).toBe(1);
-        } else expect(error).toBeUndefined();
-        expect(mockFolderBackendReleaseImages.mock.calls).toEqual([
-          ['test-run-id', 'container-env-1'],
-        ]);
-        expect(defaultRelease).not.toHaveBeenCalled();
-      } finally {
-        mockFolderBackendReleaseImages.mockResolvedValue(undefined);
-      }
-    }
-  );
-
-  it.each([false, true])(
-    'releases foreground host images after execution (failure=%s)',
-    async fails => {
-      setupWorkflowMocks();
-      const { executeWorkflow } = require('@archon/workflows/executor');
-      let settled = false;
-      (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(async () => {
-        settled = true;
-        return { success: true, workflowRunId: 'test-run-id' };
-      });
-      const host = createTestWorkflowHost();
-      const failure = new Error('Docker denied image removal');
-      const release = mock(async (_runId: string) => {
-        expect(settled).toBe(true);
-        if (fails) throw failure;
-      });
-      host.deps.releaseRunResources = release;
-      const warning = spyOn(console, 'error').mockImplementation(() => {});
-      try {
-        const execution = runOwned(host, '/test/path', 'plan', 'hello', {});
-        if (fails) {
-          const error = await execution.catch((err: unknown) => err);
-          expect(error).toBeInstanceOf(Error);
-          expect(error).toMatchObject({ cause: failure });
-          expect(resolveCliExitCode(error)).toBe(1);
-          expect(warning.mock.calls.flat().join(' ')).toContain('retained verification images');
-        } else {
-          await execution;
-          expect(warning).not.toHaveBeenCalled();
-        }
-        expect(release).toHaveBeenCalledWith('test-run-id');
-      } finally {
-        warning.mockRestore();
-      }
-    }
-  );
 
   it.each<WorkflowRunStatus | null>(['running', 'cancelled', null])(
     'reports ownership handoff with observed status %s without claiming approval or completion',
@@ -590,7 +330,7 @@ describe('executeResumedRun — progress rendering', () => {
 
     const host = createTestWorkflowHost();
     host.deps.releaseRunResources = undefined;
-    await runOwned(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, 'plan');
 
     expect(consoleSpy.mock.calls.flat().join('\n')).toContain('Authored outcome: unavailable');
   });
@@ -606,7 +346,7 @@ describe('executeResumedRun — progress rendering', () => {
     try {
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await runOwned(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, 'plan');
     } catch (error) {
       thrown = error;
     }
@@ -818,7 +558,7 @@ describe('executeResumedRun — progress rendering', () => {
       const readsBefore = lookup.mock.calls.length;
       const host = createTestWorkflowHost();
       host.deps.releaseRunResources = undefined;
-      await runOwned(host, '/test/path', 'plan', 'hello', {});
+      await runOwned(host, 'plan');
       expect(lookup.mock.calls.length - readsBefore).toBe(1);
       expect(consoleSpy).toHaveBeenCalledWith('\nWorkflow completed successfully.');
       const text = consoleSpy.mock.calls.flat().join('\n');
@@ -845,7 +585,7 @@ describe('executeResumedRun — progress rendering', () => {
       try {
         const host = createTestWorkflowHost();
         host.deps.releaseRunResources = undefined;
-        await runOwned(host, '/test/path', 'plan', 'hello', {});
+        await runOwned(host, 'plan');
       } catch (error) {
         thrown = error;
       }
@@ -1058,20 +798,9 @@ describe('executeResumedRun — progress rendering', () => {
     setupWorkflowMocks();
     executeCommitting(commitProgressRows);
 
-    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await runOwned(createTestWorkflowHost(), 'plan');
 
     expect(progressLines()).toEqual(PLAIN_PROGRESS);
-  });
-
-  it('suppresses progress but retains completion usage with --quiet', async () => {
-    setupWorkflowMocks();
-    executeCommitting(commitProgressRows);
-    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-      quiet: true,
-    });
-
-    expect(progressLines()).toEqual([]);
-    expect(consoleSpy).toHaveBeenCalledWith('  Usage: unavailable (persisted run unavailable)');
   });
 
   it.each([false, true])(
@@ -1160,287 +889,10 @@ describe('executeResumedRun — progress rendering', () => {
       throw new Error('executor crashed');
     });
 
-    await expect(
-      runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {})
-    ).rejects.toThrow('executor crashed');
+    await expect(runOwned(createTestWorkflowHost(), 'plan')).rejects.toThrow('executor crashed');
 
     expect(progressLines()).toEqual(['[workflow] Transcript: /logs/test-run-id.jsonl']);
   });
-
-  const trackSignalRoot = trackTempRoots();
-  type ContainerRunEnd = 'paused' | 'settled' | 'unresolved-writeback';
-
-  async function signalFailureWriter(
-    initialStatus: WorkflowRunStatus | null
-  ): Promise<IWorkflowStore['failWorkflowRun']> {
-    const failureStore = await createFileWorkflowStore({
-      root: trackSignalRoot(await mkdtemp(join(tmpdir(), 'archon-drain-signal-'))),
-    });
-    const storedRun = await failureStore.createWorkflowRun({
-      workflow_name: 'signal',
-      user_message: '',
-    });
-    await failureStore.claimPendingWorkflowRun(storedRun.id);
-    if (initialStatus === 'completed')
-      await failureStore.completeWorkflowRun(storedRun.id, { duration_ms: 0 });
-    else if (initialStatus === 'failed')
-      await failureStore.failWorkflowRun(storedRun.id, 'node failed');
-    else if (initialStatus === 'cancelled') await failureStore.cancelWorkflowRun(storedRun.id);
-    else if (initialStatus !== null)
-      await failureStore.updateWorkflowRun(storedRun.id, { status: initialStatus });
-    return (_id, error, reason) => failureStore.failWorkflowRun(storedRun.id, error, reason);
-  }
-
-  async function expectContainerExecution(
-    execution: Promise<unknown>,
-    rejection: Error | undefined,
-    cleanupError: Error | undefined,
-    runFailed: boolean
-  ): Promise<void> {
-    if (cleanupError) await expect(execution).rejects.toThrow('retained verification images');
-    else if (rejection) await expect(execution).rejects.toBe(rejection);
-    else if (runFailed) await expect(execution).rejects.toBeInstanceOf(WorkflowRunFailedError);
-    else await execution;
-  }
-
-  /**
-   * A container run that receives a signal during its final progress drain. Returns how
-   * many times the container was destroyed by the time the signal's cleanup settled.
-   */
-  async function signalDuringContainerDrain(
-    end: ContainerRunEnd,
-    handoffStatus?: WorkflowRunStatus | null,
-    rejection?: 'published' | 'pre-publication',
-    signal: 'SIGINT' | 'SIGTERM' = 'SIGTERM',
-    settledStatus: 'completed' | 'failed' | 'cancelled' = 'completed',
-    cleanupError?: Error
-  ): Promise<number> {
-    const { discoverWorkflowsWithConfig } = require('@archon/workflows/workflow-discovery');
-    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
-      errors: [],
-    });
-    const codebaseDb = require('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-folder',
-      name: 'platform',
-      default_cwd: '/test/path',
-      default_branch: null,
-      kind: 'folder',
-    });
-    const cause = new Error('required operation failed');
-    const failure =
-      rejection === 'published' ? new WorkflowExecutionHandoffError(OWNED_RUN, cause) : cause;
-    let runSettled = false;
-    const { executeWorkflow } = require('@archon/workflows/executor');
-    (executeWorkflow as ReturnType<typeof mock>).mockImplementationOnce(
-      async (...args: Parameters<typeof import('@archon/workflows/executor').executeWorkflow>) => {
-        args[7]?.onExecutionClaimed?.(null);
-        runSettled = true;
-        if (rejection) throw failure;
-        if (handoffStatus !== undefined) {
-          return handoffStatus === 'failed' || handoffStatus === 'cancelled'
-            ? {
-                success: false,
-                handedOff: true,
-                observedStatus: handoffStatus,
-                workflowRunId: OWNED_RUN,
-                error: `Workflow ${handoffStatus} after execution ownership changed`,
-              }
-            : {
-                success: true,
-                handedOff: true,
-                observedStatus: handoffStatus,
-                workflowRunId: OWNED_RUN,
-              };
-        }
-        if (end === 'settled' && settledStatus !== 'completed') {
-          return { success: false, workflowRunId: OWNED_RUN, error: `Workflow ${settledStatus}` };
-        }
-        return end === 'paused'
-          ? { success: true, workflowRunId: OWNED_RUN, paused: true }
-          : { success: true, workflowRunId: OWNED_RUN };
-      }
-    );
-    let exited!: () => void;
-    const exitCalled = new Promise<void>(resolve => {
-      exited = resolve;
-    });
-    const exitSpy = spyOn(process, 'exit').mockImplementation((() => exited()) as never);
-    mockFolderBackendDestroy.mockClear();
-    const signalBefore = process.listeners(signal);
-    const host = createTestWorkflowHost();
-    const { createRunResourceRelease } = await import(
-      '../../../core/src/services/cleanup/run-verification-images'
-    );
-    const defaultRelease = mock(async () => {
-      throw new Error('wrong daemon');
-    });
-    const output_root = await recordedBuildRoot(OWNED_RUN);
-    const release = createRunResourceRelease(
-      {
-        ...NO_RUN_HOLDS,
-        getWorkflowRun: async id => {
-          const run = await host.deps.store.getWorkflowRun(id);
-          return run && { ...run, output_root };
-        },
-      },
-      defaultRelease
-    );
-    mockFolderBackendReleaseImages.mockClear();
-    mockFolderBackendReleaseImages.mockImplementation(async () => {
-      if (cleanupError) throw cleanupError;
-    });
-    const releaseRunResources = mock(async (id: string, owner?: ReleaseVerificationImages) => {
-      expect(id).toBe(OWNED_RUN);
-      return release(id, owner);
-    });
-    host.deps.releaseRunResources = releaseRunResources;
-    const initialStatus =
-      handoffStatus !== undefined
-        ? handoffStatus
-        : rejection || end === 'paused'
-          ? 'running'
-          : settledStatus;
-    let status: WorkflowRunStatus | null = initialStatus;
-    host.deps.store.getWorkflowRunStatus = async () => status;
-    const failStoredRun = await signalFailureWriter(initialStatus);
-    const fail = spyOn(host.deps.store, 'failWorkflowRun').mockImplementation(
-      async (_id, error, reason) => {
-        const result = await failStoredRun(_id, error, reason);
-        if (result.failed) status = 'failed';
-        return result;
-      }
-    );
-    fail.mockClear();
-    let destroyedAtSignal = -1;
-    const signalOnce = async (): Promise<void> => {
-      if (!runSettled || destroyedAtSignal !== -1) return;
-      const handlers = process
-        .listeners(signal)
-        .filter(listener => !signalBefore.includes(listener));
-      for (const listener of handlers) (listener as () => void)();
-      if (handlers.length > 0) await exitCalled;
-      destroyedAtSignal = mockFolderBackendDestroy.mock.calls.length;
-    };
-    const getRun = host.deps.store.getWorkflowRun.bind(host.deps.store);
-    host.deps.store.getWorkflowRun = async id => {
-      if (!runSettled) return getRun(id);
-      return {
-        id,
-        workflow_name: 'assist',
-        conversation_id: null,
-        parent_conversation_id: null,
-        codebase_id: 'cb-folder',
-        status: end === 'unresolved-writeback' ? 'failed' : (status ?? 'running'),
-        outcome: null,
-        completed_outcome: null,
-        user_message: 'go',
-        metadata:
-          end === 'unresolved-writeback'
-            ? { pending_writeback: { envId: 'env-1' } }
-            : {
-                execution_owner: { host: hostname(), pid: process.pid },
-                isolation: 'container',
-                isolation_env_id: 'container-env-1',
-              },
-        active_phase_started_at: null,
-        started_at: new Date(),
-        completed_at: new Date(),
-        last_activity_at: null,
-        working_path: '/test/path',
-        user_id: null,
-        parent_run_id: null,
-        adopted_from_run_id: null,
-        output_root: null,
-        checkout_baseline: null,
-        files_retired_at: null,
-        item_id: null,
-        origin: null,
-      };
-    };
-    const read = host.deps.store.readWorkflowEventsAfter.bind(host.deps.store);
-    host.deps.store.readWorkflowEventsAfter = async (after, options) => {
-      await signalOnce();
-      return read(after, options);
-    };
-
-    try {
-      restartsContainer();
-      const execution = runOwned(host, '/test/path', 'assist', 'go', {}, CONTAINER_RUN);
-      await expectContainerExecution(
-        execution,
-        rejection ? failure : undefined,
-        cleanupError,
-        handoffStatus === 'failed' ||
-          handoffStatus === 'cancelled' ||
-          (handoffStatus === undefined && end === 'settled' && settledStatus !== 'completed')
-      );
-      if (handoffStatus !== undefined || rejection === 'published' || end === 'paused') {
-        expect(mockFolderBackendDestroy).not.toHaveBeenCalled();
-        expect(status).toBe(initialStatus);
-      } else if (rejection === 'pre-publication') {
-        expect(status).toBe('failed');
-      }
-    } finally {
-      exitSpy.mockRestore();
-      mockFolderBackendReleaseImages.mockResolvedValue(undefined);
-    }
-    expect(defaultRelease).not.toHaveBeenCalled();
-    // A run handed on, or paused, leaves its resources to the execution that continues it.
-    const relinquished =
-      handoffStatus !== undefined || rejection === 'published' || end === 'paused';
-    expect(releaseRunResources.mock.calls.length).toBe(relinquished ? 0 : 1);
-    if (!rejection && handoffStatus === undefined) expect(fail).not.toHaveBeenCalled();
-    return destroyedAtSignal;
-  }
-
-  it('surfaces image cleanup failure after successful teardown', async () => {
-    await signalDuringContainerDrain(
-      'settled',
-      undefined,
-      undefined,
-      'SIGTERM',
-      'completed',
-      new Error('Docker denied image removal')
-    );
-  });
-
-  // Both signals reach one cleanup handler; owned-run-termination.test.ts proves each is
-  // registered, so these cases use SIGTERM alone.
-  it.each(['published', 'handoff', 'paused'] as const)(
-    'a signal during final drain preserves a running successor after a %s exit',
-    async exit => {
-      expect(
-        await signalDuringContainerDrain(
-          exit === 'paused' ? 'paused' : 'settled',
-          exit === 'handoff' ? 'running' : undefined,
-          exit === 'published' ? 'published' : undefined
-        )
-      ).toBe(0);
-    }
-  );
-
-  it.each(['completed', 'failed', null] as const)(
-    'leaves container cleanup to the successor after handoff (status=%s), including on a signal',
-    async status => {
-      expect(await signalDuringContainerDrain('settled', status)).toBe(0);
-    }
-  );
-
-  // Whether the container goes is the engine's `releaseRunContainer`, which reads the run.
-  it('a signal during the final drain keeps the container of an unresolved write-back', async () => {
-    expect(await signalDuringContainerDrain('unresolved-writeback')).toBe(0);
-  });
-
-  it.each(['completed', 'failed', 'cancelled'] as const)(
-    "a signal during final drain destroys the %s execution's container",
-    async status => {
-      expect(
-        await signalDuringContainerDrain('settled', undefined, undefined, 'SIGTERM', status)
-      ).toBe(1);
-    }
-  );
 
   it('reports a failed final drain without masking the run outcome', async () => {
     setupWorkflowMocks();
@@ -1448,7 +900,7 @@ describe('executeResumedRun — progress rendering', () => {
       setFailTestFeedReads(true);
     });
 
-    await runOwned(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {});
+    await runOwned(createTestWorkflowHost(), 'plan');
 
     expect(progressLines()).toEqual([
       '[workflow] Progress output may be incomplete: event feed unavailable',
@@ -1464,7 +916,7 @@ describe('executeResumedRun — progress rendering', () => {
       throw new Error('event feed unavailable');
     };
 
-    await runOwned(host, '/test/path', 'plan', 'hello', {});
+    await runOwned(host, 'plan');
 
     expect(progressLines()).toEqual([
       '[workflow] Progress output unavailable: event feed unavailable',
@@ -1473,7 +925,7 @@ describe('executeResumedRun — progress rendering', () => {
   });
 });
 
-describe('executeResumedRun — dispatch and result cards', () => {
+describe('a resumed run — result cards', () => {
   type Mocked = ReturnType<typeof mock>;
   let consoleSpy: ReturnType<typeof spyOn>;
 
@@ -1485,55 +937,17 @@ describe('executeResumedRun — dispatch and result cards', () => {
     consoleSpy.mockRestore();
   });
 
-  /** Resumes `assist` in its registered checkout, queuing `execution` as its result. */
-  async function runAssist(execution?: WorkflowExecutionResult): Promise<void> {
+  /** Resumes `assist`, queuing `execution` as its result. */
+  async function runAssist(execution: WorkflowExecutionResult): Promise<void> {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { executeWorkflow } = await import('@archon/workflows/executor');
-    const codebaseDb = await import('@archon/core/db/codebases');
     (discoverWorkflowsWithConfig as Mocked).mockResolvedValueOnce({
       workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
       errors: [],
     });
-    (codebaseDb.findCodebaseByDefaultCwd as Mocked).mockResolvedValueOnce({
-      id: 'cb-1',
-      name: 'test-repo',
-      default_cwd: '/test/path',
-    });
-    if (execution) (executeWorkflow as Mocked).mockResolvedValueOnce(execution);
-    await runOwned(createTestWorkflowHost(), '/test/path', 'assist', 'hello');
+    (executeWorkflow as Mocked).mockResolvedValueOnce(execution);
+    await runOwned(createTestWorkflowHost(), 'assist');
   }
-
-  it('sends dispatch message before executeWorkflow with correct metadata', async () => {
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const { CLIAdapter } = await import('../adapters/cli-adapter');
-    const callOrder: string[] = [];
-    const sendMessage = spyOn(CLIAdapter.prototype, 'sendMessage').mockImplementation(
-      async (_id, message) => {
-        callOrder.push(message);
-      }
-    );
-    (executeWorkflow as Mocked).mockImplementationOnce(async () => {
-      callOrder.push('executeWorkflow');
-      return { success: true, workflowRunId: 'run-1' };
-    });
-    try {
-      await runAssist();
-      expect(callOrder.slice(0, 2)).toEqual([
-        'Dispatching workflow: **assist**',
-        'executeWorkflow',
-      ]);
-      expect(sendMessage).toHaveBeenCalledWith(
-        expect.any(String),
-        'Dispatching workflow: **assist**',
-        expect.objectContaining({
-          category: 'workflow_dispatch_status',
-          workflowDispatch: expect.objectContaining({ workflowName: 'assist' }),
-        })
-      );
-    } finally {
-      sendMessage.mockRestore();
-    }
-  });
 
   it('sends result card when executeWorkflow returns a summary', async () => {
     const { CLIAdapter } = await import('../adapters/cli-adapter');
@@ -1573,25 +987,9 @@ describe('executeResumedRun — dispatch and result cards', () => {
       const categories = sendMessage.mock.calls.map(
         call => (call[2] as { category?: string } | undefined)?.category
       );
-      expect(categories).toContain('workflow_dispatch_status');
       expect(categories).not.toContain('workflow_result');
     } finally {
       sendMessage.mockRestore();
     }
-  });
-
-  it('does not throw and continues to executeWorkflow when dispatch sendMessage fails', async () => {
-    const { executeWorkflow } = await import('@archon/workflows/executor');
-    const { CLIAdapter } = await import('../adapters/cli-adapter');
-    (executeWorkflow as Mocked).mockClear();
-    const sendMessage = spyOn(CLIAdapter.prototype, 'sendMessage').mockRejectedValueOnce(
-      new Error('DB gone')
-    );
-    try {
-      await runAssist();
-    } finally {
-      sendMessage.mockRestore();
-    }
-    expect(executeWorkflow).toHaveBeenCalledTimes(1);
   });
 });

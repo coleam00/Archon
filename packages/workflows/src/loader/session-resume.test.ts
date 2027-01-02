@@ -4,7 +4,7 @@ import { clearRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderDefaults } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
-import { isLoopGroupNode, type DagNode } from '../schemas';
+import { isLoopNode, type DagNode } from '../schemas';
 import type { ParseResult } from '../loader';
 
 /** Restore the built-in registry after a test registers extra providers. */
@@ -72,7 +72,7 @@ describe('addressable session resume', () => {
     return parseWorkflow(yaml, 'addressable.yaml');
   }
 
-  it('accepts transitively upstream command, prompt, and plain loop sources', () => {
+  it('accepts transitively upstream command, prompt, and loop sources', () => {
     const result = parseAddressable(`
 name: addressable
 description: addressable sessions
@@ -85,26 +85,36 @@ nodes:
     depends_on: [command-source]
   - id: loop-source
     loop:
-      prompt: refine
       until_bash: "true"
       max_iterations: 2
+      nodes: [{ id: step, prompt: refine }]
     depends_on: [prompt-source]
   - id: consumer
     prompt: synthesize
     depends_on: [loop-source]
     context:
-      resume: command-source
+      resume: loop-source
 `);
     expect(result.error).toBeNull();
     expect((result.workflow?.nodes as DagNode[] | undefined)?.at(-1)?.context).toEqual({
-      resume: 'command-source',
+      resume: 'loop-source',
     });
   });
 
+  const loopSource = (nodes: string) =>
+    `  - id: source\n    loop: { until_bash: "true", max_iterations: 1, nodes: [${nodes}] }`;
   for (const [label, sourceNode] of [
     ['bash', '  - id: source\n    bash: echo scope'],
     ['script', '  - id: source\n    script: console.log(1)\n    runtime: bun'],
     ['workflow', '  - id: source\n    workflow: child'],
+    ['loop with two output nodes', loopSource('{ id: a, prompt: a }, { id: b, prompt: b }')],
+    ['loop that ends in a script', loopSource('{ id: a, bash: echo a }')],
+    [
+      'loop that ends in a loop',
+      loopSource(
+        '{ id: a, loop: { until_bash: "true", max_iterations: 1, nodes: [{ id: b, prompt: b }] } }'
+      ),
+    ],
   ] as const) {
     it(`rejects a ${label} source`, () => {
       const result = parseAddressable(`
@@ -118,7 +128,7 @@ ${sourceNode}
     depends_on: [source]
     context: { resume: source }
 `);
-      expect(result.error?.error).toContain('not a session-producing command, prompt, or loop');
+      expect(result.error?.error).toContain('not a prompt or command node');
     });
   }
 
@@ -178,7 +188,7 @@ nodes:
     ${source}
   - id: corrections
     depends_on: ${dependencies}
-    loop_group:
+    loop:
       until_bash: 'test $review.output.done = true'
       max_iterations: 3
       nodes:
@@ -201,21 +211,21 @@ nodes:
       'upstream dependency'
     );
     expect(parseAddressable(workflow('bash: echo ready')).error?.error).toContain(
-      'not a session-producing'
+      'not a prompt or command node'
     );
   });
 
-  it('proves nested ancestry at each enclosing group entry', () => {
+  it('proves nested ancestry at each enclosing loop entry', () => {
     const yaml = `
 name: nested-owner
 description: nested owner
 provider: claude
 nodes:
   - id: source
-    loop: { prompt: implement, until_bash: "true", max_iterations: 1 }
+    loop: { until_bash: "true", max_iterations: 1, nodes: [{ id: step, prompt: implement }] }
   - id: outer
     depends_on: [source]
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 2
       nodes:
@@ -223,7 +233,7 @@ nodes:
           prompt: local
         - id: inner
           depends_on: [local]
-          loop_group:
+          loop:
             until_bash: exit 0
             max_iterations: 2
             nodes:
@@ -244,13 +254,13 @@ nodes:
   });
 
   it('accepts an upstream same-body source and rejects other same-body and cross-body shapes', () => {
-    const withConsumer = (consumer: string, siblingGroup = '') =>
+    const withConsumer = (consumer: string, siblingLoop = '') =>
       parseAddressable(`
 name: same-body
 description: same-body
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -260,7 +270,7 @@ nodes:
           prompt: other
         - id: consumer
 ${consumer}
-${siblingGroup}`);
+${siblingLoop}`);
 
     expect(
       withConsumer(`          prompt: continue
@@ -277,7 +287,7 @@ ${siblingGroup}`);
         `          prompt: continue
           context: { resume: elsewhere }`,
         `  - id: sibling
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -378,20 +388,20 @@ describe('persist_session capability gating', () => {
       expect(byId.get('shell')?.persist_session).toBeUndefined();
     });
 
-    it('does NOT collapse persist_sessions into a loop_group body', async () => {
+    it('does NOT collapse persist_sessions into a loop body', async () => {
       // A body runs in a context the executor builds with `workflowPersistSessions: false`,
       // so the workflow-level default has never reached it. `nodeUsesPersistedScope` reads
       // the NODE value first, so pushing it here would override that deliberate false and
       // grant a body cross-run persistence it never had — and could trip the runtime
       // sessionResume guard on a provider that lacks it.
       const result = await discoverFiles(root(), {
-        'lg-persist.yaml': `name: lg-persist\ndescription: t\nprovider: claude\npersist_sessions: true\nnodes:\n  - id: group\n    loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: body\n          prompt: p\n  - id: after\n    prompt: p\n`,
+        'lg-persist.yaml': `name: lg-persist\ndescription: t\nprovider: claude\npersist_sessions: true\nnodes:\n  - id: group\n    loop:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: body\n          prompt: p\n  - id: after\n    prompt: p\n`,
       });
       expect(result.errors).toEqual([]);
       const nodes = result.workflows[0].workflow.nodes as DagNode[];
-      const group = nodes.find(n => n.id === 'group');
-      expect(group && isLoopGroupNode(group)).toBe(true);
-      const body = group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined;
+      const loop = nodes.find(n => n.id === 'group');
+      expect(loop && isLoopNode(loop)).toBe(true);
+      const body = loop && isLoopNode(loop) ? loop.loop.nodes[0] : undefined;
       expect(body).toBeDefined();
       expect((body as DagNode | undefined)?.persist_session).toBeUndefined();
       // The top-level AI node still receives it — only the body is excluded.
@@ -407,9 +417,9 @@ description: a build that returns its loop
 nodes:
   - id: work
     loop:
-      prompt: Build
       until_bash: "true"
       max_iterations: 3
+      nodes: [{ id: step, prompt: Build }]
 `;
   // `returns:` names the command, so the trailing script is not what a caller resumes.
   const COMMAND_BLOCK = `name: build-command
@@ -431,15 +441,15 @@ nodes:
     bash: echo recorded
     depends_on: [work]
 `;
-  const parent = (build: string, groupDependsOn = 'build'): string => `name: parent
+  const parent = (build: string, loopDependsOn = 'build'): string => `name: parent
 description: one owner corrects what the included build made
 nodes:
 ${build}
   - id: other
     bash: echo other
   - id: corrections
-    depends_on: [${groupDependsOn}]
-    loop_group:
+    depends_on: [${loopDependsOn}]
+    loop:
       until_bash: exit 0
       max_iterations: 2
       nodes:
@@ -452,9 +462,9 @@ ${build}
   async function load(files: Record<string, string>) {
     const result = await discoverFiles(root(), files);
     const loaded = result.workflows.find(entry => entry.workflow.name === 'parent')?.workflow;
-    const group = (loaded?.nodes as DagNode[] | undefined)?.find(n => n.id === 'corrections');
+    const loop = (loaded?.nodes as DagNode[] | undefined)?.find(n => n.id === 'corrections');
     return {
-      owner: group && isLoopGroupNode(group) ? (group.loop_group.nodes[0] as DagNode) : undefined,
+      owner: loop && isLoopNode(loop) ? (loop.loop.nodes[0] as DagNode) : undefined,
       error: result.errors.map(e => e.error).join('\n'),
     };
   }
@@ -493,7 +503,7 @@ ${build}
       'parent.yaml': parent(include('build-script')),
     });
     expect(error).toContain(
-      "Node 'owner' context.resume source 'build' (include returns 'build__record') is not a session-producing command, prompt, or loop node"
+      "Node 'owner' context.resume source 'build' (include returns 'build__record') is not a prompt or command node, or a loop whose one output node is one"
     );
   });
 
@@ -505,26 +515,26 @@ ${build}
       ),
     });
     expect(error).toContain(
-      "context.resume source 'build' is not a session-producing command, prompt, or loop node"
+      "context.resume source 'build' is not a prompt or command node, or a loop whose one output node is one"
     );
   });
 
-  it('refuses an include the group does not depend on', async () => {
+  it('refuses an include the loop does not depend on', async () => {
     const { error } = await load({
       'block.yaml': LOOP_BLOCK,
       'parent.yaml': parent(include('build-loop'), 'other'),
     });
     expect(error).toContain(
-      "context.resume source 'build' is not an upstream dependency of the loop_group"
+      "context.resume source 'build' is not an upstream dependency of the loop"
     );
   });
 });
 
 describe('context: same', () => {
   const loopWith = (body: string): string =>
-    `name: t\ndescription: t\nprovider: claude\nnodes:\n  - id: group\n    loop_group:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n${body}`;
+    `name: t\ndescription: t\nprovider: claude\nnodes:\n  - id: group\n    loop:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n${body}`;
 
-  it('loads on a prompt node inside a loop_group body and at top level', () => {
+  it('loads on a prompt node inside a loop body and at top level', () => {
     const looped = parseWorkflow(
       loopWith('        - id: build\n          prompt: p\n          context: same\n'),
       't.yaml'

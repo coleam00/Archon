@@ -317,7 +317,7 @@ describe('GET /api/runs/attention/stream', () => {
         `/api/runs/attention/stream?project=${encodeURIComponent(project)}`
       );
       expect(refused.status).toBe(404);
-      const refusal = unknownProjectRefusal(project, { byKey: true });
+      const refusal = unknownProjectRefusal(project);
       expect(await refused.json()).toEqual({ error: refusal.message, refusal });
     }
     expect(await open('?label=ci%3Dred&label=ci%3Dgreen')).toBe(400);
@@ -362,7 +362,23 @@ test('an SSE id names the last event all of whose lines were sent', () => {
       cause: null,
     }),
     idOf({ type: 'bookmark', cursor: at('Z') }),
+    idOf({ type: 'degraded', reason: 'not_reading', cursor: at('Z') }),
+    idOf({ type: 'reading', cursor: at('Q') }),
     idOf({ type: 'error', error: 'cursor_invalid' }),
   ];
-  expect(ids).toEqual([undefined, 'S', 'S', 'S', 'X', 'X', 'X', 'X', 'Y', 'Z', undefined]);
+  expect(ids).toEqual([
+    undefined,
+    'S',
+    'S',
+    'S',
+    'X',
+    'X',
+    'X',
+    'X',
+    'Y',
+    'Z',
+    'Z',
+    'Q',
+    undefined,
+  ]);
 });

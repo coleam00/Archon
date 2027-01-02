@@ -8,6 +8,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
+import { FireRefusedError } from '@archon/core/workflows/fire-binding';
 import type { TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import {
   checkNativeSchedule,
@@ -17,12 +18,14 @@ import {
   type InstalledSchedule,
   removeNativeSchedule,
   replaceNativeSchedule,
+  ScheduleDiffersError,
   scheduleId,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
 } from '../triggers/native-schedule';
 import { timerProgramArguments } from '../triggers/timer-job';
+import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 import { recordByHand } from './pack-apply-standing';
 import type { ScheduleOperation } from './schedule-command';
@@ -71,8 +74,23 @@ export async function scheduleTimer(request: ScheduleRequest): Promise<void> {
       schedule: operation,
       removed: await turnOffTimer(request),
     });
-  await installTimer(request);
+  try {
+    await installTimer(request);
+  } catch (error) {
+    throw installRefusal(error);
+  }
   await writeJsonLine({ bindingId, schedule: operation });
+}
+
+/** The refusal of `trigger schedule install` that `error` is, or `error` itself. */
+function installRefusal(error: unknown): unknown {
+  if (error instanceof NotSchedulableError)
+    return refused('trigger schedule', { code: 'not_schedulable', message: error.message });
+  if (error instanceof FireRefusedError)
+    return refused('trigger schedule', { code: 'fire_refused', message: error.message });
+  if (error instanceof ScheduleDiffersError)
+    return refused('trigger schedule', { code: 'schedule_differs', message: error.message });
+  return error;
 }
 
 /**
@@ -85,17 +103,25 @@ async function turnOffTimer({ config, configPath, schedules }: ScheduleRequest):
   return removed;
 }
 
+/** The binding needs no timer: it has a clock or attention, or no schedule. */
+class NotSchedulableError extends Error {}
+
 /**
  * The job a timer binding is installed as; throws for a binding without a `schedule`, which has
  * none, saying what starts it instead.
  */
 function timerSchedule({ config, configPath }: TimerRequest): NativeScheduleConfig {
-  if (config.clock)
-    throw new Error(
-      `Binding '${config.binding.bindingId}' has a clock, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows its next time.`
+  const watched = config.clock
+    ? { has: 'a clock', shows: 'its next time' }
+    : config.attention
+      ? { has: 'attention', shows: 'its last start' }
+      : undefined;
+  if (watched)
+    throw new NotSchedulableError(
+      `Binding '${config.binding.bindingId}' has ${watched.has}, so it needs no timer: once its file is registered (archon trigger add), archon serve or the wake job (archon workflow wake schedule install) starts it. archon event list shows ${watched.shows}.`
     );
   if (!config.schedule)
-    throw new Error(
+    throw new NotSchedulableError(
       `Binding '${config.binding.bindingId}' is fire-only: its configuration has no schedule, so there is no timer to install. Start it with: archon trigger fire --binding ${shellWord(configPath)}`
     );
   const target = timerTarget(config);

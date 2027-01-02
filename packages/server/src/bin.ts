@@ -8,9 +8,8 @@ export async function runServerEntry(
   loadServer: () => Promise<{ startServer: (options: ServerOptions) => Promise<void> }> = () =>
     import('./index')
 ): Promise<void> {
-  const { cliVersion, ...launch } = parseServerLaunchArgv(argv);
+  const { cliVersion, logLevel, ...launch } = parseServerLaunchArgv(argv);
   const cliCommand = env.ARCHON_CLI_COMMAND;
-  const logLevel = env.LOG_LEVEL;
   if (!cliCommand) throw new Error(SERVER_LAUNCH_REQUIRED);
   if (cliVersion !== BUNDLED_VERSION) {
     throw new Error(
@@ -22,9 +21,20 @@ export async function runServerEntry(
     const { setLogLevel } = await import('@archon/paths/logger');
     setLogLevel(logLevel);
   }
+  const [{ readArchonCliCommand }, { recordLoadedEngine }] = await Promise.all([
+    import('@archon/paths/cli-command'),
+    import('@archon/paths/engine-fingerprint'),
+  ]);
+  // The launching CLI's file is the one an update replaces. This executable sits in a folder of
+  // its own version, which no update touches, so it would never read as changed.
+  const cli = readArchonCliCommand(env)?.[0];
+  if (cli !== undefined) recordLoadedEngine(cli);
   const { startServer } = await loadServer();
   // Application env loading must not replace the launcher-owned CLI command.
   env.ARCHON_CLI_COMMAND = cliCommand;
+  // The launcher's argument set the server's level. Left here, LOG_LEVEL would reach every command
+  // its runs call, whether the shell or one of the env files just loaded set it.
+  Reflect.deleteProperty(env, 'LOG_LEVEL');
   await startServer(launch);
 }
 

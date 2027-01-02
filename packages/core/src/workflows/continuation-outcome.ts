@@ -4,11 +4,19 @@
  * accepted continuation settled, and every error serialized to its message. The CLI's
  * `settle` returns this type, so a new admission kind it does not settle fails its type-check.
  */
+import { continuationRefusalReasonSchema } from '@archon/workflows/schemas/continuation-refusal';
 import { resourceBlockerSchema } from '@archon/workflows/schemas/resource-start';
 import { cancelledByNodeSchema } from '@archon/workflows/schemas/run-terminal-reason';
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
 import { resumeRefusedStateSchema } from '@archon/workflows/store';
 import { z } from 'zod';
+
+/** A run another Archon home continues: `host` names the machine it last ran on, when it says. */
+export const otherHomeShape = {
+  kind: z.literal('other_home'),
+  host: z.string().optional(),
+  message: z.string(),
+};
 
 const outcome = <Shape extends z.ZodRawShape>(shape: Shape) =>
   z.object({ runId: z.string(), deferError: z.string().optional(), ...shape });
@@ -49,6 +57,10 @@ export const settledOutcomeSchema = z.union([
     message: z.string(),
   }),
   outcome({ kind: z.literal('run_limit_full'), message: z.string() }),
+  /** Attention shows a paused run refused for one of these, and a later wake retries it. */
+  outcome({ kind: continuationRefusalReasonSchema, message: z.string() }),
+  /** The run is another Archon home's, which continues it. */
+  outcome(otherHomeShape),
   outcome({ kind: z.literal('failed'), error: z.string() }),
 ]);
 export type SettledOutcome = z.infer<typeof settledOutcomeSchema>;

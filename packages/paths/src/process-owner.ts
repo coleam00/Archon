@@ -1,6 +1,8 @@
 /**
- * The identity of the process that owns a shared resource, and the only
- * proof Archon accepts that such an owner is gone.
+ * The identity of the process that owns a shared resource, and the proof Archon accepts that
+ * such an owner is gone. The plugins folder has its own (`plugins/mutation-lock.ts` in
+ * `@archon/core`): its owner can be a container that was recreated, which neither a hostname nor
+ * a pid survives, so it rests on a lock the operating system drops.
  *
  * A pid alone is not an identity: a restarted container often gets its old pid back.
  * The per-process `instance` token tells a new incarnation from the one that wrote

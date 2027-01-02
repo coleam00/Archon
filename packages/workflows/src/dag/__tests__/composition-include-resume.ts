@@ -247,7 +247,7 @@ export function setupIncludeExpansionTests() {
     const parent = buildWf('loop-gated', [
       {
         id: 'cycle',
-        loop_group: {
+        loop: {
           until_bash: 'prev=$LOOP_PREV.work.output; test "$prev" = go',
           max_iterations: 2,
           nodes: [

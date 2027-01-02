@@ -19,7 +19,7 @@ import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  for (const prefix of ['projects', 'board', 'pack-graph', 'runs']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'packs', 'runs', 'attention']) invalidate(prefix);
 });
 
 const project = (id: string, itemPacks: string[]): Project => ({
@@ -31,6 +31,8 @@ const project = (id: string, itemPacks: string[]): Project => ({
   lastSyncedAt: null,
   kind: 'repo',
   itemPacks,
+  duplicateOf: null,
+  problem: null,
 });
 
 /** An item whose one run of `stage` (a workflow of pack `flow`, or of no pack) stands as `state`. */
@@ -75,6 +77,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
     answers: [],
     links: [],
     merged: null,
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,
@@ -138,6 +141,8 @@ const graph: PackGraph = {
   fanOutBlocks: [],
   discoveryErrors: [],
   unreadTriggerFiles: [],
+  rules: [],
+  timerRulesRead: false,
 };
 
 const ask: ItemAsk = {
@@ -558,7 +563,7 @@ test("the Needs you tab counts the project's open asks, not another project's (#
     project: { key: 'acme/docs', codebaseId: 'docs', name: 'docs' },
   };
   // The tab counts the list the server selected for the project, not the install's.
-  set(K.runsAttention, attention([...own, docs]));
+  set(K.attention, attention([...own, docs]));
   set(K.projectAttention('web'), attention(own));
   const page = render('/console/p/web', <ProjectViewTabs projectId="web" active="runs" />);
   expect(page.querySelector('a[href$="/needs-you"] [data-needs-count]')?.textContent).toBe('2');

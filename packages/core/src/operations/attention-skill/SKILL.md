@@ -1,6 +1,6 @@
 ---
 name: archon-attention
-description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Use when you are connected to an Archon install's /mcp server.
+description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Order work on an issue or pull request, follow it, and check the install's health. Use when you are connected to an Archon install's /mcp server.
 ---
 
 # Working Archon's attention over MCP
@@ -33,6 +33,11 @@ build one yourself.
    `cursor_invalid` was given one this install did not hand out: call `attention_list` again
    for the current items and a new cursor.
 
+If your client is subscribed to this server's `attention.changed` event, the event wakes you and
+you need not call `attention_wait`. Subscribe first, then call `attention_list` once, so nothing
+falls between the two. An event names an item and carries none of its text: for `opened` or
+`changed`, `attention_get` its `ref` and work it as in step 2; `closed` needs nothing from you.
+
 ## Who you are
 
 Every call acts as whoever your token names: the operator an operator token names, or, when
@@ -64,12 +69,54 @@ kind nothing stops another agent or a person acting on the same item while you d
 already ended, nothing left to withdraw) as someone else having acted, not as an error to work
 around.
 
+## Finding items and runs
+
+Five reads answer different questions, the first four through `operate_read`:
+
+- `itemList`: the work in flight on items. A run on no item is not in it.
+- `itemGet`: one item whole, by its `project` and `item` key, or by a `run` on it. It gives the
+  ids of its links and, in `answers`, of its rulings, which `linkWithdraw` and `rulingWithdraw`
+  take. An answered question stands in `answers` too, with its `ref` and the `chosen` option,
+  whoever answered it and wherever.
+- `runList`: the runs, whatever their state and on an item or not, newest first, each with its
+  full id. It answers "what is running?": pass as `status` those its reference names for a run
+  that has not ended. An operation on a run, such as `runCancel`, takes the `id` it gives. When `next` is not null,
+  pass it as `after` for the following page.
+- `runGet`: one run by its full id, or the id of a start that still waits. It answers "why did it
+  fail?" and "what does it wait for?": `error`, `firstFailedNode` and `reason`, `waits`, and
+  `attentionItems`, whose `ref` is what you claim and answer. Read a run with it before you
+  resume it: `refusedResume` says why a failed run cannot be resumed, and how to go on.
+- `attentionFeed`, which `attention_list` runs: what needs someone.
+
+## Ordering work and following it
+
+Order an issue or pull request with `itemOrder` (through `operate_write`): its web URL names the
+project and the item. Only the operator or an admin may. It starts runs, so order only what your
+task covers. An item already in work is refused with `item_open`.
+
+Follow the work with two reads, through `operate_read`:
+
+- `itemList`: where each item of a project stands and what it waits for.
+- `eventList`: which bindings and rules start work by themselves, and what is wrong with them.
+
+A question the work raises opens as an attention item; work it as "The order" says.
+
+When runs fail because of a login or a missing program, or before you order on an install you do
+not know, read `installHealth` (through `operate_read`, for the operator or an admin). It gives
+the version and each check with its status and what to do. `not_checked` is not a pass: nobody
+looked.
+
+One thing it cannot see: that Claude Code's own login, or a Claude setup token, has expired. Only a
+model request shows that, so its row is a `skip` and `healthy` can be true. When runs fail as
+`auth` on Claude, treat the login as expired and tell whoever can log in again or set a new token.
+
 ## Naming a project
 
-An operation that names a project takes its id or name, and the hold, attention and state
-operations also take its project key. `projectList` (through `operate_read`) lists every
-registered project with all three. When a project you were given is not found, list the
-projects; never widen what you act on because a name did not match.
+An operation that names a project takes its id, its name or its project key. `projectList`
+(through `operate_read`) lists every registered project with all three. A text that matches
+several projects is refused with `project_ambiguous` and the `candidates`: name the one you
+mean by its id. When a project you were given is not found, list the projects; never widen
+what you act on because a name did not match.
 
 ## Holds
 
@@ -77,9 +124,9 @@ projects; never widen what you act on because a name did not match.
 paused continue; to stop one, `runPause`, `runCancel` or `runAbandon` it through
 `operate_write`. Name the `project` (and
 `item` for one item in it). `install: true` holds the whole install, every new run on it: set
-it only when your task says to stop new runs everywhere. Keep the `setId` that `holdSet`
-returns, and withdraw with `holdWithdraw` and that `setId`, so you remove only your own hold.
-When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
+it only when your task says to stop new runs everywhere. Keep the `setId` inside the `hold`
+that `holdSet` returns (`hold.setId`), and withdraw with `holdWithdraw` and that `setId`, so you
+remove only your own hold. When `holdSet` answers `alreadySet: true`, the scope was already held: the hold and its `setId`
 belong to whoever set it, so do not withdraw it; tell whoever you work for that the hold you
 needed was someone else's. A withdrawal without a `setId` removes the scope's hold whoever set
 it; its result then says so with `setByOther: true`, and you tell whoever you work for.
@@ -96,9 +143,10 @@ Two tools run the other operations by name, and each one's description lists the
 it runs. `operate_read` runs those that change nothing, such as `holdList`; `operate_write` runs
 those that change the install, such as `attentionWithdraw` or `runCancel`. Each of their
 operations has its own reference in this skill, named after it (such as `references/operations/runCancel.md`)
-and listed in `resources/list`, with who may use it, which tool runs it, and its
-input schema; read the one you need before you call it. An operation whose answer is a secret, such as creating
-an operator token, is not among them: it would stay in your transcript, so a person runs it on
+and listed in `resources/list`, with who may use it, which tool runs it, its input schema and
+what it returns; read the one you need before you call it. When a result is long, the reference
+outlines it and names a second file with its full schema. An operation whose answer is a secret,
+such as creating an operator token, is not among them: it would stay in your transcript, so a person runs it on
 the CLI or over HTTP. Every reply is `{"ok":true,...}` or
 `{"ok":false,"refusal":{"code","message"}}`; when a caller lookup fails partway through an
 item-wide batch it is `{"ok":false,"error","outcomes":[...]}` instead. A refusal says what to change.

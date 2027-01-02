@@ -27,6 +27,7 @@ import {
   workflowWakeScheduleTarget,
 } from './wake-schedule';
 import type { WakeObservation } from './wake-event-set';
+import { createWebhookAddress, webhookAddressConfig } from './wake-webhook-address';
 
 /** How the installed wake job's own command line names the old sources file, if it does. */
 export async function wakeJobSourcesUses(
@@ -122,7 +123,7 @@ export async function wakeWatcherReport(schedules: NativeScheduleOptions) {
 
 /**
  * What `workflow wake` observes: every owned source that declares `observe`, as the files
- * stand at each pass, the pull requests held items wait for, and the clock times to start. `sources` is a `--sources`
+ * stand at each pass and when a delivery to a watch's own address rings, the pull requests due a read, and the clock and attention rules. `sources` is a `--sources`
  * argument, which names the old file and reads nothing.
  */
 export async function wakeObservation(
@@ -137,9 +138,10 @@ export async function wakeObservation(
     { sourceBells },
     { bundledSourcePlugins },
     { hostSourceForgeReader },
+    { hostGitHubApp },
     { hostPullRequestReads },
     { readAwaitedPullRequests },
-    { clockPass },
+    { watchedRules },
   ] = await Promise.all([
     import('@archon/core/workflows/source-plugins'),
     import('@archon/core/workflows/event-set'),
@@ -147,15 +149,21 @@ export async function wakeObservation(
     import('@archon/core/db/source-bells'),
     import('@archon/adapters/sources/bundled'),
     import('@archon/adapters/forge/source-forge-reader'),
+    import('@archon/core/github-auth/process-app'),
     import('@archon/adapters/pull-request-reader'),
     import('@archon/core/workflows/awaited-pull-requests'),
-    import('@archon/core/workflows/clock-pass'),
+    import('@archon/core/workflows/watched-rules'),
   ]);
   const { store } = host.deps;
+  const addressConfig = kind === 'once' ? undefined : webhookAddressConfig(process.env);
   const sources = createWebhookSourceHost(
-    // Wake receives no webhooks: it runs only the sources that observe, and needs no webhook
-    // secret.
-    createEventSet({ host: 'wake', bundled: bundledSourcePlugins }),
+    // Wake runs only the sources that observe, and needs their webhook secrets only when its
+    // address is on.
+    createEventSet({
+      host: 'wake',
+      bundled: bundledSourcePlugins,
+      rings: addressConfig !== undefined && !('problem' in addressConfig),
+    }),
     {
       acceptReceipt: input => store.acceptStartReceipt(input),
       isKnownUser: knownUserIn(host.records.users),
@@ -171,22 +179,31 @@ export async function wakeObservation(
     ...(variable === undefined ? [] : [{ by: 'variable' as const, path: variable }]),
     ...(argument === undefined ? [] : [{ by: 'argument' as const, path: argument }]),
   ]);
-  const record = eventWatcherRecorder(kind, notices);
+  const webhookAddress = addressConfig && createWebhookAddress(addressConfig, sources);
+  const record = eventWatcherRecorder(kind, notices, undefined, () => webhookAddress?.state());
   const { spawnAdmitted } = await import('../utils/spawn-admitted');
   const openReads = hostPullRequestReads(() => host.deps, forgeTrustedEnv, process.env);
   return {
     observer: createItemWaitObserver({
       sources,
       store,
-      forge: hostSourceForgeReader(forgeTrustedEnv, process.env),
+      forge: hostSourceForgeReader(hostGitHubApp, forgeTrustedEnv, process.env),
       record,
     }),
     events: sources.events,
     notices,
-    stop: () => record.stop(),
+    webhookAddress,
+    stop: async () => {
+      await webhookAddress?.stop();
+      await record.stop();
+    },
     dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId),
-    // A wake drains every host the trigger files name.
-    startClockTimes: clockPass(host, () => true),
+    // A wake drains every host the trigger files name. One pass waits for no change.
+    rules: await watchedRules(
+      host,
+      () => true,
+      kind === 'once' ? undefined : store.subscribeAttention
+    ),
     readPullRequests: () => readAwaitedPullRequests({ store, openReads }),
   };
 }

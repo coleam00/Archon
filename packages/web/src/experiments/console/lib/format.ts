@@ -30,7 +30,7 @@ export function ensureUtc(timestamp: string): string {
 }
 
 /** UTC epoch ms for a timestamp, tolerant of naive DB strings (see ensureUtc). */
-function toUtcMs(timestamp: string): number {
+export function toUtcMs(timestamp: string): number {
   return new Date(ensureUtc(timestamp)).getTime();
 }
 
@@ -98,6 +98,18 @@ export function formatCost(usd: number): string {
   if (usd >= 1) return `$${usd.toFixed(2)}`;
   if (usd >= 0.01) return `$${usd.toFixed(3)}`;
   return `$${usd.toFixed(4)}`;
+}
+
+const compactCount = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 });
+
+/** Input and output tokens at a glance: `1.2M in / 30K out`. */
+export function formatTokens({ input, output }: { input: number; output: number }): string {
+  return `${compactCount.format(input)} in / ${compactCount.format(output)} out`;
+}
+
+/** The same counts in full, for a title. */
+export function formatExactTokens({ input, output }: { input: number; output: number }): string {
+  return `${input.toLocaleString('en')} input tokens / ${output.toLocaleString('en')} output tokens`;
 }
 
 /** A tool call's duration: `850 ms` under a second, `11.2 s` under ten, `75 s` beyond. */

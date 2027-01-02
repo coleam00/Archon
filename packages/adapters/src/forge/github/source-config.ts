@@ -5,7 +5,7 @@
  * a `checkout: pr-head` binding starts on, beside the rules for that field.
  */
 import { isAbsolute } from 'node:path';
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 import {
   createForgeInputBindingSchema,
   createForgeBindingSchema,

@@ -82,7 +82,7 @@ async function runWithheld(
     workflows: [{ workflow, source: 'project' }],
     sourceConfig: DEFAULT_WORKFLOW_SOURCE_CONFIG,
     sourceRoots: {
-      ...liveSourceRoots(cwd),
+      ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
       globalWorkflows: join(cwd, '.empty', 'global-workflows'),
       bundledWorkflows: join(cwd, '.empty', 'bundled-workflows'),
     },
@@ -187,11 +187,7 @@ describe('an output no code computed', () => {
     ['a failed node', [entry({ state: 'failed', reason: 'exit 1' })], 'it failed'],
     ['a waiting node', [entry({ state: 'paused', reason: 'waits' })], 'waiting'],
     ['a stub', [entry({ state: 'stubbed', output: 'same' })], 'is a stub'],
-    [
-      'a loop group',
-      [entry({ nodeType: 'loop_group', output: 'same' })],
-      'Check the node in its body',
-    ],
+    ['a loop', [entry({ nodeType: 'loop_group', output: 'same' })], 'Check the node in its body'],
   ])('refuses %s, also when the expected value is the same', (_name, trace, reason) => {
     const refused = failure(trace, { outputs: { n: 'same' } });
     expect(refused).toContain("node 'n'");
@@ -249,7 +245,7 @@ describe('comparing an output', () => {
           nodes: [
             {
               id: 'rounds',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 on_exhausted: 'complete',
                 until_bash: 'false',

@@ -33,6 +33,7 @@ const stripped = {
   home: process.env.ARCHON_HOME ?? null,
   app: process.env.GITHUB_APP_ID ?? null,
   dev: process.env.TEST_DEV_SETTING ?? null,
+  gitConfig: process.env.GIT_CONFIG_PARAMETERS,
 };
 loadArchonEnv();
 const telemetry = Object.fromEntries(
@@ -156,6 +157,17 @@ test('a source boot keeps exported install keys when no checkout env file names 
   // A CLI started at the checkout root does not take its development settings: the strip
   // keeps the CWD's .env keys out, as on dev. Only the source server fills them.
   expect(env.dev).toBeNull();
+});
+
+test('every git a boot starts does automatic maintenance with gc, set once', async () => {
+  const set = "'user.name=Operator' 'maintenance.strategy=gc'";
+  for (const inherited of ["'user.name=Operator'", set]) {
+    const { stdout } = await bootFromTarget('', {
+      noEnvFile: true,
+      exported: { GIT_CONFIG_PARAMETERS: inherited },
+    });
+    expect(JSON.parse(stdout).gitConfig).toBe(set);
+  }
 });
 
 const repoInstallKeys = 'ARCHON_HOME=/repo-home\nGITHUB_APP_ID=2222\n';

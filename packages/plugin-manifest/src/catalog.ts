@@ -28,6 +28,16 @@ const catalogPluginSchema = z.object({
    * none. `add` installs an executable plugin's latest release, whose range can differ.
    */
   archon: z.string().nullable(),
+  /**
+   * Absent from a catalog made before the field. A range that leaves out some Archon versions is
+   * not a problem: the reader judges its own version.
+   */
+  problems: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'Why `archon plugin add` without a tag fails on every Archon, as of `generatedAt`; empty when nothing found here stops it. Another release, named by its tag, may still install.'
+    ),
   /** Last push to its repository. */
   pushedAt: z.iso.datetime(),
 });

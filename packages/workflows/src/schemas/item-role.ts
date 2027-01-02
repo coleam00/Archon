@@ -56,13 +56,17 @@ export function observesItemRecorded(metadata: unknown): boolean {
  * it: a later step on the item completed, another run of the same failure (a restart of the run, a
  * run that supersedes it, or one of theirs) completed or failed (a failed one carries the failure
  * on), a later run of the same timer (`RUN_TIMER_METADATA_KEY`) completed, or a person abandoned
- * the run, closed its timer's entry or ended its item.
+ * the run, closed its timer's entry or ended its item, or the item merged.
  *
  * Absent: a step's failure that has not ended, or a run that is not failed: a resume removes the
  * key. A run that observes its item or is on none and failed before this key existed has none
  * either and is not listed, unless it failed at launch (`runFailureListed`).
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
+
+/** Whether a failed run's failure has ended: the key above is `false`. */
+export const runFailureEnded = (run: { metadata: Record<string, unknown> }): boolean =>
+  run.metadata[RUN_FAILED_METADATA_KEY] === false;
 
 /**
  * On a step of an item, the id of the last earlier step that outlasted it: one that completed, or
@@ -75,13 +79,13 @@ export const OUTLASTED_BY_METADATA_KEY = 'outlasted_by';
 
 /**
  * The timer whose work a run is, set by the store when it creates the run (`newRunMetadata`) and
- * never changed: a timer's tick or clock time started the run, or it restarts or supersedes a run with one.
+ * never changed: a timer, a clock rule or an attention rule started the run, or it restarts or supersedes a run with one.
  * Absent on a run anything else started, on a sub-run, and on one an older binary created. On no
  * item, a timer's failures are one attention entry, and its next run that completes ends them all.
  */
 export const RUN_TIMER_METADATA_KEY = 'timer';
 
-/** A timer or a clock rule, by the pair that names it: unique in the install. */
+/** A timer, a clock rule or an attention rule, by the pair that names it: unique in the install. */
 export const runTimerSchema = z.object({
   sourceInstanceId: z.string().min(1),
   bindingId: z.string().min(1),

@@ -9,7 +9,8 @@ import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+    invalidate(prefix);
 });
 
 /** An open ask on `key`, recommending its first option. */
@@ -65,6 +66,7 @@ function read(key: string, partOf: string | null = null): ItemRead {
             },
           ] as unknown as ItemRead['links']),
     merged: null,
+    pullRequest: null,
     landing: null,
     runConfig: null,
     priority: null,

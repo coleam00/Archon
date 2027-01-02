@@ -31,6 +31,16 @@ test('normalization preserves unset and explicit branch choices without inventin
   expect(toProject({ ...raw, default_branch: 'release' }).defaultBranch).toBe('release');
 });
 
+test('a listed project carries the project that stands for its remote and what is wrong with its checkout', () => {
+  const duplicate_of = { id: 'first', name: 'owner/first' };
+  const problem = { kind: 'missing_checkout' as const, message: 'Move the project.' };
+  expect(toProject({ ...raw, item_packs: [], duplicate_of, problem })).toMatchObject({
+    duplicateOf: duplicate_of,
+    problem,
+  });
+  expect(toProject({ ...raw, item_packs: [] })).toMatchObject({ duplicateOf: null, problem: null });
+});
+
 test('registration posts to the add operation, omitting a default branch, and returns its project', async () => {
   const requests: { url: string; method: string | undefined; body: unknown }[] = [];
   const project: AddedProject = {
@@ -53,7 +63,10 @@ test('registration posts to the add operation, omitting a default branch, and re
       })
     );
   }) as typeof fetch;
-  expect(await addProjectByUrl('https://example.com/repo')).toEqual(project);
+  expect(await addProjectByUrl('https://example.com/repo')).toEqual({
+    project,
+    registered: true,
+  });
   await addProjectByPath('/repo', 'release');
   await addProjectByPath('/git-root', null, true);
   expect(requests).toEqual(

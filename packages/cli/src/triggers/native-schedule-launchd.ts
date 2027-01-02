@@ -5,14 +5,25 @@ import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LoadedJob,
   type NativeScheduleOptions,
   type RunCommand,
   type ScheduleBackend,
   type ScheduledJob,
   SCHEDULE_KEY_ENV,
+  scheduledJobEnvironment,
 } from './native-schedule';
 
 const LAUNCHCTL = '/bin/launchctl';
+
+/**
+ * What launchd starts for a job, in front of the job's own command, whose arguments reach `exec`
+ * unread by the shell. launchd holds a job it loads at login to the code hash of the program it
+ * starts, and refuses the first start after that program changed. Each Archon release has another
+ * hash; an update of Archon does not change `/bin/sh`. `exec` keeps the process, so signals and
+ * the exit code stay the job's own. A job `withoutLauncher` starts its command directly.
+ */
+const LAUNCHER = ['/bin/sh', '-c', 'exec "$@"', 'archon'] as const;
 
 function escapeXml(value: string): string {
   return value
@@ -40,8 +51,11 @@ function xmlString(value: string): string {
 }
 
 export function renderMacosLaunchAgent(job: ScheduledJob): string {
-  const programArguments = job.programArguments
+  const programArguments = [...(job.withoutLauncher ? [] : LAUNCHER), ...job.programArguments]
     .map(argument => `      ${xmlString(argument)}`)
+    .join('\n');
+  const environment = Object.entries(scheduledJobEnvironment(job))
+    .map(([name, value]) => `      <key>${escapeXml(name)}</key>\n      ${xmlString(value)}`)
     .join('\n');
   // launchd creates and appends to these files; without them it discards the output.
   const output =
@@ -67,17 +81,8 @@ ${programArguments}
     ${xmlString(job.workingDirectory)}
     <key>EnvironmentVariables</key>
     <dict>
-      <key>ARCHON_HOME</key>
-      ${xmlString(job.archonHome)}
-      <key>PATH</key>
-      ${xmlString(job.path)}
-${
-  job.key === undefined
-    ? ''
-    : `      <key>${SCHEDULE_KEY_ENV}</key>
-      ${xmlString(job.key)}
-`
-}    </dict>
+${environment}
+    </dict>
     <key>StartInterval</key>
     <integer>${String(job.schedule.intervalSeconds)}</integer>
     <key>RunAtLoad</key>
@@ -87,7 +92,11 @@ ${output}  </dict>
 `;
 }
 
-/** The inverse of `renderMacosLaunchAgent` for what check needs; undefined for any other plist. */
+/**
+ * The inverse of `renderMacosLaunchAgent` for what check needs; undefined for any other plist.
+ * The arguments of a job `withoutLauncher`, or of one an earlier release installed, are returned
+ * as they are.
+ */
 export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/.exec(plist)?.[1];
   const value = (key: string) =>
@@ -96,9 +105,11 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   const path = value('PATH');
   const key = value(SCHEDULE_KEY_ENV);
   if (array === undefined || home === undefined) return undefined;
-  const programArguments = [...array.matchAll(/<string>([^<]*)<\/string>/g)].map(match =>
+  const started = [...array.matchAll(/<string>([^<]*)<\/string>/g)].map(match =>
     unescapeXml(match[1])
   );
+  const launched = LAUNCHER.every((argument, index) => started[index] === argument);
+  const programArguments = launched ? started.slice(LAUNCHER.length) : started;
   return {
     archonHome: unescapeXml(home),
     programArguments,
@@ -107,17 +118,42 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   };
 }
 
+/**
+ * Why launchd could not start the job the last time it tried, from what `launchctl print` says;
+ * undefined when it reports no failed start. macOS can refuse the first start after an update of
+ * a job that starts archon without `LAUNCHER`: the wake job, or one an earlier release installed.
+ *
+ * This reads vendor text because launchd says it nowhere else: `launchctl list` gives only a
+ * signal number. So it may only add to a report, never decide an action, and text it does not
+ * know reads as no failure.
+ */
+function failedStart(printed: string): string | undefined {
+  // The job's own lines have one tab; the blocks nested in it repeat keys such as `state`.
+  const own = new Map(
+    [...printed.matchAll(/^\t([^\t\n=][^\n=]*) = (.*)$/gm)].map(([, key, value]) => [key, value])
+  );
+  const exitReason = own.get('last exit reason');
+  const spawnFailed = own.get('job state') === 'spawn failed';
+  // A run that follows a refusal still shows the refusal as its last exit.
+  if (own.get('state') === 'running') return undefined;
+  if (!spawnFailed && !exitReason?.startsWith('OS_REASON_CODESIGNING')) return undefined;
+  return exitReason ?? own.get('last exit code') ?? 'spawn failed';
+}
+
 export function launchdBackend(run: RunCommand, options: NativeScheduleOptions): ScheduleBackend {
   const uid = options.uid ?? process.getuid?.();
   if (uid === undefined) throw new Error('Cannot determine the macOS user launchd domain');
   const domain = `gui/${String(uid)}`;
   const directory = options.launchAgentsDirectory ?? join(homedir(), 'Library', 'LaunchAgents');
   const plistPath = (label: string): string => join(directory, `${label}.plist`);
-  const isRegistered = async (label: string): Promise<boolean> =>
-    run(LAUNCHCTL, ['print', `${domain}/${label}`]).then(
-      () => true,
-      () => false
-    );
+  const loaded = async (label: string): Promise<LoadedJob | undefined> => {
+    const job = `${domain}/${label}`;
+    const printed = await run(LAUNCHCTL, ['print', job]).catch(() => undefined);
+    if (printed === undefined) return undefined;
+    const reason = failedStart(printed);
+    if (reason === undefined) return {};
+    return { startFailure: { reason, startAgain: `${LAUNCHCTL} kickstart ${job}` } };
+  };
 
   const recorded = { path: plistPath, read: readMacosLaunchAgent };
   return {
@@ -134,8 +170,10 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
     filePaths: label => [plistPath(label)],
     render: job => [{ path: plistPath(job.label), contents: renderMacosLaunchAgent(job) }],
     recorded,
-    isRegistered,
-    register: job => run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]),
+    loaded,
+    register: async job => {
+      await run(LAUNCHCTL, ['bootstrap', domain, plistPath(job.label)]);
+    },
     installed: async () =>
       readInstalled(
         await installedLabels(directory, '.plist'),
@@ -145,7 +183,7 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
       ),
     // bootout fails for a plist launchd has not loaded, which would strand its file.
     unregister: async label => {
-      if (await isRegistered(label)) await run(LAUNCHCTL, ['bootout', domain, plistPath(label)]);
+      if (await loaded(label)) await run(LAUNCHCTL, ['bootout', domain, plistPath(label)]);
     },
   };
 }

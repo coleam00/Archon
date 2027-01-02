@@ -72,7 +72,7 @@ test('a stage holds its item until another lands; its next start waits, then run
   await fixture.settle();
   expect(runs(fixture)).toHaveLength(1);
   expect(existsSync(worktree)).toBe(true);
-  const read = await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1']);
+  const read = await ok(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1']);
   expect(read).toContain('which waits for item issue-2 to land [issue-2 is open]');
 
   // The awaited item ends without landing: a person is asked, by its name.

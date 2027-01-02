@@ -5,7 +5,9 @@
  * the selection rule reads are set, found and cleared per vendor and project.
  */
 import { afterAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
+import type { StoredCredential } from './named-credentials';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'b'.repeat(64);
 
@@ -34,7 +36,7 @@ mock.module('../credentials/subscription-oauth', () => ({
 const store = await import('./named-credentials');
 const { classifyAndFormatError, formatProviderFailure } = await import('../utils/error-formatter');
 const { longLivedAccessToken, SubscriptionTokenError } = subscriptionOAuth;
-const { decryptToken, getEncryptionKey } = await import('../utils/token-crypto');
+const { decryptToken, encryptToken, getEncryptionKey } = await import('../utils/token-crypto');
 afterAll(async () => await db.close());
 
 beforeEach(async () => {
@@ -195,6 +197,8 @@ describe('OAuth reads', () => {
         state: 'usable',
         credential: { kind: 'oauth', oauthApiKey: 'setup-token' },
       });
+      // Nothing was asked of the vendor, so its status is no pass.
+      expect(await store.getCredentialStatus(id)).toMatchObject({ state: 'not_checked' });
       expect(await storedBlob(id)).toEqual(before);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
@@ -243,11 +247,10 @@ describe('OAuth reads', () => {
       oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
     });
     const id = await idOf('anthropic', 'work');
-    const realQuery = db.query.bind(db);
-    const query = spyOn(db, 'query').mockImplementation(((sql: string, params?: unknown[]) =>
-      sql.trimStart().startsWith('UPDATE remote_agent_credentials')
-        ? Promise.reject(new Error('disk full'))
-        : realQuery(sql, params)) as typeof db.query);
+    await db.query(
+      `CREATE TRIGGER refuse_rotation BEFORE UPDATE ON remote_agent_credentials
+       BEGIN SELECT RAISE(ABORT, 'disk full'); END`
+    );
     try {
       expect(await store.readCredential(id)).toMatchObject({
         state: 'usable',
@@ -256,7 +259,7 @@ describe('OAuth reads', () => {
         storedStatus: { state: 'unusable', source: 'archon' },
       });
     } finally {
-      query.mockRestore();
+      await db.query('DROP TRIGGER refuse_rotation');
     }
   });
 
@@ -327,6 +330,100 @@ describe('OAuth reads', () => {
       }
     });
   }
+});
+
+describe('the real refresh, with only the vendor faked', () => {
+  /** Store a login that is due, and let its next read refresh it against `respond`. */
+  async function readDueLogin(
+    vendor: string,
+    respond: (url: string) => Response
+  ): Promise<{ id: string; before: string; result: StoredCredential }> {
+    await store.saveCredential({
+      vendor,
+      name: 'work',
+      kind: 'oauth',
+      oauthCreds: { access: 'old-access', refresh: 'old-refresh', expires: 1, extra: 'keep-me' },
+    });
+    const id = await idOf(vendor, 'work');
+    const before = (await storedBlob(id)).ciphertext;
+    mint.mockImplementationOnce(realMint);
+    const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation(
+      Object.assign(async (input: Parameters<typeof fetch>[0]) => respond(String(input)), {
+        preconnect: globalThis.fetch.preconnect,
+      })
+    );
+    try {
+      return { id, before, result: await store.readCredential(id) };
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  }
+
+  test.each([
+    {
+      vendor: 'anthropic',
+      grant: { access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600 },
+      refresh: 'new-refresh',
+    },
+    // Copilot mints from the GitHub token, which stays the refresh token.
+    {
+      vendor: 'github-copilot',
+      grant: { token: 'new-access', expires_at: 4102444800 },
+      refresh: 'old-refresh',
+    },
+  ])(
+    '$vendor: a refreshed login replaces the stored one and keeps its other fields',
+    async ({ vendor, grant, refresh }) => {
+      const { id, result } = await readDueLogin(vendor, url =>
+        Response.json(url.endsWith('/models') ? { data: [] } : grant)
+      );
+      const refreshed = { access: 'new-access', refresh, extra: 'keep-me' };
+      expect(result).toMatchObject({
+        state: 'usable',
+        credential: { oauthApiKey: 'new-access', rawCreds: refreshed },
+      });
+      expect(result).not.toHaveProperty('storedStatus');
+      expect(decrypted((await storedBlob(id)).ciphertext)).toMatchObject(refreshed);
+    }
+  );
+
+  test('a rejected Copilot model list leaves the login unchecked and stored as it was', async () => {
+    const { id, before, result } = await readDueLogin('github-copilot', url =>
+      url.endsWith('/models')
+        ? new Response('secret', { status: 401 })
+        : Response.json({ token: 'new-access', expires_at: 4102444800 })
+    );
+    expect(result).toMatchObject({ state: 'check_failed' });
+    expect((await storedBlob(id)).ciphertext).toBe(before);
+  });
+});
+
+test('a stored login that is not JSON is unusable, and its text never reaches the log', async () => {
+  await store.saveCredential({
+    vendor: 'anthropic',
+    name: 'work',
+    kind: 'oauth',
+    oauthCreds: { access: 'a1', refresh: 'r1', expires: 0 },
+  });
+  const id = await idOf('anthropic', 'work');
+  // One identifier: the parser's error quotes the text only up to the first hyphen or space.
+  const login = 'secretCredential';
+  await db.query('UPDATE remote_agent_credentials SET oauth_creds_encrypted = $1 WHERE id = $2', [
+    encryptToken(login, getEncryptionKey()),
+    id,
+  ]);
+  const logLines: string[] = [];
+  const inheritedLogLevel = getLogLevel();
+  setLogLevel('debug');
+  const inheritedSink = setLogSink(line => logLines.push(line));
+  try {
+    expect(await store.readCredential(id)).toMatchObject({ state: 'unusable' });
+  } finally {
+    setLogSink(inheritedSink);
+    setLogLevel(inheritedLogLevel);
+  }
+  expect(logLines.join('')).toContain('credential.oauth_decrypt_failed');
+  expect(logLines.join('')).not.toContain(login);
 });
 
 describe('defaults', () => {

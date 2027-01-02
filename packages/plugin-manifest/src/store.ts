@@ -54,7 +54,10 @@ export function packTreePath(pluginsDir: string, id: string, revision: string): 
 
 /** A receipt file that could not be read, parsed or validated. */
 export interface BrokenReceipt {
-  /** `owner/repo[/path]`, from the receipt's directory under `installed/`. */
+  /**
+   * `owner/repo[/path]`: the receipt's own id when `incompatibleProviderReceipt` is set, otherwise
+   * from its directory under `installed/`, as the disk lists it.
+   */
   id: string;
   file: string;
   /** Names the plugin or receipt file and why it cannot be used. */
@@ -63,6 +66,8 @@ export interface BrokenReceipt {
   unavailableReason?: 'provider-protocol';
   invalidLocation?: true;
   incompatibleProviderReceipt?: z.infer<typeof providerProtocolReceiptSchema>;
+  /** Archon maintains this unavailable provider, so `archon plugin update` is not its repair. */
+  maintainedProvider?: true;
 }
 
 export interface ReceiptScan {
@@ -126,7 +131,7 @@ export async function scanReceipts(pluginsDir: string): Promise<ReceiptScan> {
     const id = dirname(entry).split(sep).join('/');
     const result = await readReceipt(file, id, pluginsDir);
     if ('message' in result) {
-      broken.push({ id, file, ...result });
+      broken.push({ id: result.incompatibleProviderReceipt?.id ?? id, file, ...result });
     } else {
       receipts.push(result);
     }
@@ -156,12 +161,14 @@ async function readReceipt(
     return { message: `Invalid JSON in plugin receipt ${file}` };
   }
   const parsed = pluginReceiptSchema.safeParse(raw);
-  if (parsed.success) return locationProblem(parsed.data.id, id, file) ?? parsed.data;
+  if (parsed.success) {
+    return locationProblem(parsed.data.id, id, file, pluginsDir) ?? parsed.data;
+  }
   const provider = providerProtocolReceiptSchema.safeParse(raw);
   if (provider.success && provider.data.descriptor.protocol !== PROVIDER_PLUGIN_PROTOCOL) {
     return (
-      locationProblem(provider.data.id, id, file) ??
-      incompatibleProviderReceipt(provider.data, id, pluginsDir)
+      locationProblem(provider.data.id, id, file, pluginsDir) ??
+      incompatibleProviderReceipt(provider.data, pluginsDir)
     );
   }
   return { message: `Invalid plugin receipt ${file}: ${describeIssues(parsed.error)}` };
@@ -169,18 +176,19 @@ async function readReceipt(
 
 /**
  * Why a receipt is not where its id says it lives, or undefined when it is. Paths are built
- * from a receipt's id, so only a receipt whose id is a plugin id and names its own directory
- * is loaded.
+ * from a receipt's id, so only a receipt whose id is a plugin id and leads to its own file is
+ * loaded. `id` is its directory as the disk lists it.
  */
 function locationProblem(
   receiptId: string,
   id: string,
-  file: string
+  file: string,
+  pluginsDir: string
 ): Omit<BrokenReceipt, 'id' | 'file'> | undefined {
   if (!isPluginId(id)) {
     return { message: `Invalid plugin receipt location ${file}: expected owner/repo[/path]` };
   }
-  if (receiptId !== id) {
+  if (receiptId !== id && !isSameReceiptFile(receiptId, id, file, pluginsDir)) {
     return {
       invalidLocation: true,
       message: `Invalid plugin receipt location ${file}: receipt ID ${receiptId} does not match directory ID ${id}`,
@@ -189,12 +197,31 @@ function locationProblem(
   return undefined;
 }
 
+/**
+ * Whether `receiptId`, spelled in another case than the directory `id`, still leads to `file`.
+ * A disk that ignores case lists a directory as it was first spelled: `acme/b` installed after
+ * `Acme/a` is listed as `Acme/b`. So the disk decides, not the spelling; on a case-sensitive
+ * disk the two are different files. The ids are compared first because `receiptId` is unchecked
+ * and `id` is a plugin id.
+ */
+function isSameReceiptFile(
+  receiptId: string,
+  id: string,
+  file: string,
+  pluginsDir: string
+): boolean {
+  if (receiptId.toLowerCase() !== id.toLowerCase()) return false;
+  const own = statSync(receiptPath(pluginsDir, receiptId), { bigint: true, throwIfNoEntry: false });
+  if (!own) return false;
+  const listed = statSync(file, { bigint: true });
+  return own.dev === listed.dev && own.ino === listed.ino;
+}
+
 function incompatibleProviderReceipt(
   provider: z.infer<typeof providerProtocolReceiptSchema>,
-  id: string,
   pluginsDir: string
 ): Omit<BrokenReceipt, 'id' | 'file'> {
-  const descriptor = provider.descriptor;
+  const { id, descriptor } = provider;
   const maintained =
     isMaintainedProvider(descriptor.id) && isMaintainedProviderPlugin(id, descriptor.id);
   const command = maintained
@@ -212,6 +239,7 @@ function incompatibleProviderReceipt(
   return {
     unavailableReason: 'provider-protocol',
     incompatibleProviderReceipt: provider,
+    ...(maintained ? { maintainedProvider: true } : {}),
     message: `Plugin unavailable: ${id} (provider '${descriptor.id}') uses protocol ${descriptor.protocol}, but this Archon requires protocol ${PROVIDER_PLUGIN_PROTOCOL}. ${repair}`,
   };
 }

@@ -263,14 +263,18 @@ export interface ProviderRegistration {
   skillDiscovery?: SkillDiscovery;
 }
 
-export function hasValidProviderCapabilities(capabilities: ProviderCapabilities): boolean {
-  return capabilities.sessionFork !== true || capabilities.sessionResume;
+/** The session capability a provider declares without the one it needs, if any. */
+export function providerCapabilityProblem(capabilities: ProviderCapabilities): string | undefined {
+  if (capabilities.sessionFork === true && !capabilities.sessionResume)
+    return 'sessionFork requires sessionResume';
+  if (capabilities.forkLosesPromptCache === true && capabilities.sessionFork !== true)
+    return 'forkLosesPromptCache requires sessionFork';
+  return undefined;
 }
 
 function assertValidCapabilities(entry: ProviderRegistration): void {
-  if (!hasValidProviderCapabilities(entry.capabilities)) {
-    throw new Error(`Provider '${entry.id}' cannot advertise sessionFork without sessionResume`);
-  }
+  const problem = providerCapabilityProblem(entry.capabilities);
+  if (problem !== undefined) throw new Error(`Provider '${entry.id}': ${problem}`);
 }
 
 export function assertProviderRegistrationAllowed(

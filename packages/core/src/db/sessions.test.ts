@@ -1,29 +1,10 @@
 // @archon-test-isolated
-import { mock, describe, test, expect, beforeEach } from 'bun:test';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
-import { Session } from '../types';
-
-const mockQuery = createMockQuery();
-const mockWithTransaction = mock(
-  async <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> => {
-    return fn(mockQuery);
-  }
-);
-
-// Mock the connection module before importing the module under test
-mock.module('./connection', () => ({
-  pool: {
-    query: mockQuery,
-  },
-  getDatabase: () => ({
-    withTransaction: mockWithTransaction,
-  }),
-  getDialect: () => mockPostgresDialect,
-}));
-
+import { describe, expect, test } from 'bun:test';
+import { useScratchHomeDatabase } from '../test/scratch-home-database';
+import type { Session } from '../types';
+import { getDatabase } from './connection';
 import {
   getActiveSession,
-  createSession,
   updateSession,
   deactivateSession,
   transitionSession,
@@ -31,146 +12,74 @@ import {
   SessionNotFoundError,
 } from './sessions';
 
-describe('sessions', () => {
-  beforeEach(() => {
-    mockQuery.mockClear();
-    mockWithTransaction.mockClear();
-  });
+useScratchHomeDatabase();
 
-  const mockSession: Session = {
-    id: 'session-123',
-    conversation_id: 'conv-456',
-    codebase_id: 'codebase-789',
+async function insertConversation(): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
+     VALUES ('test', $1) RETURNING id`,
+    [crypto.randomUUID()]
+  );
+  return rows[0].id;
+}
+
+async function insertCodebase(): Promise<string> {
+  const { rows } = await getDatabase().query<{ id: string }>(
+    `INSERT INTO remote_agent_codebases (name, default_cwd) VALUES ('test', '/tmp/test') RETURNING id`
+  );
+  return rows[0].id;
+}
+
+/** The store has no reader for a session that ended. */
+async function readSession(id: string): Promise<Session | undefined> {
+  const { rows } = await getDatabase().query<Session>(
+    'SELECT * FROM remote_agent_sessions WHERE id = $1',
+    [id]
+  );
+  return rows[0];
+}
+
+/** The first session of a new conversation. */
+async function startSession(): Promise<Session> {
+  return transitionSession(await insertConversation(), 'first-message', {
     ai_assistant_type: 'claude',
-    assistant_session_id: 'claude-session-abc',
-    active: true,
-    metadata: { lastCommand: 'plan' },
-    started_at: new Date(),
-    ended_at: null,
-    parent_session_id: null,
-    transition_reason: null,
-    ended_reason: null,
-  };
+  });
+}
 
+describe('sessions', () => {
   describe('getActiveSession', () => {
-    test('returns active session', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockSession]));
+    test('returns the active session of the conversation asked for', async () => {
+      const first = await startSession();
+      const second = await startSession();
 
-      const result = await getActiveSession('conv-456');
-
-      expect(result).toEqual(mockSession);
-      expect(mockQuery).toHaveBeenCalledWith(
-        'SELECT * FROM remote_agent_sessions WHERE conversation_id = $1 AND active = true LIMIT 1',
-        ['conv-456']
-      );
+      expect(await getActiveSession(first.conversation_id)).toEqual(first);
+      expect(await getActiveSession(second.conversation_id)).toEqual(second);
     });
 
     test('returns null when no active session', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      await startSession();
 
-      const result = await getActiveSession('conv-456');
-
-      expect(result).toBeNull();
-    });
-  });
-
-  describe('createSession', () => {
-    test('creates session with all fields', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([mockSession]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        assistant_session_id: 'claude-session-abc',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(mockSession);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', 'claude-session-abc', null, null]
-      );
-    });
-
-    test('creates session with optional fields omitted', async () => {
-      const sessionWithoutOptional: Session = {
-        ...mockSession,
-        codebase_id: null,
-        assistant_session_id: null,
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([sessionWithoutOptional]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(sessionWithoutOptional);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', null, 'claude', null, null, null]
-      );
-    });
-
-    test('creates session with audit trail fields', async () => {
-      const sessionWithAuditTrail: Session = {
-        ...mockSession,
-        parent_session_id: 'parent-session-123',
-        transition_reason: 'plan-to-execute',
-      };
-      mockQuery.mockResolvedValueOnce(createQueryResult([sessionWithAuditTrail]));
-
-      const result = await createSession({
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-        parent_session_id: 'parent-session-123',
-        transition_reason: 'plan-to-execute',
-      });
-
-      expect(result).toEqual(sessionWithAuditTrail);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', null, 'parent-session-123', 'plan-to-execute']
-      );
+      expect(await getActiveSession(await insertConversation())).toBeNull();
     });
   });
 
   describe('updateSession', () => {
-    test('updates assistant_session_id', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+    test('sets and clears assistant_session_id of that session only', async () => {
+      const session = await startSession();
+      const other = await startSession();
 
-      await updateSession('session-123', 'new-claude-session-xyz');
+      await updateSession(session.id, 'claude-session-xyz');
+      expect(await getActiveSession(session.conversation_id)).toEqual({
+        ...session,
+        assistant_session_id: 'claude-session-xyz',
+      });
+      expect(await getActiveSession(other.conversation_id)).toEqual(other);
 
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_sessions SET assistant_session_id = $1 WHERE id = $2',
-        ['new-claude-session-xyz', 'session-123']
-      );
-    });
-
-    test('sets assistant_session_id to NULL when called with null', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
-
-      await updateSession('session-123', null);
-
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_sessions SET assistant_session_id = $1 WHERE id = $2',
-        [null, 'session-123']
-      );
+      await updateSession(session.id, null);
+      expect(await getActiveSession(session.conversation_id)).toEqual(session);
     });
 
     test('throws SessionNotFoundError when session does not exist (updateSession)', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0)); // rowCount = 0
-
       const error = await updateSession('non-existent', 'new-session-id').catch(e => e);
       expect(error).toBeInstanceOf(SessionNotFoundError);
       expect(error.message).toBe('Session not found: non-existent');
@@ -178,20 +87,20 @@ describe('sessions', () => {
   });
 
   describe('deactivateSession', () => {
-    test('sets active=false, ended_at, and ended_reason', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+    test('ends that session only, with the time and the reason', async () => {
+      const session = await startSession();
+      const other = await startSession();
 
-      await deactivateSession('session-123', 'reset-requested');
+      await deactivateSession(session.id, 'reset-requested');
 
-      expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_sessions SET active = false, ended_at = NOW(), ended_reason = $2 WHERE id = $1',
-        ['session-123', 'reset-requested']
-      );
+      expect(await getActiveSession(session.conversation_id)).toBeNull();
+      const ended = await readSession(session.id);
+      expect(ended?.ended_at).toBeTruthy();
+      expect(ended?.ended_reason).toBe('reset-requested');
+      expect(await getActiveSession(other.conversation_id)).toEqual(other);
     });
 
     test('throws SessionNotFoundError when session does not exist', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 0)); // rowCount = 0
-
       const error = await deactivateSession('non-existent', 'reset-requested').catch(e => e);
       expect(error).toBeInstanceOf(SessionNotFoundError);
       expect(error.message).toBe('Session not found: non-existent');
@@ -199,161 +108,111 @@ describe('sessions', () => {
   });
 
   describe('transitionSession', () => {
-    test('creates new session linked to current session', async () => {
-      const currentSession: Session = {
-        id: 'session-123',
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-        assistant_session_id: 'claude-session-abc',
-        active: true,
-        metadata: { lastCommand: 'plan-feature' },
-        started_at: new Date(),
-        ended_at: null,
-        parent_session_id: null,
-        transition_reason: 'first-message',
-        ended_reason: null,
-      };
-
-      const newSession: Session = {
-        id: 'session-456',
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-        assistant_session_id: null,
-        active: true,
-        metadata: {},
-        started_at: new Date(),
-        ended_at: null,
-        parent_session_id: 'session-123',
-        transition_reason: 'plan-to-execute',
-        ended_reason: null,
-      };
-
-      // Mock getActiveSession, deactivateSession, and createSession calls
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([currentSession])) // getActiveSession
-        .mockResolvedValueOnce(createQueryResult([], 1)) // deactivateSession
-        .mockResolvedValueOnce(createQueryResult([newSession])); // createSession
-
-      const result = await transitionSession('conv-456', 'plan-to-execute', {
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-      });
-
-      expect(result).toEqual(newSession);
-      expect(mockWithTransaction).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenCalledTimes(3);
-
-      // Verify deactivateSession was called with reason
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        'UPDATE remote_agent_sessions SET active = false, ended_at = NOW(), ended_reason = $2 WHERE id = $1',
-        ['session-123', 'plan-to-execute']
-      );
-
-      // Verify createSession was called with parent_session_id
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', null, 'session-123', 'plan-to-execute']
-      );
-    });
-
     test('creates first session when no current session exists', async () => {
-      const newSession: Session = {
-        id: 'session-123',
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
+      const conversationId = await insertConversation();
+      const codebaseId = await insertCodebase();
+
+      const created = await transitionSession(conversationId, 'first-message', {
+        codebase_id: codebaseId,
+        ai_assistant_type: 'codex',
+      });
+
+      expect(created).toMatchObject({
+        conversation_id: conversationId,
+        codebase_id: codebaseId,
+        ai_assistant_type: 'codex',
         assistant_session_id: null,
-        active: true,
-        metadata: {},
-        started_at: new Date(),
-        ended_at: null,
         parent_session_id: null,
         transition_reason: 'first-message',
-        ended_reason: null,
-      };
+        ended_at: null,
+      });
+      expect(await getActiveSession(conversationId)).toEqual(created);
+    });
 
-      // Mock getActiveSession (no session) and createSession
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([])) // getActiveSession returns null
-        .mockResolvedValueOnce(createQueryResult([newSession])); // createSession
+    test('creates new session linked to the one it replaces, which ends', async () => {
+      const first = await startSession();
 
-      const result = await transitionSession('conv-456', 'first-message', {
-        codebase_id: 'codebase-789',
+      const second = await transitionSession(first.conversation_id, 'plan-to-execute', {
         ai_assistant_type: 'claude',
       });
 
-      expect(result).toEqual(newSession);
-      expect(mockWithTransaction).toHaveBeenCalledTimes(1);
-      expect(mockQuery).toHaveBeenCalledTimes(2);
-
-      // Verify createSession was called without parent_session_id (null when no current session)
-      expect(mockQuery).toHaveBeenNthCalledWith(
-        2,
-        `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-        ['conv-456', 'codebase-789', 'claude', null, null, 'first-message']
-      );
+      expect(second.id).not.toBe(first.id);
+      expect(second.parent_session_id).toBe(first.id);
+      expect(second.transition_reason).toBe('plan-to-execute');
+      expect(await getActiveSession(first.conversation_id)).toEqual(second);
+      const ended = await readSession(first.id);
+      expect(Boolean(ended?.active)).toBe(false);
+      expect(ended?.ended_at).toBeTruthy();
+      expect(ended?.ended_reason).toBe('plan-to-execute');
     });
 
-    test('rolls back transaction when createSession fails after deactivateSession', async () => {
-      const currentSession: Session = {
-        id: 'session-123',
-        conversation_id: 'conv-456',
-        codebase_id: 'codebase-789',
-        ai_assistant_type: 'claude',
-        assistant_session_id: 'claude-session-abc',
-        active: true,
-        metadata: {},
-        started_at: new Date(),
-        ended_at: null,
-        parent_session_id: null,
-        transition_reason: 'first-message',
-        ended_reason: null,
-      };
+    test('leaves the first session active and unchanged when the insert of the second fails', async () => {
+      const first = await startSession();
 
-      // Mock: getActiveSession succeeds, deactivateSession succeeds, createSession fails
-      mockQuery
-        .mockResolvedValueOnce(createQueryResult([currentSession])) // getActiveSession
-        .mockResolvedValueOnce(createQueryResult([], 1)) // deactivateSession succeeds
-        .mockRejectedValueOnce(new Error('Database connection lost')); // createSession fails
-
+      // The first session is ended before the foreign key refuses the insert.
       await expect(
-        transitionSession('conv-456', 'plan-to-execute', {
-          codebase_id: 'codebase-789',
+        transitionSession(first.conversation_id, 'plan-to-execute', {
+          codebase_id: 'no-such-codebase',
           ai_assistant_type: 'claude',
         })
-      ).rejects.toThrow('Database connection lost');
+      ).rejects.toThrow();
 
-      // Transaction was used (rollback happens in the adapter, not visible in unit test)
-      expect(mockWithTransaction).toHaveBeenCalledTimes(1);
-      // All three queries were attempted within the transaction
-      expect(mockQuery).toHaveBeenCalledTimes(3);
+      expect(await getActiveSession(first.conversation_id)).toEqual(first);
     });
   });
 
   describe('deleteOldSessions', () => {
-    test('deletes inactive sessions older than retention period', async () => {
-      mockQuery.mockResolvedValueOnce(createQueryResult([], 5));
-
-      const count = await deleteOldSessions(30);
-
-      expect(count).toBe(5);
-      expect(mockQuery).toHaveBeenCalledWith(
-        `DELETE FROM remote_agent_sessions
-     WHERE active = false
-       AND ended_at IS NOT NULL
-       AND ended_at < NOW() - ($1 || ' days')::INTERVAL`,
-        [30]
+    const setEnd = (session: Session, active: 0 | 1, age: string) =>
+      getDatabase().query(
+        "UPDATE remote_agent_sessions SET active = $1, ended_at = datetime('now', $2) WHERE id = $3",
+        [active, age, session.id]
       );
+
+    test('deletes only ended sessions past the age', async () => {
+      const old = await startSession();
+      await setEnd(old, 0, '-40 days');
+      const recent = await startSession();
+      await setEnd(recent, 0, '-5 days');
+      const running = await startSession();
+      const activeWithOldEnd = await startSession();
+      await setEnd(activeWithOldEnd, 1, '-40 days');
+
+      expect(await deleteOldSessions(30)).toBe(1);
+
+      expect(await readSession(old.id)).toBeUndefined();
+      for (const kept of [recent, running, activeWithOldEnd]) {
+        expect(await readSession(kept.id)).toBeDefined();
+      }
+    });
+
+    test('deletes old sessions that other sessions name as their parent', async () => {
+      const replace = (session: Session) =>
+        transitionSession(session.conversation_id, 'plan-to-execute', {
+          ai_assistant_type: 'claude',
+        });
+      const grandparent = await startSession();
+      const parent = await replace(grandparent);
+      const running = await replace(parent);
+      await setEnd(grandparent, 0, '-50 days');
+      await setEnd(parent, 0, '-40 days');
+      const parentOfRecent = await startSession();
+      const recent = await replace(parentOfRecent);
+      await setEnd(parentOfRecent, 0, '-40 days');
+      await setEnd(recent, 0, '-5 days');
+      const unrelated = await startSession();
+      await setEnd(unrelated, 0, '-40 days');
+
+      expect(await deleteOldSessions(30)).toBe(4);
+
+      for (const old of [grandparent, parent, parentOfRecent, unrelated]) {
+        expect(await readSession(old.id)).toBeUndefined();
+      }
+      expect((await readSession(recent.id))?.parent_session_id).toBeNull();
+      expect(await getActiveSession(running.conversation_id)).toEqual({
+        ...running,
+        parent_session_id: null,
+      });
+      expect((await replace(running)).parent_session_id).toBe(running.id);
     });
   });
 });

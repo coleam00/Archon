@@ -80,7 +80,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     }
   );
 
-  test('writes YAML-native schema placeholders for flattened and loop-group node ids', async () => {
+  test('writes YAML-native schema placeholders for flattened and loop node ids', async () => {
     const block = makeTestWorkflow({
       name: 'review-block',
       nodes: [
@@ -106,7 +106,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 2,
             nodes: [
@@ -188,7 +188,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             },
           ],
         });
-        const scaffold = createDryRunStubScaffold(workflow);
+        const scaffold = await createDryRunStubScaffold(workflow);
         expect(scaffold.producer).toEqual(
           location === 'nested' ? { proposal: { action: 'accept' } } : { action: 'accept' }
         );
@@ -239,7 +239,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             },
           ],
         });
-        const scaffold = createDryRunStubScaffold(workflow);
+        const scaffold = await createDryRunStubScaffold(workflow);
         const expected = { proposal: candidate === 'direct' ? 'TTTTTTTT' : { action: 'accept' } };
         expect(scaffold.producer).toEqual(expected);
         for (const options of [{ stubs: scaffold }, { defaultStubs: true }]) {
@@ -277,7 +277,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         ],
       });
       const expected = { [property]: 'TTTTTTTT' };
-      const scaffold = createDryRunStubScaffold(workflow);
+      const scaffold = await createDryRunStubScaffold(workflow);
       expect(scaffold.producer).toEqual(expected);
       for (const options of [{ stubs: scaffold }, { defaultStubs: true }]) {
         const result = await dryRunWorkflow({ workflow, ...options });
@@ -308,7 +308,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
           },
         ],
       });
-      const scaffold = createDryRunStubScaffold(workflow);
+      const scaffold = await createDryRunStubScaffold(workflow);
       expect(scaffold.producer).toEqual(['TTTTTTTT']);
       for (const options of [{ stubs: scaffold }, { defaultStubs: true }]) {
         const result = await dryRunWorkflow({ workflow, ...options });
@@ -378,7 +378,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
             name: 'overlapping-constraints',
             nodes: [{ id: 'producer', prompt: 'Produce', output_format: outputFormat }],
           });
-          const scaffold = createDryRunStubScaffold(workflow);
+          const scaffold = await createDryRunStubScaffold(workflow);
           expect(scaffold.producer).toEqual(
             typeof value === 'string' ? JSON.stringify(value) : value
           );
@@ -394,7 +394,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     }
   }
 
-  test('combines required properties and overlapping nested allOf declarations', () => {
+  test('combines required properties and overlapping nested allOf declarations', async () => {
     const workflow = makeTestWorkflow({
       name: 'overlapping-stubs',
       nodes: [
@@ -427,7 +427,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
       ],
     });
-    expect(createDryRunStubScaffold(workflow)).toEqual({
+    expect(await createDryRunStubScaffold(workflow)).toEqual({
       producer: { proposal: { action: 'accept', reason: 'TODO' } },
     });
   });
@@ -482,7 +482,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       { type: 'array', minItems: 1, items: { type: ['object', 'null'] } },
       [{}],
     ],
-  ])('stubs a type union: %s', (_label, approved, expected) => {
+  ])('stubs a type union: %s', async (_label, approved, expected) => {
     const workflow = makeTestWorkflow({
       name: 'nullable-stub',
       nodes: [
@@ -497,10 +497,10 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
       ],
     });
-    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
+    expect(await createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
   });
 
-  test('several non-null types keep the base stub under a parent if/then', () => {
+  test('several non-null types keep the base stub under a parent if/then', async () => {
     // An object here would break the parent's if/then; the base stub 'TODO' does not.
     const workflow = makeTestWorkflow({
       name: 'conditional-union',
@@ -518,10 +518,10 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
       ],
     });
-    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: 'TODO' } });
+    expect(await createDryRunStubScaffold(workflow)).toEqual({ read: { approved: 'TODO' } });
   });
 
-  test('rejects a composed placeholder that fails the original schema', () => {
+  test('rejects a composed placeholder that fails the original schema', async () => {
     const workflow = makeTestWorkflow({
       name: 'invalid-composed-placeholder',
       nodes: [
@@ -540,7 +540,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
       ],
     });
-    expect(() => createDryRunStubScaffold(workflow)).toThrow(
+    await expect(createDryRunStubScaffold(workflow)).rejects.toThrow(
       'Cannot generate schema-valid dry-run stub'
     );
   });
@@ -580,8 +580,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       nodes: [
         { id: '__proto__', prompt: 'prototype' },
         { id: 'constructor', prompt: 'constructor' },
-        { id: 'first', loop_group: body() },
-        { id: 'second', loop_group: body() },
+        { id: 'first', loop: body() },
+        { id: 'second', loop: body() },
       ],
     });
     const directory = temporaryDirectory();
@@ -629,13 +629,13 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'retained-shared-candidate',
       nodes: [
-        { id: 'first', loop_group: body(['A', 'B']) },
-        { id: 'second', loop_group: body(['B', 'A', 'C']) },
-        { id: 'third', loop_group: body(['C', 'B']) },
+        { id: 'first', loop: body(['A', 'B']) },
+        { id: 'second', loop: body(['B', 'A', 'C']) },
+        { id: 'third', loop: body(['C', 'B']) },
       ],
     });
 
-    const scaffold = createDryRunStubScaffold(workflow);
+    const scaffold = await createDryRunStubScaffold(workflow);
     const result = await dryRunWorkflow({
       workflow,
       stubs: scaffold,
@@ -646,7 +646,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(result.unusedStubs).toEqual([]);
   });
 
-  test('rejects only genuinely incompatible nodes sharing one raw stub key', () => {
+  test('rejects only genuinely incompatible nodes sharing one raw stub key', async () => {
     const body = (only: string) => ({
       until_bash: 'true',
       max_iterations: 1,
@@ -665,12 +665,12 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'incompatible-stub-keys',
       nodes: [
-        { id: 'first', loop_group: body('first') },
-        { id: 'second', loop_group: body('second') },
+        { id: 'first', loop: body('first') },
+        { id: 'second', loop: body('second') },
       ],
     });
 
-    expect(() => createDryRunStubScaffold(workflow)).toThrow(
+    await expect(createDryRunStubScaffold(workflow)).rejects.toThrow(
       "nodes sharing stub key 'shared' require incompatible values"
     );
   });
@@ -767,6 +767,36 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(printed.outcome).toBe('completed');
   });
 
+  test("holds an authored stub's asks to the rules a real run applies", async () => {
+    const dryRun = await dryRunWorkflow({
+      workflow: makeTestWorkflow({
+        name: 'stub-asks',
+        nodes: [
+          { id: 'decide', prompt: 'decide', output_format: { type: 'object', properties: {} } },
+        ],
+        returns: 'decide',
+        result: { asks: 'asks' },
+      }),
+      stubs: {
+        decide: {
+          asks: [
+            {
+              question: 'Which way?',
+              context: 'Nothing settles it.',
+              options: ['keep', 'drop', 'other'].map(id => ({ id, does: 'd', cost: 'c' })),
+              recommendation: null,
+              artifacts: [],
+            },
+          ],
+        },
+      },
+    });
+    expect(dryRun.trace[0]).toMatchObject({
+      state: 'failed',
+      reason: expect.stringContaining('does not satisfy its output_format'),
+    });
+  });
+
   test('completes a 36-node composition with only three load-bearing overrides', async () => {
     const blockNodes = [
       {
@@ -818,43 +848,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(strict.missingStubs).toEqual(['one__step-1', 'three__step-1']);
   });
 
-  test('defaults loops to completion and still executes code under execCode', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'default-loop-stubs',
-      nodes: [
-        {
-          id: 'field',
-          loop: { prompt: 'work', until_field: 'done', max_iterations: 2 },
-          output_format: {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          },
-        },
-        { id: 'code', bash: 'printf live', depends_on: ['field'] },
-      ],
-    });
-
-    const scaffold = createDryRunStubScaffold(workflow);
-    const result = await dryRunWorkflow({
-      workflow,
-      defaultStubs: true,
-      execCode: true,
-    });
-
-    expect(scaffold).toEqual({ field: { done: true }, code: 'TODO' });
-    expect(result.outcome).toBe('completed');
-    expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
-      "'done' is true"
-    );
-    expect(result.trace.find(entry => entry.nodeId === 'code')).toMatchObject({
-      state: 'completed',
-      reason: 'executed locally',
-      output: 'live',
-    });
-  });
-
-  test.each(['agent', 'exec', 'loop'] as const)(
+  test.each(['agent', 'exec'] as const)(
     'hydrates canonical string output through authored and generated routes for %s',
     async kind => {
       const workflow = (trigger_rule?: 'all_done') =>
@@ -863,17 +857,13 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
           nodes: [
             {
               id: 'result',
-              ...(kind === 'loop'
-                ? { loop: { prompt: 'Result', until_bash: 'true', max_iterations: 1 } }
-                : kind === 'exec'
-                  ? { bash: 'echo unused' }
-                  : { prompt: 'Result' }),
+              ...(kind === 'exec' ? { bash: 'echo unused' } : { prompt: 'Result' }),
               ...(trigger_rule === undefined ? {} : { trigger_rule }),
               output_format: { type: 'string', enum: ['DONE'] },
             },
           ],
         });
-      const scaffold = createDryRunStubScaffold(workflow());
+      const scaffold = await createDryRunStubScaffold(workflow());
       expect(scaffold).toEqual({ result: '"DONE"' });
       for (const options of [
         { workflow: workflow(), defaultStubs: true },
@@ -885,14 +875,11 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         expect(result).toMatchObject({ outcome: 'completed', authoredOutcome: null });
         expect(result.trace[0]?.output).toBe('DONE');
         expect(result.summary).toBe('DONE');
-        if (kind === 'loop') {
-          expect(result.trace[0]?.reason).toContain('assumed complete');
-        }
       }
     }
   );
 
-  test('generates array-typed output_format stubs', () => {
+  test('generates array-typed output_format stubs', async () => {
     const workflow = makeTestWorkflow({
       name: 'array-output',
       nodes: [
@@ -908,7 +895,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       ],
     });
 
-    expect(createDryRunStubScaffold(workflow)).toEqual({ items: ['TODO', 'TODO'] });
+    expect(await createDryRunStubScaffold(workflow)).toEqual({ items: ['TODO', 'TODO'] });
   });
 
   test.each([
@@ -917,12 +904,12 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     ['integer with minimum', { type: 'integer', minimum: 3 }, 3],
     ['null', { type: 'null' }, null],
     ['scalar const', { const: 5 }, 5],
-  ])('generates %s-typed output_format stubs', (_name, outputFormat, expected) => {
+  ])('generates %s-typed output_format stubs', async (_name, outputFormat, expected) => {
     const workflow = makeTestWorkflow({
       name: 'scalar-output',
       nodes: [{ id: 'flag', prompt: 'Decide', output_format: outputFormat as never }],
     });
 
-    expect(createDryRunStubScaffold(workflow)).toEqual({ flag: expected });
+    expect(await createDryRunStubScaffold(workflow)).toEqual({ flag: expected });
   });
 });

@@ -1,8 +1,9 @@
 /**
  * How the run operations (`workflow run --workflow`, `workflow cancel`, `workflow abandon`,
- * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`, `workflow steer`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
+import type { runEndProcessesOperationEntries } from '@archon/core/operations/run-end-processes-operation';
 import { cascadeFailureWarning } from '@archon/chat-contract';
 import type {
   RunAbandoned,
@@ -11,11 +12,12 @@ import type {
   RunCancelRefusal,
   RunPauseRefusal,
   RunPauseRequested,
-  RunResumed,
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunResumed } from '@archon/core/operations/run-resume-contract';
 import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
+import type { RunSteered, RunSteerRefusal } from '@archon/core/operations/run-steer-operation';
 import type {
   RunRestarted,
   RunRestartRefusal,
@@ -30,11 +32,12 @@ import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { resumedOverElsewhereLines } from '@archon/workflows/owner-elsewhere-text';
 import { unfinishedSubRuns } from '@archon/workflows/owner-observation';
-import { describeOpenRestart } from '@archon/workflows/run-failed-text';
+import { describeOpenStart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { queuedStartLines, readQueuedStart } from './queued-start-text';
+import { readQueuedStart } from '@archon/core/workflows/waiting-start-read';
+import { waitingStartLines } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {
@@ -93,7 +96,7 @@ function cancelledLines(run: RunCancelled): string[] {
 
 /** The restart an abandon left alone: where it stands, and how to drop it while it waits. */
 function leftRestartLines(restart: ReportedOpenRestart): string[] {
-  const { standing, inspect } = describeOpenRestart(restart);
+  const { standing, inspect } = describeOpenStart(restart);
   return [
     `Its restart is ${standing}. Abandoning this run does not stop it.`,
     `Inspect it: ${inspect}`,
@@ -142,7 +145,8 @@ function refusalText(
     | RunPauseRefusal
     | RunResumeRefusal
     | RunRestartRefusal
-    | RunEndTurnRefusal,
+    | RunEndTurnRefusal
+    | RunSteerRefusal,
   acted: string[][],
   after: string[] = []
 ): string {
@@ -189,11 +193,9 @@ async function resumedOverLines(run: RunResumed, store: OperationTextStore): Pro
  * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
 async function queuedLines(id: string, store: OperationTextStore): Promise<string[]> {
-  const request = await store.getResourceStartRequest(id);
+  const queued = await readQueuedStart(store, id);
   return [
-    ...(request?.status === 'queued'
-      ? queuedStartLines(await readQueuedStart(store, request))
-      : []),
+    ...(queued === null ? [] : waitingStartLines(queued)),
     `Inspect it: archon workflow get ${id}`,
   ];
 }
@@ -258,7 +260,16 @@ function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
   ];
 }
 
-type RunEntries = typeof runOperationEntries;
+/** A recorded message is handed over by the run's owner, not here; it says where the outcome shows. */
+function steeredText({ runId, workflowName, node, messageId }: RunSteered): string {
+  return [
+    `Recorded message ${messageId} for ${node} on run ${runId}. The run's owner hands it to the agent at its next check, within about ten seconds.`,
+    `Workflow: ${workflowName}`,
+    `See whether it was handed over: archon workflow logs ${runId} --follow --format text`,
+  ].join('\n');
+}
+
+type RunEntries = typeof runOperationEntries & typeof runEndProcessesOperationEntries;
 
 /** What each run operation prints. */
 export const RUN_OPERATION_TEXT: {
@@ -323,6 +334,21 @@ export const RUN_OPERATION_TEXT: {
     text: async result =>
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
     refusal: refusal => refusalText(refusal, []),
+  },
+  runSteer: {
+    text: async result => steeredText(result),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runEndProcesses: {
+    text: async ({ runId, processes }) =>
+      [
+        `Processes left by workflow run ${runId}:`,
+        ...processes.map(
+          ({ pid, outcome, detail }) =>
+            `  ${String(pid)}  ${outcome.replace('_', ' ')}${detail === undefined ? '' : `: ${detail}`}`
+        ),
+      ].join('\n'),
+    refusal: refusal => `Error: ${refusal.message}`,
   },
   runReleaseContainer: {
     text: async result =>

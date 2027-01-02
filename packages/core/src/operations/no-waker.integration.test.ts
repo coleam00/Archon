@@ -1,5 +1,5 @@
 // @archon-test-isolated
-/** What the install's `no_waker` item lists of the event and clock rules and waiting starts of a home. */
+/** What the install's `no_waker` item lists of the event, clock and attention rules and waiting starts of a home. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -59,11 +59,17 @@ test('a rule nothing reads is listed with the command that starts a waker, befor
   const { 'forge-rule': file } = await addRule('forge');
   // Only a webhook delivery starts the rule of a source that does not observe.
   await addRule('deliveries', false);
-  // Only a watcher starts a clock rule, whether or not a time has come.
+  // Only a watcher starts a clock or attention rule, whether or not one is due.
   const clock = await placeClockFile(process.env.ARCHON_HOME ?? '', { runAsUserId: 'operator' });
+  const attention = await placeClockFile(process.env.ARCHON_HOME ?? '', {
+    runAsUserId: 'operator',
+    name: 'look',
+    attention: { minIntervalSeconds: 60 },
+  });
   const rules = [
     { sourceInstanceId: 'forge', bindingId: 'forge-rule', file },
     { sourceInstanceId: 'report', bindingId: 'report', file: clock },
+    { sourceInstanceId: 'look', bindingId: 'look', file: attention },
   ];
   const wakeWith = expect.arrayContaining(['archon workflow wake schedule install']);
   expect(await listed()).toMatchObject([{ rules, starts: [], lastPass: null, wakeWith }]);

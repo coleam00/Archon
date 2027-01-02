@@ -1,11 +1,12 @@
 /**
- * The landing branch a fresh run on an item starts from, checked against the remote the
- * worktree would be cut from. Both start paths (a trigger-file stage, a hand start with
- * `--item`) call this before any node runs, so a missing branch refuses the run instead of
- * cutting it from the base. A start never creates the branch: only `createLandingBranch`,
+ * The landing branch of the item a fresh run is on, checked against the remote a worktree
+ * would be cut from. Both start paths (a trigger-file stage, a hand start with `--item`)
+ * call this before any node runs, so a missing branch refuses the run instead of leaving it
+ * on the base. A start never creates the branch: only `createLandingBranch`,
  * behind `archon landing record --from`, does, from a start point its caller names.
  */
 import {
+  commitOf,
   execFileAsync,
   fetchWithRetry,
   getDefaultRemote,
@@ -27,7 +28,10 @@ import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 import { type RemoteReadIdentity, unreadableRemoteText } from './remote-read';
 
-/** The item's landing branch cannot be used: not on the remote, unreadable, or the run works in place. */
+/**
+ * The item's landing branch cannot be used: not on the remote, unreadable, or the run works in
+ * place and may commit there.
+ */
 export class LandingBranchRefusedError extends RunPreflightRefusedError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -42,13 +46,12 @@ function describe(item: WorkflowItem, landing: ResolvedItemLanding): string {
 }
 
 /**
- * Refuse a run on `item` that would work in place: it cannot be cut from the landing
- * branch, and reporting the branch as `$BASE_BRANCH` over another checkout is the mismatch
- * the landing branch exists to remove. `--base` is refused there for the same reason.
+ * Refuse a run on `item` that would work in place and may commit there: its checkout is not
+ * cut from the landing branch, so its commits would not be either. `landingLane` decides when.
  */
 export function refuseInPlaceLanding(item: WorkflowItem, landing: ResolvedItemLanding): never {
   throw new LandingBranchRefusedError(
-    `${describe(item, landing)}, but this run would work in place, not in a worktree cut from it. Run it with worktree isolation; the run is refused.`
+    `${describe(item, landing)}, but this run would work in place, not in a worktree cut from it, and its workflow does not declare mutates_checkout: false. The run is refused. Run it with worktree isolation, or declare mutates_checkout: false on a workflow that makes no commits in that checkout.`
   );
 }
 
@@ -193,24 +196,12 @@ export async function createLandingBranch(
   if (await read()) return { remote, status: 'exists' };
 
   await fetchWithRetry(repoPath, ['--no-tags', remote], { timeout: 60000 });
-  let commit: string;
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--end-of-options', `${startPoint}^{commit}`],
-      { timeout: 10000 }
-    );
-    commit = stdout.trim();
-  } catch (error) {
-    // Git ran and could not resolve it; a spawn failure or timeout is not a bad start point.
-    if (!(error instanceof GitFailure) || typeof error.code !== 'number' || error.killed)
-      throw error;
+  const commit = await commitOf(repoPath, startPoint);
+  if (commit === undefined)
     throw new LandingBranchCreateError(
       `Start point '${startPoint}' does not name a commit in project '${codebase.name}'.`,
-      'start_point',
-      { cause: error }
+      'start_point'
     );
-  }
   // The lease with an empty expected value makes git refuse a ref the remote already has; a
   // plain push would fast-forward an existing branch to a descendant start point.
   const ref = `refs/heads/${branch}`;

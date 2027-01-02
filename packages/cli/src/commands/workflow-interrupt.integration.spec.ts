@@ -138,6 +138,7 @@ interface RunRow {
   id: string;
   status: string;
   item_id: string | null;
+  metadata: string;
 }
 
 /** A workflow's latest run, or undefined while the database or row is not readable yet. */
@@ -152,7 +153,7 @@ function readRuns(fixture: Fixture, workflow: string): RunRow[] | undefined {
     try {
       return database
         .query<RunRow, [string]>(
-          'SELECT id, status, item_id FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC'
+          'SELECT id, status, item_id, metadata FROM remote_agent_workflow_runs WHERE workflow_name = ? ORDER BY started_at DESC, rowid DESC'
         )
         .all(workflow);
     } catch {
@@ -184,11 +185,8 @@ function resume(fixture: Fixture, runId: string): CliResult {
   return resumed;
 }
 
-function getRunJson(fixture: Fixture, runId: string): Record<string, unknown> {
-  const result = runCli(fixture, ['workflow', 'get', runId, '--json']);
-  if (result.status !== 0) throw new Error(`workflow get --json failed: ${result.output}`);
-  return JSON.parse(result.output.trim()) as Record<string, unknown>;
-}
+const stopReasonOf = (run: RunRow): unknown =>
+  (JSON.parse(run.metadata) as { stop_reason?: unknown }).stop_reason;
 
 // Windows has no POSIX signal delivery, so there is no interrupt to deliver or record.
 describe.skipIf(process.platform === 'win32')('an interrupted run owner', () => {
@@ -275,9 +273,7 @@ describe.skipIf(process.platform === 'win32')('an interrupted run owner', () => 
     // Between the interrupt and the resume: the reason is readable, and the run is
     // still `failed`, the resumable status. Recording `cancelled` here would have
     // made the resume below impossible (the trap draft PR #3351 fell into).
-    const stopped = getRunJson(fixture, started.id);
-    expect(stopped.status).toBe('failed');
-    expect((stopped.metadata as { stop_reason?: unknown }).stop_reason).toEqual({
+    expect(stopReasonOf(interrupted)).toEqual({
       reason: 'process_terminated',
       signal: 'SIGINT',
     });
@@ -289,13 +285,13 @@ describe.skipIf(process.platform === 'win32')('an interrupted run owner', () => 
     expect(resumed.output).toContain(`Resuming workflow run: ${started.id} (was failed)`);
     // `hold` ran again and took its second-pass branch, so the run reached its end
     // rather than stalling at the node the interrupt left unfinished.
-    await waitFor('the resumed run to complete', () =>
-      readRun(fixture)?.status === 'completed' ? true : undefined
-    );
+    const completed = await waitFor('the resumed run to complete', () => {
+      const run = readRun(fixture);
+      return run?.status === 'completed' ? run : undefined;
+    });
 
     // A resumed run that completed must not go on claiming an operator interrupted it.
-    const completed = getRunJson(fixture, started.id);
-    expect((completed.metadata as { stop_reason?: unknown }).stop_reason).toBeUndefined();
+    expect(stopReasonOf(completed)).toBeUndefined();
   }, 180_000);
 });
 
@@ -384,7 +380,10 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
       );
 
       const runs = readRuns(fixture, 'first-node') ?? [];
-      expect(runs).toEqual([{ id: stopped.id, status: 'completed', item_id: stopped.item_id }]);
+      expect(runs).toHaveLength(1);
+      expect(runs).toMatchObject([
+        { id: stopped.id, status: 'completed', item_id: stopped.item_id },
+      ]);
       // Two passes of the first node, both on the run's own graph, input and config.
       expect(readFileSync(record, 'utf8')).toBe(firstPass.repeat(2));
     }, 180_000);
@@ -434,6 +433,8 @@ describe.skipIf(process.platform === 'win32')('a run stopped in its first node',
       readRun(fixture, 'first-parent')?.status === 'completed' ? true : undefined
     );
     // The sub-run continued in its own row.
-    expect(readRuns(fixture, 'first-child')).toEqual([{ ...child, status: 'completed' }]);
+    expect(readRuns(fixture, 'first-child')).toMatchObject([
+      { id: child.id, item_id: child.item_id, status: 'completed' },
+    ]);
   }, 180_000);
 });

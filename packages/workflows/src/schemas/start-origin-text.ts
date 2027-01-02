@@ -1,9 +1,10 @@
-import type { RunStartOrigin, StartCause } from './resource-start';
+import { z } from 'zod';
+import { runStartOriginSchema, type RunStartOrigin, type StartCause } from './resource-start';
 
 /**
- * What caused a start, in words. A run is referenced by its first 8 characters, as every
- * CLI run reference is. Every kind has its own arm and there is no default, so a new kind
- * fails the type-check here until it is worded.
+ * What caused a start, in words. It mentions another run in passing, so it gives only the
+ * first 8 characters of that run's id. Every kind has its own arm and there is no
+ * default, so a new kind fails the type-check here until it is worded.
  */
 export function startCauseText(cause: StartCause): string {
   switch (cause.kind) {
@@ -40,4 +41,13 @@ export function startOriginText(origin: RunStartOrigin): string {
   return cause === null || named
     ? `binding ${bindingId}`
     : `binding ${bindingId} · ${startCauseText(cause)}`;
+}
+
+/** Why a binding started a run, as a list carries it: the cause, and the same in words. */
+export const startOriginWithTextSchema = runStartOriginSchema.extend({ text: z.string() });
+
+export function startOriginWithText(
+  origin: RunStartOrigin
+): z.infer<typeof startOriginWithTextSchema> {
+  return { ...origin, text: startOriginText(origin) };
 }

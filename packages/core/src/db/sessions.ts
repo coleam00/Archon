@@ -31,32 +31,6 @@ export async function getActiveSession(conversationId: string): Promise<Session 
   return result.rows[0] || null;
 }
 
-export async function createSession(data: {
-  conversation_id: string;
-  codebase_id?: string;
-  assistant_session_id?: string;
-  ai_assistant_type: string;
-  // Audit trail fields
-  parent_session_id?: string;
-  transition_reason?: TransitionTrigger; // Type-safe: only valid triggers allowed
-}): Promise<Session> {
-  const result = await pool.query<Session>(
-    `INSERT INTO remote_agent_sessions
-     (conversation_id, codebase_id, ai_assistant_type, assistant_session_id, parent_session_id, transition_reason)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING *`,
-    [
-      data.conversation_id,
-      data.codebase_id ?? null,
-      data.ai_assistant_type,
-      data.assistant_session_id ?? null,
-      data.parent_session_id ?? null,
-      data.transition_reason ?? null,
-    ]
-  );
-  return result.rows[0];
-}
-
 export async function updateSession(id: string, sessionId: string | null): Promise<void> {
   const result = await pool.query(
     'UPDATE remote_agent_sessions SET assistant_session_id = $1 WHERE id = $2',
@@ -80,7 +54,8 @@ export async function deactivateSession(id: string, reason: TransitionTrigger): 
 
 /**
  * Transition to a new session, linking to the previous one.
- * This creates audit trail by linking sessions via parent_session_id.
+ * This creates audit trail by linking sessions via parent_session_id, which lasts until
+ * deleteOldSessions deletes the previous one.
  *
  * @param conversationId - The conversation to transition
  * @param reason - Why we're transitioning (for audit trail)
@@ -144,21 +119,28 @@ export async function transitionSession(
 
 /**
  * Delete inactive sessions older than the specified number of days.
- * Only deletes sessions where active = false (never touches active sessions).
+ * Only deletes sessions where active = false. A kept session, active or not, whose parent is
+ * deleted loses its parent_session_id.
  *
  * @param retentionDays - Delete sessions ended more than this many days ago
  * @returns Number of deleted sessions
  */
 export async function deleteOldSessions(retentionDays: number): Promise<number> {
-  const dialect = getDialect();
-  const result = await pool.query(
-    `DELETE FROM remote_agent_sessions
-     WHERE active = false
+  const expired = `active = false
        AND ended_at IS NOT NULL
-       AND ended_at < ${dialect.nowMinusDays(1)}`,
-    [retentionDays]
-  );
-  const count = result.rowCount;
+       AND ended_at < ${getDialect().nowMinusDays(1)}`;
+  const count = await getDatabase().withTransaction(async query => {
+    // The foreign key has no delete action, so one remaining link would refuse the whole DELETE.
+    await query(
+      `UPDATE remote_agent_sessions SET parent_session_id = NULL
+       WHERE parent_session_id IN (SELECT id FROM remote_agent_sessions WHERE ${expired})`,
+      [retentionDays]
+    );
+    const deleted = await query(`DELETE FROM remote_agent_sessions WHERE ${expired}`, [
+      retentionDays,
+    ]);
+    return deleted.rowCount;
+  });
   if (count > 0) {
     getLog().info({ deletedCount: count, retentionDays }, 'sessions.cleanup_completed');
   }

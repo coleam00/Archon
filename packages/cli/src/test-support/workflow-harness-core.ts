@@ -49,11 +49,11 @@ mock.module('@archon/core/workflows/definition-source', () => ({
   withBasePackSettings: async () => {
     throw new Error('withBasePackSettings is not mocked here');
   },
-  insideGit: async () => {
-    throw new Error('insideGit is not mocked here');
+  readOnce: async () => {
+    throw new Error('readOnce is not mocked here');
   },
-  discoverBindingWorkflows: async () => {
-    throw new Error('discoverBindingWorkflows is not mocked here');
+  isConfigFault: () => {
+    throw new Error('isConfigFault is not mocked here');
   },
   bindingDefinitionsPlan: () => {
     throw new Error('bindingDefinitionsPlan is not mocked here');
@@ -142,11 +142,9 @@ mock.module('@archon/core/handlers/clone', () => ({
   ProjectRegistrationError: MockProjectRegistrationError,
 }));
 
-const realWorkflowAdoption = await import('@archon/core/operations/workflow-adoption');
 mock.module('@archon/core/operations/workflow-adoption', () => ({
   // No test adopts unless it opts in; a loud default keeps an unexpected lane from
   // silently falling through to a fresh run.
   resolveWorkflowAdoption: mock(() => Promise.reject(new Error('adoption not expected'))),
   WorkflowAdoptionError: class WorkflowAdoptionError extends Error {},
-  assertAdoptionWorktreePolicy: realWorkflowAdoption.assertAdoptionWorktreePolicy,
 }));

@@ -6,13 +6,18 @@
  * Status classes are kept separate from accent/primary classes: a primary CTA
  * must never collide with the "running" signal.
  */
-import { REPAIR_LABEL, type Run } from '../primitives/run';
+import { stuckLabel, type Run } from '../primitives/run';
 import { formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
-export type RunStatus = Exclude<components['schemas']['WorkflowRun']['status'], 'pending'>;
+/** A run's status as the server stores it. */
+type StoredStatus = components['schemas']['WorkflowRun']['status'];
+/** The status of a `Run`, which holds a stored `pending` as `running` with `waitingToStart`. */
+export type RunStatus = Exclude<StoredStatus, 'pending'>;
 
-export const statusLabel: Record<RunStatus, string> = {
+/** The plain name of each stored status. */
+export const statusLabel: Record<StoredStatus, string> = {
+  pending: 'Waiting to start',
   running: 'Running',
   paused: 'Paused',
   failed: 'Failed',
@@ -20,12 +25,22 @@ export const statusLabel: Record<RunStatus, string> = {
   cancelled: 'Cancelled',
 };
 
-/** The label of a run its own `cancel:` node ended: no operator stopped it, so not `Cancelled`. */
-export const ENDED_BY_WORKFLOW_LABEL = 'Ended by the workflow';
+/** The status whose colours a stored status is drawn in: one that waits to start takes amber. */
+export function statusTone(stored: StoredStatus): RunStatus {
+  return stored === 'pending' ? 'paused' : stored;
+}
+
+export const statusGlyph: Record<RunStatus, string> = {
+  running: '•',
+  paused: '•',
+  completed: '✓',
+  failed: '✕',
+  cancelled: '◌',
+};
 
 /**
  * The `cancel:` node that ended the run and its reason (#6669), or null for any other run.
- * A surface that names such a run asks here instead of repeating the condition.
+ * For a surface that shows the node or the reason; the run's label is `runStatusLabel`'s.
  */
 export function workflowEnding(
   run: Pick<Run, 'status' | 'cancelledByNode'>
@@ -34,7 +49,9 @@ export function workflowEnding(
 }
 
 /**
- * The label every surface uses to name a run's state.
+ * The label every surface uses to name the state of a run it has read. A sub-run listed on its
+ * parent's page (`StepSubRuns`) is not read: only its stored status is known, so it shows the plain
+ * `statusLabel`, and its own page can say more.
  *
  * A run a signal stopped is labelled `Interrupted` rather than `Failed` (#3479): it did
  * not break, and it is still resumable, so `Failed` sends the operator hunting for a bug
@@ -43,14 +60,16 @@ export function workflowEnding(
  * has room for a full line and attributes SIGINT to the operator there, while
  * `Interrupted` is equally true of a supervisor's SIGTERM.
  *
+ * A run its own `cancel:` node ended is not `Cancelled`: no operator stopped it.
+ *
  * Deliberately the second copy of the CLI's wording rather than a shared builder: the web
  * client depends on no `@archon/*` package, and these are display strings that do not have
  * to be byte-identical to be correct.
  *
- * Because this is the ONE label function, the reason reaches the detail header, the
- * active-run card and the dock with none of them opting in, and without the "System" event
- * toggle that used to be the console's only account of why a run stopped and is off by
- * default.
+ * Because this is the ONE label function, a new label is added here and nowhere else: a
+ * surface that shows a `Run` calls it and keeps no words of its own. One that needs to know
+ * whether the label is only the plain status compares it with `statusLabel[run.status]`
+ * and never names a particular label.
  */
 export function runStatusLabel(run: Run): string {
   if (run.status === 'running') return runningStatusLabel(run);
@@ -59,7 +78,7 @@ export function runStatusLabel(run: Run): string {
     if (stopReason?.reason !== 'process_terminated') return statusLabel.failed;
     return stopReason.signal === undefined ? 'Interrupted' : `Interrupted (${stopReason.signal})`;
   }
-  if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
+  if (workflowEnding(run) !== null) return 'Ended by the workflow';
   return run.status === 'paused' ? pausedStatusLabel(run) : statusLabel[run.status];
 }
 
@@ -69,22 +88,30 @@ function pausedStatusLabel(run: Run): string {
       ? 'Paused · owner not answering'
       : 'Paused · stopping';
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
-  if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  if (run.attention?.kind === 'unreadable') return stuckLabel(run.attention);
   // The server's attention decides whether the operator is asked; the wait only says what for.
   if (run.attention?.kind === 'attention') return 'Waiting for action';
   if (run.wait == null) return statusLabel.paused;
   // The server no longer asks about this attention wait. The answer is read only to say
   // "Answered": a wait kept after a bare resume or a source release has none, and must
   // neither ask the operator to act nor claim an answer was recorded.
-  if (run.wait.kind === 'attention')
-    return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
+  if (run.wait.kind === 'attention') return run.wait.answer === undefined ? 'Paused' : 'Answered';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   if (run.wait.kind === 'children') return 'Waiting on sub-runs';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
-/** What every surface calls a run that no process has claimed yet (`Run.waitingToStart`). */
-export const WAITING_TO_START_LABEL = 'Waiting to start';
+/**
+ * Whether a run waiting to start is being set up: it is admitted, and the server does not find
+ * that no process runs it.
+ */
+export function isBeingSetUp(run: Pick<Run, 'waitingToStart' | 'awaitingExecution'>): boolean {
+  return (
+    run.waitingToStart === true &&
+    run.awaitingExecution != null &&
+    run.awaitingExecution.state !== 'unowned'
+  );
+}
 
 /** What every surface calls a stall. */
 export const STALLED_LABEL = 'Stalled';
@@ -114,13 +141,15 @@ export function runTone(
     'status' | 'toolCallAttention' | 'ownerObservation' | 'quietElsewhere' | 'waitingToStart'
   >
 ): RunStatus {
-  return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
+  return isStalled(run)
+    ? 'paused'
+    : statusTone(run.waitingToStart === true ? 'pending' : run.status);
 }
 
 // An owner that is gone outranks a requested stop or pause, because no process is left to carry
 // it out. A stop outranks a stall it ends, and a stall an unknown owner and a requested pause.
 function runningStatusLabel(run: Run): string {
-  if (run.waitingToStart === true) return WAITING_TO_START_LABEL;
+  if (run.waitingToStart === true) return isBeingSetUp(run) ? 'Being set up' : statusLabel.pending;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.stopping === true) return 'Running · stopping';
   if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
@@ -170,23 +199,9 @@ export function ownerObservationHint(run: Run): string | null {
 export function operatorPauseHint(run: Run): string | null {
   const pause = run.operatorPause;
   if (pause == null) return null;
-  const { by, byProof, via, at } = pause.requested;
-  // The generated type loses the answerer union to `unknown`; it is `{ declared }`,
-  // `{ userId }` or null.
-  const name =
-    typeof by === 'object' && by !== null
-      ? 'declared' in by
-        ? by.declared
-        : 'userId' in by
-          ? by.userId
-          : null
-      : null;
-  // How the name was established: an operator token, or declared and unchecked.
-  const proof = byProof == null ? '' : ` (${byProof})`;
-  const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
-    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
-  return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
+    return `Pause requested by ${pause.who} at ${formatDateTime(pause.requested.at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
+  return `Paused by ${pause.who} at ${formatDateTime(pause.pausedAt ?? pause.requested.at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 
 /**

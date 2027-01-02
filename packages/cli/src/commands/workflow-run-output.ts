@@ -1,10 +1,13 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { formatDuration } from '@archon/paths/duration';
 import { eventWaitLine } from './event-wait-text';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import {
   describeProviderSlotWait,
   providerSlotWaitEventDataSchema,
+  describeOperatorMessage,
   describeStallMessage,
+  operatorMessageEventDataSchema,
   stallMessageEventDataSchema,
   type WorkflowEventRow,
 } from '@archon/workflows/schemas/workflow-event';
@@ -13,19 +16,23 @@ import type { WorkflowEmitterEvent } from '@archon/workflows/event-emitter';
 import type { NodeExecutionMetadata } from '@archon/workflows/schemas/node-execution';
 import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { CliReaders } from '../utils/command-host';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { readRefusalsOf } from '@archon/core/workflows/run-facts';
+import type { WorkflowRunSubscription } from '@archon/workflows/engine-port';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
-import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { CLIAdapter } from '../adapters/cli-adapter';
 import { WorkflowRunFailedError } from '../utils/exit-codes';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { runAttentionLines, runStopRecordLines } from '@archon/workflows/attention-text';
-import { pauseAnswer } from '@archon/workflows/pause-answer';
-import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
+import { runStopRecordLines } from '@archon/workflows/attention-text';
+import { pauseAnswer, queueItemPause } from '@archon/workflows/pause-answer';
+import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
+import { runNeeds } from './workflow-run-needs';
 import { getLog, NAME_ITEM_HINT } from './workflow-shared';
 import { pendingDurableWait, type PendingWaitContinuation } from './workflow-wait-continuation';
 
@@ -157,6 +164,13 @@ export function workflowEventLine(
       return verbose ? toolLine(row, openToolCalls) : undefined;
     case 'stall_message':
       return stallMessageLine(row);
+    case 'operator_message': {
+      const parsed = operatorMessageEventDataSchema.safeParse(row.data);
+      if (!parsed.success) return undefined;
+      const line = describeOperatorMessage(row.step_name ?? '?', parsed.data);
+      // The text is shown once, when it is recorded; the outcome names the same message.
+      return parsed.data.state === 'requested' ? `${line}: ${parsed.data.text}` : line;
+    }
     case 'provider_slot_wait': {
       const parsed = providerSlotWaitEventDataSchema.safeParse(row.data);
       return parsed.success
@@ -167,6 +181,35 @@ export function workflowEventLine(
       // Workflow-level, loop, artifact, and cancelled events are intentionally not rendered.
       return undefined;
   }
+}
+
+/**
+ * Print the run's progress lines, its sub-runs' included, from its committed rows. Returns what
+ * prints the rows left once the run settled and stops. Neither can fail the run.
+ */
+export async function showRunProgress(
+  host: Pick<WorkflowHost, 'engine'>,
+  runId: string
+): Promise<() => Promise<void>> {
+  const openToolCalls: OpenToolCalls = new Map();
+  let progress: WorkflowRunSubscription;
+  try {
+    progress = await host.engine.subscribe(runId, ({ event }) => {
+      const line = workflowEventLine(event, false, openToolCalls);
+      if (line !== undefined) process.stderr.write(`${line}\n`);
+    });
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId }, 'cli.workflow_progress_subscribe_failed');
+    process.stderr.write(`[workflow] Progress output unavailable: ${(error as Error).message}\n`);
+    return async () => undefined;
+  }
+  return () =>
+    progress.close().catch((error: unknown) => {
+      getLog().warn({ err: error as Error, runId }, 'cli.workflow_progress_drain_failed');
+      process.stderr.write(
+        `[workflow] Progress output may be incomplete: ${(error as Error).message}\n`
+      );
+    });
 }
 
 /** What a settled foreground run reports, and where. */
@@ -204,7 +247,7 @@ export async function presentRunResult(
       console.log(
         `\nWorkflow paused by an operator. Resume: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', result.workflowRunId)}`
       );
-    else printPausedRun(run, result.workflowRunId);
+    else await printPausedRun(host, run, result.workflowRunId);
   } else if ('cancelledByNode' in result) {
     console.log(`\n${cancelledByNodeLabel(result.cancelledByNode)}`);
     await printRunUsage(host, run);
@@ -224,19 +267,28 @@ export async function presentRunResult(
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
       console.log('\nWorkflow completed successfully.');
     }
-    printRefusedStart(run);
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
   } else {
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
   return undefined;
 }
 
-function printPausedRun(run: WorkflowRun | null, runId: string): void {
+async function printPausedRun(
+  host: CliReaders,
+  run: WorkflowRun | null,
+  runId: string
+): Promise<void> {
+  const needs = run === null ? undefined : await runNeeds(host, run);
   // Answers printed here name the pause this launch showed by its ref; a later one is refused.
-  const lines = run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run);
-  if (run === null || lines.length === 0) {
+  const lines =
+    run === null || needs === undefined
+      ? []
+      : runNeedLines(CLI_WORKFLOW_SURFACE, run, needs, { subRuns: 'when_quiet' });
+  if (lines.length === 0) {
     // An unavailable row or unclassified pause must not invent a question.
     const detail = run === null ? ' — persisted pause details unavailable' : '';
     console.log(`\nWorkflow paused${detail}. Inspect: archon workflow get ${runId}`);
@@ -245,9 +297,11 @@ function printPausedRun(run: WorkflowRun | null, runId: string): void {
   console.log('\nWorkflow paused.');
   for (const line of lines) console.log(`  ${line}`);
   // The queue entry holds the full question and the commands pinned to this occurrence.
-  const attention = runAttention(run);
-  if (attention?.kind === 'attention')
-    console.log(`  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, attention).see}`);
+  for (const item of needs?.items ?? [])
+    if (item.kind === 'ask')
+      console.log(
+        `  Read the full question: ${pauseAnswer(CLI_WORKFLOW_SURFACE, queueItemPause(item)).see}`
+      );
 }
 
 /** Why the run failed, with this surface's way to name an item when that was refused. */
@@ -310,14 +364,29 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
 }
 
 /**
- * The run completed, but a start its end caused was refused at its start limit or before
- * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
- * and in `workflow get`, which `trigger fire` points to for a detached run.
+ * The run ended, but a start its end caused was refused, or a trigger file that may bind its end
+ * did not read: say so, from what the run records of them (`readRefusalsOf`). Here and in
+ * `workflow get`, which `trigger fire` points to for a detached run. It never throws: the run's own
+ * end is what the caller reports.
  */
-export function printRefusedStart(run: WorkflowRun | null): void {
-  const stopped = run === null ? undefined : readItemStopped(run.metadata);
-  if (run === null || stopped === undefined) return;
-  for (const line of runStopRecordLines(run.id, stopped)) console.log(`  ${line}`);
+export async function refusedStartLines(host: CliReaders, run: WorkflowRun): Promise<string[]> {
+  let lines: string[];
+  try {
+    lines = runStopRecordLines(run.id, await readRefusalsOf(host.deps.store, run));
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_refused_starts_failed');
+    tellOperator(
+      `Could not read the refused starts that run ${run.id} caused: ${(error as Error).message}`
+    );
+    lines = [
+      'Whether a start this failure caused was refused could not be read; `archon workflow attention --all` lists it if so.',
+    ];
+  }
+  return lines.map(line => `  ${line}`);
+}
+
+export async function printRefusedStart(host: CliReaders, run: WorkflowRun | null): Promise<void> {
+  if (run !== null) for (const line of await refusedStartLines(host, run)) console.log(line);
 }
 
 async function presentDurableWait(

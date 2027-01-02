@@ -36,10 +36,11 @@ import {
   type ExecuteDagWorkflowOptions,
   type PriorRunUsage,
 } from './dag-executor';
+import { type CheckoutHold, runCheckoutHold } from './dag/attempt-checkout';
 import type { ChildWorkflowOutcome, RunChildWorkflowArgs } from './dag/child-run';
 import type { IWorkflowPlatform, ReleaseVerificationImages, WorkflowDeps } from './deps';
 import type { RunPhase } from './executor-shared';
-import { runWithAdoptedRunDir, runWithRunRepository } from './workflow-variables';
+import { runWithRunScope } from './workflow-variables';
 import { withContainerArtifactsRoot } from './artifact-writes';
 import { withContainerRelease } from './dag/container-gate';
 import { withOwnRun } from './own-run';
@@ -130,10 +131,6 @@ type ResumePayload =
  */
 export type ExecuteWorkflowOptions = ResumePayload &
   Partial<CheckoutCreation> & {
-    /** Refuse a fresh run instead of waiting for its resource, item, checkout, hold or limit. */
-    noWait?: boolean;
-    /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
-    callerRunId?: string;
     /** Binds host termination handling to the admitted execution, before any node can publish a pause. */
     onExecutionClaimed?: (claim: string | null) => void;
     /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
@@ -167,32 +164,26 @@ export type ExecuteWorkflowOptions = ResumePayload &
      * worktree from the override while reporting the configured branch here.
      */
     baseOverride?: string;
-    /**
-     * GitHub issue/PR context. When provided:
-     * - Stored in `WorkflowRun.metadata` as `{ github_context }`
-     * - Substituted into `$CONTEXT` / `$EXTERNAL_CONTEXT` / `$ISSUE_CONTEXT` variables
-     * - Appended to prompts that reference none of those variables
-     * Expected format: Markdown with title, author, labels, and body.
-     */
-    issueContext?: string;
     /** Worktree / branch metadata for isolation-aware nodes. */
     isolationContext?: {
       branchName?: string;
     };
     /**
-     * Discovery source of the workflow (bundled / global / project). Used only
-     * for anonymous telemetry — bundled workflows report their real name, custom
-     * ones report `"custom"`. Optional: defaults to the `"custom"`/project
-     * treatment when a caller doesn't thread it through.
+     * Where the workflow was discovered (bundled, project, global or installed). Both
+     * callers that start a run fresh, the admitted start and a `workflow:` child's start,
+     * pass the source of the definition the run froze. The run records it as
+     * `dispatch.source`, which telemetry and the failed-child limit report read. On a
+     * resume the run's own record wins (`resolveRunDispatch`). Optional because a resumed
+     * run's record may hold no source.
      */
     source?: WorkflowSource;
     /**
      * Keys the engine dropped from this workflow's YAML (#2213), as produced by
-     * discovery. Recorded on the run as a `workflow_parse_warnings` event at
-     * start, so the finding survives independently of whether the chat/console
-     * notification could be delivered — and so it exists for CLI- and REST-started
-     * runs, which have no conversation to post into. Optional: a caller that
-     * doesn't thread it through simply records nothing.
+     * discovery. Recorded on the run as a `workflow_parse_warnings` event at its
+     * fresh start. Both callers that start one pass the warnings of the definition the
+     * run froze: the admitted start (core's `startAdmittedResourceStart`) and a
+     * `workflow:` child's start. A resume may not (`RESUME_FORBIDDEN_OPTIONS`): the
+     * run's record already has them.
      */
     parseWarnings?: readonly string[];
     /**
@@ -331,7 +322,8 @@ export async function executeWorkflow(
     throw error;
   });
   if (started.stopped) return started.result;
-  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
+  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup, checkoutHold } =
+    started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
   // Hold a Windows keep-awake request for the executing window (see
@@ -349,6 +341,7 @@ export async function executeWorkflow(
       deps,
       platform,
       conversationId,
+      workflow,
       workflowRun,
       paths.workflowSourceDir,
       opts,
@@ -390,11 +383,14 @@ export async function executeWorkflow(
       paths
     );
 
-    // The adopted-dir scope (#2747) encloses only the DAG: a child sub-run spawned
-    // from a node re-enters
-    // `executeWorkflow` and scopes its own (absent) adoption.
-    const dagResult = await runWithAdoptedRunDir(adoptedRunDir, () =>
-      runWithRunRepository(runRepository, () =>
+    const baseline = workflowRun.checkout_baseline;
+    const dagResult = await runWithRunScope(
+      {
+        adoptedRunDir,
+        repository: runRepository,
+        startCommit: baseline?.kind === 'git' ? baseline.commit : null,
+      },
+      () =>
         withArtifactWrites(() =>
           executeDagWorkflow(
             dagArgs(deps, platform, conversationId, cwd, workflow, workflowRun, opts, {
@@ -403,10 +399,10 @@ export async function executeWorkflow(
               workflowSourceRoots,
               observeItemMerge: observeMerge,
               guardedScratchCleanup,
+              checkoutHold,
             })
           )
         )
-      )
     );
     // Before the outcome is read, so a stopped sub-run's parent sees it ended. A DAG that
     // handed the run to a successor (an object result) leaves the stop to that successor.
@@ -470,6 +466,8 @@ interface StartedRun {
   withArtifactWrites: <T>(operation: () => T) => T;
   /** See `RunInputs.guardedScratchCleanup`: admission's exclusivity on a host worktree. */
   guardedScratchCleanup: boolean;
+  /** See `RunInputs.checkoutHold`. */
+  checkoutHold: CheckoutHold;
 }
 
 /**
@@ -554,6 +552,7 @@ async function startRun(
         checkoutExclusive &&
         opts.worktreeEnvId !== undefined &&
         dispatch.execution.execContext.kind === 'host',
+      checkoutHold: runCheckoutHold(workflowRun, checkoutExclusive, dispatch.execution.execContext),
     },
   };
 }
@@ -641,6 +640,7 @@ function dagArgs(
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
     observeItemMerge: ExecuteDagWorkflowOptions['observeItemMerge'];
     guardedScratchCleanup: boolean;
+    checkoutHold: CheckoutHold;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -657,13 +657,12 @@ function dagArgs(
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
     guardedScratchCleanup: run.guardedScratchCleanup,
+    checkoutHold: run.checkoutHold,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,
     docsDir: dispatch.docsDir,
     config,
-    configuredCommandFolder: config.commands.folder,
-    issueContext: opts.issueContext,
     priorCompletedNodes: opts.priorCompletedNodes,
     // Only a run continued after a pause has moved past its earlier failures.
     replayedFailures:

@@ -39,7 +39,7 @@ export const nodeContextResumeSchema = z.object({
 /**
  * `fresh` starts a new session, `shared` continues the previous sequential node's,
  * `same` continues the session this node itself last had (its previous loop round, else
- * the run's item), and `{ resume }` forks a named node's session.
+ * the run's item), and `{ resume }` starts from a named node's session.
  */
 export const nodeContextSchema = z.union([
   z.enum(['fresh', 'shared', 'same']),
@@ -122,9 +122,9 @@ export const dagNodeBaseSchema = z.object({
   fallbackModel: z.string().min(1).optional(),
   // Per-node override for which filesystem setting sources Claude loads
   // (CLAUDE.md, skills, commands, agents). Omitting it inherits the
-  // assistant-level default (['project', 'user'] when unset). Claude-only;
+  // assistant-level default (every source when unset). Claude-only;
   // other providers warn and ignore it. Lets a lean node (e.g. a reviewer)
-  // skip project/user context loading for faster startup.
+  // skip that context for faster startup.
   settingSources: z.array(z.enum(SETTING_SOURCES)).optional(),
   betas: betasSchema.optional(),
   sandbox: sandboxSettingsSchema.optional(),

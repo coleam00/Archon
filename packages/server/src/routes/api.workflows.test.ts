@@ -294,6 +294,29 @@ describe('GET /api/workflows', () => {
     expect(Array.isArray(body.workflows[0].workflow.nodes)).toBe(true);
   });
 
+  test('lists a workflow that runs only when included, marked as such', async () => {
+    mockDiscoverWorkflows.mockImplementationOnce(async () => ({
+      workflows: [
+        makeTestWorkflowWithSource(
+          { name: 'review-cycle', inputs: { implementor: { session: true } } },
+          'project'
+        ),
+        makeTestWorkflowWithSource({ name: 'deliver' }, 'project'),
+      ],
+      errors: [],
+    }));
+
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
+    const body = (await response.json()) as {
+      workflows: { workflow: { name: string }; includeOnly: boolean }[];
+    };
+
+    expect(body.workflows.map(entry => [entry.workflow.name, entry.includeOnly])).toEqual([
+      ['review-cycle', true],
+      ['deliver', false],
+    ]);
+  });
+
   test("serves each node's closed kind and leaves ids and edges as they are", async () => {
     const body = makeTestWorkflow({ name: 'body', nodes: [{ id: 'leaf', bash: 'true' }] });
     const deliver = makeTestWorkflow({
@@ -304,7 +327,7 @@ describe('GET /api/workflows', () => {
         { id: 'child', workflow: 'other', depends_on: ['gate'] },
         {
           id: 'rounds',
-          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+          loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
         },
         {
           id: 'fan',
@@ -324,9 +347,12 @@ describe('GET /api/workflows', () => {
 
     const response = await makeApp().request(`/api/workflows${inDefault}`);
     // The response schema accepts what the route sends, shell steps included at every depth.
-    const list = workflowListResponseSchema.parse(await response.json());
+    const served: unknown = await response.json();
+    const list = workflowListResponseSchema.parse(served);
     const nodes = list.workflows[0]?.workflow.nodes ?? [];
 
+    // A loop's settings go out as `loop_group` only, wherever the response holds a node.
+    expect(JSON.stringify(served)).not.toContain('"loop":');
     expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([
       { id: 'sh', kind: 'bash', depends_on: undefined },
       { id: 'gate', kind: 'wait', depends_on: ['sh'] },
@@ -337,7 +363,7 @@ describe('GET /api/workflows', () => {
     ]);
     // The rest of a node is served as before: a shell step keeps its normalized fields.
     expect(nodes[0]).toMatchObject({ script: 'echo []', runtime: 'sh' });
-    // A loop group's body nodes carry their closed kind too.
+    // A loop's body nodes carry their closed kind too.
     expect(nodes[3]?.loop_group?.nodes).toEqual([
       expect.objectContaining({ id: 'b', kind: 'bash', script: 'true', runtime: 'sh' }),
     ]);

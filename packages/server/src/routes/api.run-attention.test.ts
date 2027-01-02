@@ -38,6 +38,7 @@ import type {
 import {
   workflowRunSchema as apiWorkflowRunSchema,
   runsNeedingAttentionResponseSchema,
+  workflowRunDetailSchema,
 } from './schemas/workflow.schemas';
 
 test('the attention endpoint and detail expose the shared projection with wire dates', async () => {
@@ -78,6 +79,59 @@ test('the attention endpoint and detail expose the shared projection with wire d
   expect(detail.status).toBe(200);
   const detailBody = (await detail.json()) as { run: unknown };
   expect(apiWorkflowRunSchema.parse(detailBody.run).attention).toEqual(body.runs[0]?.attention);
+});
+
+test("the run detail lists the run's own attention items, as the attention list serves them", async () => {
+  const wait = { nodeId: 'build', resumeAt: '2026-10-12T01:00:00.000Z', pauseId: 'p1' };
+  const run: WorkflowRun = {
+    ...MOCK_RUNNING_RUN,
+    status: 'paused',
+    metadata: {
+      wait: { ...wait, owner: 'node', kind: 'quota', waitingSince: '2026-10-12T00:00:00.000Z' },
+      continuation_given_up: {
+        reason: 'checkout_gone',
+        at: '2026-10-12T02:00:00.000Z',
+        attempts: 1,
+        path: '/gone',
+        cursor: { ...wait, kind: 'wait' },
+      },
+    },
+  };
+  const { app } = makeApp();
+  const detailOf = async (read: WorkflowRun) => {
+    mockGetWorkflowRun.mockImplementation(async () => read);
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    const response = await app.request(`/api/workflows/runs/${read.id}`);
+    expect(response.status).toBe(200);
+    return workflowRunDetailSchema.parse(await response.json()).run;
+  };
+  try {
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [makeDashboardWorkflowRun(run)]);
+    mockGetWorkflowRun.mockImplementation(async () => run);
+    const body = (await (await app.request('/api/runs/attention')).json()) as { runs: unknown[] };
+    // Read before parsing, which drops a field the schema does not declare.
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0]).not.toHaveProperty('attention_items');
+    const list = runsNeedingAttentionResponseSchema.parse(body);
+    const listed = list.items.filter(item => heldRunOf(item)?.id === run.id);
+    expect(listed).toMatchObject([{ kind: 'unreadable', reason: 'continuation_given_up' }]);
+
+    const detail = await detailOf(run);
+    expect(detail.attention_items).toEqual(listed);
+    // What the row's pause is stays what it was.
+    expect(detail.attention).toMatchObject({ kind: 'usage_limit', nodeId: 'build' });
+    expect((await detailOf(MOCK_RUNNING_RUN)).attention_items).toEqual([]);
+
+    // The owner it reports gone is the one its items are judged by, observed once.
+    mockObserveRunOwner.mockClear();
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    const lost = await detailOf(MOCK_RUNNING_RUN);
+    expect(lost.owner_observation).toBe('unreachable');
+    expect(lost.attention_items).toMatchObject([{ kind: 'owner_lost' }]);
+    expect(mockObserveRunOwner).toHaveBeenCalledTimes(1);
+  } finally {
+    mockGetWorkflowRun.mockImplementation(async () => null);
+  }
 });
 
 describe('the attention queue over HTTP', () => {
@@ -300,7 +354,7 @@ describe('the attention queue over HTTP', () => {
           `/api/runs/attention?project=${encodeURIComponent(project)}${countBy}`
         );
         expect(response.status).toBe(404);
-        const refusal = unknownProjectRefusal(project, { byKey: true });
+        const refusal = unknownProjectRefusal(project);
         expect(await response.json()).toEqual({ error: refusal.message, refusal });
       }
 
@@ -502,9 +556,11 @@ describe('reading an item over HTTP', () => {
     );
     try {
       const { app } = makeApp();
-      const response = await app.request(
-        `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
-      );
+      const response = await app.request('/api/item/get', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: item.projectKey, item: item.key }),
+      });
       expect(response.status).toBe(200);
       const read = itemReadSchema.parse(await response.json());
       expect(read.item).toEqual(item);
@@ -538,9 +594,11 @@ describe('reading an item over HTTP', () => {
     mockGetItemRuns.mockImplementation(async () => ({ item, runs: [built], descendantIds: [] }));
     mockListAttentionQueueRows.mockImplementationOnce(async () => []);
     try {
-      const response = await makeApp().app.request(
-        `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
-      );
+      const response = await makeApp().app.request('/api/item/get', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: item.projectKey, item: item.key }),
+      });
       expect(response.status).toBe(200);
       const read = itemReadSchema.parse(await response.json());
       expect(read.runs.map(run => run.changeSize)).toEqual([changeSize]);
@@ -549,26 +607,12 @@ describe('reading an item over HTTP', () => {
     }
   });
 
-  test('an unknown key is 404 and a missing parameter is 400', async () => {
-    const { app } = makeApp();
-    const unknown = await app.request(
-      `/api/items?project=${encodeURIComponent(item.projectKey)}&key=nope`
-    );
-    expect(unknown.status).toBe(404);
-    expect((await app.request('/api/items?key=nope')).status).toBe(400);
-  });
-
   test('a project nothing matches is refused as the item operations refuse it: 404 unknown_project, 400 project_ambiguous', async () => {
     const { app } = makeApp();
-    for (const path of [
-      '/api/items?project=acem/web&key=x',
-      '/api/items/window?project=acem/web',
-    ]) {
-      const response = await app.request(path);
-      expect(response.status).toBe(404);
-      const refusal = unknownProjectRefusal('acem/web', { byKey: true });
-      expect(await response.json()).toEqual({ error: refusal.message, refusal });
-    }
+    const unknown = await app.request('/api/items/window?project=acem/web');
+    expect(unknown.status).toBe(404);
+    const refusal = unknownProjectRefusal('acem/web');
+    expect(await unknown.json()).toEqual({ error: refusal.message, refusal });
 
     mockListCodebaseClaims.mockImplementationOnce(async () => [
       widgets,
@@ -618,7 +662,7 @@ describe('reading an item over HTTP', () => {
     });
     const { app } = makeApp();
     const response = await app.request(
-      `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
+      `/api/items/window?project=${encodeURIComponent(item.projectKey)}`
     );
     expect(response.status).toBe(500);
     expect(JSON.stringify(await response.json())).not.toContain('10.0.0.5');
@@ -1059,6 +1103,9 @@ test('a linked refused start keeps the run that caused it in the body and its li
       causedBy: { runId: 'run-member', workflow: 'stage-a' },
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
+      standsAlone: false,
+      withdrawable: false,
       retryable: true,
     },
   ]);
@@ -1102,6 +1149,9 @@ test("a refused start's reasonText names the file setting it could not use, not 
       causedBy: null,
       causeCodebaseId: null,
       restartOf: null,
+      timer: false,
+      standsAlone: false,
+      withdrawable: false,
       retryable: true,
     },
   ]);

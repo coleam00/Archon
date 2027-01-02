@@ -14,11 +14,11 @@ export function resolveApiPort(
 
 export default defineConfig(({ mode }): UserConfig => {
   // Load env from repo root so PORT from .env remains available outside the root dev launcher.
-  const env = loadEnv(mode, path.resolve(__dirname, '../..'), '');
+  const env = loadEnv(mode, path.resolve(import.meta.dirname, '../..'), '');
   const apiPort = resolveApiPort(env);
 
   // Read version from root package.json
-  const rootPkgPath = path.resolve(__dirname, '../../package.json');
+  const rootPkgPath = path.resolve(import.meta.dirname, '../../package.json');
   const rootPkg = JSON.parse(readFileSync(rootPkgPath, 'utf-8')) as { version: string };
   const appVersion = rootPkg.version;
 
@@ -26,7 +26,7 @@ export default defineConfig(({ mode }): UserConfig => {
   let gitCommit = 'unknown';
   try {
     gitCommit = execSync('git rev-parse --short HEAD', {
-      cwd: path.resolve(__dirname, '../..'),
+      cwd: path.resolve(import.meta.dirname, '../..'),
       windowsHide: true,
     })
       .toString()
@@ -47,14 +47,8 @@ export default defineConfig(({ mode }): UserConfig => {
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, './src'),
+        '@': path.resolve(import.meta.dirname, './src'),
       },
-      dedupe: [
-        'mdast-util-find-and-replace',
-        'mdast-util-gfm-autolink-literal',
-        'mdast-util-gfm',
-        'remark-gfm',
-      ],
     },
     server: {
       port: 5173,

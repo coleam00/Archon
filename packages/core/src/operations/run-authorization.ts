@@ -123,7 +123,9 @@ export const RUN_ACTIONS = [
   'restart',
   'signal',
   'end_turn',
+  'steer',
   'release_container',
+  'end_processes',
 ] as const;
 
 export type RunAction = (typeof RUN_ACTIONS)[number];
@@ -205,7 +207,9 @@ const ACTION_VERB: { readonly [A in RunAction]: string } = {
   restart: 'restart',
   signal: 'signal',
   end_turn: 'end a stalled turn on',
+  steer: 'steer',
   release_container: 'release the container of',
+  end_processes: 'end the processes left by',
 };
 
 export class RunActionForbiddenError extends Error {

@@ -1,9 +1,10 @@
 // @archon-test-isolated
 /**
- * `archon start retry --same-fault`, through the CLI's operation dispatch: the messages an event
- * binding refused, started by the command attention prints once the rule is corrected, and what the
- * command says of each one whose start does not run. Real git and SQLite, signed messages, the
- * bundled Standard Webhooks source; every start runs in this process.
+ * Signed messages through the CLI's operation dispatch: two that name one item run on it, and
+ * `archon start retry --same-fault` starts the messages an event binding refused, by the command
+ * attention prints once the rule is corrected, and says of each one whose start does not run why.
+ * Real git and SQLite, signed messages, the bundled Standard Webhooks source; every start runs in
+ * this process.
  */
 import { describe, expect, test } from 'bun:test';
 import { createHmac } from 'node:crypto';
@@ -53,36 +54,28 @@ function signed(body: object) {
   };
 }
 
-/**
- * A fixture whose rule refused each of `bodies` and then maps `/name`, with `fixed` changed too;
- * and the retry command attention prints for them.
- */
-async function refusedMessages(
-  label: string,
-  bodies: readonly object[],
-  fixed: { workflowName?: string; overlap?: string; capacity?: number } = {}
-): Promise<{ fixture: Fixture; command: string[] }> {
+interface Rule {
+  inputMapping: Record<string, string>;
+  item?: { field: string; prefix: string };
+  workflowName?: string;
+  overlap?: string;
+  capacity?: number;
+}
+
+/** A fixture with the workflow `greet`; `rule` writes its one event binding, `receive` sends. */
+async function messageFixture(label: string) {
   const fixture = await makeFixture(track, label, `printf '{"outcome": "pass"}'`);
   addWorkflow(fixture, 'greet');
   const events = join(fixture.home, 'events');
   const whoami = await fixture.cli(route.trigger, ['trigger', 'whoami']);
-  const { triggerHost, runAsUserId } = JSON.parse(whoami.stdout) as {
-    triggerHost: { hostId: string };
-    runAsUserId: string;
-  };
-  await fixture.outside(async () => {
-    const { writeEventFiles, loadTestSourceHost } = await import(
-      '@archon/core/workflows/event-files.test-fixture'
-    );
-    const { bundledSourcePlugins } = await import('@archon/adapters/sources/bundled');
-    const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
-    const { sourceBells } = await import('@archon/core/db/source-bells');
-    const store = createWorkflowStore();
-    const rule = (
-      pointer: string,
-      { workflowName = 'greet', overlap = 'queue', capacity = 5 }: typeof fixed = {}
-    ) =>
-      writeEventFiles(
+  const {
+    triggerHost: { hostId },
+    runAsUserId,
+  } = JSON.parse(whoami.stdout) as { triggerHost: { hostId: string }; runAsUserId: string };
+  const rule = ({ workflowName = 'greet', overlap = 'queue', capacity = 5, ...mapping }: Rule) =>
+    fixture.outside(async () => {
+      const { writeEventFiles } = await import('@archon/core/workflows/event-files.test-fixture');
+      await writeEventFiles(
         [
           {
             sourceInstanceId: 'orders',
@@ -92,7 +85,7 @@ async function refusedMessages(
               {
                 binding: {
                   bindingId: 'greet',
-                  hostId: triggerHost.hostId,
+                  hostId,
                   runAsUserId,
                   resource: 'greet',
                   capacity,
@@ -103,7 +96,7 @@ async function refusedMessages(
                     inputs: {},
                     isolation: { kind: 'default' },
                   },
-                  inputMapping: { name: pointer },
+                  ...mapping,
                 },
               },
             ],
@@ -111,26 +104,50 @@ async function refusedMessages(
         ],
         events
       );
-    await rule('/wrong');
-    process.env.RETRY_MESSAGES_SECRET = SECRET;
-    try {
-      const host = await loadTestSourceHost(
-        events,
-        {
-          acceptReceipt: (input, keep) => store.acceptStartReceipt(input, keep),
-          isKnownUser: async () => true,
-          hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
-          getReceipt: id => store.getStartReceipt(id),
-          bells: sourceBells,
-        },
-        { bundled: bundledSourcePlugins }
+    });
+  const receive = (messages: readonly ReturnType<typeof signed>[]) =>
+    fixture.outside(async () => {
+      const { loadTestSourceHost } = await import(
+        '@archon/core/workflows/event-files.test-fixture'
       );
-      for (const body of bodies) await host.receive('orders', signed(body));
-    } finally {
-      delete process.env.RETRY_MESSAGES_SECRET;
-    }
-    await rule('/name', fixed);
-  });
+      const { bundledSourcePlugins } = await import('@archon/adapters/sources/bundled');
+      const { createWorkflowStore } = await import('@archon/core/workflows/store-adapter');
+      const { sourceBells } = await import('@archon/core/db/source-bells');
+      const store = createWorkflowStore();
+      process.env.RETRY_MESSAGES_SECRET = SECRET;
+      try {
+        const host = await loadTestSourceHost(
+          events,
+          {
+            acceptReceipt: (input, keep) => store.acceptStartReceipt(input, keep),
+            isKnownUser: async () => true,
+            hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
+            getReceipt: id => store.getStartReceipt(id),
+            bells: sourceBells,
+          },
+          { bundled: bundledSourcePlugins }
+        );
+        for (const message of messages) await host.receive('orders', message);
+      } finally {
+        delete process.env.RETRY_MESSAGES_SECRET;
+      }
+    });
+  return { fixture, hostId, rule, receive };
+}
+
+/**
+ * A fixture whose rule refused each of `bodies` and then maps `/name`, with `fixed` changed too;
+ * and the retry command attention prints for them.
+ */
+async function refusedMessages(
+  label: string,
+  bodies: readonly object[],
+  fixed: Omit<Rule, 'inputMapping'> = {}
+): Promise<{ fixture: Fixture; command: string[] }> {
+  const { fixture, rule, receive } = await messageFixture(label);
+  await rule({ inputMapping: { name: '/wrong' } });
+  await receive(bodies.map(signed));
+  await rule({ inputMapping: { name: '/name' }, ...fixed });
   const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
   const command = /archon (start retry --start \S+ --same-fault)/.exec(attention.stdout)?.[1];
   if (command === undefined) throw new Error(attention.stdout);
@@ -147,6 +164,22 @@ const named = (stdout: string): string[][] =>
 
 const statuses = async (fixture: Fixture, count: number) =>
   (await settledRuns(fixture, count)).map(run => run.status);
+
+test('two messages with the same value are two runs on one item, and one sent twice is one run', async () => {
+  const { fixture, hostId, rule, receive } = await messageFixture('messages-item');
+  await rule({ inputMapping: { name: '/name' }, item: { field: 'name', prefix: 'mail-' } });
+  const first = signed({ name: 'ada' });
+  await receive([first, first, signed({ name: 'ada' })]);
+  const drained = await fixture.cli(route.trigger, ['trigger', 'drain', '--host', hostId]);
+  expect(drained.exitCode, drained.stderr).toBe(0);
+  expect(await statuses(fixture, 2)).toEqual(['completed', 'completed']);
+  expect(
+    fixture.rows(
+      `SELECT i.key, count(*) AS runs FROM remote_agent_workflow_runs r
+       JOIN remote_agent_items i ON i.id = r.item_id GROUP BY i.id`
+    )
+  ).toEqual([{ key: 'mail-ada', runs: 2 }]);
+});
 
 describe('the messages an event binding refused for one fault', () => {
   test('--same-fault starts those that fit the corrected rule, counts the others and exits 1 for them', async () => {

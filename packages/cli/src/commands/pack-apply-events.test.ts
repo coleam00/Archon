@@ -3,8 +3,6 @@
  * scratch install: what it changes in the owned event files, and what stays the user's.
  */
 import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
-import { closeDatabase } from '@archon/core/db/connection';
-import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -24,13 +22,13 @@ type Json = Record<string, unknown> & {
 
 const trackTempRoot = trackTempRoots();
 const savedHome = process.env.ARCHON_HOME;
-const savedDatabaseUrl = process.env.DATABASE_URL;
 let root: string;
 let home: string;
 let cwd: string;
-let runAs: string;
 /** What `ARCHON_WEBHOOK_SOURCES` names. */
 let oldSources: string;
+/** The user the bindings run as: this install's own, so it knows it. */
+let runAs: string;
 
 /** One event binding of the fixture pack. */
 const eventBinding = (id: string, event: string, resource = id) => `  ${id}:
@@ -61,15 +59,6 @@ beforeEach(async () => {
   root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-pack-events-'))));
   oldSources = '';
   [home, cwd] = [join(root, 'home'), join(root, 'checkout')];
-  process.env.ARCHON_HOME = home;
-  process.env.DATABASE_URL = '';
-  try {
-    const user = await findOrCreateUserByPlatformIdentity('cli', 'pack-operator', 'pack-operator');
-    if (!user) throw new Error('Expected a user');
-    runAs = user.id;
-  } finally {
-    await closeDatabase();
-  }
   const pack = join(cwd, '.archon', 'workflows', 'fixture');
   await mkdir(join(pack, '.pack'), { recursive: true });
   await mkdir(join(pack, 'fixture-work'));
@@ -82,12 +71,11 @@ beforeEach(async () => {
     join(pack, 'fixture-work', 'fixture-work.yaml'),
     'name: fixture-work\ndescription: d\nnodes:\n  - id: a\n    bash: echo hi\n'
   );
+  runAs = (await did('trigger', 'whoami')).runAsUserId as string;
 });
 afterAll(() => {
   if (savedHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = savedHome;
-  if (savedDatabaseUrl === undefined) delete process.env.DATABASE_URL;
-  else process.env.DATABASE_URL = savedDatabaseUrl;
 });
 
 const archon = (...args: string[]) =>
@@ -173,12 +161,13 @@ const NO_CHANGE = {
 describe('the event bindings of a pack apply', () => {
   test('a fresh install gets one GitHub source for every repository, and applying again changes nothing', async () => {
     await writePack(INTAKE, OPENED);
+    const before = await tree(home);
     const planned = await apply('--dry-run');
     expect(planned.events.sources).toMatchObject([
       { id: 'github', created: true, everySeconds: 60 },
     ]);
     expect(planned.events.added).toHaveLength(2);
-    expect(await tree(home)).toEqual({});
+    expect(await tree(home)).toEqual(before);
 
     const { status, stdout } = await archon(...applyArgs(WIDGETS, []));
     expect(status).toBe(0);

@@ -50,7 +50,8 @@ import {
 } from '../test-support/trigger-store-fixture';
 import { startCommand } from './start';
 import { drainHost, triggerCommand } from './trigger';
-import { awaitOthersPreparation, drainReceipt, PREPARATION_WAIT } from './trigger-receipt';
+import { PREPARATION_WAIT } from '../utils/preparation-retries';
+import { awaitOthersPreparation, drainReceipt } from './trigger-receipt';
 import { followStartedRun } from './workflow-run-follow';
 import { answerStart } from '@archon/core/operations/start-read-back';
 import { keptMessageRetry } from '@archon/core/workflows/kept-message-retry';
@@ -60,7 +61,7 @@ import { routeContext } from '../test-support/cli-route';
 import { operationOf } from '../routes/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { recoverPreparationCommand, withdrawCommand } from '@archon/workflows/start-commands';
-import { workflowGetCommand } from './workflow-query';
+import { getRun } from '../test-support/get-run';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 
 // The trigger store and `trigger fire`: admission, receipts, preparation and what the commands
@@ -1038,6 +1039,31 @@ test('trigger drain names each start it refused with the command that starts it 
   }
 });
 
+test('trigger drain names a start it put back to be prepared again, and fails no host for it', async () => {
+  const fixture = await fireFixture();
+  const { store } = fixture.host.deps;
+  const lookup = spyOn(fixture.host.records.codebases, 'findCodebaseByDefaultCwd');
+  try {
+    const waiting = await acceptRefusedStart(fixture, 'flaky');
+    lookup.mockRejectedValueOnce(new Error('connection reset'));
+    const drained = await drainFixtureHost(fixture.host);
+    const put = (await store.getStartReceipt(waiting.receiptId))?.bindings[0];
+    expect(put).toMatchObject({ status: 'pending', retry: { attempts: 1 } });
+    expect(drained.value).toBe(1);
+    expect(drained.stderr).toContain('connection reset');
+    expect(drained.stderr).toContain(put?.retry?.at ?? 'no time');
+    expect(lastDocument(drained.stdout)).toMatchObject({
+      drained: true,
+      refusedStarts: [],
+      retryingStarts: [{ ...waiting, problem: 'connection reset', retry: put?.retry }],
+    });
+    expect(await store.listFailedHostDrains()).toEqual([]);
+  } finally {
+    lookup.mockRestore();
+    fixture.restore();
+  }
+});
+
 test('trigger drain reports a refused start apart from a failure a later drain can clear', async () => {
   const fixture = await fireFixture(true);
   try {
@@ -1192,7 +1218,7 @@ async function rewriteBinding(
   await writeFile(path, JSON.stringify(document));
 }
 
-/** What following `start` printed as it ended with exit 1. */
+/** What following `start` printed as it ended with exit 2. */
 async function followFailure(
   host: WorkflowHost,
   start: Parameters<typeof followStartedRun>[1],
@@ -1200,12 +1226,44 @@ async function followFailure(
 ): Promise<string> {
   const printed = spyOn(console, 'error').mockImplementation(() => undefined);
   try {
-    expect(await followStartedRun(host, start, cwd)).toBe(1);
+    expect(await followStartedRun(host, start, cwd, undefined)).toBe(2);
     return printed.mock.calls.join('\n');
   } finally {
     printed.mockRestore();
   }
 }
+
+test('a start its source refused shows why through the file store, and its retry names the way back', async () => {
+  const host = await hostForTest();
+  const receipt = {
+    id: randomUUID(),
+    sourceInstanceId: 'portable',
+    deliveryId: 'refused',
+    contentDigest: 'refused',
+    receivedAt: new Date().toISOString(),
+    occurredAt: null,
+    sourceActor: null,
+  };
+  const route = { kind: 'readd_label', label: 'build' } as const;
+  await host.deps.store.acceptStartReceipt({
+    receipt,
+    outcome: 'unmatched',
+    reason: 'nothing started',
+    bindings: [],
+    route,
+    evaluatedBindings: [
+      { bindingId: 'stage', bindingRevision: 'v1', status: 'rejected', reason: 'label missing' },
+    ],
+  });
+
+  expect(await printedJson(() => startCommand(host, 'inspect', [receipt.id]))).toMatchObject({
+    bindings: [{ refusal: { reason: 'rejected_by_source', route, problem: 'label missing' } }],
+  });
+  expect(await retryRefusedStart(host, keptMessageRetry(host, {}), receipt.id)).toEqual({
+    kind: 'not_retryable',
+    message: expect.stringContaining("remove label 'build' and add it again"),
+  });
+});
 
 test('a start whose only binding does not read is not reported as waiting: its read-back says why and its follow ends', async () => {
   const { host, project, userId, stateRoot, restore } = await fireFixture(true);
@@ -1578,11 +1636,11 @@ test('a fire from inside a run records that run, and the started run and its req
     expect(
       await printedJson(() => startCommand(host, 'inspect', [disposition.requestId]))
     ).toMatchObject({ requestedBy: origin });
-    const got = await captureStreams(() => workflowGetCommand(host, disposition.runId, true));
+    const got = await captureStreams(() => getRun(host, disposition.runId, { json: true }));
     expect(got.value).toBe(0);
     expect(lastDocument(got.stdout)).toMatchObject({
       id: disposition.runId,
-      requested_by: origin,
+      requestedBy: origin,
     });
   } finally {
     restore();
@@ -1795,9 +1853,8 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
     const inspect = (id: string) => printedJson(() => startCommand(host, 'inspect', [id]));
     expect((await inspect(receipt.id)).bindings[0].run).toMatchObject(failed);
     expect((await inspect(binding.disposition.requestId)).run).toMatchObject(failed);
-    const got = await printedJson(() => workflowGetCommand(host, runId, true));
-    expect(got.metadata.error).toBe(diagnostic);
-    expect(got.terminal_record.error).toBe(diagnostic);
+    const got = await printedJson(() => getRun(host, runId, { json: true }));
+    expect(got.error).toBe(diagnostic);
   } finally {
     restore();
   }
@@ -1881,5 +1938,6 @@ test('a start held for a usage limit shows in inspect and attention as admission
   expect(await inspect(full.requestId)).toMatchObject({
     start: { status: 'queued' },
     usageLimit: null,
+    itemsLimit: null,
   });
 });

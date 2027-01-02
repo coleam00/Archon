@@ -107,7 +107,7 @@ describe('executeDagWorkflow -- pause vs external transition (#1123)', () => {
     expect(resumedStore.getState().metadata.wait).toMatchObject({ nodeId: deferredId });
   });
 
-  it('defers a loop-group terminal wait that loses the paused slot to a sibling wait', async () => {
+  it('defers a loop terminal wait that loses the paused slot to a sibling wait', async () => {
     const runId = 'deferred-body-wait';
     let siblingPaused = () => {};
     const paused = new Promise<void>(resolve => {
@@ -133,7 +133,7 @@ describe('executeDagWorkflow -- pause vs external transition (#1123)', () => {
             dagNodeSchema.parse({ id: 'review', wait: { attention: 'Review' } }),
             dagNodeSchema.parse({
               id: 'group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 nodes: [
@@ -146,7 +146,7 @@ describe('executeDagWorkflow -- pause vs external transition (#1123)', () => {
         },
       })
     );
-    // The group stops at its deferred wait instead of re-running the paid body.
+    // The loop stops at its deferred wait instead of re-running the paid body.
     expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
     expect(store.getState().metadata.wait).toMatchObject({ nodeId: 'review' });
     expect(unfinished(persistedEvents(store).filter(event => event.step_name === 'group'))).toBe(

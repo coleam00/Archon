@@ -51,6 +51,24 @@ function nextPassEvents(nextPass: HomeReport['store']['nextPass']): string {
   return ` The next pass removes ${nextPass.removed.toLocaleString('en-US')} of them (streamed provider text and heartbeats of runs past the window); every run's row stays.`;
 }
 
+function renderCleanupHints(report: HomeReport): void {
+  const sum = (part: 'eligible' | 'orphan') =>
+    HOME_CATEGORIES.reduce((total, category) => total + report.totals[category][part], 0);
+  if (report.days !== false)
+    console.log(
+      `Next retention pass would free ${formatBytes(sum('eligible'))} (\`archon workflow cleanup --retention --yes\` frees it now).`
+    );
+  const orphans = sum('orphan');
+  if (orphans > 0)
+    console.log(
+      `Orphans: ${formatBytes(orphans)} (\`archon workflow cleanup --orphans\` lists them).`
+    );
+  if (report.store.orphanedArchivedEvents > 0)
+    console.log(
+      `Archived events of deleted runs: ${report.store.orphanedArchivedEvents.toLocaleString('en-US')} row(s) (\`archon workflow cleanup --days <n> --yes\` removes them).`
+    );
+}
+
 function render(report: HomeReport): void {
   const retention =
     report.days === false
@@ -94,17 +112,7 @@ function render(report: HomeReport): void {
   for (const { runId, reason } of report.unlocated)
     console.log(`Left ${runId}: ${UNLOCATED_REASONS[reason]}.`);
 
-  const sum = (part: 'eligible' | 'orphan') =>
-    HOME_CATEGORIES.reduce((total, category) => total + report.totals[category][part], 0);
-  if (report.days !== false)
-    console.log(
-      `Next retention pass would free ${formatBytes(sum('eligible'))} (\`archon workflow cleanup --retention --yes\` frees it now).`
-    );
-  const orphans = sum('orphan');
-  if (orphans > 0)
-    console.log(
-      `Orphans: ${formatBytes(orphans)} (\`archon workflow cleanup --orphans\` lists them).`
-    );
+  renderCleanupHints(report);
 }
 
 /**
@@ -121,7 +129,7 @@ export async function homeStatusCommand(
     render(report);
     if (report.failed.length > 0) {
       console.error(
-        `Could not read, check or remove ${String(report.failed.length)} path(s); what the next pass frees does not count them:`
+        `Could not read, check or remove ${String(report.failed.length)} path(s); the figures above may leave them out:`
       );
       for (const { path, error } of report.failed) console.error(`  ${path}: ${error}`);
     }

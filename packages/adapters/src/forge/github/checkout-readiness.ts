@@ -4,7 +4,7 @@ import { findRepoRoot } from '@archon/git';
 import {
   getManagedSourcePath,
   getProjectSourcePath,
-  type ProjectStorageIdentity,
+  type ProjectCheckoutIdentity,
 } from '@archon/paths';
 
 /**
@@ -23,7 +23,7 @@ export async function isExistingCheckout(
   repoPath: string,
   owner: string,
   repo: string,
-  project: ProjectStorageIdentity
+  project: ProjectCheckoutIdentity
 ): Promise<boolean> {
   if (await isPresent(join(repoPath, '.git'))) return true;
   const isManagedSource = [getProjectSourcePath(owner, repo), getManagedSourcePath(project)].some(

@@ -89,7 +89,9 @@ export async function deleteByAge(harness: Harness, runId: string): Promise<void
          WHEN completed_at IS NOT NULL THEN ${now} END`,
     [runId]
   );
-  expect((await harness.store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([runId]);
+  expect(
+    (await harness.store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+  ).toEqual([runId]);
 }
 
 export async function openRefs(harness: Harness): Promise<string[]> {
@@ -192,7 +194,7 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         'UPDATE remote_agent_workflow_runs SET active_phase_started_at = NULL WHERE id = $1',
         [runId]
       );
-      expect((await harness.store.deleteOldWorkflowRuns(1)).runs).toEqual([]);
+      expect((await harness.store.deleteOldWorkflowRuns(1, { limit: 100 })).runs).toEqual([]);
       // Run-file retention keeps its files for the same reason, and names it first, ahead of
       // a sub-run that has not ended.
       const child = await harness.store.createWorkflowRun({
@@ -235,9 +237,9 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         item: await readItemOfRun(source, runId),
         asks: await harness.store.listItemAsks(itemId),
       }).toEqual(before);
-      expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id)).toEqual([
-        runId,
-      ]);
+      expect(
+        (await harness.store.deleteOldWorkflowRuns(1, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([runId]);
       expect(await harness.store.getWorkflowRun(runId)).toBeNull();
     } finally {
       await harness.close();
@@ -305,9 +307,11 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
           [id]
         );
       }
-      expect((await harness.store.deleteOldWorkflowRuns(1)).runs.map(run => run.id).sort()).toEqual(
-        [kept, swept].sort()
-      );
+      expect(
+        (await harness.store.deleteOldWorkflowRuns(1, { limit: 100 })).runs
+          .map(run => run.id)
+          .sort()
+      ).toEqual([kept, swept].sort());
       expect(await harness.store.getWorkflowRun(kept)).toBeNull();
       expect(await harness.store.getWorkflowRun(swept)).toBeNull();
 

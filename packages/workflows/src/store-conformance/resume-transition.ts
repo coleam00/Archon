@@ -5,8 +5,11 @@ import {
   ownerlessResumeCursor,
   WorkflowNotResumableError,
 } from '../store';
+import { archonBuild } from '@archon/git/archon-build';
+import { readArchonBuilds } from '../schemas/archon-builds';
 import { readExecutionOwner } from '../schemas/run-metadata';
 import { readRunStopRequest } from '../schemas/run-stop-request';
+import { readRerunRequests, type RerunRequest } from '../schemas/run-rerun';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import { pauseAtAttention, testRunOwnerLease } from './fixtures';
 const schedule = {
@@ -61,6 +64,48 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
     await store.recoverCancelledFanOutRun(run.id);
     expect(await owner()).toEqual(currentExecutionOwner());
     expect(readRunStopRequest((await store.getWorkflowRun(run.id))?.metadata)).toBeUndefined();
+  });
+
+  test('a run names each Archon that ran it, in order, and one that resumes its own run once', async () => {
+    const { store } = getHarness();
+    const { version, commit } = await archonBuild();
+    const here = { version, commit: commit?.sha };
+    const other = { version: '0.0.1', commit: 'abc1234', at: '2026-01-01T00:00:00.000Z' };
+    const { id } = await store.createWorkflowRun({ workflow_name: 'built', user_message: '' });
+    const builds = async () =>
+      readArchonBuilds((await store.getWorkflowRun(id))?.metadata ?? {}).map(
+        ({ version, commit, on }) => ({ version, commit, on })
+      );
+    const resume = async () => {
+      await store.failWorkflowRun(id, 'failed');
+      await store.resumeWorkflowRun(id);
+    };
+    expect(await builds()).toEqual([]);
+    await store.claimPendingWorkflowRun(id);
+    expect(await builds()).toEqual([{ ...here, on: 'start' }]);
+
+    await store.updateWorkflowRun(id, { metadata: { archon_builds: [{ ...other, on: 'start' }] } });
+    await resume();
+    await resume();
+    expect(await builds()).toEqual([
+      { version: other.version, commit: other.commit, on: 'start' },
+      { ...here, on: 'resume' },
+    ]);
+
+    // As an older Archon, which records nothing, leaves the run it started.
+    await store.updateWorkflowRun(id, { metadata: { archon_builds: null } });
+    await resume();
+    expect(await builds()).toEqual([{ ...here, on: 'resume' }]);
+  });
+
+  test('a run that fails before it is claimed names the Archon that failed it', async () => {
+    const { store } = getHarness();
+    const { version, commit } = await archonBuild();
+    const { id } = await store.createWorkflowRun({ workflow_name: 'unclaimed', user_message: '' });
+    await store.failWorkflowRun(id, 'no usable login', { pendingOnly: true });
+    expect(readArchonBuilds((await store.getWorkflowRun(id))?.metadata ?? {})).toEqual([
+      { version, commit: commit?.sha, at: expect.any(String), on: 'start' },
+    ]);
   });
 
   test('a resume starts a new active phase and keeps the creation time that listings order by', async () => {
@@ -198,6 +243,61 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
           attempt: schedule.attempt,
           resume_at: schedule.resumeAt,
         });
+    }
+  );
+
+  test.each([
+    ['a step that runs again', true],
+    ['another step', false],
+  ])(
+    'a resume with a rerun records it in the claim, and drops the wait of %s only',
+    async (_case, dropped) => {
+      const { store } = getHarness();
+      const run = await store.createWorkflowRun({ workflow_name: 'rerun', user_message: '' });
+      await store.claimPendingWorkflowRun(run.id);
+      for (const step_name of ['before', 'checks'])
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: 'node_completed',
+          step_name,
+          data: { node_output: 'red' },
+        });
+      await store.persistWorkflowEvent({
+        workflow_run_id: run.id,
+        event_type: 'node_failed',
+        step_name: 'verdict',
+        data: { error: 'red' },
+      });
+      await pauseAtAttention(store, run.id);
+      const paused = await store.getWorkflowRun(run.id);
+      const request: RerunRequest = {
+        steps: ['checks'],
+        reason: null,
+        requested: {
+          at: '2026-01-01T00:00:00.000Z',
+          via: 'cli',
+          by: null,
+          byProof: null,
+          fromRun: null,
+        },
+      };
+      const exec = (id: string) => ({ id, kind: 'exec', runtime: 'sh' }) as const;
+      const resumed = await store.resumeWorkflowRun(run.id, undefined, undefined, {
+        request,
+        steps: [
+          { node: exec('checks'), invalidatingDeps: [] },
+          { node: exec('verdict'), invalidatingDeps: ['checks'] },
+          ...(dropped
+            ? [{ node: { id: 'ask', kind: 'wait' } as const, invalidatingDeps: ['checks'] }]
+            : []),
+        ],
+      });
+      const snapshot = await store.getDagResumeSnapshot(run.id);
+      expect([...snapshot.completedNodeOutputs.keys()]).toEqual(['before']);
+      expect([...snapshot.failedNodes.keys()]).toEqual([]);
+      expect(readRerunRequests(await store.listWorkflowEvents(run.id))).toEqual([request]);
+      const staysOpen = Object.assign({}, paused?.metadata.wait, { staysOpen: true });
+      expect(resumed.metadata.wait).toEqual(dropped ? undefined : staysOpen);
     }
   );
 }

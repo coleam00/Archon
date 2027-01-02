@@ -1,16 +1,20 @@
 // @archon-test-isolated
 /**
- * A new operation gets its CLI command from its table entry alone. The `echo` fixture has no
- * code in the CLI: handed to `runCli` as the table it serves, it is parsed with the flags its
- * entry declares, selected, gated, checked and run through the CLI's own dispatch, and printed
- * with the operator envelope and exit codes.
+ * A new operation gets its CLI command from its table entry, and the CLI holds only its text. The
+ * `echo` fixture, handed to `runCli` as the table it serves, is parsed with the flags its entry
+ * declares, selected, gated, checked and run through the CLI's own dispatch, and printed with the
+ * operator envelope and exit codes.
  */
 import { expect, test } from 'bun:test';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { echoOperations, tallyOperations } from '@archon/core/operations/operation.test-fixture';
+import {
+  echoOperations,
+  tallyOperations,
+  wordOperations,
+} from '@archon/core/operations/operation.test-fixture';
 import { kebab } from '@archon/core/operations/operation-names';
 import {
   parseOperationInput,
@@ -21,11 +25,20 @@ import { type CliOperations, operationSpec, operationUsage } from '../routes/ope
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { captureCli, captureCommand } from '../test-support/command';
 import { createCliWorkflowHost } from '../utils/workflow-host';
-import { runOperationCommand, type OperationCommandDeps } from './operator-operations';
+import {
+  OPERATOR_TEXT,
+  runOperationCommand,
+  type OperationCommandDeps,
+  type OperationTexts,
+} from './operator-operations';
 import { cliSurface } from '../test-support/operation-surface';
 import { operationTextStore } from '../test-support/operation-text-store';
 
 const track = trackTempRoots();
+
+const ECHO_TEXT: OperationTexts<typeof echoOperations> = {
+  testEcho: { text: async ({ value }) => value },
+};
 
 /** The fixture table, served over a CLI workflow host as the operator table is. */
 const echoCli: CliOperations<typeof echoOperations> = {
@@ -33,6 +46,7 @@ const echoCli: CliOperations<typeof echoOperations> = {
   run: async (route, name) =>
     runOperationCommand(
       echoOperations,
+      ECHO_TEXT,
       { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
@@ -61,8 +75,8 @@ test('a repeatable key=value flag fills a map, split at the first =', async () =
   const { status, stdout } = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'b=c=d', '--json');
   expect(JSON.parse(stdout)).toEqual({ ok: true, value: 'x', tag: { a: '1', b: 'c=d' } });
   expect(status).toBe(0);
-  const bare = await echo('--value', 'x', '--tag', 'a', '--json');
-  expect(JSON.parse(bare.stdout).error).toBe("--tag takes key=value, not 'a'.");
+  const bare = await echo('--value', 'x', '--tag', 'hunter2', '--json');
+  expect(JSON.parse(bare.stdout).error).toBe("--tag takes <k=v>; number 1 has no '='.");
   expect(bare.status).toBe(1);
   const twice = await echo('--value', 'x', '--tag', 'a=1', '--tag', 'a=2', '--json');
   expect(JSON.parse(twice.stdout).error).toBe("--tag names 'a' twice.");
@@ -149,13 +163,18 @@ test('an operation whose every input is optional runs with no input', async () =
   const table = { capacityList: operatorOperations.capacityList };
   const deps: OperationCommandDeps<typeof table> = {
     store: operationTextStore(),
-    drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+    drainQueuedStarts: async () => ({
+      hostIds: [],
+      refusedStarts: [],
+      retryingStarts: [],
+      failures: [],
+    }),
     capacity: { store: { listResourceSlots: async () => [] } },
   };
   const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-    runOperationCommand(table, deps, 'capacityList', {}, true)
+    runOperationCommand(table, OPERATOR_TEXT, deps, 'capacityList', {}, true)
   );
-  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [] });
+  expect(JSON.parse(stdout)).toEqual({ ok: true, resources: [], attempts: [] });
   expect(status).toBe(0);
 });
 
@@ -221,7 +240,7 @@ test('a choice names the flags that complete the half given, and refuses both ha
   const deps = {} as OperationCommandDeps<typeof table>;
   const resume = async (flags: Record<string, string>) => {
     const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-      runOperationCommand(table, deps, 'runResume', flags, true)
+      runOperationCommand(table, OPERATOR_TEXT, deps, 'runResume', flags, true)
     );
     return { status, printed: JSON.parse(stdout) as unknown };
   };
@@ -247,9 +266,9 @@ test('every choice of an operator command names the flags left out, and refuses 
   const home = track(await mkdtemp(join(tmpdir(), 'archon-choice-cli-')));
   // No input here reaches an operation, so its deps are never read.
   const deps = {} as OperationCommandDeps<typeof operatorOperations>;
-  const call = async (name: keyof typeof operatorOperations, flags: Record<string, unknown>) => {
+  const call = async (name: keyof typeof OPERATOR_TEXT, flags: Record<string, unknown>) => {
     const { status, stdout } = await captureCommand({ ARCHON_HOME: home }, () =>
-      runOperationCommand(operatorOperations, deps, name, flags, true)
+      runOperationCommand(operatorOperations, OPERATOR_TEXT, deps, name, flags, true)
     );
     return { status, printed: JSON.parse(stdout) as unknown };
   };
@@ -260,6 +279,8 @@ test('every choice of an operator command names the flags left out, and refuses 
     ['projectAdd', {}, '--url <url>, or --path <path>'],
     ['holdSet', { reason: 'x' }, '--project <id|name|key>, or --install'],
     ['holdSet', { item: 'k' }, '--project <id|name|key>'],
+    // Only one variant takes the until flag, and it is the one that lacks a key.
+    ['holdSet', { project: 'p', 'until-item': 'x' }, '--item <key>'],
     ['holdWithdraw', { 'set-id': 's' }, '--project <id|name|key>, or --install, or --run <run-id>'],
     ['attentionLabel', { ref: 'r' }, '--set <k=v>, or --unset <k>'],
     ['attentionLabel', { set: ['a=b'], unset: ['c'] }, '--ref <ref>'],
@@ -301,6 +322,13 @@ const SAMPLE: Record<CliInputFlag['kind'], unknown> = {
   document: {},
 };
 
+/** What each variant of the input finds wrong in `raw`; a flat input is one variant. */
+function refusedVariants({ input }: AnyOperation, raw: unknown) {
+  const issues = input.safeParse(raw).error?.issues ?? [];
+  const choice = issues.find(issue => issue.code === 'invalid_union' && !issue.path.length);
+  return choice?.code === 'invalid_union' ? choice.errors : [issues];
+}
+
 test('at every operator operation, a call that leaves a flag out names flags that complete it', () => {
   const unnamed: string[] = [];
   for (const operation of Object.values<AnyOperation>(operatorOperations)) {
@@ -318,9 +346,11 @@ test('at every operator operation, a call that leaves a flag out names flags tha
       // A way that asks for a key no flag carries cannot be completed, so it is not walked.
       const ways = parsed.missing.filter(way => way.every(key => sample.has(key)));
       calls.push(...ways.map(way => [...given, ...way]));
-      // Naming no flag is right only when every complaint is about a value the call gave.
-      const issues = operation.input.safeParse(raw).error?.issues ?? [];
-      const onlyMalformed = issues.every(({ path }) => given.includes(String(path[0])));
+      // Naming no flag is right only when some variant of the input complains of nothing but
+      // values the call gave.
+      const onlyMalformed = refusedVariants(operation, raw).some(variant =>
+        variant.every(({ path }) => given.includes(String(path[0])))
+      );
       const named =
         parsed.missing.length > 0 ? ways.length === parsed.missing.length : onlyMalformed;
       if (!named)
@@ -330,12 +360,18 @@ test('at every operator operation, a call that leaves a flag out names flags tha
   expect(unnamed).toEqual([]);
 });
 
+const TALLY_TEXT: OperationTexts<typeof tallyOperations> = {
+  testTally: { text: async ({ atMost }) => String(atMost) },
+  testTallyEvery: { text: async ({ includeHidden }) => String(includeHidden) },
+};
+
 /** The two `tally` operations on one command, served as the operator table is. */
 const tallyCli: CliOperations<typeof tallyOperations> = {
   declarations: tallyOperations,
   run: async (route, name) =>
     runOperationCommand(
       tallyOperations,
+      TALLY_TEXT,
       { store: (await createCliWorkflowHost()).deps.store },
       name,
       route.values,
@@ -434,9 +470,64 @@ test("a flag only the command's other operation reads is refused with the usage"
   expect(String(stray.printed.error)).toContain('--include-hidden does not apply');
 });
 
+const WORD_TEXT: OperationTexts<typeof wordOperations> = {
+  testShow: { text: async ({ value }) => value },
+};
+
+/** `test show <value>`, whose one input is the word after the command. */
+const wordCli: CliOperations<typeof wordOperations> = {
+  declarations: wordOperations,
+  run: async (route, name) =>
+    runOperationCommand(
+      wordOperations,
+      WORD_TEXT,
+      { store: (await createCliWorkflowHost()).deps.store },
+      name,
+      route.values,
+      route.json
+    ),
+};
+
+test('an input an address takes as its word is given by exactly one word, and by no flag', async () => {
+  const home = track(await mkdtemp(join(tmpdir(), 'archon-word-cli-')));
+  const file = join(home, 'input.json');
+  await writeFile(file, '{"value":"y"}');
+  const show = async (...args: string[]) => {
+    const argv = ['test', 'show', ...args, '--json', '--cwd', home];
+    const { status, stdout } = await captureCli(argv, { ARCHON_HOME: home }, {}, wordCli);
+    return { status, printed: JSON.parse(stdout) as Record<string, unknown> };
+  };
+  const usage = 'test show <value> [--whole] [--data-file <path|->] [--json]';
+  expect(operationSpec(wordOperations.testShow.cli)).toBe(usage);
+  expect(await show('x', '--whole')).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'x', whole: true },
+  });
+  expect(await show('--data-file', file)).toEqual({
+    status: 0,
+    printed: { ok: true, value: 'y', whole: false },
+  });
+  for (const [says, ...args] of [
+    ['<value>'],
+    ["'z' does not apply to this command", 'x', 'z'],
+    ['--value', '--value', 'x'],
+    ['--data-file', 'x', '--data-file', file],
+  ] as const) {
+    const { status, printed } = await show(...args);
+    expect({ args, status }).toEqual({ args, status: 1 });
+    expect(String(printed.error)).toContain(says);
+  }
+});
+
 test('a conformance call made while another still runs gets its own result', async () => {
   const home = track(await mkdtemp(join(tmpdir(), 'archon-echo-turns-')));
-  const { call } = cliSurface(echoOperations, { store: operationTextStore() }, home, track);
+  const { call } = cliSurface(
+    echoOperations,
+    ECHO_TEXT,
+    { store: operationTextStore() },
+    home,
+    track
+  );
   // As when the runner stops a test at its time limit: its call is still running.
   const [left, next] = await Promise.all([
     call('testEcho', { value: 'left' }),

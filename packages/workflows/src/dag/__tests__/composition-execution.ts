@@ -19,7 +19,7 @@ import {
   type TestWorkflowDefinition,
 } from '../test-utils';
 import { executeDagWorkflow } from '../../dag-executor';
-import type { DagNode, LoopGroupNode, WorkflowDefinition } from '../../schemas';
+import type { DagNode, LoopNode, WorkflowDefinition } from '../../schemas';
 import { dagNodeSchema } from '../../schemas';
 import { expandWorkflowIncludes } from '../../include-expander';
 import type { WorkflowConfig, WorkflowDeps } from '../../deps';
@@ -318,13 +318,13 @@ export function registerAuthoredConfigTests() {
       expect(standalone.get('work')!.effort).toBe('xhigh');
     });
 
-    it('AC1 — the collapse reaches loop_group bodies and depth-2 nesting', async () => {
+    it('AC1 — the collapse reaches loop bodies and depth-2 nesting', async () => {
       const inner = wfDef(
         'inner',
         [
           {
             id: 'group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'body', prompt: 'body work' }],
@@ -344,12 +344,10 @@ export function registerAuthoredConfigTests() {
         ])
       );
       expect(errors).toEqual([]);
-      const group = workflows
-        .get('top')!
-        .nodes.find(n => n.id === 'm__in__group')! as LoopGroupNode;
-      expect(group.provider).toBe('codex');
+      const loop = workflows.get('top')!.nodes.find(n => n.id === 'm__in__group')! as LoopNode;
+      expect(loop.provider).toBe('codex');
       // The body node carries the INNER file's provider, not mid's or top's.
-      const body = group.loop_group?.nodes[0] as DagNode | undefined;
+      const body = loop.loop?.nodes[0] as DagNode | undefined;
       expect(body?.provider).toBe('codex');
       expect(body?.model).toBe('gpt-5.6-sol');
     });
@@ -422,66 +420,62 @@ export function registerRuntimeBoundariesTests() {
       );
     }
 
-    for (const kind of ['loop', 'loop_group'] as const) {
-      for (const composed of [false, true]) {
-        it(`#4164: ${kind}.until_bash receives ${composed ? 'composed' : 'run'} inputs`, async () => {
-          const predicate = `[ "$INPUTS_TARGET" = "done" ] && [ "$INPUTS_PAYLOAD" = '$(touch injected); "quoted"' ] && [ "$ARGUMENTS" = "real-args" ]`;
-          const block = buildWf(
-            'input-loop',
-            [
-              kind === 'loop'
-                ? { id: 'poll', loop: { prompt: 'work', until_bash: predicate, max_iterations: 2 } }
-                : {
-                    id: 'poll',
-                    loop_group: {
-                      until_bash: predicate,
-                      max_iterations: 2,
-                      nodes: [{ id: 'work', prompt: 'work' }],
-                    },
-                  },
-            ],
-            { inputs: { target: { required: true }, payload: { required: true } } }
-          );
-          const parent = buildWf('input-parent', [
+    for (const composed of [false, true]) {
+      it(`#4164: loop.until_bash receives ${composed ? 'composed' : 'run'} inputs`, async () => {
+        const predicate = `[ "$INPUTS_TARGET" = "done" ] && [ "$INPUTS_PAYLOAD" = '$(touch injected); "quoted"' ] && [ "$ARGUMENTS" = "real-args" ]`;
+        const block = buildWf(
+          'input-loop',
+          [
             {
-              id: 'inc',
-              include: 'input-loop',
-              with: { target: 'done', payload: '$(touch injected); "quoted"' },
-            },
-          ]);
-          const { workflows, errors } = expandWorkflowIncludes(
-            new Map([
-              ['input-loop', block],
-              ['input-parent', parent],
-            ])
-          );
-          expect(errors).toEqual([]);
-          const store = createMockStore();
-          await executeDagWorkflow(
-            dagOptions({
-              deps: createMockDeps(store),
-              cwd: testDir,
-              workflow: ready(composed ? workflows.get('input-parent')! : block),
-              workflowRun: makeWorkflowRun('input-loop-run', {
-                user_message: 'real-args',
-                metadata: {
-                  inputs: {
-                    target: composed ? 'wrong-run-value' : 'done',
-                    payload: '$(touch injected); "quoted"',
-                  },
-                },
-              }),
-              config: {
-                ...minimalConfig,
-                envVars: { INPUTS_TARGET: 'wrong-project-value', ARGUMENTS: 'hijacked' },
+              id: 'poll',
+              loop: {
+                until_bash: predicate,
+                max_iterations: 2,
+                nodes: [{ id: 'work', prompt: 'work' }],
               },
-            })
-          );
-          expect(mockSendQueryDag.mock.calls.length).toBe(1);
-          expect(store.completeWorkflowRun.mock.calls.length).toBe(1);
-          expect(await Bun.file(join(testDir, 'injected')).exists()).toBe(false);
-        });
-      }
+            },
+          ],
+          { inputs: { target: { required: true }, payload: { required: true } } }
+        );
+        const parent = buildWf('input-parent', [
+          {
+            id: 'inc',
+            include: 'input-loop',
+            with: { target: 'done', payload: '$(touch injected); "quoted"' },
+          },
+        ]);
+        const { workflows, errors } = expandWorkflowIncludes(
+          new Map([
+            ['input-loop', block],
+            ['input-parent', parent],
+          ])
+        );
+        expect(errors).toEqual([]);
+        const store = createMockStore();
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflow: ready(composed ? workflows.get('input-parent')! : block),
+            workflowRun: makeWorkflowRun('input-loop-run', {
+              user_message: 'real-args',
+              metadata: {
+                inputs: {
+                  target: composed ? 'wrong-run-value' : 'done',
+                  payload: '$(touch injected); "quoted"',
+                },
+              },
+            }),
+            config: {
+              ...minimalConfig,
+              envVars: { INPUTS_TARGET: 'wrong-project-value', ARGUMENTS: 'hijacked' },
+            },
+          })
+        );
+        expect(mockSendQueryDag.mock.calls.length).toBe(1);
+        expect(store.completeWorkflowRun.mock.calls.length).toBe(1);
+        expect(await Bun.file(join(testDir, 'injected')).exists()).toBe(false);
+      });
     }
 
     it("#4164: an included shell's $INPUTS macro reads the input as data", async () => {
@@ -493,7 +487,11 @@ export function registerRuntimeBoundariesTests() {
           {
             id: 'poll',
             depends_on: ['echo'],
-            loop: { prompt: 'work', until_bash: '[ $INPUTS.target = done ]', max_iterations: 2 },
+            loop: {
+              until_bash: '[ $INPUTS.target = done ]',
+              max_iterations: 2,
+              nodes: [{ id: 'step', prompt: 'work' }],
+            },
           },
         ],
         { inputs: { target: { required: true }, payload: { required: true } } }
@@ -749,7 +747,7 @@ export function registerRuntimeBoundariesTests() {
       expect(output).toBe('from-with|real-args');
     });
 
-    it('AC8 — the load-time macro still substitutes $INPUTS into an inline bash body', async () => {
+    it('AC8 — $INPUTS in an inline bash body reads the included value', async () => {
       const block = buildWf('macro-blk', [{ id: 'run', bash: 'echo "$INPUTS.plan"' }], {
         inputs: { plan: { required: true } },
       });

@@ -20,7 +20,6 @@ import {
   dagOptions,
   makeWorkflowRun,
   readTranscript,
-  failedLoopIterations,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
 import type { IWorkflowStore } from '../store';
@@ -332,17 +331,15 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     );
   });
 
-  it.each(
-    (['agent', 'loop'] as const).flatMap(kind => [
-      { kind, provider: 'claude', taskType: undefined, thresholdMs: 20 },
-      { kind, provider: 'claude', taskType: undefined, thresholdMs: 0 },
-      { kind, provider: 'codex', taskType: 'command_execution', thresholdMs: 20 },
-      { kind, provider: 'codex', taskType: 'local_agent', thresholdMs: 20 },
-      { kind, provider: 'claude', taskType: 'background', thresholdMs: 20 },
-    ])
-  )('silent reported work stays live: %j', async ({ kind, provider, taskType, thresholdMs }) => {
+  it.each([
+    { provider: 'claude', taskType: undefined, thresholdMs: 20 },
+    { provider: 'claude', taskType: undefined, thresholdMs: 0 },
+    { provider: 'codex', taskType: 'command_execution', thresholdMs: 20 },
+    { provider: 'codex', taskType: 'local_agent', thresholdMs: 20 },
+    { provider: 'claude', taskType: 'background', thresholdMs: 20 },
+  ])('silent reported work stays live: %j', async ({ provider, taskType, thresholdMs }) => {
     const store = createMockStore();
-    const workflowRun = makeWorkflowRun(`live-tool-${kind}`);
+    const workflowRun = makeWorkflowRun('live-tool');
     let signal: AbortSignal | undefined;
     let complete: (() => void) | undefined;
     const completion = new Promise<void>(resolve => {
@@ -390,31 +387,13 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         toolCallAttentionMs: thresholdMs,
       },
     };
-    const node =
-      kind === 'agent'
-        ? {
-            id: 'implement',
-            kind: 'agent' as const,
-            source: { kind: 'command' as const, name: 'my-cmd' },
-            idle_timeout: 10,
-            retry: { max_attempts: 0 },
-          }
-        : {
-            id: 'implement',
-            kind: 'loop' as const,
-            idle_timeout: 10,
-            output_format: {
-              type: 'object',
-              properties: { done: { type: 'boolean' } },
-              required: ['done'],
-            },
-            loop: {
-              fresh_context: false,
-              prompt: 'Implement',
-              max_iterations: 1,
-              until_field: 'done',
-            },
-          };
+    const node = {
+      id: 'implement',
+      kind: 'agent' as const,
+      source: { kind: 'command' as const, name: 'my-cmd' },
+      idle_timeout: 10,
+      retry: { max_attempts: 0 },
+    };
     const execution = executeDagWorkflow(
       dagOptions({
         deps,
@@ -466,124 +445,103 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(signal?.aborted).toBe(false);
   });
 
-  it.each(['agent', 'loop'] as const)(
-    'failed %s stream cleanup clears while its successor remains running',
-    async kind => {
-      const store = createMockStore();
-      const workflowRun = makeWorkflowRun(`cleanup-${kind}`);
-      const snapshots = new Map<string, Parameters<IWorkflowStore['setToolCallAttention']>[2]>();
-      let firstStream: string | undefined;
-      let failures = 0;
-      let recovered = false;
-      let finishFirst!: () => void;
-      const firstPublished = new Promise<void>(resolve => {
-        finishFirst = resolve;
-      });
-      let finishSecond!: () => void;
-      const secondCompletion = new Promise<void>(resolve => {
-        finishSecond = resolve;
-      });
-      let enteredSecond!: () => void;
-      const secondStarted = new Promise<void>(resolve => {
-        enteredSecond = resolve;
-      });
-      store.setToolCallAttention.mockImplementation(async (_runId, streamId, calls) => {
-        if (firstStream === undefined && calls.length) firstStream = streamId;
-        if (streamId === firstStream && calls.length === 0 && !recovered) {
-          failures++;
-          throw new Error('Transient cleanup outage');
-        }
-        snapshots.set(streamId, calls);
-        workflowRun.metadata.tool_call_attention = [...snapshots.values()].flat();
-        if (streamId === firstStream && calls.length) finishFirst();
-        return true;
-      });
-      mockSendQueryDag.mockImplementationOnce(async function* () {
-        yield { type: 'tool_call', toolCallId: 'first', name: 'Bash' };
-        await firstPublished;
-        yield { type: 'result', sessionId: 's', structuredOutput: { done: true } };
-        yield { type: 'tool_call_update', toolCallId: 'first', status: 'completed' };
-        yield { type: 'settled', reason: 'turn_complete' };
-      });
-      mockSendQueryDag.mockImplementationOnce(async function* () {
-        recovered = true;
-        yield { type: 'tool_call', toolCallId: 'successor', name: 'Bash' };
-        enteredSecond();
-        await secondCompletion;
-        yield { type: 'tool_call_update', toolCallId: 'successor', status: 'completed' };
-        // Output lets the successor complete, so the run settles without a 3 s retry delay.
-        yield { type: 'agent_message_chunk', text: 'next done' };
-        yield { type: 'result', sessionId: 's' };
-        yield { type: 'settled', reason: 'turn_complete' };
-      });
-      const firstNode =
-        kind === 'agent'
-          ? {
-              id: 'first',
-              kind,
-              source: { kind: 'command' as const, name: 'my-cmd' },
-              idle_timeout: 10,
-            }
-          : {
-              id: 'first',
-              kind,
-              idle_timeout: 10,
-              output_format: {
-                type: 'object',
-                properties: { done: { type: 'boolean' } },
-                required: ['done'],
-              },
-              loop: {
-                fresh_context: false,
-                prompt: 'Implement',
-                max_iterations: 1,
-                until_field: 'done',
-              },
-            };
-      const execution = executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          cwd: testDir,
-          workflowRun,
-          config: {
-            ...minimalConfig,
-            workflows: {
-              autoResumeOnQuotaReset: false,
-              toolCallAttentionMs: 20,
-            },
-          },
-          workflow: {
-            name: 'cleanup-retry',
-            nodes: [
-              firstNode,
-              {
-                id: 'next',
-                kind: 'agent',
-                source: { kind: 'command', name: 'my-cmd' },
-                depends_on: ['first'],
-                idle_timeout: 10,
-              },
-            ],
-          },
-        })
-      );
-      try {
-        await secondStarted;
-        expect(failures).toBe(5);
-        expect(snapshots.get(firstStream!)).toEqual([]);
-        expect(workflowRun.status).toBe('running');
-        expect(store.failWorkflowRun).not.toHaveBeenCalled();
-        expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
-      } finally {
-        finishFirst();
-        finishSecond();
-        await execution;
+  it('failed agent stream cleanup clears while its successor remains running', async () => {
+    const store = createMockStore();
+    const workflowRun = makeWorkflowRun(`cleanup-agent`);
+    const snapshots = new Map<string, Parameters<IWorkflowStore['setToolCallAttention']>[2]>();
+    let firstStream: string | undefined;
+    let failures = 0;
+    let recovered = false;
+    let finishFirst!: () => void;
+    const firstPublished = new Promise<void>(resolve => {
+      finishFirst = resolve;
+    });
+    let finishSecond!: () => void;
+    const secondCompletion = new Promise<void>(resolve => {
+      finishSecond = resolve;
+    });
+    let enteredSecond!: () => void;
+    const secondStarted = new Promise<void>(resolve => {
+      enteredSecond = resolve;
+    });
+    store.setToolCallAttention.mockImplementation(async (_runId, streamId, calls) => {
+      if (firstStream === undefined && calls.length) firstStream = streamId;
+      if (streamId === firstStream && calls.length === 0 && !recovered) {
+        failures++;
+        throw new Error('Transient cleanup outage');
       }
+      snapshots.set(streamId, calls);
+      workflowRun.metadata.tool_call_attention = [...snapshots.values()].flat();
+      if (streamId === firstStream && calls.length) finishFirst();
+      return true;
+    });
+    mockSendQueryDag.mockImplementationOnce(async function* () {
+      yield { type: 'tool_call', toolCallId: 'first', name: 'Bash' };
+      await firstPublished;
+      yield { type: 'result', sessionId: 's', structuredOutput: { done: true } };
+      yield { type: 'tool_call_update', toolCallId: 'first', status: 'completed' };
+      yield { type: 'settled', reason: 'turn_complete' };
+    });
+    mockSendQueryDag.mockImplementationOnce(async function* () {
+      recovered = true;
+      yield { type: 'tool_call', toolCallId: 'successor', name: 'Bash' };
+      enteredSecond();
+      await secondCompletion;
+      yield { type: 'tool_call_update', toolCallId: 'successor', status: 'completed' };
+      // Output lets the successor complete, so the run settles without a 3 s retry delay.
+      yield { type: 'agent_message_chunk', text: 'next done' };
+      yield { type: 'result', sessionId: 's' };
+      yield { type: 'settled', reason: 'turn_complete' };
+    });
+    const firstNode = {
+      id: 'first',
+      kind: 'agent' as const,
+      source: { kind: 'command' as const, name: 'my-cmd' },
+      idle_timeout: 10,
+    };
+    const execution = executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun,
+        config: {
+          ...minimalConfig,
+          workflows: {
+            autoResumeOnQuotaReset: false,
+            toolCallAttentionMs: 20,
+          },
+        },
+        workflow: {
+          name: 'cleanup-retry',
+          nodes: [
+            firstNode,
+            {
+              id: 'next',
+              kind: 'agent',
+              source: { kind: 'command', name: 'my-cmd' },
+              depends_on: ['first'],
+              idle_timeout: 10,
+            },
+          ],
+        },
+      })
+    );
+    try {
+      await secondStarted;
+      expect(failures).toBe(5);
+      expect(snapshots.get(firstStream!)).toEqual([]);
+      expect(workflowRun.status).toBe('running');
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+      expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    } finally {
+      finishFirst();
+      finishSecond();
+      await execution;
     }
-  );
+  });
 
-  it('idle-timeout with zero output fails a loop iteration instead of consuming its iteration budget', async () => {
-    mockSendQueryDag.mockImplementationOnce(async function* (
+  it('retries a structured agent node that idles out like any other timeout', async () => {
+    mockSendQueryDag.mockImplementation(async function* (
       _prompt: string,
       _cwd: string,
       _resumeSessionId?: string,
@@ -594,183 +552,77 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
       });
     });
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'COMPLETE' };
-      yield { type: 'result', sessionId: 'implement-recovered' };
-    });
 
     const store = createMockStore();
-    const mockDeps = createMockDeps(store);
     const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
+    const outputFormat = {
+      type: 'object',
+      properties: { done: { type: 'boolean' } },
+      required: ['done'],
+    };
+    const retry = { max_attempts: 2, delay_ms: 0 };
     const realSetTimeout = globalThis.setTimeout;
     globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
     try {
       await executeDagWorkflow(
         dagOptions({
-          deps: mockDeps,
+          deps: createMockDeps(store),
           platform,
           cwd: testDir,
           workflow: {
-            name: 'loop-idle-timeout-no-output',
+            name: 'structured-idle-timeout',
             nodes: [
               {
                 id: 'implement',
-                kind: 'loop',
-                loop: {
-                  fresh_context: false,
-                  prompt: 'Implement the change.',
-                  until_bash: 'true',
-                  max_iterations: 1,
-                },
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'Implement the change.' },
+                output_format: outputFormat,
+                retry,
                 idle_timeout: 50,
               },
             ],
           },
-          workflowRun,
+          workflowRun: makeWorkflowRun(),
         })
       );
 
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(2);
-      const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-      const loopFailed = eventCalls.find(
-        (call: unknown[]) =>
-          (call[0] as Record<string, unknown>).event_type === 'node_failed' &&
-          (call[0] as Record<string, unknown>).step_name === 'implement'
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(3);
+      const rows = persistedEvents(store);
+      const retries = rows.filter(row => row.event_type === 'node_retry_scheduled');
+      // The stored event keeps its field set.
+      expect(retries.map(row => Object.keys(row.data ?? {}).sort())).toEqual(
+        Array(2).fill(
+          [
+            'checkout_recovery',
+            'delay_ms',
+            'max_retries',
+            'nodeId',
+            'retry_attempt',
+            'retry_class',
+          ].sort()
+        )
       );
-      expect(loopFailed).toBeUndefined();
-      const iterationFailed = eventCalls.find(
-        (call: unknown[]) =>
-          (call[0] as Record<string, unknown>).event_type === 'loop_iteration_failed' &&
-          (call[0] as Record<string, unknown>).step_name === 'implement'
+      expect(retries.map(row => row.data?.retry_class)).toEqual(['transient', 'transient']);
+      // Each retry is announced.
+      const retryNotices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
+        .map((call: unknown[]) => String(call[1]))
+        .filter(text => text.includes('Retrying in'));
+      expect(retryNotices).toHaveLength(2);
+      const failed = rows.filter(
+        row => row.event_type === 'node_failed' && row.step_name === 'implement'
       );
-      expect(iterationFailed).toBeDefined();
-      const timeoutError = (
-        (iterationFailed![0] as Record<string, unknown>).data as Record<string, unknown>
-      ).error as string;
-      expect(timeoutError).toContain('timed out with no output');
-      // The retried attempt must NOT have been announced as a completion first —
-      // that contradiction is what moving the notification below the guard fixed.
-      const notices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
-        (call: unknown[]) => String(call[1])
+      expect(failed.at(-1)?.data?.failure_kind).toBe('timeout');
+      expect(String(failed.at(-1)?.data?.error)).toContain(
+        'before producing the required structured output'
       );
-      expect(notices.some(text => text.includes('completed via idle timeout'))).toBe(false);
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
   });
 
-  it.each(['agent', 'loop'] as const)(
-    'retries a structured %s node that idles out like any other timeout',
-    async kind => {
-      mockSendQueryDag.mockImplementation(async function* (
-        _prompt: string,
-        _cwd: string,
-        _resumeSessionId?: string,
-        options?: { abortSignal?: AbortSignal }
-      ) {
-        await new Promise<void>(resolve => {
-          if (options?.abortSignal?.aborted) resolve();
-          else options?.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
-        });
-      });
-
-      const store = createMockStore();
-      const platform = createMockPlatform();
-      const outputFormat = {
-        type: 'object',
-        properties: { done: { type: 'boolean' } },
-        required: ['done'],
-      };
-      const retry = { max_attempts: 2, delay_ms: 0 };
-      const realSetTimeout = globalThis.setTimeout;
-      globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
-      try {
-        const loopIterations = await failedLoopIterations('implement', () =>
-          executeDagWorkflow(
-            dagOptions({
-              deps: createMockDeps(store),
-              platform,
-              cwd: testDir,
-              workflow: {
-                name: 'structured-idle-timeout',
-                nodes: [
-                  kind === 'agent'
-                    ? {
-                        id: 'implement',
-                        kind: 'agent',
-                        source: { kind: 'inline', prompt: 'Implement the change.' },
-                        output_format: outputFormat,
-                        retry,
-                        idle_timeout: 50,
-                      }
-                    : {
-                        id: 'implement',
-                        kind: 'loop',
-                        output_format: outputFormat,
-                        retry,
-                        loop: {
-                          fresh_context: false,
-                          prompt: 'Implement the change.',
-                          max_iterations: 3,
-                          until_field: 'done',
-                        },
-                        idle_timeout: 50,
-                      },
-                ],
-              },
-              workflowRun: makeWorkflowRun(),
-            })
-          )
-        );
-
-        expect(mockSendQueryDag).toHaveBeenCalledTimes(3);
-        const rows = persistedEvents(store);
-        const retries = rows.filter(row => row.event_type === 'node_retry_scheduled');
-        // The stored event keeps its field set; a loop adds only its iteration.
-        expect(retries.map(row => Object.keys(row.data ?? {}).sort())).toEqual(
-          Array(2).fill(
-            [
-              'delay_ms',
-              ...(kind === 'loop' ? ['iteration'] : []),
-              'max_retries',
-              'nodeId',
-              'retry_attempt',
-              'retry_class',
-            ].sort()
-          )
-        );
-        expect(retries.map(row => row.data?.retry_class)).toEqual(['transient', 'transient']);
-        expect(retries.map(row => row.data?.iteration)).toEqual(
-          kind === 'loop' ? [1, 1] : [undefined, undefined]
-        );
-        // Each retry is announced, for either node kind.
-        const retryNotices = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
-          .map((call: unknown[]) => String(call[1]))
-          .filter(text => text.includes('Retrying in'));
-        expect(retryNotices).toHaveLength(2);
-        const failed = rows.filter(
-          row => row.event_type === 'node_failed' && row.step_name === 'implement'
-        );
-        expect(failed.at(-1)?.data?.failure_kind).toBe('timeout');
-        expect(String(failed.at(-1)?.data?.error)).toContain(
-          'before producing the required structured output'
-        );
-        // The failed iteration counts once, however many attempts it took.
-        if (kind === 'loop') expect(loopIterations).toBe(1);
-      } finally {
-        globalThis.setTimeout = realSetTimeout;
-      }
-    }
-  );
-
-  it.each([
-    ['claude', 1],
-    ['pi', 4],
-  ] as const)(
+  it.each(['claude', 'pi'] as const)(
     '%s rejects a schema-echo and fails instead of completing the producer',
-    async (provider, attempts) => {
+    async provider => {
       const echo = {
         type: 'object',
         properties: { verdict: { type: 'string', enum: ['review', 'skip'] } },
@@ -802,7 +654,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
                   properties: { verdict: { type: 'string', enum: ['review', 'skip'] } },
                   required: ['verdict'],
                 },
-                retry: { max_attempts: 0 },
+                retry: { max_attempts: 1, on_error: 'transient' },
               },
               {
                 id: 'review',
@@ -816,7 +668,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         })
       );
 
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(attempts);
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(4);
       const events = persistedEvents(store);
       expect(events.filter(event => event.event_type === 'node_completed')).toHaveLength(0);
       const failed = events.find(
@@ -1261,6 +1113,111 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     expect(completed?.data?.tokens).toMatchObject({ input: 120, output: 15 });
   });
 
+  // Issue 8817: an answer that fits its schema can still break a rule only Archon checks.
+  const askWith = (...ids: string[]) => ({
+    asks: [
+      {
+        question: 'Which format?',
+        context: 'Nothing settles it.',
+        options: ids.map(id => ({ id, does: 'd', cost: 'c' })),
+        recommendation: { option: 'csv', why: 'w' },
+        artifacts: [],
+      },
+    ],
+  });
+  const metricOf = (value: unknown) => ({
+    metrics: [{ name: 'merged', kind: 'count', value, unit: 'prs', subject: null }],
+  });
+
+  /** One Claude node whose passes give `answers` in turn, the last one again when they run out. */
+  async function runClaudeDecider(
+    field: 'asks' | 'metrics',
+    answers: { payload: unknown; cost?: number }[],
+    maxBudgetUsd?: number
+  ) {
+    let pass = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      const answer = answers[Math.min(pass++, answers.length - 1)]!;
+      yield {
+        type: 'result',
+        sessionId: 'claude-session',
+        structuredOutput: answer.payload,
+        tokens: { input: 100, output: 10 },
+        ...(answer.cost !== undefined ? { cost: answer.cost } : {}),
+      };
+      yield { type: 'settled' };
+    });
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun(),
+        workflow: {
+          name: 'claude-rule-miss',
+          returns: 'decide',
+          ...(field === 'asks' ? { result: { asks: 'asks' } } : {}),
+          nodes: [
+            {
+              id: 'decide',
+              kind: 'agent',
+              source: { kind: 'inline', prompt: 'decide the format' },
+              output_format: { type: 'object', properties: { [field]: { type: 'array' } } },
+              retry: { max_attempts: 1, on_error: 'transient' },
+              ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
+            },
+          ],
+        },
+      })
+    );
+    const ended = persistedEvents(store).find(
+      row => row.event_type === 'node_completed' || row.event_type === 'node_failed'
+    );
+    return { ended, calls: mockSendQueryDag.mock.calls };
+  }
+
+  it.each([
+    ['asks', askWith('csv', 'json', 'other'), askWith('csv', 'json')],
+    ['metrics', metricOf('three'), metricOf(3)],
+  ] as const)(
+    'claude corrects a broken %s rule in the same session',
+    async (field, broken, corrected) => {
+      const { ended, calls } = await runClaudeDecider(field, [
+        { payload: broken, cost: 0.4 },
+        { payload: corrected, cost: 0.1 },
+      ]);
+
+      expect(calls).toHaveLength(2);
+      const [prompt, , session, options] = calls[1]!;
+      expect(prompt).toContain(`/${field}`);
+      expect(prompt).not.toContain('decide the format');
+      expect(session).toBe('claude-session');
+      expect(options?.forkSession).toBe(false);
+      expect(ended?.event_type).toBe('node_completed');
+      expect(JSON.parse(String(ended?.data?.node_output))).toEqual(corrected);
+      expect(ended?.data?.cost_usd).toBeCloseTo(0.5);
+      expect(ended?.data?.tokens).toMatchObject({ input: 200, output: 20 });
+    }
+  );
+
+  it('a correction gets only what is left of maxBudgetUsd, and none starts on an unknown cost', async () => {
+    const broken = askWith('csv', 'json', 'other');
+    const known = await runClaudeDecider(
+      'asks',
+      [
+        { payload: broken, cost: 0.4 },
+        { payload: broken, cost: 0.6 },
+      ],
+      1
+    );
+    expect(known.calls.map(call => call[3]?.maxBudgetUsd)).toEqual([1, 0.6]);
+
+    mockSendQueryDag.mockClear();
+    const unknown = await runClaudeDecider('asks', [{ payload: broken }], 1);
+    expect(unknown.calls).toHaveLength(1);
+    expect(unknown.ended?.data?.error).toContain('/asks');
+  });
+
   it('best-effort provider: idle-timeout on an output_format node does NOT reask', async () => {
     // Generator hangs → idle_timeout fires → abort. canReask is false (timed out),
     // so exactly one sendQuery and the failure names the timeout, not "prose".
@@ -1348,67 +1305,51 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     );
   });
 
-  it.each(['agent', 'loop'] as const)(
-    'fails a structured %s turn whose reply never settled instead of asking a correction',
-    async kind => {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'result', sessionId: 'sid', structuredOutput: { note: 'no done key' } };
-      });
-      const outputFormat = {
-        type: 'object',
-        properties: { done: { type: 'boolean' } },
-        required: ['done'],
-      };
-      const store = createMockStore();
-      await executeDagWorkflow(
-        dagOptions({
-          // The raw mock never settles; the Pi capabilities would otherwise allow a correction.
-          deps: {
-            ...createMockDeps(store),
-            getAgentProvider: provider => ({
-              ...mockGetAgentProviderDag(provider),
-              getCapabilities: () => getProviderCapabilities(provider),
-            }),
-          },
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: {
-            name: 'unsettled-structured',
-            nodes: [
-              kind === 'agent'
-                ? {
-                    id: 'step1',
-                    kind: 'agent',
-                    provider: 'pi',
-                    source: { kind: 'inline', prompt: 'Work.' },
-                    output_format: outputFormat,
-                  }
-                : {
-                    id: 'step1',
-                    kind: 'loop',
-                    provider: 'pi',
-                    output_format: outputFormat,
-                    loop: {
-                      prompt: 'Work.',
-                      fresh_context: false,
-                      max_iterations: 2,
-                      until_field: 'done',
-                    },
-                  },
-            ],
-          },
-          workflowRun: makeWorkflowRun(),
-          workflowProvider: 'pi',
-          config: { ...minimalConfig, assistant: 'pi' },
-        })
-      );
+  it('fails a structured agent turn whose reply never settled instead of asking a correction', async () => {
+    mockSendQueryDag.mockImplementation(async function* () {
+      yield { type: 'result', sessionId: 'sid', structuredOutput: { note: 'no done key' } };
+    });
+    const outputFormat = {
+      type: 'object',
+      properties: { done: { type: 'boolean' } },
+      required: ['done'],
+    };
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        // The raw mock never settles; the Pi capabilities would otherwise allow a correction.
+        deps: {
+          ...createMockDeps(store),
+          getAgentProvider: provider => ({
+            ...mockGetAgentProviderDag(provider),
+            getCapabilities: () => getProviderCapabilities(provider),
+          }),
+        },
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'unsettled-structured',
+          nodes: [
+            {
+              id: 'step1',
+              kind: 'agent',
+              provider: 'pi',
+              source: { kind: 'inline', prompt: 'Work.' },
+              output_format: outputFormat,
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+        workflowProvider: 'pi',
+        config: { ...minimalConfig, assistant: 'pi' },
+      })
+    );
 
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-      const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
-      expect(failed?.data?.failure_kind).toBe('unknown');
-      expect(String(failed?.data?.error)).toContain('without signalling that its turn settled');
-    }
-  );
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+    const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
+    expect(failed?.data?.failure_kind).toBe('unknown');
+    expect(String(failed?.data?.error)).toContain('without signalling that its turn settled');
+  });
 
   it('excludes intermediate nodes with dependents from terminal set (fan-in DAG)', async () => {
     let callCount = 0;

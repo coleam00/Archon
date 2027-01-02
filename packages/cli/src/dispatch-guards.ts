@@ -6,66 +6,33 @@
  * loading, provider registration, `main()` invocation) — so tests can pin
  * their messages in-process instead of paying a full interpreter startup per
  * case. Each guard returns the error message to print before exiting 1, or
- * undefined when the invocation is allowed.
+ * undefined when the invocation is allowed; `rejectInDryRun`, which refuses by
+ * who calls, returns a refusal instead.
  */
 import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
+  CREDENTIAL_COMMANDS,
   DID_YOU_MEAN,
-  DRY_RUN_COMMANDS,
   NO_JSON_REASONS,
+  REPLACED_FLAGS,
   UNADVERTISED_PATHS,
+  WORD_HINTS,
   declaredCommand,
   hasOwnDocument,
   modeOf,
+  openToDryRun,
 } from './accepted-flags';
 import type { CliFlag } from './args';
+import type { CallerRefusal } from './help-table/command-refusals';
 import { type Declarations, operationFlags, operationUsage } from './routes/operator-operations';
-
-/**
- * `workflow signal` continues an existing run in this process: the run it recorded on
- * (`continueSignaledWait`). A continuation keeps its model bindings and needs an
- * execution-capable host. `workflow resume` continues its run in a detached
- * `workflow run --internal-resume-run` owner, so it is not one.
- */
-export function isContinueSubcommand(subcommand: string | undefined): boolean {
-  return subcommand === 'signal';
-}
-
-/** What a continuation keeps from the start of the run, for each `workflow run` flag it refuses. */
-const KEPT_ON_CONTINUE = {
-  model: 'the model bindings',
-  input: 'the inputs',
-  'input-file': 'the inputs',
-  base: 'the base branch',
-} as const;
-
-/**
- * Rejects `workflow run` flags that a subcommand continuing an existing run would otherwise
- * ignore: the run keeps what it started with, so a silently dropped value would mislead.
- */
-export function rejectRunFlagsOnContinue(
-  subcommand: string | undefined,
-  values: Partial<Record<keyof typeof KEPT_ON_CONTINUE, unknown>>
-): string | undefined {
-  if (!isContinueSubcommand(subcommand)) return undefined;
-  for (const [flag, kept] of Object.entries(KEPT_ON_CONTINUE)) {
-    if (values[flag as keyof typeof KEPT_ON_CONTINUE] !== undefined)
-      return (
-        `Error: --${flag} cannot be used when continuing an existing workflow run. ` +
-        `The run keeps ${kept} it started with.`
-      );
-  }
-  return undefined;
-}
 
 /**
  * Refuses the first flag, in argv order, that the mode argv selects does not read (`modeOf`).
  * A command mode names its path and the related flags it does read, or why it has no `--json`;
- * an operation shows its
- * usage, and says why the chat project scope does not apply to it. Words that name no command
- * are left to `rejectWords`.
+ * an operation names the command that replaced the flag, or shows its usage, and says why the
+ * chat project scope does not apply to it. Words that name no command are left to `rejectWords`.
  */
 export function rejectUndeclaredFlag(
   positionals: readonly string[],
@@ -83,7 +50,11 @@ export function rejectUndeclaredFlag(
     const usage = operationUsage(mode.cli);
     if (stray === CHAT_PROJECT_ID_ARG)
       return `--${stray} does not apply to ${noProjectScope ?? "this command: an operation's scope is its input."}\n${usage}`;
-    return `--${stray} does not apply to this command.\n${usage}`;
+    const replacement = REPLACED_FLAGS[mode.path]?.[stray as CliFlag];
+    if (replacement !== undefined)
+      return `--${stray} does not apply to archon ${mode.path} any more. Use: ${replacement}`;
+    const goesWith = selectingFlagHint(stray, mode.path, declarations);
+    return `--${stray} does not apply to this command.${goesWith === '' ? `\n${usage}` : goesWith}`;
   }
   const refusal = `Error: --${stray} does not apply to archon ${mode.path}.`;
   if (stray === 'json')
@@ -95,7 +66,7 @@ export function rejectUndeclaredFlag(
 }
 
 /**
- * Where an operation beside command mode `path` reads `stray`, the flag that selects it and its
+ * Where an operation beside the mode argv selected on `path` reads `stray`, the flag that selects it and its
  * usage: `workflow runs --failed` without the `--since` it goes with.
  */
 function selectingFlagHint(
@@ -139,7 +110,8 @@ export function wordRefusal(
  * Refuses words that name no declared command, at any depth and before anything opens: a
  * mistyped word is reported as unknown wherever it is typed, not as the project gate's refusal,
  * and with `--help` too, so asking for the help of a command never says that it exists. Words
- * after a command that has no subcommands are its own positionals.
+ * after a command that has no subcommands are its own positionals, which `rejectSurplusWord`
+ * counts.
  */
 export function rejectWords(
   positionals: readonly string[],
@@ -160,39 +132,83 @@ export function rejectWords(
 }
 
 /**
- * The refusal of words that name no command, or of a flag the command does not read. A
- * continuation's run flags are refused before other flags, with what the run keeps instead.
+ * Refuses the first word past those the mode argv selects reads (`CommandMode.reads`), which the
+ * command would otherwise ignore. It counts from the mode, not from the declared path:
+ * `isolation cleanup schedule install --days 3` runs the two-word `isolation cleanup`.
+ */
+function rejectSurplusWord(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>,
+  declarations?: Declarations
+): string | undefined {
+  const mode = modeOf(positionals, values, declarations);
+  const word = mode === undefined ? undefined : positionals[mode.reads];
+  if (mode === undefined || word === undefined) return undefined;
+  if (mode.kind === 'operation')
+    return `'${word}' does not apply to this command.\n${operationUsage(mode.cli)}`;
+  const command = hasOwnDocument(mode.path) ? positionals.slice(0, 2).join(' ') : mode.path;
+  const takesCredential = CREDENTIAL_COMMANDS[mode.path];
+  if (takesCredential !== undefined)
+    return (
+      `Error: archon ${command} does not take that many words. The extra one is not repeated here, as it may be a credential. ` +
+      `${takesCredential} If it was a credential, replace it: a command line can end up in a log.`
+    );
+  const hint = WORD_HINTS[mode.path];
+  return `Error: '${word}' does not apply to archon ${command}.${hint === undefined ? '' : ` ${hint}`}`;
+}
+
+/**
+ * The refusal of words that name no command, or of a flag or a word the command does not read.
+ * Flags come before the surplus word, because they select the mode whose words are counted.
  */
 export function rejectFlags(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
   declarations?: Declarations
 ): string | undefined {
-  const continuation = positionals[0] === 'workflow' ? positionals[1] : undefined;
   return (
     rejectWords(positionals, values, declarations) ??
-    rejectRunFlagsOnContinue(continuation, values) ??
-    rejectUndeclaredFlag(positionals, values, declarations)
+    rejectUndeclaredFlag(positionals, values, declarations) ??
+    rejectSurplusWord(positionals, values, declarations)
   );
 }
 
 /**
+ * Detect a request for version output. Treats `--version`, `-V`, and the
+ * single-dash typo `-version` as version flags anywhere in argv. `-v` keeps
+ * its role as the short alias for `--verbose`, except when used alone — then
+ * it falls back to version output to match the convention used by node, npm,
+ * bun, and most other CLIs.
+ */
+export function isVersionRequest(args: readonly string[]): boolean {
+  if (args.length === 1 && args[0] === '-v') return true;
+  return args.some(arg => arg === '--version' || arg === '-V' || arg === '-version');
+}
+
+/**
+ * The refusal of a version request (`isVersionRequest`). It never reaches the parser or the flag
+ * check, so the one flag it reads is checked here as `archon version` checks it.
+ */
+export function rejectVersionFlags(args: readonly string[]): string | undefined {
+  return args.includes('--json') ? rejectFlags(['version'], { json: true }) : undefined;
+}
+
+/**
  * Refuses, for a call made by code that a dry run or a fixture executes, a command that can
- * change the install: an operation not declared `readOnly`, or a command `DRY_RUN_COMMANDS`
- * does not list.
+ * change the install (`openToDryRun`).
  */
 export function rejectInDryRun(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
   declarations?: Declarations
-): string | undefined {
+): CallerRefusal | undefined {
   const mode = modeOf(positionals, values, declarations);
-  const allowed =
-    mode?.kind === 'operation' ? mode.readOnly : DRY_RUN_COMMANDS.includes(mode?.path ?? '');
-  if (allowed) return undefined;
-  return (
-    `Error: archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
-    'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
-    'To test the steps after it, stub the node that calls it.'
-  );
+  if (mode !== undefined && openToDryRun(mode)) return undefined;
+  return {
+    code: 'dry_run',
+    message:
+      `archon ${mode?.path ?? positionals.join(' ')} does not work in a dry run, so nothing was changed. ` +
+      'The call comes from code that a dry run or a fixture executes, and this command can change the install. ' +
+      'To test the steps after it, stub the node that calls it.',
+  };
 }

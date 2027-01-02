@@ -20,19 +20,13 @@ All factories throw `Error` on empty input. Always use these — never pass raw 
 
 ---
 
-## Isolation Request Types (`packages/isolation/src/types.ts`)
+## Isolation Request (`packages/isolation/src/types.ts`)
 
-Five request types, all extending `IsolationRequestBase` (which carries `codebaseId`, `canonicalRepoPath: RepoPath`, optional `description`):
+There is one request type, `IsolationRequest`. The start lanes (`packages/core/src/workflows/resource-start-lanes.ts`) and child runs (`child-isolation-resolver.ts`) build it, and both create the worktree through `createRegisteredWorktree` (`registered-worktree.ts`).
 
-| Type | `workflowType` | Branch Pattern | Usage |
-|------|---------------|---------------|-------|
-| `IssueIsolationRequest` | `'issue'` | `issue-{identifier}` | GitHub issue |
-| `PRIsolationRequest` | `'pr'` | actual PR branch (same-repo) or `pr-{N}-review` (fork) | GitHub PR |
-| `ReviewIsolationRequest` | `'review'` | `review-{identifier}` | PR review workflow |
-| `ThreadIsolationRequest` | `'thread'` | `thread-{8-hex-hash}` | Slack or another chat plugin |
-| `TaskIsolationRequest` | `'task'` | `task-{slugified}` (max 50 chars) | CLI or manual task |
+The branch is the one `taskBranch` names. With none named, it is `archon/task-{slug of the identifier}`, where a slug over 50 characters is cut and ends in a digest (`generatedTaskBranch`).
 
-Every start goes through the operator table's `runStart` and the start drain, which builds only `task` requests (`createRegisteredWorktree` in `packages/core/src/workflows/registered-worktree.ts`). The other request types have no producer left; existing `issue`, `pr` and `thread` rows are still read and cleaned up.
+`createRegisteredWorktree` records every new worktree with `workflow_type` `task`. Records from older versions may carry `issue`, `pr`, `review` or `thread` (`ISOLATION_WORKFLOW_TYPES`); they are still read and cleaned up.
 
 ---
 
@@ -48,7 +42,7 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 ### Execution: `executionLane`
 - A named branch reuses the healthy active worktree on it, whichever start created it (`reusableBranchWorktree` → `findActiveByBranchName`), after refusing one promised to another start or whose HEAD is not that branch.
 - Otherwise `createRegisteredWorktree` cuts one; it registers through `registerWorktree`, which rolls back a failed insert and keeps an adopted worktree on disk.
-- After the lane is laid out, a worktree run whose start named a conversation (only such a run has `conversation_id`) binds its checkout to that conversation (`bindConversationCheckout`, guarded by project; a web run's hidden worker is not bound, so completion releases its worktree as any run's), which is what step 3 reads next time. A checkout a conversation is bound to is the conversation's: neither run completion (`assessCompletedRunWorktree`) nor the on-remote sweep (`checkOnRemoteRemoval`) removes it (`isConversationCheckout`); conversation cleanup and the merged and stale sweeps still do.
+- After the lane is laid out, a worktree run whose start named a conversation (only such a run has `conversation_id`) binds its checkout to that conversation (`bindConversationCheckout`, guarded by project; a web run's hidden worker is not bound, so completion releases its worktree as any run's), which is what step 3 reads next time. A checkout a conversation is bound to is the conversation's: neither run completion (`assessCompletedRunWorktree`, and `assessChildWorktrees` for the children of a completing run) nor the on-remote sweep (`checkOnRemoteRemoval`) removes it (`isConversationCheckout`); conversation cleanup and the merged and stale sweeps still do.
 
 ---
 
@@ -57,20 +51,20 @@ The drain decides a start's lane when it prepares the start, and lays it out whe
 `WorktreeProvider.create(request)` delegates to `createWorktreeEnvironment()`:
 
 **1. Generate names + check adoption**
-- `generateBranchName(request)` → branch name based on request type
+- `generateBranchName(request)` → the branch the request names, or one made from its identifier
 - `getWorktreePath(request, branchName)` → filesystem path
-- `findExisting()` → checks if path already exists or PR branch already has a worktree
+- `findExisting()` → checks if path already exists or, for a task that continues an existing branch, whether any worktree has that branch checked out
 
 **2. Sync workspace**
-- Calls `syncWorkspace(repoPath, baseBranch)` from `@archon/git/repo.ts`
+- Calls `syncWorkspace` for a clone Archon manages and `fetchBaseBranch` for any other repository, both in `packages/git/src/repo.ts`
 - Runs `git fetch origin <branch>` (60s timeout)
-- In an Archon-managed clone, fast-forwards the clone when it is clean, on that branch and only behind; otherwise leaves it, and the run says what work it holds
-- Auto-detects default branch: `symbolic-ref` → `origin/main` → `master`
+- `syncWorkspace` then fast-forwards the clone when it is clean, on that branch and only behind; otherwise leaves it, and the run says what work it holds
+- With no base named, uses the default branch the remote advertises as its `HEAD` (`getDefaultBranch`)
 
 **3. Create worktree**
-- For PRs (same-repo): `git fetch origin prBranch` → `git worktree add path -b prBranch origin/prBranch`
-- For PRs (fork): fetch `refs/pull/{N}/head` → create at SHA → checkout branch
-- For all others: `git worktree add path -b branchName origin/{baseBranch}`
+- A task that continues an existing local branch checks it out as it is, with no fetch or sync (step 2 is skipped)
+- A new branch: `git branch --no-track <branch> <start commit>`, then `git worktree add --lock <path> <branch>`. The start is the request's `fromBranch`, else its `startCommit`, else the base on the remote. A branch that already exists, here or on the remote, is checked out at its head instead
+- A task with `prHead` first fetches the pull request's head when it is not here (`fetchPrHead`), cuts its branch there, and is left detached at the head
 - Before creation: `cleanOrphanDirectoryIfExists()` removes stale non-worktree directories
 
 **4. Copy and link configured files**
@@ -134,7 +128,7 @@ Two entry points for reusing a worktree that already exists:
 
 **Path-based adoption** (inside `WorktreeProvider.create()`):
 - Before any git operations, checks if the expected worktree path already exists
-- Also checks `findWorktreeByBranch()` for PR branch matches
+- For a task that continues an existing branch, also looks for that exact branch among the worktrees git lists (`findRegisteredWorktree`)
 - Returns adopted environment with `metadata: { adopted: true }`
 
 **Named-branch reuse** (in the start drain's `reusableBranchWorktree`):
@@ -155,11 +149,12 @@ Same worktree always gets the same port (deterministic hash).
 
 ## Stale Environment Detection
 
-`isEnvironmentStale(env, staleDays)` in `services/cleanup/scheduled-sweep.ts`:
-1. Check `getLastCommitDate()` (`git log -1 --format=%ci`)
-2. If recent commit exists and within threshold → not stale
-3. Otherwise check `env.created_at` against threshold
-4. Default threshold: 14 days (`STALE_THRESHOLD_DAYS`)
+`services/cleanup/stale-verdict.ts` decides whether age may remove a worktree, for the scheduled sweep and for `archon isolation cleanup --days <n>` (`cleanupStaleWorktree` in `operations/isolation-operations.ts`):
+1. `judgeSweptBranch()` resolves the merge remote, fetches it once per sweep and judges the branch (see "How cleanup decides a branch is merged"). No merge remote → kept
+2. `judgeStaleness(env, verdict, staleDays)`: open PR, failed PR lookup, or unverifiable merge state → kept
+3. Last commit (`getLastCommitDate()`) or `env.created_at` newer than the threshold → not stale
+
+The schedule's threshold is 14 days by default (`STALE_THRESHOLD_DAYS`). `--days` takes its candidates from `findStaleEnvironments()`, which also leaves out worktrees with recent conversation activity, and never removes a merged worktree before it is old.
 
 ---
 
@@ -186,11 +181,15 @@ After environment cleanup: `sessionDb.deleteOldSessions(30)` (session retention)
 
 ### How cleanup decides a branch is merged
 
-`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for the scheduled sweep (`scheduled-sweep.ts`) and the merged cleanup above. It first checks base-branch ancestry and `git cherry` patch equivalence, requiring Git integration to cover both the worktree HEAD and local branch ref where they exist.
+`judgeBranchForRemoval()` in `services/cleanup/merge-verdict.ts` is the shared decision for both cleanups by age (through `judgeSweptBranch()`), the merged cleanup above and `archon isolation complete` (`completion-checks.ts`). It fetches the remote, then asks the Git half in `git-landing.ts`, which `/status` also uses. `landingBases()` picks the bases: the one the worktree was cut from, then the project's. Each is the commit that the remote advertises now, fetched when the clone lacks it, and not the tracking ref. A base that the remote no longer advertises, or that cannot be fetched, is left out as proof, and the reason names it. `/status` reads no remote and uses the tracking refs. `landedByCommits()` checks ancestry and `git cherry` patch equivalence, and one base must cover both the worktree HEAD and local branch ref where they exist.
 
-If Git does not prove integration, cleanup looks up a PR by the local branch name, then discovers candidates through GitHub's commit-to-PR lookup for each existing local tip. This also finds PRs published under a different branch name. One **MERGED PR** must cover every existing local tip: each tip must equal or be an ancestor of that same PR head (`isRevCoveredBy` fetches a missing head). Manual `--include-closed` also accepts a closed but unmerged PR with the same coverage check; scheduled cleanup does not opt in.
+Only when no merged PR exists does `landedByContent()` ask whether merging the branch into a base would change nothing (`readContentLanding` in `packages/git/src/content-landing.ts`, Git 2.38 or newer), which sees a squash of several commits.
 
-A tip past the proving PR head stays: run branch names get reused, and a detached HEAD can hold commits no ref protects. A base inspection or candidate comparison error immediately stops judgment for that environment, retains the worktree, and is reported. Cleanup does not try PR evidence after a base inspection error or later candidates after a comparison error. A failed PR lookup (`UNAVAILABLE`) retains and reports it when Git has not already proved integration; it never counts as merged.
+An open PR, or a PR lookup that could not run, keeps the worktree even when Git proves integration (`readBranchPrEvidence`). Every remote is asked through the forge plugin that serves its host, by the reader the host sets (`services/branch-pull-requests.ts`, implemented in `packages/adapters/src/pull-request-reader.ts`). With no plugin for the host only Git decides, except on a GitHub host, where the worktree is kept and the reason says how to install or map the plugin.
+
+The reader asks for the open PR of the local branch name, then for the PRs that contain each existing local tip (`pr.of-commit`), which also finds PRs published under a different branch name, then for the newest PR of the branch in any state. A plugin without `pr.of-commit` is asked only the first, so there Git alone proves a merge. One **MERGED PR** must cover every existing local tip: each tip must equal or be an ancestor of that same PR head (`isRevCoveredBy` fetches a missing head). Manual `--include-closed` also accepts a closed but unmerged PR with the same coverage check; scheduled cleanup does not opt in.
+
+A tip past the proving PR head stays: run branch names get reused, and a detached HEAD can hold commits no ref protects. A base inspection or candidate comparison error immediately stops judgment for that environment, retains the worktree, and is reported. Cleanup does not try PR evidence after a base inspection error or later candidates after a comparison error. A failed PR lookup (`UNAVAILABLE`) retains and reports it; it never counts as merged.
 
 ---
 
@@ -203,7 +202,7 @@ A tip past the proving PR head stays: run branch names get reused, and a detache
 | Low-level worktree ops | `packages/git/src/worktree.ts` |
 | Branch ops | `packages/git/src/branch.ts` |
 | Repo ops (sync, clone) | `packages/git/src/repo.ts` |
-| Isolation request types | `packages/isolation/src/types.ts` |
+| Isolation request type | `packages/isolation/src/types.ts` |
 | `IIsolationStore` interface | `packages/isolation/src/store.ts` |
 | Factory / singleton | `packages/isolation/src/factory.ts` |
 | Start lanes | `packages/core/src/workflows/resource-start-lanes.ts` |

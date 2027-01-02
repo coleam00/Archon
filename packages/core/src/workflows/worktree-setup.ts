@@ -1,5 +1,4 @@
 import type { resolveWorkflowGithubEnvironment } from '@archon/workflows/run-credential-env';
-import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
@@ -27,7 +26,6 @@ import {
   type RawSubprocessRejection,
 } from '@archon/workflows/subprocess';
 import { logWorktreeSetup } from '@archon/workflows/logger';
-import type { CapturedSourceOwner, PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { WorkflowEnvironment, WorkflowDeps } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeSetupEvent } from '@archon/workflows/schemas/worktree-setup';
@@ -40,8 +38,7 @@ export type WorktreeSetupDeps = Parameters<typeof resolveWorkflowGithubEnvironme
 };
 
 type SetupRetention =
-  | { standalone: true }
-  | { logDir: string; workflowRunId: string; label: string };
+  { standalone: true } | { logDir: string; workflowRunId: string; label: string };
 type SetupAttribution = { parentNodeId: string; childIndex: number };
 type SetupFailureKind = WorktreePostCreateError['failureKind'];
 
@@ -78,7 +75,7 @@ async function standaloneSetupGitEnvironment(
   environment: WorkflowEnvironment
 ): Promise<WorkflowEnvironment> {
   // Loaded on call, so importing setup does not load the store adapter and its database modules.
-  const { registeredGitHubAppAuth } = await import('./store-adapter');
+  const { registeredGitHubAppAuth } = await import('../github-auth/process-app');
   if (!registeredGitHubAppAuth()) return environment;
   const helperEnv = archonCredentialHelperEnv(installCredentialHelperScript(), {
     ...process.env,
@@ -330,38 +327,4 @@ export async function loadWorktreeConfig(repoPath: string): Promise<WorktreeCrea
     );
   }
   return merged;
-}
-
-export async function retainSetupRunSource(
-  deps: WorkflowDeps,
-  run: WorkflowRun,
-  source: PreparedWorkflowSource,
-  owner: CapturedSourceOwner,
-  cwd: string,
-  codebaseId?: string
-): Promise<PreparedWorkflowSource> {
-  const { finalizeWorkflowSource } = await import('@archon/workflows/run-source');
-  const finalized = await finalizeWorkflowSource(deps, source, { cwd, codebaseId });
-  owner.hold(finalized);
-  await recordSetupRunSource(deps, run, finalized);
-  owner.adopt();
-  return finalized;
-}
-
-/**
- * Write the source pointer onto a run created before its worktree. The executor keeps a
- * recorded source as-is, so a caller that changes the source origin after isolation (a
- * checkout-branch adoption) must record it again here.
- */
-export async function recordSetupRunSource(
-  deps: WorkflowDeps,
-  run: WorkflowRun,
-  source: PreparedWorkflowSource
-): Promise<void> {
-  const { preparedWorkflowSourceRecord } = await import('@archon/workflows/run-source');
-  const record = preparedWorkflowSourceRecord(source);
-  await deps.store.updateWorkflowRun(run.id, {
-    metadata: { [WORKFLOW_SOURCE_METADATA_KEY]: record },
-  });
-  run.metadata = { ...run.metadata, [WORKFLOW_SOURCE_METADATA_KEY]: record };
 }

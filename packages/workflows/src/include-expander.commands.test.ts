@@ -1,14 +1,12 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDefinition } from './schemas';
-import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
 import {
   wf,
   mapOf,
   nodeById,
   composedBindings,
-  compiledLoopPrompt,
-  loopGroupNodes,
+  loopOf,
   inlinePrompt,
 } from './include-expander.fixtures';
 import { commandBodies } from './test-utils';
@@ -303,26 +301,8 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     });
   });
 
-  test('materializes loop.command and binds its declared include input', () => {
-    const block = wf('loopblk', [
-      { id: 'repeat', loop: { command: 'loop-cmd', until_bash: 'true', max_iterations: 1 } },
-    ]);
-    block.inputs = { scope: { required: true } };
-    const parent = wf('parent', [{ id: 'inc', include: 'loopblk', with: { scope: 'prod' } }]);
-    const { workflows, errors } = expandWorkflowIncludes(
-      mapOf(block, parent),
-      commandBodies([['loop-cmd', 'Review $INPUTS.scope.']])
-    );
-    expect(errors).toHaveLength(0);
-    const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
-    expect(compiledLoopPrompt(repeat)).toBe('Review prod.');
-    expect(repeat && 'loop' in repeat ? repeat.loop.command : undefined).toBe('loop-cmd');
-  });
-
-  test('binds a declared include input named output in a loop command', () => {
-    const block = wf('loop-output-block', [
-      { id: 'repeat', loop: { command: 'loop-output-cmd', until_bash: 'true', max_iterations: 1 } },
-    ]);
+  test('binds a declared include input named output in a command', () => {
+    const block = wf('loop-output-block', [{ id: 'repeat', command: 'loop-output-cmd' }]);
     block.inputs = { output: { required: true } };
     const parent = wf('parent', [
       { id: 'inc', include: 'loop-output-block', with: { output: 'bound value' } },
@@ -332,44 +312,24 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       commandBodies([['loop-output-cmd', 'Review $INPUTS.output.']])
     );
     expect(errors).toHaveLength(0);
-    expect(compiledLoopPrompt(nodeById(workflows.get('parent')!, 'inc__repeat'))).toBe(
+    expect(inlinePrompt(nodeById(workflows.get('parent')!, 'inc__repeat'))).toBe(
       'Review bound value.'
     );
   });
 
-  // Discovery refuses the workflow at admission (`emptyCommandProblems`); expansion keeps
-  // the compiled error so a run admitted earlier still fails at the loop's first turn.
-  test('keeps a whitespace-only loop command as an actionable compiled error', () => {
-    const block = wf('empty-loop-block', [
-      { id: 'repeat', loop: { command: 'empty-loop-cmd', until_bash: 'true', max_iterations: 1 } },
-    ]);
-    const parent = wf('parent', [{ id: 'inc', include: 'empty-loop-block' }]);
-    const { workflows, errors } = expandWorkflowIncludes(
-      mapOf(block, parent),
-      commandBodies([['empty-loop-cmd', '  \n\t']])
-    );
-    expect(errors).toHaveLength(0);
-    const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
-    const compiled =
-      repeat && 'loop' in repeat
-        ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
-        : undefined;
-    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
-  });
-
-  test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {
+  test('materializes a loop body command and namespaces an enclosing top-level ref', () => {
     const block = wf('nested-loopblk', [
       { id: 'seed', bash: 'echo seed' },
       {
         id: 'group',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'nested-loop-cmd', until_bash: 'true', max_iterations: 1 },
+              command: 'nested-loop-cmd',
             },
           ],
         },
@@ -381,24 +341,24 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       commandBodies([['nested-loop-cmd', 'Read $seed.output and continue.']])
     );
     expect(errors).toHaveLength(0);
-    const group = nodeById(workflows.get('parent')!, 'inc__group');
-    const repeat = loopGroupNodes(group)?.[0];
-    expect(compiledLoopPrompt(repeat)).toBe('Read $inc__seed.output and continue.');
+    const loop = nodeById(workflows.get('parent')!, 'inc__group');
+    const repeat = loopOf(loop)?.nodes[0];
+    expect(inlinePrompt(repeat)).toBe('Read $inc__seed.output and continue.');
   });
 
-  test('materializes a command inside a second-level nested loop group', () => {
+  test('materializes a command inside a second-level nested loop', () => {
     const block = wf('deep-command-block', [
       { id: 'seed', bash: 'echo seed' },
       {
         id: 'outer',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'inner',
-              loop_group: {
+              loop: {
                 until_bash: 'true',
                 max_iterations: 1,
                 nodes: [{ id: 'review', command: 'deep-command' }],
@@ -416,22 +376,22 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
     expect(errors).toHaveLength(0);
     const outer = nodeById(workflows.get('parent')!, 'inc__outer');
-    const inner = loopGroupNodes(outer)?.[0];
-    const review = loopGroupNodes(inner)?.[0];
+    const inner = loopOf(outer)?.nodes[0];
+    const review = loopOf(inner)?.nodes[0];
     expect(inlinePrompt(review) ?? '').toBe('Read $inc__seed.output and continue.');
   });
 
-  test('binds an include input in a nested loop command', () => {
+  test('binds an include input in a loop body command', () => {
     const block = wf('nested-input-loopblk', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'nested-input-cmd', until_bash: 'true', max_iterations: 1 },
+              command: 'nested-input-cmd',
             },
           ],
         },
@@ -446,16 +406,16 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       commandBodies([['nested-input-cmd', 'Review $INPUTS.scope.']])
     );
     expect(errors).toHaveLength(0);
-    const group = nodeById(workflows.get('parent')!, 'inc__group');
-    const repeat = loopGroupNodes(group)?.[0];
-    expect(compiledLoopPrompt(repeat)).toBe('Review prod.');
+    const loop = nodeById(workflows.get('parent')!, 'inc__group');
+    const repeat = loopOf(loop)?.nodes[0];
+    expect(inlinePrompt(repeat)).toBe('Review prod.');
   });
 
-  test('passes when a nested loop command file references a local body node', () => {
+  test('passes when a loop body command file references a local body node', () => {
     const block = wf('nested-local-loopblk', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
@@ -463,7 +423,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
             {
               id: 'repeat',
               depends_on: ['seed'],
-              loop: { command: 'nested-local-cmd', until_bash: 'true', max_iterations: 1 },
+              command: 'nested-local-cmd',
             },
           ],
         },
@@ -493,31 +453,20 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       { id: 'open', bash: 'echo 42', depends_on: ['prep'] },
     ]);
 
-  test('names the include primary sink in top-level command and loop.command bodies', () => {
+  test('names the include primary sink in a top-level command body', () => {
     const block = wf('deliver', [
       { id: 'pr', include: 'open-pr' },
       { id: 'check', command: 'check-ci', depends_on: ['pr'] },
-      {
-        id: 'retry',
-        depends_on: ['pr'],
-        loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
-      },
     ]);
     const parent = wf('ship', [{ id: 'deliver', include: 'deliver' }]);
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(leaf(), block, parent),
-      commandBodies([
-        ['check-ci', 'Check CI for $pr.output and PR $pr.output.number.'],
-        ['retry-ci', 'Retry CI for $pr.output.'],
-      ])
+      commandBodies([['check-ci', 'Check CI for $pr.output and PR $pr.output.number.']])
     );
     expect(errors).toEqual([]);
     const ship = workflows.get('ship')!;
     expect(inlinePrompt(nodeById(ship, 'deliver__check'))).toBe(
       'Check CI for $deliver__pr__open.output and PR $deliver__pr__open.output.number.'
-    );
-    expect(compiledLoopPrompt(nodeById(ship, 'deliver__retry'))).toBe(
-      'Retry CI for $deliver__pr__open.output.'
     );
   });
 
@@ -527,7 +476,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       {
         id: 'fix',
         depends_on: ['pr'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 2,
           nodes: [
@@ -545,7 +494,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       ])
     );
     expect(errors).toEqual([]);
-    const ci = loopGroupNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
+    const ci = loopOf(nodeById(workflows.get('ship')!, 'deliver__fix'))?.nodes.find(
       node => node.id === 'ci'
     );
     expect(inlinePrompt(ci)).toBe(
@@ -557,7 +506,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
     const block = wf('deliver', [
       {
         id: 'fix',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 2,
           nodes: [
@@ -573,7 +522,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       commandBodies([['check-ci', 'Check PR $INPUTS.bound.']])
     );
     expect(errors).toEqual([]);
-    const ci = loopGroupNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
+    const ci = loopOf(nodeById(workflows.get('ship')!, 'deliver__fix'))?.nodes.find(
       node => node.id === 'ci'
     );
     expect(inlinePrompt(ci)).toBe('Check PR $INPUTS.bound.');
@@ -582,19 +531,19 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
 });
 
 describe('nested command metadata', () => {
-  test('preserves a nested compiled loop command across three-level composition', () => {
+  test('preserves a loop body command across three-level composition', () => {
     const leaf = wf('leaf-loop', [
       { id: 'seed', bash: 'echo seed' },
       {
         id: 'group',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
             {
               id: 'repeat',
-              loop: { command: 'leaf-loop-command', until_bash: 'true', max_iterations: 1 },
+              command: 'leaf-loop-command',
             },
           ],
         },
@@ -612,9 +561,9 @@ describe('nested command metadata', () => {
     );
 
     expect(errors).toHaveLength(0);
-    const group = nodeById(workflows.get('parent')!, 'outer__inner__group');
-    const repeat = loopGroupNodes(group)?.[0];
-    expect(compiledLoopPrompt(repeat)).toBe(
+    const loop = nodeById(workflows.get('parent')!, 'outer__inner__group');
+    const repeat = loopOf(loop)?.nodes[0];
+    expect(inlinePrompt(repeat)).toBe(
       'Use $outer__inner__seed.output with bound value and continue.'
     );
   });

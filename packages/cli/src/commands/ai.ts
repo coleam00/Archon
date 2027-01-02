@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { buildTierRows, printTierList } from './ai-tier-output';
 import { missingProviderMessage } from '@archon/provider-contract';
 /**
@@ -43,9 +44,7 @@ import {
   SUBSCRIPTION_PROVIDERS,
   loadConfig,
   getUserAiPrefs,
-  isEffortRung,
   type TiersPatch,
-  type EffortRung,
   type DroppedUserAiPrefs,
   type UserAiPrefs,
 } from '@archon/core';
@@ -53,16 +52,17 @@ import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
 import {
   aliasNameError,
   buildAiProfile,
+  checkPresetEntry,
   isTierName as isTierNameStrict,
-  validEffortsForProvider,
+  TIER_NAMES,
 } from '@archon/workflows/model-validation';
 import type { TierName, RawAliasEntry } from '@archon/workflows/model-validation';
-import { listProviderAttemptHolders } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
 import { findUserByPlatformIdentity } from '@archon/core/db/users';
 import { requireCliUserId, resolveCliUser } from '../utils/cli-user';
 import { cliWriters } from '../utils/cli-writers';
 import type { PlainExit } from '../utils/exit-codes';
+import { WrongUse } from '../utils/wrong-use';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -86,13 +86,10 @@ function resolveVendorArg(provider: string): string {
   return vendor;
 }
 
-/** The credential name `--name` gives, or null (with the message printed) when it is missing or not valid. */
-function credentialName(name: string | undefined, usage: string): string | null {
-  if (name === undefined) {
-    console.error(`Usage: ${usage}`);
-    console.error('Every stored credential has a name, such as --name work.');
-    return null;
-  }
+/** The credential name `--name` gives, or null (with the message printed) when it is not valid. */
+function credentialName(name: string | undefined): string | null {
+  if (name === undefined)
+    throw new WrongUse('Every stored credential has a name, such as --name work.');
   const error = credentialNameError(name);
   if (error) {
     console.error(error);
@@ -110,18 +107,13 @@ export async function aiKeySetCommand(
   provider: string | undefined,
   nameArg: string | undefined
 ): Promise<PlainExit> {
-  const usage = 'archon ai key set <vendor> --name <name>';
-  if (!provider) {
-    console.error(`Usage: ${usage}`);
-    console.error(`Vendors: ${knownProvidersList()}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse(`Vendors: ${knownProvidersList()}`);
   const vendor = resolveVendorArg(provider);
   if (!isConnectableVendor(vendor)) {
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const name = credentialName(nameArg, usage);
+  const name = credentialName(nameArg);
   if (name === null) return 1;
 
   const apiKey = await readSecret('API key', vendor);
@@ -147,11 +139,7 @@ export async function aiLogoutCommand(
   provider: string | undefined,
   nameArg: string | undefined
 ): Promise<PlainExit> {
-  const usage = 'archon ai logout <vendor> --name <name>';
-  if (!provider) {
-    console.error(`Usage: ${usage}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse();
   // Guard typos consistently with `key set` — a misspelled provider should be a
   // visible error, not a no-op.
   const vendor = resolveVendorArg(provider);
@@ -159,10 +147,7 @@ export async function aiLogoutCommand(
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  if (nameArg === undefined) {
-    console.error(`Usage: ${usage}`);
-    return 1;
-  }
+  if (nameArg === undefined) throw new WrongUse();
   try {
     if (!(await cliWriters.removeCredential(vendor, nameArg))) {
       console.error(`No ${vendor} credential is stored as '${nameArg}'.`);
@@ -213,14 +198,9 @@ export async function aiLoginCommand(
   providerArg: string | undefined,
   options: { name?: string; token?: boolean } = {}
 ): Promise<PlainExit> {
-  const usage = 'archon ai login <vendor> --name <name> [--token]';
-  if (!providerArg) {
-    console.error(`Usage: ${usage}`);
-    console.error(`Subscription providers: ${subscriptionProvidersList()}`);
-    return 1;
-  }
+  if (!providerArg) throw new WrongUse(`Subscription providers: ${subscriptionProvidersList()}`);
   const provider = resolveVendorArg(providerArg);
-  const name = credentialName(options.name, usage);
+  const name = credentialName(options.name);
   if (name === null) return 1;
   if (options.token) return await importSetupToken(provider, name);
   if (!SUBSCRIPTION_PROVIDERS.has(provider)) {
@@ -347,36 +327,6 @@ function registeredProvidersList(): string {
     .join(', ');
 }
 
-/** Validate provider + effort for a tier/alias entry; prints and returns false on error. */
-function validateEntryInputs(
-  provider: string,
-  effort: string | undefined
-): effort is EffortRung | undefined {
-  if (!isRegisteredProvider(provider)) {
-    console.error(missingProviderMessage(providerRegistry, provider));
-    return false;
-  }
-  if (effort !== undefined && !isEffortRung(effort)) {
-    console.error(`Invalid effort '${effort}'.`);
-    return false;
-  }
-  if (effort !== undefined) {
-    const validEfforts = validEffortsForProvider(providerRegistry, provider);
-    if (validEfforts === null) {
-      console.error(`Provider '${provider}' does not support effort.`);
-      return false;
-    }
-    if (!validEfforts.includes(effort)) {
-      console.error(
-        `Invalid effort '${effort}' for provider '${provider}'. ` +
-          `Valid: ${validEfforts.join(', ')}.`
-      );
-      return false;
-    }
-  }
-  return true;
-}
-
 /** Name the stored entries a user-scope write removed because they were not valid. */
 function reportDropped(column: 'tiers' | 'aliases', dropped: DroppedUserAiPrefs | undefined): void {
   if (!dropped) return;
@@ -397,14 +347,14 @@ export async function aiTierSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier) || !provider || !model) {
-    console.error(
-      'Usage: archon ai tier set <small|medium|large> <provider> <model> [--effort <effort>] [--scope user|install]'
-    );
+  if (!isTierName(tier) || !provider || !model)
+    throw new WrongUse(`Pass a tier (${TIER_NAMES.join(', ')}), a provider and a model.`);
+  const checked = checkPresetEntry(providerRegistry, `tier '${tier}'`, { provider, model, effort });
+  if (!checked.ok) {
+    console.error(checked.error);
     return 1;
   }
-  if (!validateEntryInputs(provider, effort)) return 1;
-  const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  const { entry } = checked;
   let dropped: DroppedUserAiPrefs | undefined;
   // Outside the try: a missing identity reaches run-cli's error report, not this command's catch.
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
@@ -437,10 +387,7 @@ export async function aiTierUnsetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!isTierName(tier)) {
-    console.error('Usage: archon ai tier unset <small|medium|large> [--scope user|install]');
-    return 1;
-  }
+  if (!isTierName(tier)) throw new WrongUse(`The tier is one of: ${TIER_NAMES.join(', ')}.`);
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
     if (cliId !== undefined) {
@@ -462,6 +409,10 @@ export async function aiTierUnsetCommand(
         builtIn = buildAiProfile(config.assistant).aliases[tier];
       } catch (err) {
         getLog().warn({ err: err as Error, tier }, 'cli.ai_tier_unset_default_lookup_failed');
+        console.log(
+          `✓ Unset tier '${tier}'. Its built-in default could not be read: ${(err as Error).message}`
+        );
+        return 0;
       }
       console.log(
         builtIn
@@ -484,54 +435,54 @@ export async function aiTierUnsetCommand(
 async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
   const user = await resolveCliUser(cliId => findUserByPlatformIdentity('cli', cliId));
   if (user.kind === 'unidentified') return {};
+  let cause: Error;
   if (user.kind === 'user') {
     try {
       return await getUserAiPrefs(user.userId);
     } catch (err) {
-      getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
+      cause = err as Error;
+      getLog().warn({ err: cause }, 'cli.ai_user_prefs_read_failed');
     }
-  }
-  // An unresolved lookup was already warned by resolveCliUser.
+  } else cause = user.error;
   // Visible notice so the listing isn't mistaken for "you have no overrides".
-  console.error('(could not read your per-user prefs — showing install config only)');
+  console.error(
+    `(could not read your per-user prefs, showing install config only: ${cause.message})`
+  );
   return {};
 }
 
 /** `archon ai tier list [--json]` — show install + per-user scopes and the effective value. */
 export async function aiTierListCommand(json?: boolean): Promise<PlainExit> {
+  const config = await loadConfig();
+  const configured = config.tiers ?? {};
+  const userPrefs = await readUserPrefsBestEffort();
+  const userTiers = userPrefs.tiers ?? {};
+  const effectiveAssistant = userPrefs.defaultProvider ?? config.assistant;
+  // No options → just the built-in tier-defaults for the default provider.
+  // Degrade like the route's `tierDefaultsFor` (buildAiProfile ~never throws
+  // with no aliases, but a defaults lookup must not fail the whole listing).
+  let defaults: Record<string, RawAliasEntry> = {};
   try {
-    const config = await loadConfig();
-    const configured = config.tiers ?? {};
-    const userPrefs = await readUserPrefsBestEffort();
-    const userTiers = userPrefs.tiers ?? {};
-    const effectiveAssistant = userPrefs.defaultProvider ?? config.assistant;
-    // No options → just the built-in tier-defaults for the default provider.
-    // Degrade like the route's `tierDefaultsFor` (buildAiProfile ~never throws
-    // with no aliases, but a defaults lookup must not fail the whole listing).
-    let defaults: Record<string, RawAliasEntry> = {};
-    try {
-      defaults = buildAiProfile(effectiveAssistant).aliases;
-    } catch (err) {
-      getLog().warn({ err: err as Error }, 'cli.ai_tier_list_defaults_failed');
-    }
-    const rows = buildTierRows(configured, userTiers, defaults);
-
-    if (json) {
-      await writeJsonLine({
-        defaultAssistant: config.assistant ?? null,
-        userDefaultAssistant: userPrefs.defaultProvider ?? null,
-        tiers: rows,
-      });
-      return 0;
-    }
-
-    printTierList(config.assistant, userPrefs.defaultProvider, rows);
-    return 0;
+    defaults = buildAiProfile(effectiveAssistant).aliases;
   } catch (err) {
-    getLog().error({ err: err as Error }, 'cli.ai_tier_list_failed');
-    console.error(`✗ Failed to list tiers: ${(err as Error).message}`);
-    return 1;
+    getLog().warn({ err: err as Error }, 'cli.ai_tier_list_defaults_failed');
+    tellOperator(
+      `The built-in tier defaults could not be read, so none are listed: ${(err as Error).message}`
+    );
   }
+  const rows = buildTierRows(configured, userTiers, defaults);
+
+  if (json) {
+    await writeJsonLine({
+      defaultAssistant: config.assistant ?? null,
+      userDefaultAssistant: userPrefs.defaultProvider ?? null,
+      tiers: rows,
+    });
+    return 0;
+  }
+
+  printTierList(config.assistant, userPrefs.defaultProvider, rows);
+  return 0;
 }
 
 /** `archon ai alias set <@name> <provider> <model> [--effort <e>] [--scope user|install]` */
@@ -544,19 +495,23 @@ export async function aiAliasSetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!name || !provider || !model) {
-    console.error(
-      'Usage: archon ai alias set <@name> <provider> <model> [--effort <effort>] [--scope user|install]'
-    );
-    return 1;
-  }
+  if (!name || !provider || !model)
+    throw new WrongUse('Pass a name such as @fast, a provider and a model.');
   const nameError = aliasNameError(name);
   if (nameError !== null) {
     console.error(nameError);
     return 1;
   }
-  if (!validateEntryInputs(provider, effort)) return 1;
-  const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  const checked = checkPresetEntry(providerRegistry, `alias '${name}'`, {
+    provider,
+    model,
+    effort,
+  });
+  if (!checked.ok) {
+    console.error(checked.error);
+    return 1;
+  }
+  const { entry } = checked;
   let dropped: DroppedUserAiPrefs | undefined;
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
@@ -586,10 +541,7 @@ export async function aiAliasUnsetCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!name) {
-    console.error('Usage: archon ai alias unset <@name> [--scope user|install]');
-    return 1;
-  }
+  if (!name) throw new WrongUse();
   const cliId = resolvedScope === 'user' ? requireCliUserId() : undefined;
   try {
     if (cliId !== undefined) {
@@ -611,46 +563,38 @@ export async function aiAliasUnsetCommand(
 
 /** `archon ai alias list [--json]` — install (merged repo>global) + per-user aliases. */
 export async function aiAliasListCommand(json?: boolean): Promise<PlainExit> {
-  try {
-    const config = await loadConfig();
-    const installAliases = config.aliases ?? {};
-    const userPrefs = await readUserPrefsBestEffort();
-    const userAliases = userPrefs.aliases ?? {};
-    const names = [
-      ...new Set([...Object.keys(installAliases), ...Object.keys(userAliases)]),
-    ].sort();
-    const rows = names.map(name => ({
-      name,
-      install: installAliases[name] ?? null,
-      user: userAliases[name] ?? null,
-      effective: userAliases[name] ?? installAliases[name] ?? null,
-    }));
+  const config = await loadConfig();
+  const installAliases = config.aliases ?? {};
+  const userPrefs = await readUserPrefsBestEffort();
+  const userAliases = userPrefs.aliases ?? {};
+  const names = [...new Set([...Object.keys(installAliases), ...Object.keys(userAliases)])].sort();
+  const rows = names.map(name => ({
+    name,
+    install: installAliases[name] ?? null,
+    user: userAliases[name] ?? null,
+    effective: userAliases[name] ?? installAliases[name] ?? null,
+  }));
 
-    if (json) {
-      await writeJsonLine({ aliases: rows });
-      return 0;
-    }
-
-    if (rows.length === 0) {
-      console.log(
-        'No @custom aliases configured. Add one with: archon ai alias set <@name> <provider> <model>'
-      );
-      return 0;
-    }
-    console.log('Model aliases:');
-    for (const r of rows) {
-      const e = r.effective;
-      if (!e) continue;
-      const eff = e.effort ? ` (effort: ${e.effort})` : '';
-      const scopeLabel = r.user ? ' [just you]' : '';
-      console.log(`  ${r.name.padEnd(12)} ${e.provider}/${e.model}${eff}${scopeLabel}`);
-    }
+  if (json) {
+    await writeJsonLine({ aliases: rows });
     return 0;
-  } catch (err) {
-    getLog().error({ err: err as Error }, 'cli.ai_alias_list_failed');
-    console.error(`✗ Failed to list aliases: ${(err as Error).message}`);
-    return 1;
   }
+
+  if (rows.length === 0) {
+    console.log(
+      'No @custom aliases configured. Add one with: archon ai alias set <@name> <provider> <model>'
+    );
+    return 0;
+  }
+  console.log('Model aliases:');
+  for (const r of rows) {
+    const e = r.effective;
+    if (!e) continue;
+    const eff = e.effort ? ` (effort: ${e.effort})` : '';
+    const scopeLabel = r.user ? ' [just you]' : '';
+    console.log(`  ${r.name.padEnd(12)} ${e.provider}/${e.model}${eff}${scopeLabel}`);
+  }
+  return 0;
 }
 
 /**
@@ -685,11 +629,7 @@ export async function aiDefaultCommand(
 ): Promise<PlainExit> {
   const resolvedScope = parsePrefsScope(scope);
   if (resolvedScope === null) return 1;
-  if (!provider) {
-    console.error('Usage: archon ai default <provider> [<model>] [--scope user|install]');
-    console.error(`Providers: ${registeredProvidersList()}`);
-    return 1;
-  }
+  if (!provider) throw new WrongUse(`Providers: ${registeredProvidersList()}`);
   if (!isRegisteredProvider(provider)) {
     console.error(missingProviderMessage(providerRegistry, provider));
     return 1;
@@ -719,30 +659,6 @@ export async function aiDefaultCommand(
     console.error(`✗ ${(err as Error).message}`);
     return 1;
   }
-}
-
-/**
- * List provider-attempt slot holders. A holder whose owner is on another host cannot
- * be proven dead from here, so it stays held until `archon capacity release --attempt <id>`.
- */
-export async function aiCapacityListCommand(json?: boolean): Promise<PlainExit> {
-  const holders = await listProviderAttemptHolders();
-  if (json) {
-    await writeJsonLine({ holders });
-    return 0;
-  }
-  if (holders.length === 0) {
-    console.log('No provider attempts hold capacity.');
-    return 0;
-  }
-  console.log('Provider attempts holding capacity:');
-  for (const h of holders) {
-    const owner = h.owner
-      ? `${h.owner.host} pid ${String(h.owner.pid)} (${h.ownerOnThisHost ? 'this host' : 'another host'})`
-      : h.invalidOwner;
-    console.log(`  ${h.provider.padEnd(10)} ${h.attemptId}  ${owner} since ${h.acquiredAt}`);
-  }
-  return 0;
 }
 
 async function setAndReportInstallDefault(

@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import {
   declaredOutputPathsSchema,
   rootOutputFields,
@@ -83,6 +84,8 @@ export const serializedNodeDataSchema = z.object({
   prior_output_spill_path: z.string().optional(),
   prior_structured_output: z.unknown().optional(),
   invalidating_deps: z.array(z.string()).optional(),
+  /** `node_prior_cache_invalidated`: an operator's rerun asked for it. */
+  requested_by: z.literal('operator').optional(),
   aggregate: z.boolean().optional(),
   iteration: z.number().optional(),
   /** `node_retry_scheduled`: the authored node id, the retry class, the one-based retry
@@ -92,6 +95,16 @@ export const serializedNodeDataSchema = z.object({
   retry_attempt: z.number().optional(),
   max_retries: z.number().optional(),
   delay_ms: z.number().optional(),
+  /** `node_retry_scheduled` of an agent attempt: what became of the checkout (`CheckoutRecovery`).
+   * Plain strings, so a binary reads a code another version wrote. */
+  checkout_recovery: z
+    .object({
+      outcome: z.string(),
+      branch: z.string().optional(),
+      reason: z.string().optional(),
+      detail: z.string().optional(),
+    })
+    .optional(),
   output_type: z.string().optional(),
   status: z.string().optional(),
   maxIterations: z.number().optional(),
@@ -141,7 +154,10 @@ export const NODE_REPLAY_EVENT_TYPES = {
   // #2402: a cached prior success thrown away because a dependency re-executed during
   // this resume (an `always_run: true` upstream, or any dep that re-ran with fresh output).
   // `data.prior_output` is the stale cached value; `data.invalidating_deps` lists the
-  // upstream node ids whose current output no longer matches the prior snapshot. Absence
+  // upstream node ids whose current output no longer matches the prior snapshot. An
+  // operator's rerun writes it too, in the resume's claim (`resumeTransition`): that row has
+  // `data.requested_by` and no `reason` or `prior_output`, and its `data.invalidating_deps` are
+  // the dependencies that run again with it, none for a step the operator named. Absence
   // never implies the cache was honored: a skipped node only writes `replayed`.
   invalidated: 'node_prior_cache_invalidated',
   reset: 'node_always_run_reset',
@@ -189,19 +205,6 @@ export type SerializedDeferredNodeUsageEvent = Omit<SerializedNodeEvent, 'event_
   data: z.infer<typeof serializedDeferredNodeUsageDataSchema>;
 };
 
-export function serializeDeferredNodeUsage(
-  record: NodeExecutionRecord
-): SerializedDeferredNodeUsageEvent {
-  const serialized = serializeNodeStateRecord(record);
-  const data = serializedDeferredNodeUsageDataSchema.parse(serialized.data);
-  return {
-    workflow_run_id: serialized.workflow_run_id,
-    step_name: serialized.step_name,
-    event_type: DEFERRED_NODE_USAGE_EVENT_TYPE,
-    data,
-  };
-}
-
 function outputFields(
   output: ExecutionOutput
 ): Pick<
@@ -246,7 +249,7 @@ export function persistedOutputContract(
 
 /**
  * Whether a node row's spend is its own, or a restatement of spend rows the same run
- * already carries. `accounting` is the seam: a `loop_group` roll-up sums its body rows, a
+ * already carries. `accounting` is the seam: a loop's roll-up sums its body rows, a
  * composed fan-out wrapper sums its instances, an instance terminal sums its own leaves,
  * and an amendment re-states the attempt it amends. `serializeNodeStateRecord` marks every
  * of them `aggregate: true`, and the resume fold skips a marked row because its scope's
@@ -304,10 +307,12 @@ function serializeCacheDecision({ node, cache }: NodeCacheRecord): SerializedNod
         event_type: NODE_REPLAY_EVENT_TYPES.invalidated,
         data: {
           node,
-          ...priorOutputFields(cache.prior),
-          reason: 'stale_dependency',
+          ...(cache.prior !== undefined ? priorOutputFields(cache.prior) : {}),
+          ...(cache.requestedBy === undefined
+            ? { reason: 'stale_dependency' as const }
+            : { requested_by: cache.requestedBy }),
           invalidating_deps: cache.invalidatingDeps,
-          ...(cache.prior.structured !== undefined
+          ...(cache.prior?.structured !== undefined
             ? { prior_structured_output: cache.prior.structured }
             : {}),
         },
@@ -378,7 +383,7 @@ function usageFields(record: NodeExecutionRecord): SerializedNodeData {
   const { node, binding, timing, spend } = record;
   return {
     ...(timing.durationMs !== undefined ? { duration_ms: timing.durationMs } : {}),
-    ...(spend.tokens.source === 'provider' && node.kind !== 'loop_group'
+    ...(spend.tokens.source === 'provider' && node.kind !== STORED_LOOP_KIND
       ? { tokens: spend.tokens.value }
       : {}),
     ...(spend.costUsd.source === 'provider' ? { cost_usd: spend.costUsd.value } : {}),
@@ -490,11 +495,16 @@ export type NodeExecutionResult = NodeOutput & {
   tokens?: TokenUsage;
   tokensUnknown?: boolean;
   loopIterations?: number;
+  /** The turn `sessionId` ended on. In memory only: a run resume reads it from the checkpoint. */
+  turnId?: string;
 };
+
+/** What a completed agent turn says about its session beyond the durable record. */
+export type SessionContinuation = Pick<NodeExecutionResult, 'turnId'> & { resumed?: boolean };
 
 export function serializeNodeOutput(
   record: NodeExecutionRecord,
-  continuation: { resumed?: boolean } = {}
+  continuation: SessionContinuation = {}
 ): NodeExecutionResult {
   const common = nodeOutputFields(record);
   const session = record.sessionId !== undefined ? { sessionId: record.sessionId } : {};

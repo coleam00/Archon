@@ -168,8 +168,17 @@ export async function serveProvider(
   });
   // A text for a session that already ended has nowhere to go, as a late cancel does.
   rpc.on('_archon/turn_message', raw => {
-    const { sessionId, text } = rpc.parse(turnMessageNotificationSchema, raw);
-    sessions.get(sessionId)?.turnMessages.push(text);
+    const { sessionId, text, messageId } = rpc.parse(turnMessageNotificationSchema, raw);
+    const settled = sessions.get(sessionId)?.turnMessages.push(text);
+    if (messageId === undefined) return;
+    void settled?.then(async result => {
+      // The host settles what its turn leaves unconfirmed.
+      if (result.outcome === 'unconfirmed') return;
+      // A failed write means the connection is gone, which ends the turn by itself.
+      await rpc
+        .notify('_archon/turn_message_outcome', { sessionId, messageId, ...result })
+        .catch(() => undefined);
+    });
   });
   rpc.handle('_archon/check_credential', async raw => {
     requireInitialized();

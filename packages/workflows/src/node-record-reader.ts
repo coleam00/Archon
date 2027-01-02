@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { modelCallUsageSchema } from '@archon/provider-contract';
@@ -24,6 +25,7 @@ import {
   type SerializedDeferredNodeUsageEvent,
 } from './node-record-serialization';
 import { outputPathsFromRootFields } from './output-ref';
+import { failureSource } from './executor-shared';
 
 /** A stored row whose data is already decoded to a record (`decodeEventData`). */
 export interface NodeRecordEventEnvelope {
@@ -119,6 +121,9 @@ export function readableRequestEvidence(
   }
   if (fields.length === 0) return raw;
   getLog().warn({ ...context, fields }, 'workflow.node_record_calls_invalid_ignored');
+  tellOperator(
+    `Some recorded model calls of run ${String(context.runId)} cannot be read and are left out.`
+  );
   return result;
 }
 
@@ -133,10 +138,10 @@ export interface LimitFailure {
 
 /**
  * What a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed` record:
- * the provider and credential a loop group recorded for the body failure it forwarded
- * (`failure_provider`, `failure_credential`), else the ones the node was bound to. Each pair is
- * read from one place, so a credential never names another provider's. A composed fan-out
- * records neither, so its wait names no provider rather than a guessed one.
+ * the provider and credential a loop or a composed fan-out recorded for the failure it
+ * forwarded (`failure_provider`, `failure_credential`), else the ones the node was bound to
+ * ({@link failureSource}). An aggregate's record without them, which an older version wrote or
+ * whose failure named none, names no provider rather than a guessed one.
  */
 export function limitFailure(
   events: ReadonlyMap<
@@ -149,14 +154,16 @@ export function limitFailure(
   const data = (events.get(runId) ?? []).filter(event => event.step_name === nodeId).at(-1)?.data;
   if (data === undefined) return undefined;
   const shape = serializedNodeDataSchema.shape;
-  const forwarded = shape.failure_provider.safeParse(data.failure_provider).data;
-  const [provider, credential] =
-    forwarded !== undefined
-      ? [forwarded, shape.failure_credential.safeParse(data.failure_credential).data]
-      : [
-          shape.provider.safeParse(data.provider).data,
-          shape.binding.safeParse(data.binding).data?.credential,
-        ];
+  const { failureProvider: provider, failureCredential: credential } = failureSource(
+    {
+      failureProvider: shape.failure_provider.safeParse(data.failure_provider).data,
+      failureCredential: shape.failure_credential.safeParse(data.failure_credential).data,
+    },
+    {
+      provider: shape.provider.safeParse(data.provider).data,
+      credential: shape.binding.safeParse(data.binding).data?.credential,
+    }
+  );
   if (provider === undefined) return undefined;
   return credential === undefined ? { provider } : { provider, credential };
 }
@@ -255,6 +262,7 @@ export function warnUnreadableEventData(entry: {
     },
     'workflow.event_data_unreadable'
   );
+  tellOperator(`An event of run ${entry.runId} cannot be read and is left out.`);
 }
 
 /**

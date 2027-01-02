@@ -122,10 +122,11 @@ describe('workflow run --input-file', () => {
     expect(got.exitCode, got.stderr).toBe(0);
     const detail = JSON.parse(got.stdout) as {
       status: string;
-      metadata: { inputs?: { big?: unknown }; error?: unknown };
+      inputs: { big?: unknown };
+      error: string | null;
     };
-    expect(detail.status, String(detail.metadata.error ?? '')).toBe('paused');
-    expect(detail.metadata.inputs?.big).toBe(CONTENT);
+    expect(detail.status, detail.error ?? '').toBe('paused');
+    expect(detail.inputs.big).toBe(CONTENT);
   }, 90_000);
 
   test('a relative path resolves from a subdirectory --cwd, on a dry run and a real run', async () => {
@@ -161,5 +162,21 @@ describe('workflow run --input-file', () => {
     expect(twice.exitCode).not.toBe(0);
     expect(twice.stderr).toContain("'big' is given by both --input and --input-file");
     expect(fx.runs()).toEqual([]);
+  }, 90_000);
+
+  test('a run, a try and a dry run refuse a name no workflow can declare alike, and record nothing', async () => {
+    const fx = await fixture();
+    const given = ['--input', 'big=x', '--input', '1x=v'];
+    const refused = await Promise.all([
+      fx.cli([...start, ...given]),
+      fx.cli(['workflow', 'try', '--workflow', 'take', '--project', 'take', ...given]),
+      fx.cli(['workflow', 'dry-run', 'take', ...given]),
+    ]);
+    for (const { exitCode, stderr } of refused) {
+      expect(exitCode).not.toBe(0);
+      expect(stderr).toContain("Invalid input name '1x': a name must start with a letter");
+    }
+    const listed = await fx.cli(['trigger', 'list']);
+    expect(JSON.parse(listed.stdout)).toEqual([]);
   }, 90_000);
 });

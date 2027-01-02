@@ -20,11 +20,14 @@ const WRITERS = 'packages/server/src/services/route-writers.ts';
 const CLI_WRITERS = 'packages/cli/src/utils/cli-writers.ts';
 const CLI_HOST = 'packages/cli/src/utils/workflow-host.ts';
 const ADAPTER = 'packages/core/src/workflows/store-adapter.ts';
+const RUNS = 'packages/core/src/operations/run-operations.ts';
+/** What `runCancel` runs through its deps. */
+const CANCEL = 'packages/core/src/operations/run-cancel.ts';
 
-/** Two reader surfaces: server routes, and CLI modules with one engine-host module. */
+/** Three reader surfaces: the server's routes and Web hosting, CLI modules with one engine-host module, and chat. */
 const SERVER: ReaderSurface = {
   surface: 'server',
-  readers: ['packages/server/src/routes/'],
+  readers: ['packages/server/src/routes/', 'packages/server/src/adapters/web'],
   engineHost: [],
   writers: [{ file: WRITERS, export: 'routeWriters' }],
   fullStore: new Set([ADAPTER]),
@@ -38,9 +41,17 @@ const CLI: ReaderSurface = {
   fullStore: new Set([ADAPTER, CLI_HOST]),
   instead: 'take the command host',
 };
+const CHAT: ReaderSurface = {
+  surface: 'chat',
+  readers: ['packages/core/src/orchestrator/'],
+  engineHost: [],
+  writers: [],
+  fullStore: new Set([ADAPTER]),
+  instead: 'read through the db readers',
+};
 
 /**
- * A tree with a two-module table, SQL composition behind a barrel, a route writer over a db
+ * A tree with a two-module table, one of whose operations runs a function through its deps, SQL composition behind a barrel, a route writer over a db
  * write, and CLI writers returned by a function of the host.
  */
 function fixture(given: Record<string, string>): { root: string; layout: SurfaceLayout } {
@@ -61,8 +72,21 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
     'export const holdOperationEntries = { holdSet: 1, holdList: 2 }; export type Hold = number;'
   );
   write(
-    'packages/core/src/operations/run-operations.ts',
-    'export const runOperationEntries = { runCancel: 1 };'
+    RUNS,
+    [
+      "import { cancelReason, cancelRun, type Cancelled, type CancelError } from './run-cancel';",
+      'export interface RunDeps { cancel: typeof cancelRun; done: Cancelled; error: CancelError }',
+      'export const runOperationEntries = { runCancel: cancelReason };',
+    ].join('\n')
+  );
+  write(
+    CANCEL,
+    [
+      'export const cancelReason = 1;',
+      'export type Cancelled = number;',
+      'export class CancelError extends Error {}',
+      'export async function cancelRun(id: string) { return id; }',
+    ].join('\n')
   );
   write('packages/core/src/operations/operation.ts', 'export type AnyOperation = unknown;');
   write(
@@ -77,11 +101,29 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   write(ADAPTER, 'export const createWorkflowStore = () => ({});');
   write(
     'packages/core/src/index.ts',
-    "export { createWorkflowStore } from './workflows/store-adapter';"
+    "export { createWorkflowStore } from './workflows/store-adapter'; export * as notesDb from './db/notes';"
+  );
+  // Writes and reads no writer wraps and no list names.
+  write(
+    'packages/core/src/db/notes.ts',
+    [
+      'type Query = (sql: string) => unknown;',
+      'declare function getDatabase(): { query: Query; withTransaction(run: (query: Query) => unknown, options?: { readOnly: boolean }): unknown };',
+      'const TABLE = "notes";',
+      "export const addNote = () => getDatabase().query('INSERT INTO notes (id) VALUES (1)');",
+      'export const removeNote = () => getDatabase().query(`DELETE FROM ${TABLE}`);',
+      'function saveNote(query: Query) { return query(`UPDATE ${TABLE} SET seen = 1`); }',
+      'export const markNote = () => getDatabase().withTransaction(saveNote);',
+      '/** Waits for a concurrent UPDATE of the row. */',
+      "export const lockNote = (query: Query) => query('SELECT id FROM notes FOR UPDATE');",
+      'function notes(query: Query, options?: { readOnly: true }) { return options ? query("SELECT id FROM notes") : saveNote(query); }',
+      'function snapshot(read: (query: Query) => unknown) { return getDatabase().withTransaction(query => read(query), { readOnly: true }); }',
+      'export const listNotes = () => snapshot(query => notes(query, { readOnly: true }));',
+    ].join('\n')
   );
   write(
     'packages/core/src/db/codebases.ts',
-    'export const renameCodebase = (id: string) => id; export const getCodebase = (id: string) => id;'
+    'export const renameCodebase = (id: string) => id; export const removeCodebase = (id: string) => id; export const getCodebase = (id: string) => id;'
   );
   write(
     WRITERS,
@@ -89,6 +131,7 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
       "import * as codebaseDb from '../../../core/src/db/codebases';",
       'export const routeWriters = {',
       '  renameProject: (id: Parameters<typeof codebaseDb.getCodebase>[0]) => codebaseDb.renameCodebase(id),',
+      '  removeProject: (id: string) => codebaseDb.removeCodebase(id),',
       '};',
     ].join('\n')
   );
@@ -108,12 +151,13 @@ function fixture(given: Record<string, string>): { root: string; layout: Surface
   for (const [path, content] of Object.entries(surfaces)) write(path, content);
   return {
     root,
-    layout: { table: TABLE, surfaces: Object.keys(surfaces), readerSurfaces: [SERVER, CLI] },
+    layout: { table: TABLE, surfaces: Object.keys(surfaces), readerSurfaces: [SERVER, CLI, CHAT] },
   };
 }
 
 const HOLDS = '../../../core/src/operations/hold-operations';
 const DB = '../../../core/src/db/codebases';
+const NOTES = '../../../core/src/db/notes';
 
 describe('surface sites', () => {
   test('a runtime import of a module the table takes entries from is a site; a type-only one is not', () => {
@@ -130,7 +174,7 @@ describe('surface sites', () => {
     expect(operations).toEqual(
       new Map([
         ['packages/core/src/operations/hold-operations.ts', ['holdSet', 'holdList']],
-        ['packages/core/src/operations/run-operations.ts', ['runCancel']],
+        [RUNS, ['runCancel']],
       ])
     );
     expect(sites.map(site => [site.file, site.rule]).sort()).toEqual([
@@ -159,11 +203,90 @@ describe('surface sites', () => {
     ]);
   });
 
+  test('a reader module may not reach a function an operation runs through its deps; other modules may', () => {
+    const cancel = '../../../core/src/operations/run-cancel';
+    const reach = `import { cancelRun } from '${cancel}'; export const x = cancelRun;`;
+    const { root, layout } = fixture({
+      'packages/server/src/routes/cancel.ts': reach,
+      'packages/server/src/routes/helpers.ts': `import { cancelReason, CancelError } from '${cancel}'; export const x = [cancelReason, CancelError];`,
+      'packages/server/src/services/deps.ts': reach,
+      'packages/cli/src/commands/engine.ts': reach,
+    });
+    const { sites, operations } = findSurfaceSites(root, layout);
+    expect(
+      checkPaths({
+        sites,
+        operations,
+        writers: [],
+        webCalls: [],
+        tableRoutes: new Set(),
+        paths: [],
+      })
+    ).toEqual([
+      `packages/server/src/routes/cancel.ts:1:10 reaches cancelRun in ${CANCEL}, which ${RUNS} runs through its deps; go through operatorOperations.`,
+    ]);
+  });
+
+  test('a database write no writer wraps fails on every surface; a read does not', () => {
+    const reach = (from: string) =>
+      `import { addNote, removeNote, markNote, lockNote, listNotes } from '${from}'; export const x = [addNote, removeNote, markNote, lockNote, listNotes];`;
+    const files = {
+      'packages/cli/src/commands/notes.ts': reach(NOTES),
+      'packages/core/src/orchestrator/notes.ts': reach('../db/notes'),
+      'packages/server/src/adapters/web.ts': reach('../../../core/src/db/notes'),
+      'packages/server/src/routes/notes.ts': reach(NOTES),
+    };
+    const { root, layout } = fixture(files);
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.file, site.rule, site.names]).sort()).toEqual(
+      Object.keys(files).map(file => [file, 'write', ['addNote', 'removeNote', 'markNote']])
+    );
+  });
+
+  test('a write is found however a module is loaded', () => {
+    const core = '../../../core/src/index';
+    const bodies = {
+      variable: `const db = await import('${NOTES}'); return db.removeNote();`,
+      inline: `return (await import('${NOTES}')).removeNote();`,
+      all: `const [{ removeNote }] = await Promise.all([import('${NOTES}')]); return removeNote();`,
+      namespace: 'const { removeNote } = ns; return removeNote();',
+      barrel: 'return notesDb.removeNote();',
+      'barrel-dynamic': `const { notesDb: db } = await import('${core}'); return db.removeNote();`,
+    };
+    const files = Object.fromEntries(
+      Object.entries(bodies).map(([name, body]) => [
+        `packages/cli/src/commands/${name}.ts`,
+        `import * as ns from '${NOTES}'; import { notesDb } from '${core}'; export async function x() { ${body} }`,
+      ])
+    );
+    const { root, layout } = fixture(files);
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.file, site.names]).sort()).toEqual(
+      Object.keys(files)
+        .sort()
+        .map(file => [file, ['removeNote']])
+    );
+  });
+
+  test('every write a module reaches in one module is named, with its writer', () => {
+    const { root, layout } = fixture({
+      'packages/server/src/routes/writes.ts': `import * as db from '${DB}'; export const x = [db.renameCodebase, db.removeCodebase];`,
+    });
+    const { sites } = findSurfaceSites(root, layout);
+    expect(sites.map(site => [site.names, site.writers])).toEqual([
+      [
+        ['renameCodebase', 'removeCodebase'],
+        ['routeWriters.renameProject', 'routeWriters.removeProject'],
+      ],
+    ]);
+  });
+
   test('writer keys are read per surface, from an object or the object a function returns', () => {
     const { root, layout } = fixture({});
     const { writers } = findSurfaceSites(root, layout);
     expect(writers.map(writer => [writer.surface.surface, writer.name])).toEqual([
       ['server', 'renameProject'],
+      ['server', 'removeProject'],
       ['cli', 'putDocument'],
       ['cli', 'renameProject'],
     ]);
@@ -191,11 +314,13 @@ describe('surface sites', () => {
 
 // The directories the check scans are named in the script: a move or a rename must fail here
 // rather than drop a surface out of the check without anything going red.
-test("the repository's layout covers the chat tools, the chat host, CLI commands, routes and Web hosting", () => {
+test("the repository's layout covers the chat tools, the chat host, chat commands, CLI commands, routes and Web hosting", () => {
   const { layout, web } = repositoryLayout(join(import.meta.dir, '..'));
   expect(layout.surfaces).toEqual(
     expect.arrayContaining([
-      'packages/core/src/orchestrator/chat-tools.ts',
+      'packages/core/src/orchestrator/operation-tools.ts',
+      'packages/core/src/handlers/commands/reset.ts',
+      'packages/core/src/handlers/command-handler.ts',
       'packages/server/src/chat-host/inbound.ts',
       'packages/cli/src/commands/operator-operations.ts',
       'packages/server/src/routes/api.items.ts',
@@ -211,7 +336,13 @@ test("the repository's layout covers the chat tools, the chat host, CLI commands
     true
   );
   expect(surfaceOf('cli')?.fullStore.has('packages/cli/src/utils/workflow-host.ts')).toBe(true);
-  expect(surfaceOf('chat')?.readers).toEqual(['packages/core/src/orchestrator/']);
+  expect(surfaceOf('chat')?.readers).toEqual([
+    'packages/core/src/orchestrator/',
+    'packages/core/src/handlers/commands/',
+    'packages/core/src/handlers/command-handler.ts',
+  ]);
+  // Registration code beside the chat commands is no surface.
+  expect(layout.surfaces).not.toContain('packages/core/src/handlers/clone.ts');
   for (const surface of layout.readerSurfaces)
     expect(surface.fullStore.has('packages/core/src/workflows/store-adapter.ts')).toBe(true);
   expect(web).toContain('packages/web/src/experiments/console/skills/projects.ts');
@@ -252,6 +383,7 @@ describe('the closed list', () => {
       file: 'packages/cli/src/a.ts',
       at: 'packages/cli/src/a.ts:1:1',
       module: 'packages/core/src/operations/hold-operations.ts',
+      names: ['holdOperationEntries'],
       rule: 'handler' as const,
     };
     const operations = new Map([[site.module, ['holdSet', 'holdList']]]);

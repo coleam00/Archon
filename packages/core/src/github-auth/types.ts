@@ -4,7 +4,6 @@
  * The adapter consumes IGitHubAppAuthProvider; everything else here is internal
  * to packages/core/src/github-auth/.
  */
-import type { Octokit } from '@octokit/rest';
 import type { GitHubTokenProject } from '@archon/workflows/run-git-credential-binding';
 
 /**
@@ -35,8 +34,7 @@ export interface GitHubRepositoryRef {
 
 /** One repository, or every repository an owner's installation can reach (`owner/*`). */
 export type TokenReachEntry =
-  | ({ kind: 'repository' } & GitHubRepositoryRef)
-  | { kind: 'owner'; owner: string };
+  ({ kind: 'repository' } & GitHubRepositoryRef) | { kind: 'owner'; owner: string };
 
 /**
  * What a repository's installation token may reach besides the repository itself. Entries
@@ -57,6 +55,8 @@ export type TokenReachResolver = (projectKey: string) => Promise<TokenReach>;
 /** A cached installation token with its absolute expiry timestamp (ms epoch). */
 export interface CachedInstallationToken {
   token: string;
+  /** When GitHub issued it (ms epoch): for a few seconds, a 401 can mean it is too new. */
+  mintedAtMs: number;
   /** Absolute expiry timestamp in milliseconds since epoch (suffix indicates unit). */
   expiresAtMs: number;
 }
@@ -86,31 +86,26 @@ export interface IGitHubAppAuthProvider {
   getProjectToken(project: TokenProject, requested: GitHubRepositoryRef): Promise<string>;
 
   /**
-   * Return an Octokit instance authenticated for the given (owner, repo). Each
-   * call may return a different installation's Octokit when the team operates
-   * across multiple installations.
+   * Run one GitHub API call for (owner, repo) on its installation's token: the fixed installation
+   * when one is configured, else the repository's own. `call` throws the `GitHubError` of a
+   * refusal. A 401 on a token GitHub has only just issued is tried again for a few seconds; any
+   * other 401 leads to one new token and one more try, never more.
    */
-  getOctokitForInstallation(owner: string, repo: string): Promise<Octokit>;
+  withApiToken<T>(owner: string, repo: string, call: (token: string) => Promise<T>): Promise<T>;
+
+  /**
+   * `withApiToken` on the token `getInstallationToken` gives, so the call reaches only the
+   * repository and what its {@link TokenReach} names, never the whole installation by default.
+   */
+  withRepositoryToken<T>(
+    owner: string,
+    repo: string,
+    call: (token: string) => Promise<T>
+  ): Promise<T>;
 
   /**
    * Prime the lookup cache from a webhook payload (which carries
    * `installation.id`) — saves one HTTP round trip on inbound events.
    */
   primeInstallationLookup(owner: string, repo: string, installationId: number): void;
-
-  /**
-   * Resolve the installationId for (owner, repo). Exposed so adapters can call
-   * `invalidateToken` with the right id after a 401, without an extra Octokit
-   * call to derive it.
-   */
-  resolveInstallationId(owner: string, repo: string): Promise<number>;
-
-  /** Force-evict a cached token (called on 401 to trigger a refresh). */
-  invalidateToken(installationId: number): void;
-
-  /**
-   * Evict the repository lookup and token/client caches after a 401, including
-   * the configured fixed installation when it differs from the repository's.
-   */
-  invalidateRepo(owner: string, repo: string): void;
 }

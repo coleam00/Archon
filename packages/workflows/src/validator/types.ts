@@ -1,26 +1,10 @@
 import type { WorkflowSource } from '../schemas';
+import type { ValidationIssue, WorkflowValidationResult } from '../schemas/validation-result';
 import type { UserAiPrefsError, UserAiPrefsLayer } from '../base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from '../model-validation';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
 
-/** A single validation issue with actionable hint */
-export interface ValidationIssue {
-  /** `info` tells the author a fact that may need no action; it is not counted as a warning. */
-  level: 'error' | 'warning' | 'info';
-  code?: 'shell_output_ref';
-  nodeId?: string;
-  field: string;
-  message: string;
-  hint?: string;
-  suggestions?: string[];
-}
-
-/** Result of validating a single workflow (Level 3) */
-export interface WorkflowValidationResult {
-  workflowName: string;
-  filename?: string;
-  valid: boolean;
-  issues: ValidationIssue[];
-}
+export type { ValidationIssue, WorkflowValidationResult };
 
 /** Create a WorkflowValidationResult with `valid` derived from issues */
 export function makeWorkflowResult(
@@ -45,15 +29,16 @@ export interface CommandValidationResult {
 
 /** Config subset for validation (avoids WorkflowDeps dependency) */
 export interface ValidationConfig {
-  loadDefaultCommands?: boolean;
-  commandFolder?: string;
   /**
-   * Where the workflow's commands and scripts are read, when that is not `cwd`: an explicit
-   * `--workflow-source`. MCP configs and skills still resolve from `cwd`, the project a run
-   * executes in.
+   * Where the workflow's commands and scripts are read, with the settings that govern the
+   * commands: the project's, or an explicit `--workflow-source`'s. MCP configs and skills
+   * still resolve from `cwd`, the project a run executes in. Omitted, `cwd` with default
+   * settings.
    */
-  sourceRoot?: string;
+  sourceRoots?: LiveWorkflowSourceRoots;
   workflowSource?: WorkflowSource;
+  /** The check runs in no project, so what only a project supplies cannot be found (`reportMissing`). */
+  outsideProject?: boolean;
   assistant?: string;
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;

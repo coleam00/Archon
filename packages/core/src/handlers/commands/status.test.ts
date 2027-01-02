@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import { unusedOperatorDeps } from '../../test/operator-deps';
 import {
   describe,
   test,
@@ -51,7 +52,12 @@ describe('CommandHandler', () => {
   describe('handleCommand', () => {
     describe('/status', () => {
       test('should show platform and assistant info', async () => {
-        const result = await handleCommand(baseConversation, '/status', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps
+        );
         expect(result.success).toBe(true);
         expect(result.message).toContain('telegram');
         expect(result.message).toContain('claude');
@@ -69,7 +75,7 @@ describe('CommandHandler', () => {
         );
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(conversation, '/status', operator);
+        const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
         expect(result.success).toBe(true);
         expect(result.message).toContain('my-repo');
         // cwd is null → the working directory falls back to the project root
@@ -96,7 +102,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           { ...baseConversation, codebase_id: 'cb-123' },
           '/status',
-          operator
+          operator,
+          unusedOperatorDeps
         );
         expect(result.message).toContain(`(${identity})`);
         expect(result.message).not.toContain('secret');
@@ -118,7 +125,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           { ...baseConversation, codebase_id: 'cb-123' },
           '/status',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(true);
@@ -141,10 +149,7 @@ describe('CommandHandler', () => {
             {
               id: 'env-1',
               branchName: 'unknown-branch',
-              errors: [
-                'Ancestry: ancestry unavailable',
-                'Patch equivalence: patch comparison unavailable',
-              ],
+              errors: ['Git operation timed out'],
             },
           ],
         });
@@ -152,13 +157,13 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           { ...baseConversation, codebase_id: 'cb-123' },
           '/status',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('unknown-branch: merge inspection failed');
-        expect(result.message).toContain('Ancestry: ancestry unavailable');
-        expect(result.message).toContain('Patch equivalence: patch comparison unavailable');
+        expect(result.message).toContain('Git operation timed out');
         expect(result.message).not.toContain('stale (');
       });
 
@@ -178,7 +183,7 @@ describe('CommandHandler', () => {
         );
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(conversation, '/status', operator);
+        const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
         expect(result.success).toBe(true);
         expect(result.message).toContain('Working Directory: /explicit/worktree');
         expect(result.message).not.toContain('Working Directory: /workspace/my-repo');
@@ -202,7 +207,7 @@ describe('CommandHandler', () => {
         ]);
 
         try {
-          const result = await handleCommand(conversation, '/status', operator);
+          const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
           expect(result.success).toBe(true);
           expect(result.message).toContain('platform (folder — runs in place)');
           // Folder projects get the same cwd fallback as repos.
@@ -218,7 +223,12 @@ describe('CommandHandler', () => {
       test('should show project-less status when no codebase attached', async () => {
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(baseConversation, '/status', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Orchestrator Status');
@@ -231,7 +241,7 @@ describe('CommandHandler', () => {
         mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
         mockGetActiveSession.mockResolvedValue(null);
 
-        const result = await handleCommand(conversation, '/status', operator);
+        const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('None — orchestrator will route as needed');
@@ -265,7 +275,7 @@ describe('CommandHandler', () => {
           })
         );
 
-        const result = await handleCommand(conversation, '/status', operator);
+        const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('owner/repo @ issue-42 (worktree)');
@@ -294,7 +304,7 @@ describe('CommandHandler', () => {
         );
 
         try {
-          const result = await handleCommand(conversation, '/status', operator);
+          const result = await handleCommand(conversation, '/status', operator, unusedOperatorDeps);
 
           expect(result.success).toBe(true);
           // Should fallback to git branch detection (no worktree marker)
@@ -321,7 +331,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           { ...baseConversation, codebase_id: 'cb-123' },
           '/status',
-          operator
+          operator,
+          unusedOperatorDeps
         );
         expect(result.message).toContain('my-repo @ status-fixture-unborn');
       });
@@ -345,7 +356,8 @@ describe('CommandHandler', () => {
           const result = await handleCommand(
             { ...baseConversation, codebase_id: 'cb-123' },
             '/status',
-            operator
+            operator,
+            unusedOperatorDeps
           );
           expect(result.message).toContain(expected);
         } finally {
@@ -374,7 +386,8 @@ describe('CommandHandler', () => {
         const result = await handleCommand(
           { ...baseConversation, codebase_id: codebaseId },
           '/status',
-          operator
+          operator,
+          unusedOperatorDeps
         );
 
         expect(result.success).toBe(true);
@@ -387,7 +400,12 @@ describe('CommandHandler', () => {
       test('should not show workflow section when no workflow running', async () => {
         mockGetActiveWorkflowRun.mockResolvedValueOnce(null);
 
-        const result = await handleCommand(baseConversation, '/status', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         expect(result.message).not.toContain('Active Workflow');
@@ -396,7 +414,12 @@ describe('CommandHandler', () => {
       test('should gracefully handle workflow database errors in status', async () => {
         mockGetActiveWorkflowRun.mockRejectedValueOnce(new Error('Database connection error'));
 
-        const result = await handleCommand(baseConversation, '/status', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps
+        );
 
         // Status should still succeed, just without workflow info
         expect(result.success).toBe(true);
@@ -414,7 +437,12 @@ describe('CommandHandler', () => {
           })
         );
 
-        const result = await handleCommand(baseConversation, '/status', operator);
+        const result = await handleCommand(
+          baseConversation,
+          '/status',
+          operator,
+          unusedOperatorDeps
+        );
 
         expect(result.success).toBe(true);
         // Should still show workflow name

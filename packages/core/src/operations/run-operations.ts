@@ -1,18 +1,13 @@
 /**
  * The run operations: what an operator does to a run, named by its id or by its item
- * (`./run-target`). Each is the implementation of its declaration in
- * `./operator-declarations`, and maps the outcome of the one engine operation that carries
- * its lifecycle rules; none restates them. Resume also continues the run it admitted through
- * the surface's `continueRun`, restart (`./run-restart-operation`) and start
- * (`./run-start-operation`) write a start the surface starts, and end-turn (`./end-turn`)
- * records a request the run's owner reads. The operator table (`./operator-operations`) holds
- * them, and every surface reaches them through it.
+ * (`./run-target`). Each implements its declaration in `./operator-declarations`, and maps the
+ * outcome of the one engine operation that carries its lifecycle rules. Resume also continues the
+ * run through the surface's `continueRun`, restart and start write a start the surface starts, and
+ * end-turn and steer record a request the run's owner reads. Every surface reaches them through
+ * the operator table (`./operator-operations`).
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
-import {
-  isResumableRunStatus,
-  workflowRunStatusSchema,
-} from '@archon/workflows/schemas/run-status';
+import { isResumableRunStatus } from '@archon/workflows/schemas/run-status';
 import {
   readOpenRestarts,
   reportedOpenRestartSchema,
@@ -20,6 +15,7 @@ import {
 } from '@archon/workflows/schemas/start-acceptance';
 import { isLiveRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import { z } from 'zod';
 import { toError } from '../utils/error';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -27,6 +23,7 @@ import { runEndTurnEntries } from './end-turn';
 import { runReleaseContainerEntries } from './run-release-container-operation';
 import { runRestartEntries } from './run-restart-operation';
 import { runStartEntries } from './run-start-operation';
+import { runSteerEntries } from './run-steer-operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
@@ -37,6 +34,13 @@ import {
   type RunActor,
   type UserLookupBatchOutcome,
 } from './run-authorization';
+import {
+  rerunRequestOf,
+  runResumedSchema,
+  runResumeInputSchema,
+  runResumeResultSchema,
+  type RunResumed,
+} from './run-resume-contract';
 import {
   resumeStateRefusal,
   runResumeStateRefusals,
@@ -83,9 +87,9 @@ export type RunOperationDeps = RunTargetDeps & {
    *
    * Each surface fills it with the executor it has: the CLI with a detached owner process, a
    * server with its own host and chat adapter. The operation owns admission and refusals; this
-   * only continues what it admitted.
+   * only continues what it admitted, with `rerun`, the operator's finished steps to do again.
    */
-  continueRun(run: WorkflowRun, actor: RunActor): Promise<RunContinuation>;
+  continueRun(run: WorkflowRun, actor: RunActor, rerun?: RerunRequest): Promise<RunContinuation>;
 };
 
 type RunOutcome<Done, Refused> = { ok: true; run: Done } | { ok: false; refusal: Refused };
@@ -591,7 +595,7 @@ export const runPauseRefusals = refusalSet({
     no_owner_answered: {
       kind: 'conflict',
       meaning:
-        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it.',
+        'No process on this host answered for the run, so nothing would act on the pause. If its process is gone, resume the run or abandon it; only abandon it when it was asked to stop.',
     },
     owner_unreachable: {
       kind: 'conflict',
@@ -686,14 +690,6 @@ const runResumeRunRefusalSchema = z.discriminatedUnion('code', [
 ]);
 type RunResumeRunRefusal = z.infer<typeof runResumeRunRefusalSchema>;
 
-/** A run resume continued: it is executing again, from the status it had (`from`). */
-export const runResumedSchema = z.object({
-  runId: z.string(),
-  workflowName: z.string(),
-  from: workflowRunStatusSchema,
-});
-export type RunResumed = z.infer<typeof runResumedSchema>;
-
 export const runResumeRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
   ...runResumeRunRefusalSchema.options,
@@ -725,11 +721,12 @@ export const runResumeRefusals = refusalSet({
 async function resumeOne(
   deps: RunOperationDeps,
   run: WorkflowRun,
-  actor: RunActor
+  actor: RunActor,
+  rerun: RerunRequest | undefined
 ): Promise<RunOutcome<RunResumed, RunResumeRunRefusal>> {
   try {
-    const checked = await deps.operations.resumeWorkflow(run.id, actor);
-    const continued = await deps.continueRun(checked, actor);
+    const checked = await deps.operations.resumeWorkflow(run.id, actor, rerun);
+    const continued = await deps.continueRun(checked, actor, rerun);
     if (!continued.ok) return continued;
     return {
       ok: true,
@@ -744,20 +741,15 @@ async function resumeOne(
   }
 }
 
-export const runResumeResultSchema = z.object({
-  /** Each run resumed, in start order. */
-  runs: z.array(runResumedSchema),
-});
-
 /**
  * Resume a run, or an item's: its one failed or paused run, or with `all` each of them, in
  * start order. A `running` run whose owner is gone is resumed by its id: by item, a running
  * run is most often one a live owner executes. The result means each run is continuing, not
  * finished. With `all`, every run is attempted, and any refusal refuses the operation as
- * `some_refused`.
+ * `some_refused`. `rerun` names finished steps of the one run to do again (`planRerun`).
  */
 const runResume = operation(operatorDeclarations.runResume, {
-  input: runTargetSchema,
+  input: runResumeInputSchema,
   result: runResumeResultSchema,
   refusals: {
     set: runResumeRefusals,
@@ -770,32 +762,19 @@ const runResume = operation(operatorDeclarations.runResume, {
       'no_run',
       'several_runs',
       'not_permitted',
-      'not_resumable',
-      'awaiting_answer',
-      'live_owner',
-      'owner_unreachable',
-      'already_continuing',
-      'resource_busy',
-      'item_held',
-      'checkout_held',
-      'run_limit_full',
-      'held',
-      'run_files_retired',
-      'checkout_released',
-      'checkout_missing',
-      'source_unavailable',
-      'not_continuable_here',
+      ...runResumeStateRefusalSchema.options.map(option => option.shape.code.value),
       'some_refused',
     ],
   },
-  run: async (deps, input, actor) => {
+  run: async (deps, input, actor, via) => {
     const target = await resolveRunTarget(deps, input, {
       applies: run => isResumableRunStatus(run.status),
       statePhrase: 'failed or paused',
       takesAll: true,
     });
     if (!target.ok) return runResumeRefusals.refuse(target.refusal);
-    const acted = await actOnEach(target.runs, run => resumeOne(deps, run, actor));
+    const rerun = await rerunRequestOf(deps.runTargets.store, input, actor, via);
+    const acted = await actOnEach(target.runs, run => resumeOne(deps, run, actor, rerun));
     if (acted.refused.length === 0) return { ok: true, result: { runs: acted.done } };
     if (!('all' in input && input.all === true))
       return runResumeRefusals.refuse(acted.refused[0].refusal);
@@ -817,5 +796,6 @@ export const runOperationEntries = {
   ...runRestartEntries,
   ...runStartEntries,
   ...runEndTurnEntries,
+  ...runSteerEntries,
   ...runReleaseContainerEntries,
 } as const;

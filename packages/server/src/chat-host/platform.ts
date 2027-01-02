@@ -1,5 +1,6 @@
 import {
   chatSendSchema,
+  type ChatReadFileResponse,
   type ChatPluginDescriptor,
   type ConnectedChat,
 } from '@archon/chat-contract';
@@ -19,7 +20,6 @@ export interface ChatConnection {
 export class ChatPluginPlatform implements IPlatformAdapter {
   readonly capabilities: IPlatformAdapter['capabilities'];
   readonly sendResultFooter?: IPlatformAdapter['sendResultFooter'];
-  readonly formatWorkflowChatCommand?: IPlatformAdapter['formatWorkflowChatCommand'];
 
   constructor(
     private readonly descriptor: ChatPluginDescriptor,
@@ -33,11 +33,6 @@ export class ChatPluginPlatform implements IPlatformAdapter {
     if (descriptor.capabilities.resultFooter) {
       this.sendResultFooter = (conversationId, info): Promise<void> =>
         connection.request(chat => chat.resultFooter({ conversationId, ...info }));
-    }
-    if (descriptor.workflowCommand) {
-      // The plugin's prefix spells its chat command; a run operation keeps the CLI spelling.
-      const { prefix } = descriptor.workflowCommand;
-      this.formatWorkflowChatCommand = (command): string => prefix + command;
     }
   }
 
@@ -54,6 +49,11 @@ export class ChatPluginPlatform implements IPlatformAdapter {
   sendMessage(conversationId: string, text: string, metadata?: MessageMetadata): Promise<void> {
     const params = chatSendSchema.parse({ conversationId, text, metadata });
     return this.connection.request(chat => chat.send(params));
+  }
+
+  /** The content of a file an inbound message named. */
+  readFile(id: string, maxBytes: number): Promise<ChatReadFileResponse> {
+    return this.connection.request(chat => chat.readFile({ id, maxBytes }));
   }
 
   async ensureThread(conversationId: string): Promise<string> {

@@ -7,7 +7,6 @@ export type {
   WorktreePath,
   GitResult,
   GitError,
-  WorkspaceSyncMode,
   WorkspaceSyncState,
   WorkspaceSyncResult,
   WorktreeInfo,
@@ -22,24 +21,25 @@ export {
   getWorktreeBase,
   worktreeExists,
   listWorktrees,
-  findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
   worktreeRemovalBlocker,
+  type WorktreeRemoval,
   type WorktreeRemovalBlocker,
   unlockWorktree,
   unlockWorktreeCommand,
+  removeWorktreeCommand,
   readWorktreeLock,
   refreshWorktreeIndex,
   getCanonicalRepoPath,
   getGitCheckoutIdentity,
   CanonicalRepoPathUnavailableError,
-  verifyWorktreeOwnership,
   isWorktreeRegistered,
   readWorktreeRegistration,
   isSameWorktreePath,
   toNativeWorktreePath,
 } from './worktree';
+export { verifyWorktreeOwnership } from './worktree-link';
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,
@@ -47,6 +47,9 @@ export type {
   GitCheckoutIdentity,
   WorktreeLock,
 } from './worktree';
+
+// Commit lookups
+export { commitOf, isAncestor } from './commits';
 
 // Branch operations
 export {
@@ -64,7 +67,6 @@ export {
   readIndexHiding,
   isBranchMerged,
   isPatchEquivalent,
-  isAncestorOf,
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';
@@ -86,6 +88,7 @@ export {
   chooseRemote,
   getDefaultRemote,
   listChildRepos,
+  fetchBaseBranch,
   syncWorkspace,
   readLocalWork,
   fetchBranch,

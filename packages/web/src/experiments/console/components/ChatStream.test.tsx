@@ -11,6 +11,7 @@ const message = (overrides: Partial<Message> = {}): Message => ({
   timestamp: '2026-10-02T10:00:00.000Z',
   toolCalls: [],
   error: null,
+  files: [],
   category: null,
   dispatch: null,
   workflowResult: null,
@@ -52,4 +53,17 @@ describe('ChatStream empty messages', () => {
       'provider failed'
     );
   });
+});
+
+test("what a conversation is told of a start is shown without the trace; a run's narration is not", () => {
+  const html = render(
+    [
+      message({ category: 'workflow_dispatch_status', content: 'Started **fix**, run r-1' }),
+      message({ id: 'm2', category: 'workflow_status', content: 'starting workflow' }),
+    ],
+    false
+  );
+
+  expect(html).toContain('run r-1');
+  expect(html).not.toContain('starting workflow');
 });

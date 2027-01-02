@@ -39,7 +39,7 @@ export function refineOptionIds(
       ctx.addIssue({
         code: 'custom',
         path: [...path, index, 'id'],
-        message: `'${OTHER_ATTENTION_OPTION.id}' is reserved for an answer in the operator's own words`,
+        message: `'${OTHER_ATTENTION_OPTION.id}' is reserved for an answer in the operator's own words; remove this option`,
       });
     else if (seen.has(option.id))
       ctx.addIssue({

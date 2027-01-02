@@ -2,7 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cp, mkdtemp, mkdir, realpath, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, mkdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as gitModule from '@archon/git';
@@ -14,8 +14,12 @@ import {
 } from '@archon/isolation';
 import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { deadlineWaitCursor, WorkflowNotResumableError } from '@archon/workflows/store';
 import { SqliteAdapter, sqliteDialect } from '../db/adapters/sqlite';
+import { HeadlessPlatform } from './headless-platform';
+import type { WorkflowHost } from './host-store';
 
 // Worktree creation waits up to a second for the clock to pass before refreshing the index,
 // a speedup for later `git status` calls that changes nothing these tests observe.
@@ -33,6 +37,17 @@ const { resolveRegisteredWorktree, adoptRegisteredWorktree } = await import(
   '../operations/workflow-adoption'
 );
 const { createCodebaseChildResolver } = await import('./child-isolation-resolver');
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
+mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
+  startRunLiveOwner: async () => ({ close: async () => {} }),
+}));
+const realResumeAi = { ...(await import('./resume-ai')) };
+mock.module('./resume-ai', () => ({ ...realResumeAi, assertResumeAiReady: async () => {} }));
+mock.module('./resolve-run-workflow', () => ({
+  resolveRunWorkflow: async () => ({ ok: true, workflow: { name: 'test', nodes: [] } }),
+}));
+const { resumeWorkflowContinuation } = await import('./continuation-host');
 const originalEnv = {
   ARCHON_HOME: process.env.ARCHON_HOME,
   GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
@@ -127,19 +142,45 @@ function expectAdoptionWarning(branchName: string, worktreePath: string, identif
       branchName,
       worktreePath,
       codebaseId,
-      workflowType: 'task',
       identifier,
     }),
   ]);
 }
 
+function runIn(workingPath: string, status: WorkflowRun['status']): WorkflowRun {
+  return {
+    id: randomUUID(),
+    workflow_name: 'test',
+    conversation_id: 'conversation',
+    parent_conversation_id: null,
+    codebase_id: codebaseId,
+    status,
+    outcome: null,
+    completed_outcome: null,
+    user_message: '',
+    metadata: {},
+    active_phase_started_at: null,
+    started_at: new Date(),
+    completed_at: null,
+    last_activity_at: null,
+    working_path: workingPath,
+    user_id: null,
+    parent_run_id: null,
+    adopted_from_run_id: null,
+    output_root: null,
+    checkout_baseline: null,
+    files_retired_at: null,
+    item_id: null,
+    origin: null,
+  };
+}
+
 test('non-child reuse warns once and persists adoption over caller metadata', async () => {
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'reuse',
       codebaseId,
-      project: { name: 'test/repo', storage_key: null },
+      project: { name: 'test/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repo),
     },
     createdByPlatform: 'cli',
@@ -179,36 +220,19 @@ test.each(['checkout', 'local branch', 'remote branch'])(
     const surface = { baseBranch: 'dev', createdByPlatform: 'cli', createdByUserId: undefined };
     const resolver = createCodebaseChildResolver(
       { ...store, create },
-      { id: codebaseId, name: 'test/repo', default_cwd: repo, storage_key: null, kind: 'repo' },
+      {
+        id: codebaseId,
+        name: 'test/repo',
+        default_cwd: repo,
+        storage_key: null,
+        repository_url: null,
+        kind: 'repo',
+      },
       surface,
       { store: { getCodebase: async () => null, persistWorkflowEvent: async () => {} } }
     );
     if (!resolver) throw new Error('Expected repo resolver');
-    const parentRun: WorkflowRun = {
-      id: randomUUID(),
-      workflow_name: 'test',
-      conversation_id: 'conversation',
-      parent_conversation_id: null,
-      codebase_id: codebaseId,
-      status: 'running',
-      outcome: null,
-      completed_outcome: null,
-      user_message: '',
-      metadata: {},
-      active_phase_started_at: null,
-      started_at: new Date(),
-      completed_at: null,
-      last_activity_at: null,
-      working_path: repo,
-      user_id: null,
-      parent_run_id: null,
-      adopted_from_run_id: null,
-      output_root: null,
-      checkout_baseline: null,
-      files_retired_at: null,
-      item_id: null,
-      origin: null,
-    };
+    const parentRun = runIn(repo, 'running');
     const request = { parentRun, nodeId: 'build', childIndex: 2, codebaseId, setupEnvironment: {} };
     const first = await resolver.resolve(request);
     expect(create).toHaveBeenCalledTimes(1);
@@ -258,10 +282,9 @@ test.each(['checkout', 'local branch', 'remote branch'])(
 test('adoption refuses a checkout from a foreign clone without recording adoption', async () => {
   const first = await createRegisteredWorktree(isolation, {
     request: {
-      workflowType: 'task',
       identifier: 'foreign',
       codebaseId,
-      project: { name: 'test/repo', storage_key: null },
+      project: { name: 'test/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repo),
     },
     createdByPlatform: 'cli',
@@ -276,6 +299,96 @@ test('adoption refuses a checkout from a foreign clone without recording adoptio
   expect(await isolation.getById(first.envId)).toEqual(original);
   expect(events.filter(e => e.msg === 'worktree_adopted')).toHaveLength(0);
 });
+
+// The server's resume and the wake pass both continue a run through this function.
+test.each([
+  ['intact', 'engine'],
+  ['directory missing', 'checkout_missing'],
+  ['link broken', 'git worktree repair'],
+  ['project folder moved', 'archon project move'],
+  ['project on another clone', 'archon project move'],
+] as const)(
+  'a host resume checks the run worktree and leaves its record: %s',
+  async (state, expected) => {
+    const { env, envId } = await createRegisteredWorktree(isolation, {
+      request: {
+        identifier: 'resumed',
+        codebaseId,
+        project: { name: 'test/repo', storage_key: null, repository_url: null },
+        canonicalRepoPath: toRepoPath(repo),
+      },
+      createdByPlatform: 'cli',
+    });
+    // Outside the repository, so moving the project leaves the worktree where the run recorded it.
+    const workingPath = join(root, 'resumed');
+    git('worktree', 'move', env.workingPath, workingPath);
+    await db.query(
+      'UPDATE remote_agent_isolation_environments SET working_path = $1 WHERE id = $2',
+      [workingPath, envId]
+    );
+    const before = await isolation.getById(envId);
+    let projectPath = repo;
+    if (state === 'directory missing') await rm(workingPath, { recursive: true });
+    if (state === 'link broken') await rm(join(workingPath, '.git'));
+    if (state === 'project folder moved') {
+      projectPath = join(root, 'moved');
+      await rename(repo, projectPath);
+    }
+    if (state === 'project on another clone') {
+      projectPath = join(root, 'other-clone');
+      git('clone', '-q', repo, projectPath);
+    }
+    // The moved project is a due wait, as a wake pass resumes it; the others are resumed by hand.
+    const due = state === 'project folder moved';
+    const wait = {
+      owner: 'node' as const,
+      kind: 'time' as const,
+      nodeId: 'delay',
+      waitingSince: '2026-08-24T10:00:00Z',
+      resumeAt: '2026-08-24T11:00:00Z',
+    };
+    const run = { ...runIn(workingPath, due ? 'paused' : 'failed'), metadata: due ? { wait } : {} };
+    // Refuses in place of executing.
+    const resume = mock<IWorkflowEngine['resume']>(async input => {
+      throw new WorkflowNotResumableError(input.run.id, 'running');
+    });
+    const admission = await resumeWorkflowContinuation(
+      {
+        engine: { resume },
+        deps: {
+          store: { getWorkflowRun: async () => run, readCheckoutRefusal: async () => undefined },
+        },
+        records: {
+          codebases: {
+            getCodebase: async () => ({
+              id: codebaseId,
+              name: 'test/repo',
+              kind: 'repo',
+              default_cwd: projectPath,
+            }),
+          },
+          isolation,
+        },
+      } as unknown as WorkflowHost,
+      run.id,
+      async () => ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: run.id }),
+      due ? deadlineWaitCursor(wait) : undefined
+    );
+    expect(resume).toHaveBeenCalledTimes(expected === 'engine' ? 1 : 0);
+    if (expected === 'engine' || expected === 'checkout_missing') {
+      expect(admission).toMatchObject({
+        kind: 'refused',
+        refusal: { kind: expected === 'engine' ? 'already_continuing' : expected },
+      });
+    } else {
+      expect(admission).toMatchObject({
+        kind: 'refused',
+        refusal: { kind: 'checkout_unlinked', message: expect.stringContaining(expected) },
+      });
+    }
+    expect(await isolation.getById(envId)).toEqual(before);
+  }
+);
 
 for (const replacementPath of ['same', 'different'] as const) {
   test(`adoption refuses a ${replacementPath}-path replacement between verification and write`, async () => {
@@ -386,10 +499,9 @@ test('a worktree whose record cannot be written is removed and the insert error 
   };
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'unrecorded',
       codebaseId,
-      project: { name: 'test/repo', storage_key: null },
+      project: { name: 'test/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repo),
     },
     createdByPlatform: 'cli',
@@ -456,10 +568,9 @@ for (const persistence of ['sql', 'file'] as const) {
           },
           {
             request: {
-              workflowType: 'task',
               identifier: 'restart-new',
               codebaseId,
-              project: { name: 'test/repo', storage_key: null },
+              project: { name: 'test/repo', storage_key: null, repository_url: null },
               canonicalRepoPath: toRepoPath(repo),
             },
             workflowId: 'restart',
@@ -500,10 +611,9 @@ for (const persistence of ['sql', 'file'] as const) {
             listActive: store.listActive,
             create: async pending => {
               const reused = await getIsolationProvider().create({
-                workflowType: 'task',
                 identifier: 'concurrent',
                 codebaseId,
-                project: { name: 'test/repo', storage_key: null },
+                project: { name: 'test/repo', storage_key: null, repository_url: null },
                 canonicalRepoPath: toRepoPath(repo),
               });
               expect(reused.metadata.provenance).toBe('adopted');
@@ -526,10 +636,9 @@ for (const persistence of ['sql', 'file'] as const) {
           },
           {
             request: {
-              workflowType: 'task',
               identifier: 'concurrent',
               codebaseId,
-              project: { name: 'test/repo', storage_key: null },
+              project: { name: 'test/repo', storage_key: null, repository_url: null },
               canonicalRepoPath: toRepoPath(repo),
             },
             createdByPlatform: 'cli',
@@ -580,10 +689,9 @@ for (const persistence of ['sql', 'file'] as const) {
         },
         {
           request: {
-            workflowType: 'task',
             identifier: 'adoption-race',
             codebaseId,
-            project: { name: 'test/repo', storage_key: null },
+            project: { name: 'test/repo', storage_key: null, repository_url: null },
             canonicalRepoPath: toRepoPath(repo),
           },
           createdByPlatform: 'cli',
@@ -617,10 +725,9 @@ for (const persistence of ['sql', 'file'] as const) {
         },
         {
           request: {
-            workflowType: 'task',
             identifier: 'recovered-adoption',
             codebaseId,
-            project: { name: 'test/repo', storage_key: null },
+            project: { name: 'test/repo', storage_key: null, repository_url: null },
             canonicalRepoPath: toRepoPath(repo),
           },
           createdByPlatform: 'cli',
@@ -638,10 +745,9 @@ for (const persistence of ['sql', 'file'] as const) {
 test('a reused worktree stays when its re-registration cannot be written', async () => {
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'kept',
       codebaseId,
-      project: { name: 'test/repo', storage_key: null },
+      project: { name: 'test/repo', storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(repo),
     },
     createdByPlatform: 'cli',
@@ -713,10 +819,9 @@ test('initial registration read failure leaves Git unchanged', async () => {
   await expect(
     createRegisteredWorktree(store, {
       request: {
-        workflowType: 'task',
         identifier: 'initial-read',
         codebaseId,
-        project: { name: 'test/repo', storage_key: null },
+        project: { name: 'test/repo', storage_key: null, repository_url: null },
         canonicalRepoPath: toRepoPath(repo),
       },
       createdByPlatform: 'cli',

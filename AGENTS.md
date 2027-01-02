@@ -88,7 +88,7 @@ This file is the canonical project guidance for coding agents. Keep it short, du
 
 ### Preserve provider configuration; scope capabilities
 
-- Provider integrations must preserve the provider's native user and project configuration, including its global and project guidance files. The user's provider configuration owns whether those sources load; Archon must not replace a provider home directory or add a parallel context switch.
+- Provider integrations must preserve the provider's native user and project configuration, including its global and project guidance files. The user's provider configuration owns whether those sources load; Archon must not replace a provider home directory or add a parallel context switch. The one exception is `enableExtensions` for Pi extensions: an extension that cannot load fails the turn, and this switch is the way to run without it.
 - Workflow AI nodes start without ambient skills, plugins, or MCP servers. A node receives only the skills, plugins, and MCP servers it explicitly names. Enforce that boundary without hiding unrelated provider settings.
 - Pi extensions are user-owned provider configuration, not Archon-managed plugins. Load them as Pi configures them; any tools or MCP clients an extension exposes are the user's responsibility.
 - Leave native prompt templates and commands under provider control unless the provider automatically advertises them to the model as a skill-like capability. In that case they follow the same explicit node-scoping rule as skills and plugins.
@@ -185,6 +185,7 @@ what you changed — a thin brief is cheaper to correct before a run than after 
 - Use [`.github/pull_request_template.md`](.github/pull_request_template.md). Keep its required sections, remove instructional comments and irrelevant conditional sections, and describe the problem before the implementation.
 - Review the complete diff against the actual base branch before opening the pull request.
 - Do not edit `CHANGELOG.md`; the release skill drafts entries from merged pull requests. State the user-visible change, and any break, in the title and **Problem and outcome**.
+- When an operator must act on the change after updating, add an upgrade note as [`packages/docs-web/upgrade-notes/README.md`](packages/docs-web/upgrade-notes/README.md) says. Do not edit the release's page under `upgrading/`.
 - Link the source issue as [`CONTRIBUTING.md`](CONTRIBUTING.md) says: a closing keyword, or `Refs` when the issue's dated ruling keeps it open after the pull request.
 - When a commit answers review findings, list each finding under the reviewer's own label, say what changed, and give a one-line reason for each deferral.
 - Keep titles concise and outcome-focused. Do not add AI attribution to commits or pull requests.

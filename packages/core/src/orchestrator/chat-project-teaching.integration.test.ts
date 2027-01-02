@@ -77,35 +77,43 @@ test("a Slack sender's turn teaches the project tools exactly when its own calls
   };
   const { id: userId } = await findOrCreateUserByPlatformIdentity('slack', 'U123');
 
-  /** One turn's system prompt, and what its own `projectAdd` tool answers an invalid input. */
-  const turn = async (): Promise<{ prompt: string; called: string }> => {
+  /** One turn's system prompt, and what its own project tools answer an invalid input. */
+  const turn = async (): Promise<{ prompt: string; added: string; removed: string }> => {
     sent = undefined;
     await handleMessage(platform, conversationId, 'register this repo', {
       operatorDeps: operatorDepsWith({ userOf: getUserById }),
       actor: { kind: 'user', userId },
     });
     const options = sent as SendQueryOptions | undefined;
-    const projectAdd = options?.nativeTools?.find(tool => tool.name === 'projectAdd');
-    if (projectAdd === undefined) throw new Error('The turn offered no projectAdd tool.');
     // Permission is checked before the input is read, so an admitted call stops at the input.
+    const call = async (name: string): Promise<string> => {
+      const tool = options?.nativeTools?.find(offered => offered.name === name);
+      if (tool === undefined) throw new Error(`The turn offered no ${name} tool.`);
+      return JSON.stringify(await tool.handler({}));
+    };
     return {
       prompt: options?.appendSystemPrompt ?? '',
-      called: JSON.stringify(await projectAdd.handler({})),
+      added: await call('projectAdd'),
+      removed: await call('projectRemove'),
     };
   };
 
   const asMember = await turn();
-  expect(asMember.called).toContain('not_permitted');
+  expect(asMember.added).toContain('not_permitted');
+  expect(asMember.removed).toContain('not_permitted');
   expect(asMember.prompt).toContain(
     'To register, move or remove a project, the user needs an admin.'
   );
   expect(asMember.prompt).not.toContain('`projectAdd`');
   expect(asMember.prompt).not.toContain('`projectMove`');
+  expect(asMember.prompt).not.toContain('`projectRemove`');
 
   await setUserRole(userId, 'admin');
   const asAdmin = await turn();
-  expect(asAdmin.called).not.toContain('not_permitted');
+  expect(asAdmin.added).toContain('input_invalid');
+  expect(asAdmin.removed).toContain('input_invalid');
   expect(asAdmin.prompt).toContain('`projectAdd`');
   expect(asAdmin.prompt).toContain('`projectMove`');
+  expect(asAdmin.prompt).toContain('`projectRemove`');
   expect(asAdmin.prompt).not.toContain('the user needs an admin.');
 });

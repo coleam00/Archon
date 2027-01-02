@@ -1,16 +1,19 @@
 /**
  * What an attention watch's read of the items no run holds covers, and when it reads them
- * whole. Reading every stop scans the install's run history, so a watch reads whole only once
- * per sweep interval. Every other tick reads the stops it shows, so an item end, a start or a
+ * whole. Reading every stop asks where each item not yet merged stands, so a watch reads whole only
+ * once per sweep interval. Every other tick reads the stops it shows, so an item end, a start or a
  * priority on one shows within a poll, and the runs it was delivered events for with the stops
  * a change to their items can show or hide through the queue's dependency rule
  * (`itemsAffectedBy`): a run that ended with a stop, a run that started on an item and so ended
  * or released a stop there, and a run that closed a blocker, however far through work orders,
  * all show on the tick that delivered the event. A quiet tick reads only the stops it shows.
+ *
+ * Beside it, the scope of one item's read of the queue (`ItemAttentionScope`).
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionQueueItem } from './attention-queue';
 import type { IWorkflowStore, StoppedItemRunsScope } from './store';
+import type { WorkflowItem } from './schemas/workflow-run';
 import { itemsAffectedBy } from './work-order';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -35,6 +38,16 @@ export interface AttentionScope {
 }
 
 /**
+ * One item's read of the queue: the item and its run tree (`itemRunTree`), since a run below
+ * the item's own carries no item. It only narrows what is read: a read may return more than the
+ * item's entries, never fewer, and `placeItem` decides which are the item's.
+ */
+export interface ItemAttentionScope {
+  item: WorkflowItem;
+  runs: readonly string[];
+}
+
+/**
  * The run a scoped read must name to see `item` again, or none for an item every read lists.
  * A kind read by scope that is left out here is closed on the next tick while still open.
  */
@@ -47,13 +60,16 @@ export function scopedRunOf(item: AttentionQueueItem): string[] {
  * The stops a watch read covers, for `IWorkflowStore.listStoppedItemRuns`: those of the shown
  * and changed runs, and on the items of the changed runs (each run's root's, read from the
  * association alone so an unreadable run still names it), those a change there can show or
- * hide. A quiet read reads no links. No scope is the whole read.
+ * hide. A quiet read reads no links. An item's read covers its run tree, since a run below the
+ * item's own names no item and may be one that does not read, and the item, for a step newer than
+ * that tree. No scope is the whole read.
  */
 export async function stoppedRunsScope(
   store: Pick<IWorkflowStore, 'getWorkflowRunItemIds' | 'listItemLinks'>,
-  scope: AttentionScope | undefined
+  scope: AttentionScope | ItemAttentionScope | undefined
 ): Promise<StoppedItemRunsScope | undefined> {
   if (scope === undefined) return undefined;
+  if ('item' in scope) return { runs: scope.runs, items: [scope.item.id] };
   const { shown, changed } = scope;
   if (changed.length === 0) return { runs: shown, items: [] };
   return {
@@ -67,8 +83,8 @@ export async function stoppedRunsScope(
  * scoped otherwise. The snapshot it starts after was a whole read. A run noted by `noteEvents`
  * stays pending until a read succeeds, so a read that throws keeps it for the next. A scoped read
  * can miss the change that caused it, so it leaves a sweep owed, also when nothing changes again.
- * A watch reads while a run is pending or an owed sweep is due (`pending`). The sweep logs what it cost at info, not debug: it is the one read
- * left that grows with history, and its cost on a real install decides whether to bound it.
+ * A watch reads while a run is pending or an owed sweep is due (`pending`). The sweep logs what it cost at info, not debug: it is the
+ * dearest read a watch repeats, and it grows with the items that ended without a merge.
  */
 export function stoppedReadSchedule(): {
   noteEvents(runIds: Iterable<string>): void;

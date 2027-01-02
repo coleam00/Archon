@@ -1,4 +1,5 @@
 // @archon-test-isolated
+// @archon-test-postgres
 /**
  * Integration tests: isolation environment reads and conditional adoption writes
  * against a REAL Postgres server.

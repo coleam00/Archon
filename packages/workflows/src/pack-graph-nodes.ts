@@ -1,16 +1,17 @@
 /**
- * A pack graph's nodes: their schema, each stage's nodes under the step names its runs record, and the
- * bodies its fan-out includes reach (`pack-graph.ts` serves both).
+ * A workflow graph's nodes: their schema, a workflow's nodes under the step names its runs record, and
+ * the bodies its fan-out includes reach. `pack-graph.ts` serves both for a pack's stages; a run's
+ * graph (`GET /api/workflows/runs/{runId}/graph`) serves the nodes of the workflow the run ran.
  */
 import { readComposedMeta } from './compiled-command';
 import { loopBodyStepNamePrefix } from './graph-plan';
 import { z } from 'zod';
 import type { PackGraph, Stage } from './pack-graph';
 import { nodeDisplaySchema } from './schemas/display';
-import { isComposeFanOutNode, isLoopGroupNode } from './schemas/node-guards';
+import { isComposeFanOutNode, isLoopNode } from './schemas/node-guards';
 import { nodeTypeName, workflowNodeKindSchema } from './node-type-name';
 
-/** A node of a pack graph's stage or fan-out body. */
+/** A node of a pack graph's stage or fan-out body, or of a run's workflow. */
 export const packGraphNodeSchema = z.object({
   /** The id the engine runs the node under: `<include>__<id>` for an included node. */
   id: z.string(),
@@ -18,8 +19,8 @@ export const packGraphNodeSchema = z.object({
   kind: workflowNodeKindSchema,
   dependsOn: z.array(z.string()),
   /**
-   * The loop group whose body the node is in, by that group's id here; null at the top of
-   * the stage. A body node's `id` and `dependsOn` are step names, `<group>.<body id>`, the
+   * The loop whose body the node is in, by that loop's id here; null at the top of
+   * the stage. A body node's `id` and `dependsOn` are step names, `<loop>.<body id>`, the
    * names its runs are recorded under.
    */
   loopGroup: z.string().nullable(),
@@ -30,6 +31,8 @@ export const packGraphNodeSchema = z.object({
    * time; `workflow` names its body in the graph's `fanOutBlocks`. Null for any other node.
    */
   fanOut: z.object({ workflow: z.string() }).nullable(),
+  /** A loop's authored `max_iterations`; absent for any other node. */
+  maxIterations: z.number().int().positive().optional(),
   /** The node's `display:`, an included node's as its included workflow authored it. */
   display: nodeDisplaySchema.optional(),
 });
@@ -37,11 +40,11 @@ export const packGraphNodeSchema = z.object({
 type GraphNode = z.infer<typeof packGraphNodeSchema>;
 
 /**
- * A stage's nodes, with each loop group's body after the group, recursively. Body nodes
+ * A stage's nodes, or those of the workflow a run ran, with each loop's body after the loop, recursively. Body nodes
  * take the step names the engine runs them under (`loopBodyStepNamePrefix`).
  */
-export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = null): GraphNode[] {
-  const prefix = group === null ? '' : loopBodyStepNamePrefix(group);
+export function stageNodes(stage: Pick<Stage, 'nodes'>, loop: string | null = null): GraphNode[] {
+  const prefix = loop === null ? '' : loopBodyStepNamePrefix(loop);
   return stage.nodes.flatMap(node => {
     const id = prefix + node.id;
     const graphNode: GraphNode = {
@@ -49,16 +52,17 @@ export function stageNodes(stage: Pick<Stage, 'nodes'>, group: string | null = n
       kind: nodeTypeName(node),
       // The loader checks a body node's `depends_on` against its own body, so every one is a sibling.
       dependsOn: (node.depends_on ?? []).map(dep => prefix + dep),
-      loopGroup: group,
+      loopGroup: loop,
       blocks: (readComposedMeta(node)?.boundaries ?? []).map(({ boundary }) => ({
         include: boundary.includeId,
         workflow: boundary.workflow,
       })),
       fanOut: isComposeFanOutNode(node) ? { workflow: node.include } : null,
+      ...(isLoopNode(node) ? { maxIterations: node.loop.max_iterations } : {}),
       ...(node.display === undefined ? {} : { display: node.display }),
     };
-    return isLoopGroupNode(node)
-      ? [graphNode, ...stageNodes({ nodes: node.loop_group.nodes }, id)]
+    return isLoopNode(node)
+      ? [graphNode, ...stageNodes({ nodes: node.loop.nodes }, id)]
       : [graphNode];
   });
 }

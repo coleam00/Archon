@@ -6,7 +6,8 @@ const OPERATOR_TOKEN = 'archon_op_live';
 const realTokens = await import('@archon/core/db/operator-tokens');
 mock.module('@archon/core/db/operator-tokens', () => ({
   ...realTokens,
-  operatorTokenName: async (token: string) => (token === OPERATOR_TOKEN ? 'factory' : null),
+  operatorTokenName: async (hash: string) =>
+    hash === realTokens.operatorTokenHash(OPERATOR_TOKEN) ? 'factory' : null,
 }));
 const { guardRequestOrigin } = await import('./request-origin');
 

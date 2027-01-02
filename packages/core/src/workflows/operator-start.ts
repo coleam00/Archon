@@ -4,7 +4,7 @@
  * resource start (`resource-start-host`): the drain is the only place a start is admitted.
  */
 import { createHash, randomUUID } from 'node:crypto';
-import { execFileAsync } from '@archon/git';
+import { commitOf, toRepoPath } from '@archon/git';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   OPERATOR_START_BINDING_ID,
@@ -24,6 +24,8 @@ import type { IWorkflowHostStore } from './host-store';
 
 /** What an operator's start records, once its project, caller and continuation are resolved. */
 export interface OperatorStart {
+  /** The id the start and its run get, which the folder of its files is named for. */
+  startId: string;
   hostId: string;
   runAsUserId: string;
   /** The project's checkout: where the start works, and reads its workflows unless `discoveryCwd`. */
@@ -81,6 +83,7 @@ export function operatorStart(start: OperatorStart): SourceReceiptAcceptance {
       ...(start.itemKey === undefined ? {} : { itemKey: start.itemKey }),
     },
     outcome: 'matched',
+    startIds: { [OPERATOR_START_BINDING_ID]: start.startId },
     // An older binary reads no hand-off, so the launch names its branch for it.
     bindings: [withCheckoutFrom(binding, start.checkoutFrom)],
   };
@@ -117,20 +120,18 @@ export async function adoptionCheckout(
   if (lane.kind === 'fresh-worktree') return { isolation: { kind: 'default' } };
   const branch =
     lane.kind === 'reuse-worktree' ? lane.environment.branch_name : lane.taskBranch.branch;
-  let commit: string;
+  let commit: string | undefined;
   try {
-    commit = (
-      await execFileAsync(
-        'git',
-        ['-C', codebase.default_cwd, 'rev-parse', '--verify', `refs/heads/${branch}^{commit}`],
-        { timeout: 10000 }
-      )
-    ).stdout.trim();
+    commit = await commitOf(toRepoPath(codebase.default_cwd), `refs/heads/${branch}`);
   } catch (error) {
     return {
       refused: `Branch '${branch}' of run '${run.id}' could not be read: ${(error as Error).message}`,
     };
   }
+  if (commit === undefined)
+    return {
+      refused: `Branch '${branch}' of run '${run.id}' names no commit in ${codebase.default_cwd}.`,
+    };
   return {
     isolation: { kind: 'worktree', branch },
     checkoutFrom: { runId: run.id, branch, commit },

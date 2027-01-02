@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,13 +8,17 @@ import {
   ROOT,
   type WorkspaceGraph,
   type ScopedChange,
+  type Step,
   changeScope,
   changedFiles,
   lintInputs,
   lintPlan,
   packageShippedInputs,
+  runSteps,
   scopedTypeChecks,
+  staticSteps,
 } from './check-changed';
+import type { TestResults } from './test-results';
 import { REPO_ROOT } from './type-check';
 import { workspaceTestInputs } from './should-run-test-suite';
 
@@ -173,6 +177,17 @@ describe('lintPlan', () => {
   });
 });
 
+describe('staticSteps', () => {
+  test('lint for the scope and the ratchet, with no type-check and no test', () => {
+    const files = ['packages/leaf/src/index.ts'];
+    const lint = lintPlan(changeScope(files, graph, inputs), files, graph, new Set());
+    const labels = staticSteps(lint, 'origin/dev').map(step => step.label);
+    expect(labels).toContain('lint: check-mock-modules (scoped: packages/leaf)');
+    expect(labels.at(-1)).toBe('ratchet against origin/dev');
+    expect(labels.filter(label => /type-check|tests/.test(label))).toEqual([]);
+  });
+});
+
 describe('scopedTypeChecks', () => {
   // Real manifests: a package with a tsconfig joins the build, docs-web runs its own script.
   const packages = [
@@ -291,5 +306,48 @@ describe('changedFiles', () => {
     ]);
     // The deletion is still in the index; reading the classifier inputs must not trip on it.
     expect(() => workspaceTestInputs(repo, files)).not.toThrow();
+  });
+});
+
+describe('runSteps', () => {
+  const results: TestResults = {
+    env: { ARCHON_TEST_RESULTS: '/results' },
+    start: () => undefined,
+    addFailures: () => undefined,
+    finish: () => undefined,
+  };
+  async function runCodes(codes: readonly number[], gate?: true) {
+    const ran: string[] = [];
+    const steps = codes.map(
+      (code, index): Step => ({
+        label: `step ${String(index)}`,
+        ...(index === 0 && gate ? { gate } : {}),
+        run: async env => {
+          ran.push(`${String(index)} ${env.ARCHON_TEST_RESULTS ?? ''}`);
+          return code;
+        },
+      })
+    );
+    const error = spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const code = await runSteps(steps, {}, results);
+      return { code, ran, printed: error.mock.calls.flat().join('\n') };
+    } finally {
+      error.mockRestore();
+    }
+  }
+
+  test('a failed step stops nothing; every failure is named and the first code returned', async () => {
+    const { code, ran, printed } = await runCodes([0, 3, 0, 5, 0]);
+    expect(code).toBe(3);
+    expect(ran).toEqual(['0', '1', '2', '3', '4'].map(index => `${index} /results`));
+    expect(printed).toContain('step 1 (exit 3)');
+    expect(printed).toContain('step 3 (exit 5)');
+  });
+
+  test('a failed gate, the type-check, ends the run', async () => {
+    const { code, ran } = await runCodes([2, 0], true);
+    expect(code).toBe(2);
+    expect(ran).toHaveLength(1);
   });
 });

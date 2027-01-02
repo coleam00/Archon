@@ -22,6 +22,11 @@ import {
 import { runChatConformance, type ChatConformanceFixture } from './conformance';
 import { descriptor } from './fixtures/descriptor';
 
+const fileDescriptor = {
+  ...descriptor,
+  capabilities: { ...descriptor.capabilities, files: true as const },
+};
+
 async function fixture(startError?: Error): Promise<
   Required<ChatConformanceFixture> & {
     sent: string[];
@@ -42,13 +47,21 @@ async function fixture(startError?: Error): Promise<
   const writer = pair.provider.writable.getWriter();
   const stopped = serveChat(
     {
-      descriptor,
+      descriptor: fileDescriptor,
       async start(context) {
         if (startError) throw startError;
         ctx = context;
       },
       async send(params) {
         sent.push(params.text);
+      },
+      async readFile({ id, maxBytes }) {
+        const content = Buffer.from('fixture file');
+        // `careless` ignores the limit, which a plugin must not do.
+        if (content.length > maxBytes && id !== 'careless')
+          return { status: 'unavailable', message: 'too large' };
+        const data = content.toString('base64');
+        return { status: 'read', name: 'a.txt', mimeType: 'text/plain', data };
       },
       async resultFooter(params) {
         footers.push(params.cost ?? 0);
@@ -84,7 +97,7 @@ async function fixture(startError?: Error): Promise<
       }),
     }
   );
-  const chat = await connectChat(pair.host, descriptor);
+  const chat = await connectChat(pair.host, fileDescriptor);
   function context(): ChatContext {
     if (!ctx) throw new Error('fixture not started');
     return ctx;
@@ -217,7 +230,8 @@ test('bidirectional requests preserve messages, every action result, send, foote
           runId: 'run',
           workflowName: 'nightly',
           nodeId: 'inspect',
-          quietSince: '2026-12-07T02:36:00.000Z',
+          // A time may leave out its seconds.
+          quietSince: '2026-12-07T02:36Z',
           tools: ['shell'],
         },
       },
@@ -315,10 +329,52 @@ test('a plugin that still declares defaultWorkflowDispatch connects, and the hos
   }
 });
 
-test('descriptor comparison checks policy, capabilities and command prefix regardless of key order', async () => {
+// The field went when chat lost its `/workflow` command (#8933). A receipt written before then
+// has it; one written by this version does not.
+for (const receipt of ['with', 'without'] as const) {
+  test(`a plugin that still declares workflowCommand works, from a receipt ${receipt} the field`, async () => {
+    const legacy = { ...descriptor, workflowCommand: { prefix: '/archon-workflow ' } };
+    const pair = streamPair();
+    const peer = new PluginRpc(pair.provider);
+    const sent: unknown[] = [];
+    peer.handle('initialize', () => legacy);
+    peer.handle('chat/start', () => ({}));
+    peer.handle('chat/send', params => {
+      sent.push(params);
+      return {};
+    });
+    const chat = await connectChat(pair.host, receipt === 'with' ? legacy : descriptor);
+    try {
+      expect(chat.descriptor).toEqual(descriptor);
+      const received: unknown[] = [];
+      chat.onInbound(message => {
+        received.push(message);
+        return { status: 'accepted' };
+      });
+      chat.onRunAction(action => {
+        received.push(action);
+        return { status: 'done', result: { kind: 'resumed', resumed: true } };
+      });
+      await chat.start();
+      const reply = { conversationId: 'thread', text: 'reply' };
+      await chat.send(reply);
+      expect(sent).toEqual([reply]);
+      const sender = { platformUserId: 'user' };
+      const message = { conversationId: 'thread', text: '/status', sender };
+      const action = { action: 'resume', runId: 'run', sender };
+      expect(await peer.request('chat/inbound', message)).toEqual({ status: 'accepted' });
+      expect(await peer.request('chat/run_action', action)).toMatchObject({ status: 'done' });
+      expect(received).toEqual([message, action]);
+    } finally {
+      await chat.close();
+      await peer.close();
+    }
+  });
+}
+
+test('descriptor comparison checks version, policy and capabilities regardless of key order', async () => {
   for (const changed of [
     { ...descriptor, version: '2' },
-    { ...descriptor, workflowCommand: { prefix: '/changed ' } },
     { ...descriptor, policy: { workspaceRetention: 'retain' } },
     {
       ...descriptor,
@@ -374,6 +430,19 @@ test('malformed reply payloads reject the call and leave the connection usable',
   } finally {
     await chat.close();
     await peer.close();
+  }
+});
+
+test('a file over the limit fails its own request and leaves the connection usable', async () => {
+  const f = await fixture();
+  try {
+    await expect(f.chat.readFile({ id: 'careless', maxBytes: 1 })).rejects.toBeInstanceOf(
+      PluginRemoteError
+    );
+    expect(await f.chat.readFile({ id: 'a', maxBytes: 100 })).toMatchObject({ status: 'read' });
+  } finally {
+    await f.chat.close();
+    await f.stopped;
   }
 });
 
@@ -500,6 +569,7 @@ test('conformance refuses fabricated inbound success that never reached the host
     expect(violations).toEqual([
       'inbound allowed: inbound did not reach the host exactly once',
       'inbound denied: inbound did not reach the host exactly once',
+      'read file: the file did not reach the host',
     ]);
   } finally {
     log.mockRestore();

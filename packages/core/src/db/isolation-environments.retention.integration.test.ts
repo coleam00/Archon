@@ -70,6 +70,19 @@ test('bound retention exclusions work alongside activity and creation thresholds
   ]);
 });
 
+test.each([
+  [undefined, 14],
+  [7, 7],
+])('findStaleEnvironments(%p) finds only environments older than %p days', async (given, days) => {
+  setPlatformPolicies([
+    { id: 'younger', workspaceRetention: 'age-based' },
+    { id: 'older', workspaceRetention: 'age-based' },
+  ]);
+  await seed('younger', days - 0.5);
+  const older = await seed('older', days + 0.5);
+  expect((await findStaleEnvironments(given)).map(row => row.id)).toEqual([older.id]);
+});
+
 test('unconfigured registry fails instead of treating every platform as age-based', async () => {
   await seed('retain-test', 30);
   await expect(findStaleEnvironments()).rejects.toThrow('Platform policies are not configured');

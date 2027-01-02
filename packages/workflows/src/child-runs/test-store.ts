@@ -1,3 +1,4 @@
+import { archonBuild } from '@archon/git/archon-build';
 import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '../schemas/pause-cause';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
@@ -8,13 +9,16 @@ import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
+  cancellationApplies,
   cancellationMetadata,
-  FAN_OUT_CANCEL_REASONS,
+  isRecoverableFanOutCancel,
   runEndUsageWrite,
   runStopRequestWrite,
+  sitsAtConsumableWait,
   waitCompletionEvents,
   WorkflowNotResumableError,
   WorkflowRunPauseConflictError,
+  WorkflowRunStateError,
 } from '../store';
 import { mergeRunMetadata } from '../file-store/merge-run-metadata';
 import { resumeRun } from '../file-store/run-resume';
@@ -34,6 +38,7 @@ import { prepareWorkflowRunFailure } from '../workflow-run-failure';
 export interface InMemoryStore extends IWorkflowStore {}
 
 export class InMemoryStore {
+  canBeShared: IWorkflowStore['canBeShared'] = () => false;
   listSkippedItemStarts: IWorkflowStore['listSkippedItemStarts'] = async () => [];
   listWithdrawnItemStarts: IWorkflowStore['listWithdrawnItemStarts'] = async () => [];
   listUnfinishedRuns: IWorkflowStore['listUnfinishedRuns'] = async () => [];
@@ -50,7 +55,7 @@ export class InMemoryStore {
   listUsageHistories: IWorkflowStore['listUsageHistories'] = async (ids, types) =>
     readEventsForRuns(this.events, ids, types);
   listMetricRecords: IWorkflowStore['listMetricRecords'] = async () => [];
-  listAttentionWaitStarts: IWorkflowStore['listAttentionWaitStarts'] = async () => [];
+  listWaitStarts: IWorkflowStore['listWaitStarts'] = async () => [];
   listWorkflowNoticeRows: IWorkflowStore['listWorkflowNoticeRows'] = async () => [];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'] = async () => [];
 
@@ -133,7 +138,7 @@ export class InMemoryStore {
     baseline
   ) => {
     const row = this.runs.get(id);
-    if (!row) return Promise.reject(new Error(`run ${id} not found`));
+    if (!row) return Promise.reject(new WorkflowRunStateError(id, `run ${id} not found`));
     row.checkout_baseline ??= baseline;
     return Promise.resolve(row.checkout_baseline);
   };
@@ -175,19 +180,20 @@ export class InMemoryStore {
 
   // Both ways back to running apply the real stores' resume transition to the map's row.
   resumeWorkflowRun = async (id: string): Promise<WorkflowRun> => {
+    const build = await archonBuild();
     const r = this.runs.get(id);
-    if (!r) throw new Error(`no run ${id}`);
+    if (!r) throw new WorkflowRunStateError(id, `no run ${id}`);
     if (!isResumableRunStatus(r.status)) throw new WorkflowNotResumableError(id, r.status);
-    return resumeRun(r, event => this.events.push(event));
+    return resumeRun(r, build, event => this.events.push(event));
   };
 
   recoverCancelledFanOutRun = async (id: string): Promise<WorkflowRun> => {
+    const build = await archonBuild();
     const r = this.runs.get(id);
-    const reason = r?.metadata[CANCELLED_REASON_METADATA_KEY];
-    if (!r || r.status !== 'cancelled' || !FAN_OUT_CANCEL_REASONS.some(known => known === reason)) {
-      throw new Error(`run ${id} is not recoverable`);
+    if (!r || !isRecoverableFanOutCancel(r)) {
+      throw new WorkflowRunStateError(id, `run ${id} is not recoverable`);
     }
-    return resumeRun(r, event => this.events.push(event));
+    return resumeRun(r, build, event => this.events.push(event));
   };
 
   updateWorkflowRun: IWorkflowStore['updateWorkflowRun'] = (id, updates) => {
@@ -238,7 +244,8 @@ export class InMemoryStore {
   ) => {
     const r = this.runs.get(id);
     // A run ended underneath its executor rejects the write instead of flipping to completed.
-    if (r?.status !== 'running') throw new Error(`run ${id} not found or not in running state`);
+    if (r?.status !== 'running')
+      throw new WorkflowRunStateError(id, `run ${id} not found or not in running state`);
     r.status = 'completed';
     r.completed_at = new Date();
     r.metadata = mergeRunMetadata(r.metadata, metadata);
@@ -252,8 +259,13 @@ export class InMemoryStore {
   // without items refuses start receipts. Async so a refusal the decision throws rejects.
   failWorkflowRun: IWorkflowStore['failWorkflowRun'] = async (id, error, options) => {
     if ((options?.startReceipts?.length ?? 0) > 0) throw new Error('InMemoryStore has no items');
-    const failed = prepareWorkflowRunFailure(id, this.runs.get(id), error, options);
-    if (!failed) return { failed: false };
+    const build = await archonBuild();
+    const current = this.runs.get(id);
+    const failed = prepareWorkflowRunFailure(id, current, build, error, options);
+    if (!current || !failed) return { failed: false };
+    const spent = runEndUsageWrite(current, options?.usage, 'failed');
+    failed.metadata = mergeRunMetadata(failed.metadata, spent?.metadata);
+    this.events.push(...(spent?.rows ?? []));
     this.runs.set(id, { ...failed, completed_at: new Date() });
     return { failed: true };
   };
@@ -280,15 +292,7 @@ export class InMemoryStore {
     completion
   ) => {
     const r = this.runs.get(id);
-    const wait = r?.metadata.wait as WorkflowWaitContext | undefined;
-    const cursorMatches =
-      wait?.kind === 'attention' && waitContext.kind === 'attention'
-        ? wait.waitingSince === waitContext.waitingSince
-        : wait !== undefined &&
-          'resumeAt' in wait &&
-          'resumeAt' in waitContext &&
-          wait.resumeAt === waitContext.resumeAt;
-    if (r?.status === 'running' && wait?.nodeId === waitContext.nodeId && cursorMatches) {
+    if (r && sitsAtConsumableWait(r, waitContext)) {
       const { wait: _wait, ...metadata } = r.metadata;
       r.metadata = metadata;
       // Mirror the real store: both rows land in the same transaction as the cursor
@@ -313,12 +317,7 @@ export class InMemoryStore {
   // Both cancels write their terminal event in the same step, as the SQL transitions do.
   cancelWorkflowRun: IWorkflowStore['cancelWorkflowRun'] = (id, event, options) => {
     const r = this.runs.get(id);
-    if (
-      r &&
-      r.status !== 'completed' &&
-      r.status !== 'cancelled' &&
-      (!options?.pendingOnly || r.status === 'pending')
-    ) {
+    if (r && cancellationApplies(r, options)) {
       const recorded = r.status !== 'failed' ? cancellationMetadata(event) : undefined;
       const spent = runEndUsageWrite(r, options?.usage);
       r.metadata = mergeRunMetadata(r.metadata, { ...spent?.metadata, ...recorded });

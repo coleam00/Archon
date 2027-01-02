@@ -30,8 +30,8 @@ export interface WebhookSourceRequest {
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
  * walk has to repeat the rule. For the same reason it is where a rejection that names no
- * `fault` gets `unnamed`: only a plugin's rejection is an event that did not fit its rule, and
- * the engine's own (a wake it could not resolve) never pass here.
+ * `fault` gets `unnamed`: the engine's own rejections (an unknown run-as user, a wake it could
+ * not resolve) never pass here.
  */
 export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
   .refine(
@@ -42,6 +42,10 @@ export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
       path: ['bindings'],
     }
   )
+  .refine(acceptance => acceptance.startIds === undefined, {
+    message: 'a source plugin cannot choose the id of a start or its run',
+    path: ['startIds'],
+  })
   .transform(
     (acceptance): SourceReceiptAcceptance =>
       acceptance.evaluatedBindings === undefined
@@ -334,8 +338,19 @@ const observedWaitSchema = z
 export const sourceObservationSchema = z
   .object({
     acceptances: z.array(sourcePluginAcceptanceSchema),
-    /** Waits this source binds but cannot observe, with why. */
+    /**
+     * Waits this source binds but none of its bindings can meet as things stand, with why: the
+     * operator is told that the wait cannot end. One that a later event can meet is not listed.
+     */
     unserved: z.array(z.object({ wait: observedWaitSchema, reason: z.string().min(1) }).strict()),
+    /**
+     * Events a binding could not start on, such as one that lacks a mapped field. They are only
+     * reported: a later event can still meet the wait. A plugin sends it only when there is one,
+     * as an engine that predates it refuses an observation that carries it.
+     */
+    rejected: z
+      .array(z.object({ wait: observedWaitSchema, reason: z.string().min(1) }).strict())
+      .default([]),
     /** Reads that failed; the other waits are still observed. */
     failed: z.array(z.object({ wait: observedWaitSchema, reason: z.string().min(1) }).strict()),
     /**
@@ -380,10 +395,11 @@ export type SourceObservation = z.infer<typeof sourceObservationSchema>;
 
 /**
  * What a plugin's `observe` returns: `openedIssueFailures` only when the engine passed
- * `openedIssues`, so an engine that predates them still parses the result.
+ * `openedIssues`, and `rejected` only when it has one, so an engine that predates them still
+ * parses the result.
  */
-export type SourceObservationInput = Omit<SourceObservation, 'openedIssueFailures'> &
-  Partial<Pick<SourceObservation, 'openedIssueFailures'>>;
+export type SourceObservationInput = Omit<SourceObservation, 'openedIssueFailures' | 'rejected'> &
+  Partial<Pick<SourceObservation, 'openedIssueFailures' | 'rejected'>>;
 
 /** The data of `WebhookSourcePlugin.kept`; a header's name is as a request holds it, in lower case. */
 export const sourceKeptHeadersSchema = z.array(z.string().regex(/^[^A-Z]+$/, 'Use lower case'));
@@ -421,11 +437,16 @@ export interface WebhookSourcePlugin {
    */
   readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
   /**
+   * Why a source that could ring has no `bells` as it is configured, and what to change, for
+   * `archon event list` to say of each binding a read serves.
+   */
+  readonly noBells?: string;
+  /**
    * The events the reads it is handed show: for the state the open waits name, and for the
    * open issues carrying a label in `labels`. The engine hands on every open wait and declared
    * read when the source's interval has passed, and only those a delivery's `changes` name, or
    * a wait that just opened, in between. A wait that names no binding of this source gets no
-   * entry; one this source binds but cannot read is `unserved`, with why. `labels` holds only
+   * entry; one that none of its bindings can meet is `unserved`, with why. `labels` holds only
    * reads this source described. A read's `seenSince` is when the engine first saw it, or
    * `null` on that first sight: a label added before it is recorded as seen and starts
    * nothing, and on the first sight every label listed is.

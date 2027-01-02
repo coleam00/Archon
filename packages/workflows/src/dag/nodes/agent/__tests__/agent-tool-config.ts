@@ -459,8 +459,8 @@ export function registerToolConfigurationTests(
     expect(nodeStartedCall?.[0].data?.effort).toBe('max');
   });
 
-  it('forwards a loop_group tier to a body AI node that declares none', async () => {
-    // The schema documents `model`/`provider` as forwarded from a loop_group to its
+  it('forwards a loop tier to a body AI node that declares none', async () => {
+    // The schema documents `model`/`provider` as forwarded from a loop to its
     // body AI nodes. The provider always was; the model was resolved and then thrown
     // away, so a body node silently took the enclosing workflow's model — or, when the
     // workflow declared none, the install's default assistant.
@@ -480,13 +480,13 @@ export function registerToolConfigurationTests(
         platform,
         cwd: fixture.testDir,
         workflow: {
-          name: 'loop-group-tier-forwarding',
+          name: 'loop-tier-forwarding',
           model: 'large',
           nodes: [
             dagNodeSchema.parse({
               id: 'group',
               model: 'small',
-              loop_group: {
+              loop: {
                 until_bash: 'exit 0',
                 max_iterations: 1,
                 nodes: [{ id: 'body', prompt: 'body work' }],
@@ -499,7 +499,7 @@ export function registerToolConfigurationTests(
       })
     );
 
-    // The body node declares no model, so it takes the group's `small`, not the
+    // The body node declares no model, so it takes the loop's `small`, not the
     // workflow's `large`.
     const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
     expect(optionsArg.model).toBe('haiku');

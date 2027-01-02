@@ -1,8 +1,12 @@
-import { useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
+import { useEffect, useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
 import * as skill from '../skills';
+import { keepAnsweredRun } from '../lib/answered-runs';
+import { runChanged } from '../lib/changes';
+import { useInstallAttention } from '../lib/pending-input';
+import type { ItemAsk, Run } from '../primitives/run';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import type { ItemAsk, Run } from '../primitives/run';
+import { ArtifactViewer } from './ArtifactViewer';
 
 type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
 
@@ -10,7 +14,11 @@ type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
  * What an answer form renders, shared by a paused run's wait and an ask a completed run
  * left; only an ask's options carry a cost.
  */
-export type AnswerFields = Pick<ItemAsk, 'form' | 'options' | 'other' | 'recommendation'>;
+export type AnswerFields = Pick<
+  ItemAsk,
+  'form' | 'options' | 'other' | 'recommendation' | 'artifacts'
+>;
+type QuestionArtifact = NonNullable<AnswerFields['artifacts']>[number];
 
 /**
  * The reserved option of a wait declared with `other: true` is answered with text. The
@@ -27,7 +35,8 @@ function textPlaceholder(fields: AnswerFields): string {
 
 /**
  * Answer a paused attention wait in its declared form, by the ref it was read with, so
- * the server refuses it if the run has moved on.
+ * the server refuses it if the run has moved on. Whether the caller may answer is the server's
+ * call, read from the attention list's `answerRefusals`.
  */
 export function AttentionAnswerPanel({
   run,
@@ -36,19 +45,25 @@ export function AttentionAnswerPanel({
   run: Run;
   attention: Attention;
 }): ReactElement {
+  const { data, error } = useInstallAttention();
+  // A list whose last read failed may name a claim that has ended. The controls show then, and
+  // the server still refuses an answer it must refuse.
+  const refusal = error === undefined ? data?.answerRefusals[attention.ref] : undefined;
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
-    await skill.answerAttentionItem(attention.ref, choose, text);
-    invalidate('runs');
-    invalidate(K.run(run.id));
+    const reply = await skill.answerAttentionItem(attention.ref, choose, text);
+    if (reply.answered === 'run') keepAnsweredRun(run, attention.occurrence, reply.continuation);
+    runChanged(run.id);
   };
   // Keyed: a draft, choice or error belongs to one question and must not show on the next.
-  return <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} />;
+  return (
+    <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} refusal={refusal} />
+  );
 }
 
 /**
  * An answer in the declared form: free text for a message, one option for approval and
  * select, one or more for multi_select. Options keep the order they are listed in. With a
- * `refusal`, the options and recommendation are shown with the reason and no controls.
+ * `refusal`, the options, recommendation and files are shown with the reason and no controls.
  */
 export function AttentionAnswerForm({
   fields,
@@ -63,6 +78,17 @@ export function AttentionAnswerForm({
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A claim, its release and its lease end send no event. Rereading the list while a question
+  // is shown lets a claim appear before an answer is pressed, and go once it has ended.
+  useEffect(() => {
+    const id = setInterval(() => {
+      invalidate(K.attention);
+    }, 30000);
+    return (): void => {
+      clearInterval(id);
+    };
+  }, []);
 
   const answer = async (choose: string[]): Promise<void> => {
     setBusy(true);
@@ -92,6 +118,7 @@ export function AttentionAnswerForm({
       onKeyDown={stopPropagation}
     >
       <AnswerSummary fields={fields} />
+      <QuestionFiles artifacts={fields.artifacts ?? []} />
       {refusal !== undefined ? (
         <p className="text-console-12 text-text-secondary">You can't answer this: {refusal}</p>
       ) : (
@@ -197,5 +224,49 @@ function AnswerSummary({ fields }: { fields: AnswerFields }): ReactElement {
         </ul>
       ) : null}
     </>
+  );
+}
+
+const UNAVAILABLE: Record<NonNullable<QuestionArtifact['unavailable']>, string> = {
+  missing: 'missing when the run paused',
+  empty: 'empty when the run paused',
+  unreadable: 'not a readable file when the run paused',
+};
+
+/**
+ * The files the question names, each opened in place so the answer controls stay beside it.
+ * Nothing is fetched until a file is opened: a list renders many forms at once.
+ */
+function QuestionFiles({ artifacts }: { artifacts: QuestionArtifact[] }): ReactElement | null {
+  const [open, setOpen] = useState<number | null>(null);
+  if (artifacts.length === 0) return null;
+  return (
+    <ul aria-label="Files to read" className="flex flex-col gap-1 text-console-12">
+      {artifacts.map(({ run_id, path, unavailable }, index) => (
+        <li key={index}>
+          {unavailable !== undefined ? (
+            <p className="text-text-secondary">
+              <span className="font-mono">{path}</span>: {UNAVAILABLE[unavailable]}
+            </p>
+          ) : (
+            <button
+              type="button"
+              aria-expanded={open === index}
+              onClick={() => {
+                setOpen(open === index ? null : index);
+              }}
+              className="break-all text-left font-mono text-text-primary hover:underline"
+            >
+              {open === index ? '▾' : '▸'} {path}
+            </button>
+          )}
+          {open === index ? (
+            <div className="mt-1 flex max-h-96 flex-col rounded border border-border bg-surface">
+              <ArtifactViewer runId={run_id} path={path} />
+            </div>
+          ) : null}
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -109,6 +109,50 @@ for (const authoritative of [false, true]) {
   });
 }
 
+test('a delivered credential wins over auth headers in every kind of model override', async () => {
+  const environment = piAuthEnv(undefined, undefined, undefined, [
+    { vendor: 'openrouter', kind: 'api_key', key: 'user-key' },
+  ]);
+  // One built-in OpenRouter model of each type, whichever ids the installed catalog ships.
+  await writeFile(join(root, 'models.json'), '{}');
+  const catalog = await createPiModelRuntime(piCodingAgent, 'openrouter', environment);
+  const targets = (
+    [
+      ['modelOverrides', undefined],
+      ['imageModelOverrides', 'image'],
+      ['classifierModelOverrides', 'classifier'],
+    ] as const
+  ).map(([block, type]) => {
+    const model = catalog.runtime
+      .getAllModels('openrouter')
+      .find(candidate => (candidate.type === 'chat' ? undefined : candidate.type) === type);
+    if (!model) throw new Error(`Pi catalog has no OpenRouter model for ${block}`);
+    return { block, model };
+  });
+  catalog.release();
+  const headers = { Authorization: 'Bearer host', 'X-Model': 'kept' };
+  await writeFile(
+    join(root, 'models.json'),
+    JSON.stringify({
+      providers: {
+        openrouter: Object.fromEntries(
+          targets.map(({ block, model }) => [block, { [model.id]: { headers } }])
+        ),
+      },
+    })
+  );
+  const { runtime, release } = await createPiModelRuntime(piCodingAgent, 'openrouter', environment);
+  try {
+    for (const { model } of targets) {
+      const result = await runtime.getAuth(model);
+      expect(result?.auth.apiKey).toBe('user-key');
+      expect(result?.auth.headers).toEqual({ 'X-Model': 'kept' });
+    }
+  } finally {
+    release();
+  }
+});
+
 test('a delivered OAuth grant resolves from memory, refreshes nothing and writes no file', async () => {
   await writeFile(join(root, 'models.json'), '{}');
   const grant: Credential = {

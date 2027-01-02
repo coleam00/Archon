@@ -7,7 +7,7 @@ import { readForgeBlock } from '@archon/core/config/config-file';
 import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { randomUUID } from 'node:crypto';
 import { discoverPlugins, unansweredRemote, type PluginDiscovery } from '@archon/forge/discovery';
-import { dispatchForge } from '@archon/forge/dispatch';
+import { dispatchForge, type GitHubAppForHost } from '@archon/forge/dispatch';
 import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import {
   type ForgeRequest,
@@ -15,11 +15,11 @@ import {
   forgeOperationAuditSchema,
   forgePrRecordSchema,
 } from '@archon/forge/operations';
-import { normalizeHost } from '@archon/forge/plugin-config';
-import type { PrRef } from '@archon/forge';
+import { sameRepo, type PrRef } from '@archon/forge';
 import {
   pullRequestAt,
   viewPullRequest,
+  viewPullRequestOfHead,
   type AskForge,
   type Failed,
   type ForgeResolved,
@@ -135,27 +135,11 @@ async function viewByBranch(
   branches: readonly string[]
 ): Promise<Found> {
   for (const head of branches) {
-    const response = await ask({
-      op: 'pr.view',
-      operationId: randomUUID(),
-      selector: { kind: 'head', repo, headRepo: repo, head, state: 'any' },
-    });
-    if (!response.ok) return { reason: failed(response) };
-    if (response.result.op !== 'pr.view') return { reason: 'the forge answered another operation' };
-    if (response.result.value !== null) return { view: response.result.value };
+    const found = await viewPullRequestOfHead(reading(ask), repo, head, { state: 'any' });
+    if ('failure' in found) return { reason: reasonOf(found) };
+    if (found.view !== null) return { view: found.view };
   }
   return { reason: "no pull request was opened from the item's run branches" };
-}
-
-/**
- * Whether two repositories are the same, compared as a forge registers them: host and path
- * case-insensitively, as `@archon/forge`'s own response matching does.
- */
-function sameRepo(left: PrRef['repo'], right: PrRef['repo']): boolean {
-  return (
-    normalizeHost(left.host) === normalizeHost(right.host) &&
-    left.path.toLowerCase() === right.path.toLowerCase()
-  );
 }
 
 /**
@@ -193,10 +177,14 @@ async function findChange(
 /** The plugins one lookup dispatches through. */
 type Discovery = () => Promise<PluginDiscovery>;
 
-/** How a read reaches the forge: its plugins (`forgePluginsOnce`) and the environment. */
+/**
+ * How a read reaches the forge: its plugins (`forgePluginsOnce`), the environment, and the
+ * install's GitHub App for a machine with no `gh` login.
+ */
 export interface ForgeHostOptions {
   plugins: Discovery;
   env: NodeJS.ProcessEnv;
+  githubApp?: GitHubAppForHost;
   dispatch?: typeof dispatchForge;
 }
 
@@ -208,6 +196,7 @@ function asker(options: ForgeHostOptions): Ask {
         discovery: await options.plugins(),
         env: options.env,
         credentialEnv: options.env,
+        githubApp: options.githubApp,
       })
     ).response;
 }

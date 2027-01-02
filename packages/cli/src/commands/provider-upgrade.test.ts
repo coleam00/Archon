@@ -20,17 +20,23 @@ import {
 } from '@archon/plugin-manifest';
 import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import { maintainedDescriptors } from '@archon/providers';
-import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
+import { clearRegistry, maintainedDescriptors, registerProvider } from '@archon/providers';
+import {
+  createReleaseRepo,
+  pluginFolderEntries,
+  serveFixtureGit,
+} from '../test-support/plugin-fixture';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const { receiptPath, scanReceipts } = await import('@archon/plugin-manifest/store');
 const { providerCommand } = await import('./provider');
 const { pluginCommand } = await import('./plugin');
-const { installBinaryPlugin } = await import('./plugin-binary');
-const { replacePlugin } = await import('./plugin-install');
+const { installBinaryPlugin } = await import('@archon/core/plugins/binary');
+const { replacePlugin } = await import('@archon/core/plugins/install');
+const { withPluginMutationLock } = await import('@archon/core/plugins/mutation-lock');
 const { parsePluginRef } = await import('@archon/core/plugins/source');
+const { processProviderRegistration } = await import('@archon/core/providers/process-registration');
 type MaintainedProviderId = (typeof MAINTAINED_PROVIDER_IDS)[number];
 const windows = process.platform === 'win32';
 const enabled = !windows || (!!process.env.CI && !skipCompiledBinaryTests());
@@ -105,7 +111,7 @@ async function environment(
   return env;
 }
 async function snapshot(env: PluginCommandEnvironment) {
-  const files = (await fs.readdir(env.pluginsDir, { recursive: true })).sort();
+  const files = await pluginFolderEntries(env.pluginsDir);
   const result: Record<string, string> = {};
   for (const file of files) {
     const path = join(env.pluginsDir, file);
@@ -137,9 +143,9 @@ async function assertUpgraded(env: PluginCommandEnvironment, provider: Maintaine
   expect(receipt.files[0].sha256).toBe(
     createHash('sha256').update(artifactFor(provider)).digest('hex')
   );
-  expect(
-    (await fs.readdir(env.pluginsDir, { recursive: true })).some(path => path.includes('.partial'))
-  ).toBe(false);
+  expect((await fs.readdir(env.pluginsDir)).filter(path => path.startsWith('.'))).toEqual([
+    '.mutation-lock.db',
+  ]);
 }
 
 beforeAll(async () => {
@@ -527,6 +533,57 @@ integration.each([
   expect(acquisitions).toBe(acquired);
   expect(await snapshot(env)).toEqual(before);
 });
+
+test.skipIf(windows)(
+  'a server that has a community provider loaded can install its next version',
+  async () => {
+    const env = await environment([]);
+    const { ownsUnprefixedModelRefs: _owns, ...codex } = maintainedDescriptors.codex;
+    const descriptor = { ...codex, id: 'acme', version: '1.0.0' };
+    const answer = {
+      protocolVersion: 1,
+      agentCapabilities: {
+        _meta: {
+          archon: { ...descriptor, version: '2.0.0', protocol: PROVIDER_PLUGIN_PROTOCOL },
+        },
+      },
+      authMethods: [],
+    };
+    const script = join(env.projectDir, 'acme.js');
+    await fs.writeFile(
+      script,
+      `for await (const line of console) console.log(JSON.stringify({ jsonrpc: '2.0', id: JSON.parse(line).id, result: ${JSON.stringify(answer)} }));`
+    );
+    const bytes = new TextEncoder().encode(`#!/bin/sh\nexec '${process.execPath}' '${script}'\n`);
+    await fs.mkdir(env.pluginsDir, { recursive: true });
+    registerProvider(processProviderRegistration(descriptor, ['/loaded/acme']));
+    try {
+      await withPluginMutationLock(env.pluginsDir, () =>
+        installBinaryPlugin(
+          parsePluginRef('acme/provider'),
+          { kind: 'provider', manifest: manifest('acme'), tag: 'v2.0.0', commit: 'd'.repeat(40) },
+          [],
+          [],
+          undefined,
+          env,
+          async () => [
+            {
+              path: 'archon-provider-acme',
+              bytes,
+              sha256: createHash('sha256').update(bytes).digest('hex'),
+              label: 'acme',
+              digestSource: 'checksums.txt',
+            },
+          ]
+        )
+      );
+    } finally {
+      clearRegistry();
+    }
+    const { receipts } = await scanReceipts(env.pluginsDir);
+    expect(receipts).toMatchObject([{ id: 'acme/provider', tag: 'v2.0.0' }]);
+  }
+);
 
 integration.each([true, false])(
   'Windows target requires an exact .exe file claim (match=%s)',

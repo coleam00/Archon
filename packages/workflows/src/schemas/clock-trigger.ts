@@ -27,7 +27,7 @@ const timeOfDaySchema = z
   .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'must be a time as "HH:MM", such as "08:00"');
 
 /** An offset such as `+01:00` is no zone: it would ignore the clock changes. */
-function isTimeZoneName(name: string): boolean {
+export function isTimeZoneName(name: string): boolean {
   if (/^[+-]/.test(name)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name });
@@ -37,24 +37,24 @@ function isTimeZoneName(name: string): boolean {
   }
 }
 
+/** The forms of `days` that go by the day of the week. */
+export const clockWeekdaysSchema = z.union([
+  z.enum(['daily', 'weekdays']),
+  listOf(z.enum(CLOCK_WEEKDAYS)),
+]);
+
+/** A day every month has, or its last one. */
+export const clockMonthDaySchema = z.union([z.number().int().min(1).max(28), z.literal('last')]);
+
 export const clockTriggerSchema = z
   .object({
     at: z.union([timeOfDaySchema, listOf(timeOfDaySchema)], {
       error: 'must be a time as "HH:MM", such as "08:00", or a list of different ones',
     }),
-    days: z.union(
-      [
-        z.enum(['daily', 'weekdays']),
-        listOf(z.enum(CLOCK_WEEKDAYS)),
-        z
-          .object({ monthDay: z.union([z.number().int().min(1).max(28), z.literal('last')]) })
-          .strict(),
-      ],
-      {
-        error:
-          'must be "daily", "weekdays", a list of different weekdays such as ["monday"], or { "monthDay": 1 to 28 or "last" }',
-      }
-    ),
+    days: z.union([clockWeekdaysSchema, z.object({ monthDay: clockMonthDaySchema }).strict()], {
+      error:
+        'must be "daily", "weekdays", a list of different weekdays such as ["monday"], or { "monthDay": 1 to 28 or "last" }',
+    }),
     timeZone: z
       .string()
       .refine(isTimeZoneName, 'must be an IANA time zone name, such as "Europe/Stockholm"'),
@@ -64,22 +64,14 @@ export const clockTriggerSchema = z
   .strict();
 export type ClockTrigger = z.infer<typeof clockTriggerSchema>;
 
-/** A clock time is about no run and no item, so `clock` stands with nothing that needs one. */
-export function refineClock(
-  config: Partial<Record<'clock' | 'schedule' | 'on' | 'item' | 'order', unknown>>,
-  context: z.RefinementCtx
-): void {
-  if (config.clock === undefined) return;
-  const refusals = {
-    schedule: 'A trigger has either a clock or a schedule, not both',
-    on: 'A trigger has either a clock or on, not both',
-    item: 'A clock binding maps no item: a time is about no item',
-    order: 'A clock binding takes no orders: the clock starts it',
-  } as const;
-  for (const key of ['schedule', 'on', 'item', 'order'] as const)
-    if (config[key] !== undefined)
-      context.addIssue({ code: 'custom', message: refusals[key], path: [key] });
-}
+/**
+ * `settings` of a clock rule's file: what this install chose over `clock`, each field winning
+ * where it is present. It is kept apart so that a pack can go on changing its `clock`.
+ */
+export const clockSettingsSchema = clockTriggerSchema
+  .pick({ at: true, days: true, timeZone: true })
+  .partial();
+export type ClockSettings = z.infer<typeof clockSettingsSchema>;
 
 /**
  * A clock rule whose last time passed more than five minutes ago and has no start, as attention

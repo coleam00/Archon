@@ -45,10 +45,12 @@ describe('the starts a settling close reports', () => {
           workflow: 'build',
           status: 'pending',
           error: null,
+          retry: null,
           retryable: false,
           refusal: null,
           disposition: null,
           withdrawn: false,
+          replacedBy: null,
         },
       ],
     });
@@ -64,9 +66,11 @@ describe('the starts a settling close reports', () => {
       hostId: null,
       workflow: 'build',
       error: 'Checkout: x',
+      retry: null,
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({
       outcome: 'unmatched',
@@ -95,9 +99,11 @@ describe('the starts a settling close reports', () => {
       hostId: 'h',
       workflow: 'build',
       error: 'no provider',
+      retry: null,
       refusal: null,
       disposition: null,
       withdrawn: false,
+      replacedBy: null,
     };
     const refused = start({ bindings: [{ ...binding, status: 'rejected', retryable: true }] });
     const text = await startsText({ item: ITEM, starts: [refused] }, store, served);

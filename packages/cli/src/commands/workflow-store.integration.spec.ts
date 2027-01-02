@@ -4,6 +4,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getLogLevel, setLogLevel } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -26,8 +27,10 @@ import { queuedStarts } from '../test-support/in-process-executor';
 
 const tempRoots = trackTempRoots();
 const priorEnv = { ...process.env };
+const priorLogLevel = getLogLevel();
 afterEach(async () => {
   process.env = { ...priorEnv };
+  setLogLevel(priorLogLevel);
 });
 
 async function createTestHost(): Promise<WorkflowHost> {
@@ -139,6 +142,8 @@ nodes:
     spyOn(PostgresAdapter.prototype, 'query').mockImplementation(failSql),
   ];
   const log = spyOn(console, 'log').mockImplementation(() => undefined);
+  // Silent, as the CLI makes every --json command, so a log line cannot reach the payload.
+  setLogLevel('silent');
   const output: string[] = [];
   const stdout = spyOn(process.stdout, 'write').mockImplementation(
     (
@@ -155,8 +160,8 @@ nodes:
   try {
     expect(() => connection.getDatabase()).toThrow('CLI reached SQL');
     sqlAccesses = 0;
-    const { workflowGetCommand, workflowRunsCommand, workflowStatusCommand, workflowLogsCommand } =
-      await import('./workflow');
+    const { getRun } = await import('../test-support/get-run');
+    const { workflowStatusCommand, workflowLogsCommand } = await import('./workflow');
     const { operatorOperationCommand } = await import('./operator-operations');
     const { continueResumedRun } = await import('./workflow-control');
     await startRun(host, project, 'portable', 'Run the portable workflow');
@@ -228,10 +233,10 @@ nodes:
     ).toHaveLength(1);
 
     output.length = 0;
-    await workflowGetCommand(host, paused.id, true, true, project);
+    await getRun(host, paused.id, { json: true, verbose: true, cwd: project });
     expect(JSON.parse(output.join('').trim()).id).toBe(paused.id);
     output.length = 0;
-    await workflowRunsCommand(host, project, { json: true });
+    await operatorOperationCommand(host, 'runList', {}, true, process.env, project);
     expect(JSON.parse(output.join('').trim()).runs).toMatchObject([{ id: paused.id }]);
     output.length = 0;
     await workflowLogsCommand(host, paused.id, false, project);
@@ -339,7 +344,7 @@ nodes:
     expect(await store.signalWorkflowWait(paused.id, wait, { ready: true })).toEqual({
       signaled: true,
     });
-    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+    expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
     expect((await store.getWorkflowRun(paused.id))?.status).toBe('completed');
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
     expect(readFileSync(join(project, 'result.txt'), 'utf8')).toBe('finished\n');
@@ -453,7 +458,7 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('paused');
     stdout.mockClear();
     const { workflowContinuationCommand } = await import('./workflow-continuations');
-    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+    expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
     // The logger writes to stdout too, so the report is the line with `"action":"wake"`.
     const written: string[] = stdout.mock.calls.map((call: unknown[]) => String(call[0]));
     const wakeReport = written.find(line => line.includes('"action":"wake"'));

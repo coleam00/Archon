@@ -7,6 +7,7 @@ import {
   hasTestSetDirective,
   parseTestPart,
   partitionTestGroups,
+  recordedWeights,
   resolvePackageTestConcurrency,
   resolvePackageTestGroups,
   SCHEDULED_TEST_DIRECTIVE,
@@ -104,6 +105,50 @@ test('a direct mock.module() call without the directive fails discovery', () => 
   expect(() => resolvePackageTestGroups(root, {})).toThrow('src/unmarked.test.ts');
 });
 
+test('a test that replaces a module through what it imports is refused, naming the helper', () => {
+  const root = fixture();
+  const mocking = "mock.module('./value', () => ({}));\nexport const value = 1;\n";
+  const importing = "import { value } from './helper';\nconsole.log(value);\n";
+  const refused = 'src/a.test.ts (through src/helper.ts)';
+  write(root, 'src/helper.ts', mocking);
+  write(root, 'src/plain.test.ts');
+  write(root, 'src/a.test.ts', importing);
+  expect(() => resolvePackageTestGroups(root, {})).toThrow(refused);
+  write(root, 'src/a.test.ts', "const { value } = await import('./helper');\n");
+  expect(() => resolvePackageTestGroups(root, {})).toThrow(refused);
+  // The module named is the one that mocks, not the one the test imports.
+  write(root, 'src/between.ts', "export * from './helper';\n");
+  write(root, 'src/a.test.ts', importing.replace('./helper', './between'));
+  expect(() => resolvePackageTestGroups(root, {})).toThrow(refused);
+
+  expect(resolvePackageTestGroups(root, { testGroups: [['src/a.test.ts']] })).toEqual([
+    ['src/a.test.ts'],
+    ['src/plain.test.ts'],
+  ]);
+  write(root, 'src/a.test.ts', `${TEST_ISOLATION_DIRECTIVE}\n${importing}`);
+  expect(resolvePackageTestGroups(root, {})).toEqual([['src/a.test.ts'], ['src/plain.test.ts']]);
+});
+
+test('a helper that replaces nothing while it loads leaves its importers in the shared group', () => {
+  const root = fixture();
+  write(root, 'src/mocking.ts', "mock.module('./value', () => ({}));\nexport type Value = 1;\n");
+  write(
+    root,
+    'src/helper.ts',
+    `import type { Value } from './mocking';
+// mock.module('./value') in a comment
+export const text = "mock.module('./value')";
+export function install(): void {
+  mock.module('./value', () => ({}));
+}
+export const value: Value = 1;
+`
+  );
+  write(root, 'src/a.test.ts', "import { value } from './helper';\nconsole.log(value);\n");
+  write(root, 'src/plain.test.ts');
+  expect(resolvePackageTestGroups(root, {})).toEqual([['src/a.test.ts', 'src/plain.test.ts']]);
+});
+
 test('legacy groups retain their order, other tests are discovered, and malformed declarations fail', () => {
   const root = fixture();
   const groups = [['src/z.test.ts', 'src/a.test.ts'], ['src/nested/']];
@@ -158,6 +203,11 @@ test('parts hold every group exactly once, balanced by weight and slowest first'
   // More parts than groups leaves the extra parts empty rather than dropping or repeating one.
   expect(partitionTestGroups(groups, {}, 7).flat()).toHaveLength(groups.length);
   expect(partitionTestGroups(groups, {}, 7).filter(part => part.length === 0)).toHaveLength(2);
+});
+
+test('a weight is recorded only for a group that exists and takes five seconds or more', () => {
+  const measured = { a: 5, b: 4.9, c2: 30, gone: 60 };
+  expect(recordedWeights(measured, [['a'], ['b'], ['c', 'c2']])).toEqual({ a: 5 });
 });
 
 // The coverage proof for CI's split shards: whatever the recorded weights, the parts of every

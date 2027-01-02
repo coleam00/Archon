@@ -1,3 +1,4 @@
+import { authoredNodeWord } from '../node-type-name';
 import { RESUME_EXPORT_MARKER } from '../dag/resume-lineage';
 import type { AuthoredDagNode, AuthoredNode, AgentNode, WaitNode, WorkflowNode } from '../schemas';
 import {
@@ -5,8 +6,8 @@ import {
   isExecNode,
   isAgentNode,
   isLoopNode,
-  isLoopGroupNode,
-  loopGroupSoleTerminalSink,
+  loopSoleTerminalSink,
+  loopSessionNode,
   isWaitNode,
   isWorkflowNode,
   isIncludeDirective,
@@ -55,8 +56,8 @@ type NodeCheck = (node: AuthoredNode, scope: DagScope) => string | null;
  * fully-flattened, namespaced node list after inlining (duplicate-id collisions,
  * cycles introduced by rewired edges, unknown deps).
  *
- * `within` places a loop_group body in the scope that holds the group: a body reads outer
- * nodes too, when they are upstream of the group.
+ * `within` places a loop body in the scope that holds the loop: a body reads outer
+ * nodes too, when they are upstream of the loop.
  *
  * `includeAliases` maps a flattened producer id back to the include alias the author
  * referenced, so an output-contract error names `$alias.output.x` as written.
@@ -102,7 +103,7 @@ export function validateDagStructure(
     firstError(scope, checkNodeReferences) ??
     firstError(scope, checkResumeAncestry) ??
     firstError(scope, checkBindings) ??
-    firstError(scope, checkLoopGroupBody)
+    firstError(scope, checkLoopBody)
   );
 }
 
@@ -125,7 +126,7 @@ function indexNodeIds(
     if (duplicate !== undefined) {
       return `Duplicate node id: '${node.id}' (${describeNode(duplicate)} and ${describeNode(node)})`;
     }
-    // A loop_group body node must not reuse an enclosing DAG's node id: the executor
+    // A loop body node must not reuse an enclosing DAG's node id: the executor
     // seeds each iteration's scoped output map with the outer outputs, so a colliding
     // body node would silently shadow the outer node for $id.output refs.
     const enclosing = enclosingNodes?.get(node.id);
@@ -143,7 +144,7 @@ function indexNodeIds(
 }
 
 /**
- * The id rule alone, over a node list and every loop_group body in it. The include
+ * The id rule alone, over a node list and every loop body in it. The include
  * expander applies it while the include directives are still in the list: binding then
  * renames references by id alone, and `validateDagStructure` on the flattened graph no
  * longer sees the include ids.
@@ -156,9 +157,9 @@ export function checkNodeIds(
   if (typeof nodesById === 'string') return nodesById;
   const scopeNodes = new Map([...(enclosingNodes ?? []), ...nodesById]);
   for (const node of nodes) {
-    if (isIncludeDirective(node) || !isLoopGroupNode(node)) continue;
-    const error = checkNodeIds(node.loop_group.nodes, scopeNodes);
-    if (error !== null) return `loop_group '${node.id}' body: ${error}`;
+    if (isIncludeDirective(node) || !isLoopNode(node)) continue;
+    const error = checkNodeIds(node.loop.nodes, scopeNodes);
+    if (error !== null) return `loop '${node.id}' body: ${error}`;
   }
   return null;
 }
@@ -215,7 +216,7 @@ function topologicalLayers(nodes: readonly AuthoredNode[]): string[][] | string 
 function checkSharedContextLayers(
   layers: readonly string[][],
   nodesById: ReadonlyMap<string, AuthoredNode>,
-  insideLoopGroup: boolean
+  insideLoop: boolean
 ): string | null {
   for (const layer of layers) {
     if (layer.length < 2) continue;
@@ -229,8 +230,8 @@ function checkSharedContextLayers(
           node.context === 'shared'
       );
     if (sharedNode === undefined) continue;
-    if (insideLoopGroup) {
-      return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel loop_group body. Scalar 'shared' only inherits the ambient session in sequential layers. Serialize the body nodes with 'depends_on' or use fresh context; use context: { resume: <pre-loop-node-id> } for a private owner session`;
+    if (insideLoop) {
+      return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel loop body. Scalar 'shared' only inherits the ambient session in sequential layers. Serialize the body nodes with 'depends_on' or use fresh context; use context: { resume: <pre-loop-node-id> } for a private owner session`;
     }
     return `Node '${sharedNode.id}' uses scalar context: 'shared' in a structurally parallel layer. Scalar 'shared' only inherits the ambient session in sequential layers. Use 'context: { resume: <upstream-node-id> }' to fork an exact upstream session, or serialize the nodes with 'depends_on'`;
   }
@@ -240,7 +241,7 @@ function checkSharedContextLayers(
 function hasDurableWait(node: AuthoredNode): boolean {
   if (isIncludeDirective(node)) return false;
   if (isWaitNode(node)) return true;
-  return isLoopGroupNode(node) && node.loop_group.nodes.some(hasDurableWait);
+  return isLoopNode(node) && node.loop.nodes.some(hasDurableWait);
 }
 
 function checkSuspensionOrdering(
@@ -273,7 +274,7 @@ function sessionResumeInputError(
 
 /**
  * A same-scope source must be transitively upstream within the scope; an enclosing source
- * is proven at group entry, separately from output visibility.
+ * is proven at loop entry, separately from output visibility.
  */
 function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null {
   if (isIncludeDirective(node)) return null;
@@ -285,7 +286,7 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
   const upstream = scope.upstreamOf(node.id).has(sourceId);
   const source = nodesById.get(sourceId) ?? (upstream ? enclosingNodes?.get(sourceId) : undefined);
   if (source === undefined && enclosingNodes?.has(sourceId)) {
-    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop_group`;
+    return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency of the loop`;
   }
   if (source === undefined) {
     return `${resumeSubject(node)} references unknown node '${sourceId}'`;
@@ -293,11 +294,15 @@ function checkResumeAncestry(node: AuthoredNode, scope: DagScope): string | null
   // An include names the session of the node its workflow returns. Expansion rebinds the
   // reference to that node and validates the flattened graph again, so the node it
   // resolves to is judged below on that second pass.
-  if (!isIncludeDirective(source) && !(isAgentNode(source) || isLoopNode(source))) {
+  const producesSession =
+    isIncludeDirective(source) ||
+    isAgentNode(source) ||
+    (isLoopNode(source) && loopSessionNode(source) !== undefined);
+  if (!producesSession) {
     const alias = scope.includeAliases?.get(sourceId);
     const found =
       alias === undefined ? `'${sourceId}'` : `'${alias}' (include returns '${sourceId}')`;
-    return `${resumeSubject(node)} source ${found} is not a session-producing command, prompt, or loop node`;
+    return `${resumeSubject(node)} source ${found} is not a prompt or command node, or a loop whose one output node is one`;
   }
   if (!upstream) {
     return `${resumeSubject(node)} source '${sourceId}' is not an upstream dependency`;
@@ -365,66 +370,59 @@ function checkoutStartError(
   if (producer === undefined) {
     return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but no node '${producerId}' exists in this workflow`;
   }
-  if (
-    !isIncludeDirective(producer) &&
-    !isAgentNode(producer) &&
-    !isExecNode(producer) &&
-    !isLoopNode(producer)
-  ) {
-    return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${producer.kind} node, which does not execute against the checkout and records no checkout start`;
+  if (!isIncludeDirective(producer) && !isAgentNode(producer) && !isExecNode(producer)) {
+    return `Node '${node.id}' binding 'with.${name}' reads '$${producerId}.execution.checkoutStart', but '${producerId}' is a ${authoredNodeWord(producer.kind)} node, which does not execute against the checkout and records no checkout start`;
   }
   const reference = `$${authoredProducerId(producerId, scope)}.execution.checkoutStart`;
   return referenceOrderError(node, `with.${name}`, reference, producerId, scope);
 }
 
 /**
- * Recursively validate loop_group bodies as scoped sub-DAGs. A loop_group body is
+ * Recursively validate loop bodies as scoped sub-DAGs. A loop body is
  * sealed for GRAPH edges: its depends_on edges resolve within the body (not the
  * outer DAG), and the body is itself a DAG (unique ids, no cycles). $nodeId.output
- * refs are wider: a body may read the outer nodes that are upstream of the group (the
- * executor seeds the scoped output map with outer outputs). Nested loop_groups recurse
+ * refs are wider: a body may read the outer nodes that are upstream of the loop (the
+ * executor seeds the scoped output map with outer outputs). Nested loops recurse
  * naturally, accumulating scope.
  * Outer-DAG cycle/depends_on checks above operate on the flattened top-level node
- * list and treat each loop_group as one outer node.
+ * list and treat each loop as one outer node.
  */
-function checkLoopGroupBody(node: AuthoredNode, scope: DagScope): string | null {
-  if (isIncludeDirective(node) || !isLoopGroupNode(node)) return null;
-  // `workflow:` (sub-run) inside a loop_group body is rejected (bounds the
+function checkLoopBody(node: AuthoredNode, scope: DagScope): string | null {
+  if (isIncludeDirective(node) || !isLoopNode(node)) return null;
+  // `workflow:` (sub-run) inside a loop body is rejected (bounds the
   // interaction surface — see the plan's NOT Building). This wholesale rejection
-  // also covers a fan-out (`fan_out:`) workflow node in a loop_group body (slice 2,
+  // also covers a fan-out (`fan_out:`) workflow node in a loop body (slice 2,
   // PR-C): a fan-out is a `workflow:` node, so nesting it per-iteration is likewise
   // out of scope.
-  const workflowInBody = node.loop_group.nodes.find(
-    n => !isIncludeDirective(n) && isWorkflowNode(n)
-  );
+  const workflowInBody = node.loop.nodes.find(n => !isIncludeDirective(n) && isWorkflowNode(n));
   if (workflowInBody) {
-    return `loop_group '${node.id}' body: 'workflow' (sub-run) is not supported inside a loop_group body`;
+    return `loop '${node.id}' body: 'workflow' (sub-run) is not supported inside a loop body`;
   }
   // A wait pauses the enclosing loop only as the body's sole terminal sink (#2707 step
   // 3). Anywhere else its resume would replay or skip sibling work.
-  const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
-  const misplacedPause = node.loop_group.nodes.find(
+  const soleSink = loopSoleTerminalSink(node.loop.nodes);
+  const misplacedPause = node.loop.nodes.find(
     (n): n is WaitNode => !isIncludeDirective(n) && isWaitNode(n) && n !== soleSink
   );
   if (misplacedPause) {
-    return `loop_group '${node.id}' body: wait node '${misplacedPause.id}' must be the body's sole terminal sink`;
+    return `loop '${node.id}' body: wait node '${misplacedPause.id}' must be the body's sole terminal sink`;
   }
-  const nestedWaitGroup = node.loop_group.nodes.find(
-    n => !isIncludeDirective(n) && isLoopGroupNode(n) && hasDurableWait(n)
+  const nestedWaitLoop = node.loop.nodes.find(
+    n => !isIncludeDirective(n) && isLoopNode(n) && hasDurableWait(n)
   );
-  if (nestedWaitGroup) {
-    return `loop_group '${node.id}' body: wait nodes nested below another loop_group are not supported`;
+  if (nestedWaitLoop) {
+    return `loop '${node.id}' body: wait nodes nested below another loop are not supported`;
   }
-  const bodyError = validateDagStructure(node.loop_group.nodes, {
+  const bodyError = validateDagStructure(node.loop.nodes, {
     within: { scope, groupId: node.id },
     includeAliases: scope.includeAliases,
     sessionInputs: scope.sessionInputs,
-    loopBodyIds: priorRefIds(node.loop_group.nodes, scope),
+    loopBodyIds: priorRefIds(node.loop.nodes, scope),
     commandContents: scope.commandContents,
     admittedRun: scope.admittedRun,
   });
   if (bodyError) {
-    return `loop_group '${node.id}' body: ${bodyError}`;
+    return `loop '${node.id}' body: ${bodyError}`;
   }
   return null;
 }

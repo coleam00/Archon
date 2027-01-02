@@ -5,9 +5,10 @@
  * link (a junction on Windows) or by its real path, canonicalize alike, so text equality of
  * canonical paths is directory equality. Git records a worktree by this form too.
  */
-import { realpath } from 'fs/promises';
+import { realpath, stat } from 'fs/promises';
 import { basename, dirname, join, resolve } from 'path';
 import { expandTilde } from './home-paths';
+import { isMissingPathError } from './missing-path';
 
 /**
  * `path` with `~` expanded, made absolute and resolved by the operating system. A path that
@@ -41,4 +42,24 @@ export async function canonicalPath(path: string): Promise<string> {
 export async function sameDirectory(a: string, b: string): Promise<boolean> {
   const [left, right] = await Promise.all([canonicalPath(a), canonicalPath(b)]);
   return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
+ * Whether two paths whose names differ at most in case name one file, as the file system decides
+ * (`dev` and `ino`): a volume that ignores case holds one file under both, another holds two. The
+ * names keep a hard link under another name apart, and a missing file is no other one.
+ */
+export async function isSameFileIgnoringCase(a: string, b: string): Promise<boolean> {
+  if (basename(a).toLowerCase() !== basename(b).toLowerCase()) return false;
+  const statOf = async (path: string) => {
+    try {
+      return await stat(path, { bigint: true });
+    } catch (error) {
+      if (isMissingPathError(error)) return undefined;
+      throw error;
+    }
+  };
+  const [first, second] = await Promise.all([statOf(a), statOf(b)]);
+  if (first === undefined || second === undefined) return false;
+  return first.dev === second.dev && first.ino === second.ino;
 }

@@ -5,8 +5,14 @@ import {
   parseWholeInputsRef,
   parseWholeOutputRef,
 } from '../output-ref';
+import {
+  artifactPathProblem,
+  artifactPointerSchema,
+  type ArtifactPointer,
+} from './artifact-pointer';
 import { AGENT_ID_REGEX, dagNodeBaseSchema } from './dag-node-base';
 import { MAX_DURABLE_WAIT_MS } from './durable-wait';
+import { isoTime } from '@archon/provider-contract/iso-time';
 
 /**
  * How an attention wait is answered; it fixes the node's output contract, so it is
@@ -65,6 +71,53 @@ export const attentionOptionsSchema = z
         });
       seen.add(option.id);
     }
+  });
+
+/**
+ * One file an author names on an attention wait for its operator to read. Its run is always
+ * the run that asks; its path may hold references and is checked again once they are filled.
+ */
+const attentionArtifactSchema = z.strictObject(
+  {
+    ...artifactPointerSchema.shape,
+    run_id: z.literal(
+      '$WORKFLOW_ID',
+      "must be '$WORKFLOW_ID': a question names its own run's files"
+    ),
+    path: artifactPointerSchema.shape.path.superRefine((path, ctx) => {
+      const message = path.startsWith('$ARTIFACTS_DIR')
+        ? "must leave out '$ARTIFACTS_DIR': the path is relative to it"
+        : artifactPathProblem(path);
+      if (message !== undefined) ctx.addIssue({ code: 'custom', message });
+    }),
+  },
+  {
+    error: issue =>
+      issue.code === 'invalid_type'
+        ? 'must be an artifact pointer: { type: archon_artifact, run_id: $WORKFLOW_ID, path: <path inside $ARTIFACTS_DIR> }'
+        : undefined,
+  }
+);
+
+const ARTIFACTS_SHAPE =
+  "must be a list of artifact pointers or one whole '$node.output.<field>' reference";
+const attentionArtifactListSchema = z.array(attentionArtifactSchema, ARTIFACTS_SHAPE);
+const attentionArtifactsReferenceSchema = z
+  .string()
+  .refine(value => parseWholeOutputRef(value)?.field !== undefined, ARTIFACTS_SHAPE);
+
+/**
+ * The files an attention wait names. Not a union: a union reports a broken entry as a bare
+ * "Invalid input", and so does the union of wait variants around it, unless the issue is a
+ * custom one. So the value's own type picks the schema, and each of its issues is passed on.
+ */
+const attentionArtifactsSchema = z
+  .custom<z.infer<typeof attentionArtifactListSchema> | string>()
+  .superRefine((value, ctx) => {
+    const schema =
+      typeof value === 'string' ? attentionArtifactsReferenceSchema : attentionArtifactListSchema;
+    for (const { path, message } of schema.safeParse(value).error?.issues ?? [])
+      ctx.addIssue({ code: 'custom', path, message });
   });
 
 const PROTO_KEY_ISSUE = "'__proto__' cannot be a label key";
@@ -227,7 +280,6 @@ export const ATTENTION_OUTPUT_FORMATS = {
   },
 } as const satisfies Record<AttentionForm, Record<string, unknown>>;
 
-export const waitUntilTimestampSchema = z.string().datetime();
 const waitUntilValueSchema = z
   .string()
   .min(1, "'wait.until' must not be empty")
@@ -235,7 +287,7 @@ const waitUntilValueSchema = z
     value =>
       new RegExp(OUTPUT_REF_SOURCE).test(value) ||
       parseWholeInputsRef(value) !== undefined ||
-      waitUntilTimestampSchema.safeParse(value).success,
+      isoTime().safeParse(value).success,
     "'wait.until' must be an ISO-8601 timestamp or contain a runtime reference"
   );
 
@@ -274,6 +326,8 @@ const waitConfigVariantSchemas = [
             ),
         ])
         .optional(),
+      /** The files the operator should read first, shown with the question on every surface. */
+      artifacts: attentionArtifactsSchema.optional(),
       /** Values may hold runtime references, resolved when the wait pauses. */
       labels: attentionLabelsSchema.optional(),
       /** `select` only: also offer `OTHER_ATTENTION_OPTION`, answered with text. */
@@ -334,6 +388,8 @@ export type WaitCondition =
       options?: AttentionOption[] | string;
       /** A literal recommendation, or the whole reference resolved at pause time. */
       recommendation?: AttentionRecommendation | string;
+      /** Literal pointers, whose text may hold references, or the whole reference; resolved at pause time. */
+      artifacts?: ArtifactPointer[] | string;
       labels?: AttentionLabels;
       /** The wait also offers `OTHER_ATTENTION_OPTION`. */
       other?: true;
@@ -357,6 +413,7 @@ export function waitCondition(config: WaitConfig): WaitCondition {
     form: config.form ?? 'message',
     ...(config.options !== undefined ? { options: config.options } : {}),
     ...(config.recommendation !== undefined ? { recommendation: config.recommendation } : {}),
+    ...(config.artifacts !== undefined ? { artifacts: config.artifacts } : {}),
     ...(config.labels !== undefined ? { labels: config.labels } : {}),
     ...(config.other === true ? { other: true } : {}),
     ...(config.deadline_ms !== undefined ? { deadlineMs: config.deadline_ms } : {}),

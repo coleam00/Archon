@@ -25,7 +25,7 @@ function queuedOnNewConfig(key: string): string {
     '  To run a queued stage on the new config instead, read its workflow and inputs with',
     '  `archon start inspect <start-id>` (`workflow`, `binding.intent.launch.inputs`),',
     `  withdraw it with \`${withdrawCommand({ startId: '<start-id>' })}\`, and start it by hand:`,
-    `  \`archon workflow run --workflow <workflow> --project <id|name> --item ${key} --input <name>=<value>...\`.`,
+    `  \`archon workflow run --workflow <workflow> --project <id|name|key> --item ${key} --input <name>=<value>...\`.`,
     "  Nothing starts a withdrawn start again by itself. A stage that runs on another run's checkout",
     "  starts again only with `--adopt <run-id>`, which runs on that run's models, not the new config.",
   ].join('\n');

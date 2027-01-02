@@ -12,14 +12,14 @@ export const capacityDeclarations = declareOperations({
         resource: {
           kind: 'string',
           value: '<name>',
-          description: 'Show only this resource',
+          description: 'Show only this resource, and no provider attempts',
         },
       },
     },
     http: {
       method: 'get',
       summary:
-        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue",
+        "List each resource's limit, where it comes from, its holders, the paused runs waiting for it, its queue and the items in work under its items limit, and every provider attempt that holds capacity, with its id and owner",
       failure: 'Failed to list capacity',
     },
   },
@@ -40,15 +40,25 @@ export const capacityDeclarations = declareOperations({
         },
         limit: {
           kind: 'integer',
-          required: true,
           value: '<n>',
           description: 'How many runs it admits at once, a positive whole number',
+        },
+        items: {
+          kind: 'integer',
+          value: '<n>',
+          description:
+            'How many items may be in work on it at the same time, a positive whole number; above it no new item begins there, and work underway goes on',
+        },
+        clearItems: {
+          kind: 'boolean',
+          description: 'Remove that number, so any number of items may be in work',
         },
       },
     },
     http: {
       method: 'post',
-      summary: 'Set how many runs a resource admits at once, and admit the starts that now fit',
+      summary:
+        'Set how many runs a resource admits at once, or how many items may be in work on it, and admit the starts that now fit',
       failure: 'Failed to set capacity',
     },
   },
@@ -65,7 +75,7 @@ export const capacityDeclarations = declareOperations({
           kind: 'string',
           required: true,
           value: '<attempt-id>',
-          description: 'The provider attempt to release, by its id',
+          description: 'The provider attempt to release, by its id in the capacity list',
         },
       },
     },

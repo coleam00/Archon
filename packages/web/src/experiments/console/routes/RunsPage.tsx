@@ -4,62 +4,22 @@ import { ClosedCardResults } from '../components/ClosedCardResults';
 import { EmptyState } from '../components/EmptyState';
 import { ReadFailure } from '../components/ReadFailure';
 import { FilterChips, FILTER_ORDER, type Filter } from '../components/FilterChips';
-import { isActive, RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
+import { RUNS_VIEWS, RunsFeed, type RunsFeedProps } from '../components/RunsFeed';
+import { lastPage, RunsPager } from '../components/RunsPager';
 import { RunsViewControls } from '../components/RunsViewControls';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
 import { useKeptResults } from '../lib/action-results';
 import { useBrowserPreference } from '../lib/browser-preference';
+import { usePausedText } from '../lib/use-paused-text';
 import { useWithQuietElsewhere } from '../lib/use-quiet-sub-runs';
-import { waitingCount } from '../lib/pending-input';
+import { useInstallAttention, waitingCount } from '../lib/pending-input';
 import { invalidate, useEntity } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 import { useKeymap, type Binding } from '../lib/keymap';
 import * as skill from '../skills';
-import { runDetailPath, type Run } from '../primitives/run';
-import { ensureUtc } from '../lib/format';
-import type { RunCounts } from '../skills/runs';
+import { runDetailPath, type Run, type RunsTab, type RunsTabQuery } from '../primitives/run';
 import type { Project } from '../primitives/project';
-
-interface FeedData {
-  /** When the read was sent, on the clock of `performance.now()`. */
-  askedAt: number;
-  runs: Run[];
-  counts: RunCounts;
-  total: number;
-}
-
-/**
- * The runs a tab shows. The Running tab also keeps a run that finished after
- * `watchingSince` (when this page opened), because a short run can finish before the
- * feed first loads it: without that, starting one leaves the tab empty and the only
- * sign of it is a counter on another tab.
- */
-export function filterRuns(
-  runs: Run[],
-  filter: Filter,
-  query: string,
-  watchingSince: number
-): Run[] {
-  const q = query.trim().toLowerCase();
-  return runs.filter(r => {
-    if (filter !== 'all' && r.status !== filter) {
-      const finishedWhileWatching =
-        filter === 'running' &&
-        r.finishedAt !== null &&
-        new Date(ensureUtc(r.finishedAt)).getTime() >= watchingSince;
-      if (!finishedWhileWatching) return false;
-    }
-    if (q.length === 0) return true;
-    return (
-      (r.itemTitle ?? '').toLowerCase().includes(q) ||
-      (r.itemKey ?? '').toLowerCase().includes(q) ||
-      r.userMessage.toLowerCase().includes(q) ||
-      r.workflow.toLowerCase().includes(q) ||
-      (r.projectName ?? '').toLowerCase().includes(q) ||
-      r.id.toLowerCase().startsWith(q)
-    );
-  });
-}
+import { NO_STARTS } from '../primitives/start';
 
 export function RunsPage(): ReactElement {
   const { projectId } = useParams<{ projectId?: string }>();
@@ -78,9 +38,8 @@ export function RunsPage(): ReactElement {
   );
   const searchRef = useRef<HTMLInputElement | null>(null);
 
-  const { data, loading, error, refetch } = useEntity<FeedData>(K.runs(scope), () =>
-    skill.listRuns(scope === 'all' ? {} : { codebaseId: scope })
-  );
+  const search = usePausedText(query.trim());
+  const { data, shown, counts, error, refetch, place, moveTo } = useRunsTab(scope, filter, search);
 
   // Scoped project (drives the DraftRunCard inside the feed when not ALL).
   // Typed as `Project | null` rather than `Project` so the ALL scope can
@@ -92,23 +51,13 @@ export function RunsPage(): ReactElement {
   );
 
   const withQuiet = useWithQuietElsewhere();
-  const allRuns = useMemo(() => (data?.runs ?? []).map(withQuiet), [data, withQuiet]);
+  const runs = useMemo(
+    () => [...(shown?.runs ?? []), ...(shown?.finished?.runs ?? [])].map(withQuiet),
+    [shown, withQuiet]
+  );
   useRunsRefresh(
     scope,
-    allRuns.some(run => run.status === 'running')
-  );
-
-  // Whole seconds, because the server's finish times carry no finer resolution.
-  const [watchingSince] = useState(() => Math.floor(Date.now() / 1000) * 1000);
-  const runs = useMemo(
-    () => filterRuns(allRuns, filter, query, watchingSince),
-    [allRuns, filter, query, watchingSince]
-  );
-
-  // Runs the search matches in any tab, for the hint under an empty filtered result.
-  const elsewhere = useMemo(
-    () => filterRuns(allRuns, 'all', query, watchingSince).length,
-    [allRuns, query, watchingSince]
+    runs.some(run => run.status === 'running')
   );
 
   const selectedRunId = useRunsKeymap(runs, setFilter, searchRef);
@@ -134,7 +83,7 @@ export function RunsPage(): ReactElement {
             A box that scrolls sideways clips downward too, so it reaches one
             pixel over the hairline to hold the underline that overlaps it. */}
         <div className="-mb-px min-w-0 flex-1 overflow-x-auto pb-px">
-          <FilterChips value={filter} onChange={setFilter} counts={data?.counts} />
+          <FilterChips value={filter} onChange={setFilter} counts={counts} />
         </div>
         <RunsViewControls
           view={view}
@@ -146,10 +95,9 @@ export function RunsPage(): ReactElement {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-7.5 pb-7.5 pt-5.5">
         <SearchElsewhereHint
-          query={query}
+          search={search}
           filter={filter}
-          shown={runs.length}
-          inAll={elsewhere}
+          answer={data}
           onShowAll={() => {
             setFilter('all');
           }}
@@ -157,10 +105,11 @@ export function RunsPage(): ReactElement {
         {/* Keyed: a result belongs to the feed it was made in, not to the next project's. */}
         <RunsFeedBody
           key={scope}
-          feed={data}
+          shown={shown}
           feedError={error}
           retryFeed={refetch}
-          loading={loading}
+          place={place}
+          moveTo={moveTo}
           filter={filter}
           scope={scope}
           runs={runs}
@@ -172,6 +121,81 @@ export function RunsPage(): ReactElement {
       </div>
     </section>
   );
+}
+
+type RunsPlace = Pick<RunsTabQuery, 'offset' | 'finishedOffset' | 'refusedOffset'>;
+const FIRST_PAGES: RunsPlace = { offset: 0, finishedOffset: 0, refusedOffset: 0 };
+
+/** `place` moved back to the last page of each list that got shorter; null when all still exist. */
+function withinPages(place: RunsPlace, tab: RunsTab): RunsPlace | null {
+  const within = {
+    offset: Math.min(place.offset, lastPage(tab.total)),
+    finishedOffset: Math.min(place.finishedOffset, lastPage(tab.finished?.total ?? 0)),
+    refusedOffset: Math.min(place.refusedOffset, lastPage(tab.starts.refused.total)),
+  };
+  const moved =
+    within.offset < place.offset ||
+    within.finishedOffset < place.finishedOffset ||
+    within.refusedOffset < place.refusedOffset;
+  return moved ? within : null;
+}
+
+/**
+ * The tab's page of runs as the server lists them. `data` is the answer to exactly what is asked
+ * now. While the next one loads, `counts` stay those of the same project's last answer, and
+ * `shown` stays the last rows of the same tab, so neither typing nor paging empties the page and
+ * no tab shows another's rows.
+ */
+function useRunsTab(
+  scope: Scope,
+  filter: Filter,
+  search: string
+): {
+  data: RunsTab | undefined;
+  shown: RunsTab | undefined;
+  counts: RunsTab['counts'] | undefined;
+  error: Error | undefined;
+  refetch: () => void;
+  place: RunsPlace;
+  moveTo: (place: Partial<RunsPlace>) => void;
+} {
+  // Whole seconds, because the server's finish times carry no finer resolution.
+  const [watchingSince] = useState(() => Math.floor(Date.now() / 1000) * 1000);
+  const [paged, setPaged] = useState({ scope, filter, search, ...FIRST_PAGES });
+  // Another project, tab or search starts at its first page.
+  if (paged.scope !== scope || paged.filter !== filter || paged.search !== search)
+    setPaged({ scope, filter, search, ...FIRST_PAGES });
+  const { offset, finishedOffset, refusedOffset } = paged;
+
+  const query: RunsTabQuery = {
+    filter,
+    search,
+    offset,
+    finishedOffset,
+    refusedOffset,
+    watchingSince,
+  };
+  const { data, error, refetch } = useEntity(K.runsTab(scope, query), () =>
+    skill.listRunsTab(scope === 'all' ? undefined : scope, query)
+  );
+  const moveTo = (place: Partial<RunsPlace>): void => {
+    setPaged(prev => ({ ...prev, ...place }));
+  };
+  const within = data === undefined ? null : withinPages(paged, data);
+  if (within !== null) moveTo(within);
+
+  const [last, setLast] = useState<{ scope: Scope; filter: Filter; tab: RunsTab }>();
+  if (data !== undefined && data !== last?.tab) setLast({ scope, filter, tab: data });
+  const kept = error === undefined && last?.scope === scope ? last : undefined;
+  return {
+    data,
+    shown: data ?? (kept?.filter === filter ? kept.tab : undefined),
+    counts: (data ?? kept?.tab)?.counts,
+    error,
+    refetch,
+    place: paged,
+    moveTo,
+  };
 }
 
 const RUNS_REFRESH_MS = 30_000;
@@ -195,27 +219,29 @@ export function useRunsRefresh(scope: Scope, hasRunning: boolean): void {
 }
 
 interface SearchElsewhereHintProps {
-  query: string;
+  search: string;
   filter: Filter;
-  /** Runs the search matches in the current tab. */
-  shown: number;
-  /** Runs the search matches across every tab. */
-  inAll: number;
+  /** The server's answer to this search in this tab, once it is there. */
+  answer: RunsTab | undefined;
   onShowAll: () => void;
 }
 
 /** A search that finds nothing in the current tab says where its matches are. */
 function SearchElsewhereHint({
-  query,
+  search,
   filter,
-  shown,
-  inAll,
+  answer,
   onShowAll,
 }: SearchElsewhereHintProps): ReactElement | null {
-  if (query.trim() === '' || filter === 'all' || shown > 0 || inAll === 0) return null;
+  if (search === '' || filter === 'all' || answer === undefined) return null;
+  // The counts follow the search and not the tab, so with no match here all of them are elsewhere.
+  const elsewhere = answer.counts.all;
+  const { waiting, refused } = answer.starts;
+  const here = answer.total + (answer.finished?.total ?? 0) + waiting.length + refused.total;
+  if (here > 0 || elsewhere === 0) return null;
   return (
     <p className="mb-4 text-console-12 text-text-secondary">
-      No {filter} run matches "{query.trim()}". {inAll} in other tabs.{' '}
+      No {filter} run matches "{search}". {elsewhere} in other tabs.{' '}
       <button type="button" onClick={onShowAll} className="underline hover:text-text-primary">
         Show all
       </button>
@@ -397,9 +423,7 @@ function RunsHeader({
  * same `waitingCount`. A paused run is still answered on its own card below.
  */
 function WaitingLink(): ReactElement {
-  const { data, error } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
-  );
+  const { data, error } = useInstallAttention();
   // A read that failed or could not cover every run is never an all-clear: the list kept from
   // before may be stale. Needs you says what is missing.
   const unsure = error !== undefined || (data?.degraded.length ?? 0) > 0;
@@ -425,41 +449,83 @@ function WaitingLink(): ReactElement {
 }
 
 interface RunsFeedBodyProps
-  extends Omit<RunsFeedProps, 'showProject' | 'recentLabel' | 'notice' | 'keep'> {
-  /** The feed as last read, before the tab and the search narrow it to `runs`. */
-  feed: FeedData | undefined;
+  extends Omit<
+    RunsFeedProps,
+    | 'showProject'
+    | 'recentLabel'
+    | 'notice'
+    | 'keep'
+    | 'waiting'
+    | 'refused'
+    | 'afterActive'
+    | 'afterRefused'
+    | 'afterRecent'
+  > {
+  /** The answer `runs` comes from; undefined while nothing of this tab is known. */
+  shown: RunsTab | undefined;
   /** The feed's load error, if it failed. */
   feedError: Error | undefined;
   /** Reads the feed again after a failure. */
   retryFeed: () => void;
-  loading: boolean;
+  /** Which page of the tab's runs is open, of those that just finished, and of the refused starts. */
+  place: RunsPlace;
+  /** Opens another page of one of them. */
+  moveTo: (place: Partial<RunsPlace>) => void;
   filter: Filter;
   scope: Scope;
 }
 
 /** The feed, under what was done on the active runs that have since ended. */
-function RunsFeedBody({ feed, ...body }: RunsFeedBodyProps): ReactElement {
-  // Every tab's, so a run the tab or the search hides does not read as ended.
-  const active = new Set(feed?.runs.filter(isActive).map(run => run.id));
-  const { closed, keep, dismiss } = useKeptResults(active, feed?.askedAt);
+function RunsFeedBody(body: RunsFeedBodyProps): ReactElement {
+  // Every active run, so one that the tab, the page or the search hides does not read as ended.
+  // Read from the first action on: until then no result can need it.
+  const [acted, setActed] = useState(false);
+  const { scope } = body;
+  const { data, error } = useEntity(
+    K.activeRuns(scope),
+    () => skill.listActiveRuns(scope === 'all' ? undefined : scope),
+    { enabled: acted }
+  );
+  const { closed, keep, dismiss } = useKeptResults(
+    new Set(data?.runs.map(run => run.id)),
+    data?.askedAt
+  );
+  // Before the first answer nothing says which cards closed. When that read fails, every result
+  // shows: one shown beside its card costs less than one that is lost.
+  const known = data !== undefined || error !== undefined;
   return (
     <>
       {/* `-top-5.5` takes up the scroll area's `pt-5.5`, where cards would show above it. */}
       <ClosedCardResults
-        results={closed}
-        showProject={body.scope === 'all'}
+        results={known ? closed : []}
+        showProject={scope === 'all'}
         onDismiss={dismiss}
         className="sticky -top-5.5 mb-4"
       />
-      <RunsFeedContent {...body} keep={keep} />
+      <RunsFeedContent
+        {...body}
+        keep={result => {
+          setActed(true);
+          keep(result);
+        }}
+      />
     </>
   );
 }
 
+/** What the feed counts while nothing of its tab is known. */
+const NOTHING_SHOWN: Pick<RunsTab, 'total' | 'finished' | 'starts'> = {
+  total: 0,
+  finished: null,
+  starts: NO_STARTS,
+};
+
 function RunsFeedContent({
+  shown,
   feedError,
   retryFeed,
-  loading,
+  place,
+  moveTo,
   filter,
   scope,
   runs,
@@ -468,17 +534,19 @@ function RunsFeedContent({
   view,
   expanded,
   keep,
-}: Omit<RunsFeedBodyProps, 'feed'> & Pick<RunsFeedProps, 'keep'>): ReactElement {
+}: RunsFeedBodyProps & Pick<RunsFeedProps, 'keep'>): ReactElement {
   const notice =
     feedError !== undefined ? (
       <ReadFailure retry={retryFeed}>Could not load runs. {feedError.message}</ReadFailure>
-    ) : loading ? (
+    ) : shown === undefined ? (
       <EmptyState title="Loading…" />
     ) : null;
   // A scoped project's draft card stays mounted beside the notice: unmounting it would
   // drop a re-run it has already read from the URL and stripped.
   if (notice !== null && draftProject === null) return notice;
-  if (runs.length === 0 && draftProject === null) {
+  const { total, finished, starts } = shown ?? NOTHING_SHOWN;
+  const { waiting, refused } = starts;
+  if (runs.length + waiting.length + refused.total === 0 && draftProject === null) {
     return (
       <EmptyState
         title={emptyFeedTitle(filter)}
@@ -486,9 +554,21 @@ function RunsFeedContent({
       />
     );
   }
+  const pager = (
+    <RunsPager
+      label={filter === 'running' ? 'Pages of active runs' : 'Pages of runs'}
+      offset={place.offset}
+      total={total}
+      onMove={next => {
+        moveTo({ offset: next });
+      }}
+    />
+  );
   return (
     <RunsFeed
       runs={runs}
+      waiting={waiting}
+      refused={refused.starts}
       showProject={scope === 'all'}
       draftProject={draftProject}
       selectedRunId={selectedRunId}
@@ -497,6 +577,31 @@ function RunsFeedContent({
       expanded={expanded}
       notice={notice}
       keep={keep}
+      afterActive={filter === 'running' ? pager : null}
+      afterRefused={
+        <RunsPager
+          label="Pages of refused starts"
+          offset={place.refusedOffset}
+          total={refused.total}
+          onMove={next => {
+            moveTo({ refusedOffset: next });
+          }}
+        />
+      }
+      afterRecent={
+        filter === 'running' ? (
+          <RunsPager
+            label="Pages of finished runs"
+            offset={place.finishedOffset}
+            total={finished?.total ?? 0}
+            onMove={next => {
+              moveTo({ finishedOffset: next });
+            }}
+          />
+        ) : (
+          pager
+        )
+      }
     />
   );
 }

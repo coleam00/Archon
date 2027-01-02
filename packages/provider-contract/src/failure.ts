@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isoTime } from './iso-time';
 
 /**
  * Why a provider turn failed, as the provider classified it from its SDK's structured
@@ -14,7 +15,7 @@ import { z } from 'zod';
  *  - `overloaded`       provider capacity exhausted. Retried with capped exponential backoff.
  *  - `transient`        network or process failure that a new attempt may clear.
  *  - `schema_unmet`     the provider's own structured-output attempts ended without output meeting
- *                       the schema. Retried only when the node opts in with `on_error: schema_unmet` or `all`.
+ *                       the schema. Given one fresh attempt by default; `on_error` on the node changes that.
  *  - `unknown`          the provider knows the turn failed but not why. Retried only on `on_error: all`.
  */
 export const providerFailureClassSchema = z.enum([
@@ -35,7 +36,7 @@ export const providerFailureSchema = z.object({
   /** Vendor-advised wait before the next attempt, in milliseconds. */
   retryAfterMs: z.number().int().nonnegative().optional(),
   /** When an exhausted quota window reopens, or when a rate limit clears. */
-  resetAt: z.iso.datetime({ offset: true }).optional(),
+  resetAt: isoTime({ offset: true }).optional(),
   /**
    * The vendor's own words or code, kept for the operator and the logs. Diagnostic only:
    * nothing may branch on it, because a vendor rewording must never change behaviour.

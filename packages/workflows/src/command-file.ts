@@ -1,23 +1,18 @@
 import type { AuthoredNode } from './schemas';
-import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
-import {
-  COMPILED_LOOP_COMMAND,
-  readComposedFanOutBody,
-  type LoopWithCompiledCommand,
-} from './compiled-command';
+import { isAgentNode, isIncludeDirective, isLoopNode } from './schemas';
+import { readComposedFanOutBody } from './compiled-command';
 
-/** One node's use of a command file: where it is, the field that names it, and the name. */
+/** One command node's use of a command file: where it is, and the name. */
 export interface CommandFileUse {
   /**
-   * The node's id, or for a node inside a loop group or a composed fan-out body, its path
+   * The node's id, or for a node inside a loop or a composed fan-out body, its path
    * from the top level with ids joined by `/`. A block reached through two wrappers is
    * named once under each, such as `a__fan/fan__ask` and `b__fan/fan__ask`.
    */
   nodeId: string;
-  field: 'command' | 'loop.command';
   name: string;
-  /** A loop's prompt as composition compiled it, with its caller's `with:` values in place. */
-  compiledPrompt?: string;
+  /** The names a command node's own `with:` supplies to its body. */
+  boundInputs: readonly string[];
   /**
    * Inside a composed fan-out body. The fan-out node's own `with:` carries every value
    * such a body receives, so what the body reads is decided there, not here.
@@ -26,7 +21,7 @@ export interface CommandFileUse {
 }
 
 /**
- * Every command-file use in a node list, loop_group bodies and composed fan-out bodies
+ * Every command-file use in a node list, loop bodies and composed fan-out bodies
  * included. Include directives are skipped: their commands are read once they expand.
  */
 export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[] {
@@ -35,21 +30,15 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
     if (isIncludeDirective(node)) return;
     const nodeId = path + node.id;
     if (isAgentNode(node) && node.source.kind === 'command') {
-      uses.push({ nodeId, field: 'command', name: node.source.name, inFanOutBody });
-    } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
-      const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[
-        COMPILED_LOOP_COMMAND
-      ];
       uses.push({
         nodeId,
-        field: 'loop.command',
-        name: node.loop.command,
+        name: node.source.name,
+        boundInputs: Object.keys(node.source.with ?? {}),
         inFanOutBody,
-        ...(compiled?.prompt !== undefined ? { compiledPrompt: compiled.prompt } : {}),
       });
     }
-    if (isLoopGroupNode(node)) {
-      for (const child of node.loop_group.nodes) visit(child, `${nodeId}/`, inFanOutBody);
+    if (isLoopNode(node)) {
+      for (const child of node.loop.nodes) visit(child, `${nodeId}/`, inFanOutBody);
     }
     for (const child of readComposedFanOutBody(node) ?? []) visit(child, `${nodeId}/`, true);
   };

@@ -1,18 +1,19 @@
 /** The pack settings a run would start with, and where the files they name are looked for. */
 import { isAbsolute } from 'node:path';
-import { execFileAsync, GitFailure } from '@archon/git';
+import { execFileAsync } from '@archon/git';
 import type { PackSettingsSource, SettingFiles } from '@archon/workflows/pack-settings';
 import type { RunPackSettings } from '@archon/workflows/schemas/run-definitions';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
 import {
+  explicitSourceRoots,
   frozenPackSettingsSource,
   type FrozenPackSettings,
 } from '@archon/workflows/workflow-source';
+import { insideGit } from './checkout-definitions';
 import {
   type BindingDefinitionsDeps,
   bindingDefinitionsPlan,
   DefinitionSourceError,
-  insideGit,
   withBasePackSettings,
   withLayeredDefinitions,
 } from './definition-source';
@@ -20,8 +21,8 @@ import {
 /**
  * Where a start checks the files its settings name, before its worktree exists: the launch
  * checkout, then the base commit the settings came from, since the worktree is cut there and
- * the checkout may not have pulled it. git answers with its exit code; a git that did not run
- * throws.
+ * the checkout may not have pulled it. A tree git cannot read throws: it says nothing about
+ * the file.
  */
 export function worktreeSettingFiles(
   checkout: string,
@@ -29,13 +30,9 @@ export function worktreeSettingFiles(
 ): SettingFiles {
   const alsoHas = async (path: string): Promise<boolean> => {
     if (isAbsolute(path)) return false;
-    const args = ['-C', checkout, 'cat-file', '-t', `${commit}:./${path}`];
-    try {
-      return (await execFileAsync('git', args, { timeout: 60_000 })).stdout.trim() === 'blob';
-    } catch (error) {
-      if (error instanceof GitFailure && typeof error.code === 'number') return false;
-      throw error;
-    }
+    const args = ['-C', checkout, 'ls-tree', commit, '--', path];
+    const { stdout } = await execFileAsync('git', args, { timeout: 60_000 });
+    return stdout.split(' ')[1] === 'blob';
   };
   return { root: checkout, alsoHas };
 }
@@ -50,9 +47,9 @@ export interface RunPackSettingsView {
 /**
  * The pack settings a worktree run started from `cwd` would use, for the reads that report
  * them (`pack graph`, `validate`), with the workflows it would find: from the same base,
- * since a pack declares its settings there, or from the explicit `source` as it is. A folder
- * project, or a directory in no repository, is read as it is. A base that cannot be composed
- * comes back as `refused`, with no fallback to the checkout.
+ * since a pack declares its settings there, or from the explicit `source` as a run copies it
+ * (`explicitSourceRoots`). A folder project, or a directory in no repository, is read as it is.
+ * A base that cannot be composed comes back as `refused`, with no fallback to the checkout.
  */
 export async function withRunPackSettings<T>(
   cwd: string,
@@ -62,8 +59,12 @@ export async function withRunPackSettings<T>(
 ): Promise<{ value: T } | { refused: string }> {
   // Loaded here: commands that read no definition reach this module through a start's checks.
   const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-  const discover = (root: string): Promise<WorkflowLoadResult> =>
-    discoverWorkflowsWithConfig(root, deps.loadConfig);
+  const discover = async (root: string): Promise<WorkflowLoadResult> =>
+    discoverWorkflowsWithConfig(
+      root,
+      deps.loadConfig,
+      root === source ? await explicitSourceRoots(root, deps.loadConfig) : undefined
+    );
   const project = await deps.projectOf(cwd);
   const plan =
     project !== null || (await insideGit(cwd))

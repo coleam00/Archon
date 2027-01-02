@@ -4,7 +4,7 @@ import {
   operatorDeclarations,
   type OperatorOperationName,
 } from '@archon/core/operations/operator-declarations';
-import { COMMAND_FLAGS } from '../accepted-flags';
+import { COMMANDS } from '../accepted-flags';
 import {
   inputFlagSpec,
   OPERATION_FLAG_VALUES,
@@ -19,8 +19,8 @@ import type { FlagHelp, FlagOwner, GroupHelp, HelpEntry, OperationHelp } from '.
  * offer it.
  */
 function ownersAccepting(flag: string): FlagOwner[] {
-  return Object.entries(COMMAND_FLAGS)
-    .filter(([, flags]) => (flags as readonly string[]).includes(flag))
+  return Object.entries(COMMANDS)
+    .filter(([, { flags }]) => (flags as readonly string[]).includes(flag))
     .map(([path]) => {
       // The help entry `workflow event` covers `workflow event emit`.
       const [command = '', subcommand] = path.split(' ');
@@ -55,7 +55,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--cwd <path>',
-    description: 'Override working directory (default: current directory)',
+    description:
+      'The directory to work in (default: the current directory). A relative path in a flag\nor an argument is read from it',
     owners: [],
   },
   {
@@ -94,13 +95,14 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--stubs <path>',
-    description: 'YAML node-output map for the dry run',
+    description:
+      'YAML node-output map for the dry run; a relative path is read from the checkout root',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
   {
     spec: '--stubs-init <path>',
     description:
-      'Write a dry-run stub scaffold and exit; omits child workflows.\n' +
+      'Write a dry-run stub scaffold and exit; omits child workflows.\nA relative path is read from the checkout root.\n' +
       'Reached child workflows need authored stubs unless fan-out items resolve to [].',
     owners: [{ command: 'workflow', subcommand: 'dry-run' }],
   },
@@ -131,12 +133,12 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--quiet, -q',
-    description: 'Log warnings and errors only (the default except for serve)',
+    description: 'With serve or LOG_LEVEL, log warnings and errors only',
     owners: [],
   },
   {
     spec: '--verbose, -v',
-    description: 'Show debug-level logs (on stderr; on stdout for serve)',
+    description: 'Show log records down to debug (on stderr; on stdout for serve)',
     owners: [],
   },
   {
@@ -144,14 +146,6 @@ export const orderedFlags: FlagHelp[] = [
     description:
       'Print JSON, on a command whose usage shows [--json]; any other command refuses it',
     owners: [],
-  },
-  {
-    spec: '--events',
-    description: 'With --json --verbose: raw event rows instead of node summaries',
-    owners: [
-      { command: 'workflow', subcommand: 'status' },
-      { command: 'workflow', subcommand: 'get' },
-    ],
   },
   // The same row every operator operation that takes --as shows in its own help.
   { ...OPERATION_FLAG_ROWS.as, owners: [{ command: 'workflow', subcommand: 'answer' }] },
@@ -165,16 +159,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--all',
     description: 'All projects, not only the current one',
     owners: [{ command: 'workflow', subcommand: 'status' }],
-  },
-  {
-    spec: '--status <status>',
-    description: 'Only runs in one status (running, completed, failed, ...)',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
-  },
-  {
-    spec: '--item <key>',
-    description: "Read the item's runs, open questions and answers",
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--item <key>',
@@ -195,12 +179,6 @@ export const orderedFlags: FlagHelp[] = [
     spec: '--priority',
     description: "Give the start's item priority once, when the fire is accepted",
     owners: [{ command: 'trigger', subcommand: 'fire' }],
-  },
-  {
-    spec: '--open',
-    description:
-      'The open-work inbox: failed runs nothing has adopted or superseded; items whose end holds are left out',
-    owners: [{ command: 'workflow', subcommand: 'runs' }],
   },
   {
     spec: '--limit <n>',
@@ -248,7 +226,7 @@ export const orderedFlags: FlagHelp[] = [
 /**
  * The help rows of an operator operation's mode flag, input flags (a pairs flag's `files` flag
  * after it) and switches, from its declaration, so a flag an operation gains is in its help
- * with no second edit.
+ * with no second edit. The input its word gives is in its usage line.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
   const mode =
@@ -256,7 +234,7 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
       ? []
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
   const inputs = Object.entries(cli.input).flatMap(([key, input]) => {
-    if (input === undefined) return [];
+    if (input === undefined || key === cli.word) return [];
     const files =
       input.files !== undefined
         ? [
@@ -303,7 +281,7 @@ export function groupEntry(
 
 /**
  * Every whole `--name` token a help spec shows, such as `from` and `from-branch` in
- * `--from, --from-branch <name>`, or `occurrence` in `<run-id> --occurrence <id>`.
+ * `--from, --from-branch <name>`, or `ref` in `--ref <ref>`.
  */
 export function flagsIn(spec: string): string[] {
   return (

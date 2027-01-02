@@ -9,6 +9,7 @@ import { parseAttentionLabelPairs } from '@archon/workflows/attention-query';
 import { WorkflowNoticeRefusedError } from '@archon/workflows/workflow-notice';
 import { readCallingNode, readCallingSimulation } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
+import { refused } from '../utils/print-refusal';
 import type { PlainExit } from '../utils/exit-codes';
 
 async function emit(
@@ -51,8 +52,13 @@ export async function workflowNoticeCommand(
   } catch (error) {
     // No message here repeats the notice text.
     const message = error instanceof Error ? error.message : String(error);
-    const reason = error instanceof WorkflowNoticeRefusedError ? { reason: error.reason } : {};
-    if (json) await writeJsonLine({ ok: false, action: 'notice', error: message, ...reason });
+    if (error instanceof WorkflowNoticeRefusedError)
+      throw refused(
+        'workflow notice',
+        { code: error.reason, message },
+        { beside: { action: 'notice' } }
+      );
+    if (json) await writeJsonLine({ ok: false, action: 'notice', error: message });
     else console.error(`Error: ${message}`);
     return 1;
   }

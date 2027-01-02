@@ -3,9 +3,21 @@ import { act } from 'react';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { shortRunId } from '../lib/format';
-import { toRun, type AttentionEntry, type RunsAttention, type StuckRun } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import {
+  type AttentionEntry,
+  type RunsAttention,
+  type StuckRun,
+  toDetailRun,
+} from '../primitives/run';
+import {
+  abandonAnswer,
+  detailFixture,
+  detailRun,
+  type DetailRun,
+} from '../primitives/run.test-fixtures';
+import { toRunEvent, type RunEvent } from '../primitives/event';
 import { invalidate, reload, set } from '../store/cache';
+import type { getRun } from '../skills/runs';
 import { K } from '../store/keys';
 
 const { dom, mount, settle } = await installDom();
@@ -22,14 +34,12 @@ let unmount = async (): Promise<void> => undefined;
 afterEach(async () => {
   // First, so no page is left to hear a later file's cache writes.
   await unmount();
-  for (const key of ['run', 'artifacts', 'rail', 'health']) invalidate(key);
+  for (const key of ['run', 'artifacts', 'attention', 'health']) invalidate(key);
 });
 
-type RawRun = Parameters<typeof toRun>[0];
-
 /** Puts the run of `raw` in the cache, as a read of it would. */
-function cacheRun(raw: Partial<RawRun>): void {
-  const run = toRun({
+function cacheRun(raw: Partial<DetailRun>, events: RunEvent[] = []): void {
+  const sent = detailRun({
     id: 'run-1',
     workflow_name: 'build',
     codebase_id: null,
@@ -37,8 +47,16 @@ function cacheRun(raw: Partial<RawRun>): void {
     started_at: '2026-12-07T00:00:00.000Z',
     ...raw,
   });
-  set(K.run(run.id), { run, events: [], nodes: [], knownPaths: [] });
-  set(K.artifacts(run.id), []);
+  const run = toDetailRun(sent);
+  set(K.run(run.id), {
+    run,
+    events,
+    nodes: sent.nodes,
+    loopRounds: [],
+    knownPaths: [],
+    subRuns: sent.sub_runs,
+  } satisfies Awaited<ReturnType<typeof getRun>>);
+  set(K.artifacts(run.id), { files: [], unreadable: [] });
 }
 
 let navigate: NavigateFunction | undefined;
@@ -57,11 +75,12 @@ async function open(runId: string): Promise<void> {
 
 /** The page of `raw`, while the install's attention list holds `stuck` and `entries`. */
 async function page(
-  raw: Partial<RawRun>,
+  raw: Partial<DetailRun>,
   stuck: StuckRun[],
-  entries: AttentionEntry[] = []
+  entries: AttentionEntry[] = [],
+  events: RunEvent[] = []
 ): Promise<HTMLElement> {
-  cacheRun(raw);
+  cacheRun(raw, events);
   set(K.health, { is_docker: true });
   const attention: RunsAttention = {
     runs: [],
@@ -74,7 +93,7 @@ async function page(
     degraded: [],
     askedAt: 0,
   };
-  set(K.railAttention, attention);
+  set(K.attention, attention);
   const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
       <Navigator />
@@ -87,6 +106,12 @@ async function page(
   return mounted.container;
 }
 
+const ABANDON = {
+  action: 'abandon',
+  via: 'server',
+  command: 'archon workflow abandon --run run-1',
+} as const;
+
 const stuck = (facts: Partial<StuckRun>): StuckRun => ({
   runId: 'run-1',
   workflow: 'build',
@@ -94,9 +119,11 @@ const stuck = (facts: Partial<StuckRun>): StuckRun => ({
   projectName: null,
   itemKey: null,
   label: 'Owner gone',
-  reason: 'The process that ran it is gone.',
-  command: null,
-  resumable: true,
+  reason: 'running but its owner is gone',
+  moves: [
+    { action: 'resume', via: 'server', command: 'archon workflow resume --run run-1' },
+    ABANDON,
+  ],
   ...facts,
 });
 
@@ -111,9 +138,29 @@ test('a run whose owner is gone offers on its page what its Needs you card offer
   expect(actions(root)).toEqual(['Resume', 'Abandon']);
 });
 
+test('a run paused with no wait recorded offers Resume and Abandon on its page', async () => {
+  const facts = { label: 'Repair needed', reason: 'paused with no durable wait recorded' };
+  const root = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'unreadable',
+        runId: 'run-1',
+        reason: 'paused_without_wait',
+        detail: facts.reason,
+      },
+    },
+    [stuck(facts)]
+  );
+  expect(root.querySelector('header')?.textContent).toContain(facts.reason);
+  expect(actions(root)).toEqual(['Resume', 'Abandon']);
+});
+
 test('an admitted start no process runs is not shown as running, and cannot be resumed', async () => {
   const command = 'archon start execute run-1 --host h1';
-  const root = await page({ status: 'pending' }, [stuck({ resumable: false, command })]);
+  const root = await page({ status: 'pending' }, [
+    stuck({ moves: [{ action: 'execute', via: 'terminal', command }, ABANDON] }),
+  ]);
   expect(root.querySelector('header')?.textContent).not.toContain('Running');
   expect(root.querySelector('header')?.textContent).toContain(command);
   expect(actions(root)).toEqual(['Abandon']);
@@ -126,7 +173,7 @@ test('a run an older version paused at a removed gate opens, and asks for repair
       // What a gate an older version stored looks like: the server reports it, never reads it.
       metadata: {
         approval: { nodeId: 'review', message: 'Ship it?' },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
       attention: {
         kind: 'unreadable',
         runId: 'run-1',
@@ -139,6 +186,16 @@ test('a run an older version paused at a removed gate opens, and asks for repair
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
   expect(root.textContent).not.toMatch(/approve|reject|resume/i);
   expect(actions(root)).toEqual(['Cancel']);
+});
+
+test('sub-runs that could not be read are not shown as none', async () => {
+  const unread = await page({ sub_runs: null }, []);
+  expect(unread.textContent).toContain('sub-runs');
+  await unmount();
+  const { nodes } = detailFixture.run;
+  const none = await page({ sub_runs: [], nodes }, [], [], detailFixture.events.map(toRunEvent));
+  expect(none.querySelector('#node-transition-outcome')).not.toBeNull();
+  expect(none.textContent).not.toContain('sub-runs');
 });
 
 test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {
@@ -154,7 +211,7 @@ test('a parent blocked on sub-runs links each one on its page, and offers only C
           waitingSince: '2026-12-07T00:01:00.000Z',
           childRunIds: ['child-one', 'child-two'],
         },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
       attention: {
         kind: 'blocked_on_children',
         runId: 'run-1',
@@ -197,7 +254,7 @@ test("a sub-run whose process on another machine went quiet says so on its page 
   const child = await page(
     {
       owner_observation: 'unknown',
-      metadata: { tool_call_attention: [call] } as unknown as RawRun['metadata'],
+      metadata: { tool_call_attention: [call] } as unknown as DetailRun['metadata'],
     },
     [],
     [quietSubRun('run-1')]
@@ -250,30 +307,34 @@ test('a list that could not be read again does not hide the question the run ask
           pauseId: 'p2',
           form: 'approval',
         },
-      } as unknown as RawRun['metadata'],
+      } as unknown as DetailRun['metadata'],
     },
     [stuck({})]
   );
   expect(root.textContent).not.toContain('Ship it?');
-  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  await act(() => reload(K.attention, () => Promise.reject(new Error('offline'))));
   expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
   expect(root.textContent).toContain('Ship it?');
 });
 
 test("a refused cancel stays on its own run's page when the operator opens another run", async () => {
   set(K.run('child-one'), {
-    run: toRun({
-      id: 'child-one',
-      workflow_name: 'build',
-      codebase_id: null,
-      status: 'paused',
-      started_at: '2026-12-07T00:00:00.000Z',
-    }),
+    run: toDetailRun(
+      detailRun({
+        id: 'child-one',
+        workflow_name: 'build',
+        codebase_id: null,
+        status: 'paused',
+        started_at: '2026-12-07T00:00:00.000Z',
+      })
+    ),
     events: [],
     nodes: [],
+    loopRounds: [],
     knownPaths: [],
-  });
-  set(K.artifacts('child-one'), []);
+    subRuns: [],
+  } satisfies Awaited<ReturnType<typeof getRun>>);
+  set(K.artifacts('child-one'), { files: [], unreadable: [] });
   const root = await page(
     {
       status: 'paused',
@@ -320,7 +381,7 @@ test("a refused cancel stays on its own run's page when the operator opens anoth
 });
 
 /** A run paused at the question `pauseId`. */
-const asking = (runId: string, pauseId: string, message: string): Partial<RawRun> => ({
+const asking = (runId: string, pauseId: string, message: string): Partial<DetailRun> => ({
   id: runId,
   status: 'paused',
   attention: {
@@ -457,7 +518,7 @@ async function askedWith(
   }
 }
 
-const detailWith = (open_restart: RawRun['open_restart']): Response =>
+const detailWith = (open_restart: DetailRun['open_restart']): Response =>
   Response.json({
     ...detailFixture,
     run: { ...detailFixture.run, status: 'failed', open_restart },
@@ -511,19 +572,80 @@ test("abandon asks with the run's restart as it stands at the click, whatever th
   );
 });
 
-test('Resume on a page read before the restart was made starts nothing, and the page then names it', async () => {
+const admittedRestart = {
+  startId: 'run-2',
+  receiptId: 'receipt-1',
+  status: 'admitted',
+  runId: 'run-2',
+} as const;
+const queuedRestart = {
+  ...admittedRestart,
+  status: 'queued',
+  withdrawCommand: 'archon start withdraw --start run-2',
+} as const;
+
+/** The failed run as a read answers it, without events: the page reads provider events from here too. */
+const failedAs = (over: Partial<DetailRun>): Response =>
+  Response.json({ run: detailRun({ status: 'failed', ...over }), events: [] });
+const closed = 'nothing is left to do for this failure';
+
+test.each([
+  [
+    'its restart was made',
+    { by: 'restart', of: 'run-1', restart: admittedRestart },
+    "Not resumed. Its restart (run-2) is already doing this run's work again",
+    'Its restart, run-2, is under way.',
+  ],
+  [
+    'its restart was queued',
+    { by: 'restart', of: 'run-1', restart: queuedRestart },
+    'Not resumed. Its restart (run-2) is open and waits to start',
+    'Its restart (run-2) waits to start.',
+  ],
+  [
+    'a superseding run started',
+    { by: 'run', runId: 'run-3' },
+    "Not resumed. Run run-3 is already doing this run's work again",
+    "Run run-3 is doing this run's work again.",
+  ],
+  [
+    'a superseding start was queued',
+    { by: 'start', start: queuedRestart },
+    'Not resumed. A superseding start (run-2) waits to start',
+    'A superseding start (run-2) waits to start.',
+  ],
+] as const)(
+  'Resume on a page read before %s starts nothing, and the page then names it',
+  async (_case, repair, refusal, note) => {
+    const root = await page({ status: 'failed' }, []);
+    expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    const paths: string[] = [];
+    await askedWith(
+      path => {
+        paths.push(path);
+        return failedAs({ repair });
+      },
+      async () => {
+        await click(root, 'Resume');
+        await settle();
+      }
+    );
+    expect(paths).toContain('/api/workflows/runs/run-1');
+    expect(paths).not.toContain('/api/run/resume');
+    expect(root.textContent).toContain(refusal);
+    expect(root.textContent).toContain(note);
+    expect(actions(root)).toEqual(['Abandon']);
+  }
+);
+
+test('Resume on a page read before the work was finished elsewhere starts nothing and says why', async () => {
   const root = await page({ status: 'failed' }, []);
   expect(actions(root)).toEqual(['Resume', 'Abandon']);
   const paths: string[] = [];
   await askedWith(
     path => {
       paths.push(path);
-      return detailWith({
-        startId: 'run-2',
-        receiptId: 'receipt-1',
-        status: 'admitted',
-        runId: 'run-2',
-      });
+      return failedAs({ failure_closed: closed });
     },
     async () => {
       await click(root, 'Resume');
@@ -532,12 +654,11 @@ test('Resume on a page read before the restart was made starts nothing, and the 
   );
   expect(paths).toContain('/api/workflows/runs/run-1');
   expect(paths).not.toContain('/api/run/resume');
-  expect(root.textContent).toContain('Not resumed: its restart (run-2) was open');
-  expect(root.textContent).toContain('Its restart, run-2, is under way.');
+  expect(root.textContent).toContain(`Not resumed: ${closed}`);
   expect(actions(root)).toEqual(['Abandon']);
 });
 
-test('Resume starts nothing when the console cannot check for an open restart', async () => {
+test('Resume starts nothing when the console cannot check what does its work again', async () => {
   const root = await page({ status: 'failed' }, []);
   const paths: string[] = [];
   await askedWith(
@@ -553,7 +674,11 @@ test('Resume starts nothing when the console cannot check for an open restart', 
   expect(root.textContent).toContain('database is locked');
 });
 
-test("a failed run's page offers Resume again by itself once its restart is no longer open", async () => {
+/** What the page shows of a failed run that `repair` repaired, once its own heartbeat reads `next`. */
+async function afterRepair(
+  repair: DetailRun['repair'],
+  next: Partial<DetailRun>
+): Promise<Awaited<ReturnType<typeof page>>> {
   // Only the page's own heartbeat is kept, so the test beats it instead of waiting 30s.
   const beats: (() => void)[] = [];
   const original = globalThis.setInterval;
@@ -562,30 +687,42 @@ test("a failed run's page offers Resume again by itself once its restart is no l
     return original(() => undefined, 2 ** 30);
   }, original) as typeof setInterval;
   try {
-    const root = await page(
-      {
-        status: 'failed',
-        open_restart: {
-          startId: 'run-2',
-          receiptId: 'receipt-1',
-          status: 'admitted',
-          runId: 'run-2',
-        },
-      },
-      []
-    );
+    const root = await page({ status: 'failed', repair }, []);
     expect(actions(root)).toEqual(['Abandon']);
     await askedWith(
-      () => detailWith(undefined),
+      () => failedAs(next),
       async () => {
         await act(async () => beats.forEach(beat => beat()));
         await settle();
       }
     );
-    expect(actions(root)).toEqual(['Resume', 'Abandon']);
+    return root;
   } finally {
     globalThis.setInterval = original;
   }
+}
+
+test.each([
+  [
+    'its restart is cancelled',
+    { by: 'restart', of: 'run-1', restart: admittedRestart },
+    { run_failed: true },
+  ],
+  ['a superseding run is cancelled', { by: 'run', runId: 'run-3' }, { run_failed: true }],
+  // This run's own failure ended with that, and its work is still to do.
+  ['a superseding run fails', { by: 'run', runId: 'run-3' }, { run_failed: false }],
+] as const)(
+  "a failed run's page offers Resume again by itself once %s",
+  async (_case, repair, metadata) => {
+    expect(actions(await afterRepair(repair, { metadata }))).toEqual(['Resume', 'Abandon']);
+  }
+);
+
+test("a failed run's page says by itself that nothing is left once a superseding run completes", async () => {
+  const root = await afterRepair({ by: 'run', runId: 'run-3' }, { failure_closed: closed });
+  expect(root.textContent).toContain(closed);
+  expect(root.textContent).not.toContain('run-3');
+  expect(actions(root)).toEqual(['Abandon']);
 });
 
 test('abandon asks nothing about a run whose page was left before the server answered', async () => {
@@ -611,7 +748,7 @@ test("what an abandon left behind stays on an owner-gone run's page once it read
   const warning = 'Retained checkout for run run-1: descendants could not all be accounted for.';
   const root = await page({}, [stuck({})]);
   const original = { fetch: globalThis.fetch, confirm: globalThis.confirm };
-  let status: RawRun['status'] = 'running';
+  let status: DetailRun['status'] = 'running';
   globalThis.confirm = () => true;
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> => {

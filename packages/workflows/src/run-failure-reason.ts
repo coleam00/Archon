@@ -1,4 +1,5 @@
 /** Why a run failed, in short: the one order the attention queue and the ended-run list read. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { readRunStopReason } from './schemas/run-metadata';
 import { launchFailureReason } from './schemas/run-terminal-reason';
@@ -6,6 +7,40 @@ import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { shortError } from './short-error';
 import { getTerminalRecord, terminalReason, type TerminalRecordEvent } from './terminal-record';
+
+/**
+ * The record of `run`'s terminal event among `events`, or null when it has none or it cannot be
+ * read. One unreadable record is logged, and must not fail a read over many runs.
+ */
+export function readTerminalRecord(
+  run: Pick<WorkflowRun, 'id' | 'status'>,
+  events: readonly TerminalRecordEvent[]
+): TerminalRecord | null {
+  try {
+    return getTerminalRecord(run.status, events);
+  } catch (err) {
+    createLogger('workflow.run_failure').warn(
+      { err: err as Error, runId: run.id },
+      'workflow.run_terminal_record_unreadable'
+    );
+    tellOperator(`How run ${run.id} ended could not be read: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/**
+ * What failed a run that could not launch, such as its worktree setup: the error it recorded,
+ * shortened (`shortError`). Null for any other run. `runFailureReason` names only that the launch
+ * failed, since attention is sent to other places; a list row carries the whole error already.
+ */
+export function launchError(run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>): string | null {
+  const { error } = run.metadata;
+  return run.status === 'failed' &&
+    readRunStopReason(run.metadata)?.reason === 'launch_failed' &&
+    typeof error === 'string'
+    ? shortError(error, run.id)
+    : null;
+}
 
 /**
  * Why `run` failed, from its terminal event among `events`: for a failed run the first failed
@@ -23,16 +58,7 @@ export function runFailureReason(
   const { error } = run.metadata;
   const launch = failed ? launchFailureReason(readRunStopReason(run.metadata), error) : undefined;
   if (launch !== undefined) return [launch];
-  let record: TerminalRecord | null = null;
-  try {
-    record = getTerminalRecord(run.status, events);
-  } catch (err) {
-    createLogger('workflow.run_failure').warn(
-      { err: err as Error, runId: run.id },
-      'workflow.run_terminal_record_unreadable'
-    );
-  }
-  const reason = terminalReason(record);
+  const reason = terminalReason(readTerminalRecord(run, events));
   if (reason.length > 0) return reason;
   return failed && typeof error === 'string' && error.trim() !== ''
     ? [shortError(error, run.id)]

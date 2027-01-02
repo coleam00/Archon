@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { formatDryRunTrace } from './dry-run';
 import { makeTestWorkflow } from './test-utils';
 import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
 import { nodeOutcomesListingSchema } from './schemas/node-outcomes';
@@ -36,27 +37,21 @@ describe('dry-run until_bash', () => {
     const workflow = makeTestWorkflow({
       name: 'native-generated',
       nodes: [
-        options.channel === 'LOOP_PREV_OUTPUT'
-          ? {
-              id: 'verdict',
-              trigger_rule: 'all_done',
-              loop: { prompt: 'review', max_iterations: 2, until_bash },
-            }
-          : {
-              id: 'rounds',
-              loop_group: {
-                max_iterations: 2,
-                until_bash,
-                nodes: [
-                  {
-                    id: 'verdict',
-                    prompt: 'review',
-                    trigger_rule: 'all_done',
-                    output_type: 'judgment',
-                  },
-                ],
+        {
+          id: 'rounds',
+          loop: {
+            max_iterations: 2,
+            until_bash,
+            nodes: [
+              {
+                id: 'verdict',
+                prompt: 'review',
+                trigger_rule: 'all_done',
+                output_type: 'judgment',
               },
-            },
+            ],
+          },
+        },
       ],
     });
     const generated = await dryRunWorkflow({
@@ -97,17 +92,17 @@ describe('dry-run until_bash', () => {
                 id: 'review',
                 timeout: exit === 'timeout' ? 100 : 5000,
                 loop: {
-                  prompt: 'review',
                   max_iterations: 1,
                   until_bash: `(printf ready > started; while :; do :; done) </dev/null >/dev/null 2>&1 &
 printf '%s' "$!" > child-pid
 while ! test -f started; do :; done
 ${ending}`,
+                  nodes: [{ id: 'step', prompt: 'review' }],
                 },
               },
             ],
           }),
-          stubs: { review: 'authored' },
+          stubs: { step: 'authored' },
         });
         pid = Number(readFileSync(join(cwd, 'child-pid'), 'utf8'));
         expect(pid).toBeGreaterThan(0);
@@ -136,7 +131,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               on_exhausted: 'complete',
               until_bash: `printf probe >> invoked; ${code}`,
@@ -159,32 +154,6 @@ ${ending}`,
     );
   });
 
-  test('a generated completion field cannot bypass an enabled probe', async () => {
-    const cwd = temporaryDirectory();
-    const result = await dryRunWorkflow({
-      cwd,
-      execCode: true,
-      defaultStubs: true,
-      workflow: makeTestWorkflow({
-        name: 'generated-field',
-        nodes: [
-          {
-            id: 'review',
-            output_format: verdictSchema,
-            loop: {
-              prompt: 'review',
-              max_iterations: 2,
-              until_field: 'done',
-              until_bash: 'touch probe',
-            },
-          },
-        ],
-      }),
-    });
-    expect(result.outcome).toBe('failed');
-    expect(existsSync(join(cwd, 'probe'))).toBe(false);
-  });
-
   test('configured environment preserves input and engine ownership', async () => {
     const cwd = temporaryDirectory();
     const result = await dryRunWorkflow({
@@ -204,15 +173,15 @@ ${ending}`,
           {
             id: 'review',
             loop: {
-              prompt: 'review',
               max_iterations: 1,
               until_bash:
                 'test "$PWD" != shadow || exit 7; printf "%s %s" "$INPUTS_LABEL" "$WORKFLOW_ID" > environment',
+              nodes: [{ id: 'step', prompt: 'review' }],
             },
           },
         ],
       }),
-      stubs: { review: 'continue' },
+      stubs: { step: 'continue' },
     });
     expect(result.outcome).toBe('completed');
     expect(readFileSync(join(cwd, 'environment'), 'utf8')).toBe('bound dry-run');
@@ -241,15 +210,15 @@ ${ending}`,
             {
               id: 'review',
               loop: {
-                prompt: 'review',
                 max_iterations: 2,
                 on_exhausted: 'complete',
                 until_bash: 'printf "public-marker %s" "$ACCOUNT" >&2; kill -TERM $$',
+                nodes: [{ id: 'step', prompt: 'review' }],
               },
             },
           ],
         }),
-        stubs: { review: 'continue' },
+        stubs: { step: 'continue' },
       });
       expect(result.outcome).toBe('failed');
       expect(JSON.stringify(result)).toContain('public-marker');
@@ -267,7 +236,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               on_exhausted: 'complete',
               until_bash: 'touch probe',
@@ -294,7 +263,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash:
                 'if test -f first-typed; then cmp "$(cat first-typed)" typed-0.json || exit 7; cmp "$(cat first-outcomes)" outcomes-0.json || exit 7; else printf "%s" "$TYPED_ARTIFACTS_FILE" > first-typed; printf "%s" "$NODE_OUTCOMES_FILE" > first-outcomes; fi; cp "$TYPED_ARTIFACTS_FILE" "typed-$(ls typed-* 2>/dev/null | wc -l | tr -d \' \').json"; cp "$NODE_OUTCOMES_FILE" "outcomes-$(ls outcomes-* 2>/dev/null | wc -l | tr -d \' \').json"; done=$verdict.output.done; test "$done" = true',
@@ -368,7 +337,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash:
                 'printf "%s\\n" $LOOP_PREV.verdict.output.note >> prior; test $verdict.output.note = "$INPUTS_LABEL" || exit 7; done=$verdict.output.done; test "$done" = true',
@@ -399,7 +368,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash: 'touch probe; done=$verdict.output.done; test "$done" = true',
               nodes: [{ id: 'verdict', bash: 'touch body; exit 9', output_format: verdictSchema }],
@@ -417,32 +386,6 @@ ${ending}`,
     expect(result.outcome).toBe('completed');
     expect(existsSync(join(cwd, 'body'))).toBe(false);
     expect(existsSync(join(cwd, 'probe'))).toBe(true);
-  });
-
-  test('a satisfied field channel short-circuits the probe', async () => {
-    const cwd = temporaryDirectory();
-    const result = await dryRunWorkflow({
-      cwd,
-      execCode: true,
-      workflow: makeTestWorkflow({
-        name: 'short-circuit',
-        nodes: [
-          {
-            id: 'review',
-            output_format: verdictSchema,
-            loop: {
-              prompt: 'review',
-              max_iterations: 3,
-              until_bash: 'touch probe',
-              until_field: 'done',
-            },
-          },
-        ],
-      }),
-      stubs: { review: { done: true, note: 'accepted' } },
-    });
-    expect(result.outcome).toBe('completed');
-    expect(existsSync(join(cwd, 'probe'))).toBe(false);
   });
 
   test.each(
@@ -467,15 +410,15 @@ ${ending}`,
             id: 'review',
             ...(kind === 'timeout' ? { timeout: 200 } : {}),
             loop: {
-              prompt: 'review',
               max_iterations: 3,
               on_exhausted: 'complete',
               until_bash: code,
+              nodes: [{ id: 'step', prompt: 'review' }],
             },
           },
         ],
       }),
-      stubs: { review: 'continue' },
+      stubs: { step: 'continue' },
     });
     expect(result.outcome).toBe('failed');
     // Only the signal case needs proof the probe ran: the probe itself sends the signal. A
@@ -494,7 +437,7 @@ ${ending}`,
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 4,
               until_bash:
                 'printf "probe\\n" >> probes; done=$verdict.output.done; test "$done" = true',
@@ -530,21 +473,21 @@ ${ending}`,
           {
             id: 'review',
             loop: {
-              prompt: 'review',
               max_iterations: 3,
               until_bash: 'touch probe; exit 7',
+              nodes: [{ id: 'step', prompt: 'review' }],
             },
           },
         ],
       }),
-      stubs: { review: 'continue' },
+      stubs: { step: 'continue' },
     });
     expect(result.outcome).toBe('completed');
     expect(existsSync(join(cwd, 'probe'))).toBe(false);
   });
 
   test.each(['fail', 'complete'] as const)(
-    'single-node probes honor the cap and on_exhausted: %s',
+    'probes honor the cap and on_exhausted: %s',
     async onExhausted => {
       const cwd = temporaryDirectory();
       const result = await dryRunWorkflow({
@@ -556,19 +499,97 @@ ${ending}`,
             {
               id: 'review',
               loop: {
-                prompt: 'review',
                 max_iterations: 3,
                 ...(onExhausted === 'complete' ? { on_exhausted: onExhausted } : {}),
                 until_bash: 'printf "%s\\n" "$LOOP_PREV_OUTPUT" >> previous; exit 7',
+                nodes: [{ id: 'step', prompt: 'review' }],
               },
             },
           ],
         }),
-        iterationStubs: { review: ['first', 'second', 'last'] },
+        iterationStubs: { step: ['first', 'second', 'last'] },
       });
       expect(result.outcome).toBe(onExhausted === 'complete' ? 'completed' : 'failed');
       expect(readFileSync(join(cwd, 'previous'), 'utf8')).toBe('\nfirst\nsecond\n');
       if (onExhausted === 'complete') expect(result.trace.at(-1)?.output).toBe('last');
     }
   );
+
+  describe('a check that never passed', () => {
+    const exhaust = (
+      until_bash: string,
+      options: { complete?: boolean; envVars?: Record<string, string> } = {}
+    ) => {
+      const control = {
+        max_iterations: 2,
+        until_bash,
+        ...(options.complete ? { on_exhausted: 'complete' as const } : {}),
+      };
+      return dryRunWorkflow({
+        cwd: temporaryDirectory(),
+        execCode: true,
+        config: {
+          assistant: undefined,
+          assistants: { claude: {}, codex: {} },
+          commands: {},
+          envVars: options.envVars ?? {},
+          protectedEnvKeys: Object.keys(options.envVars ?? {}),
+          protectedCredentialValues: Object.values(options.envVars ?? {}),
+        },
+        workflow: makeTestWorkflow({
+          name: 'unpassed-check',
+          nodes: [{ id: 'work', loop: { ...control, nodes: [{ id: 'draft', prompt: 'd' }] } }],
+        }),
+        stubs: { draft: 'continue' },
+      });
+    };
+
+    test.each([false, true])(
+      'shows its exit code and output, on_exhausted complete: %s',
+      async complete => {
+        const result = await exhaust('echo "REFUSED: probe" >&2; no-such-command-xyz', {
+          complete,
+        });
+        expect(result.outcome).toBe(complete ? 'completed' : 'failed');
+        const entry = result.trace.at(-1);
+        expect(entry?.reason).toContain("max iterations (2) without a passing 'until_bash' check");
+        expect(entry?.reason).toEndWith('(until_bash last exited 127)');
+        expect(entry?.lastCheck?.exitCode).toBe(127);
+        for (const shown of [entry?.lastCheck?.diagnostic, formatDryRunTrace(result)]) {
+          expect(shown).toContain("Node 'work' loop.until_bash failed [exit 127]");
+          expect(shown).toContain('REFUSED: probe');
+          expect(shown).toContain('no-such-command-xyz: command not found');
+        }
+      }
+    );
+
+    test('masks credentials and caps what it printed', async () => {
+      const secret = 'synthetic-check-credential';
+      const result = await exhaust(
+        'printf "%09000d out=%s" 0 "$ACCOUNT"; printf "%09000d err=%s" 0 "$ACCOUNT" >&2; exit 3',
+        { envVars: { ACCOUNT: secret } }
+      );
+      const diagnostic = result.trace.at(-1)?.lastCheck?.diagnostic ?? '';
+      expect(diagnostic).toContain('err=[REDACTED]');
+      expect(diagnostic).toContain('out=[REDACTED]');
+      expect(diagnostic.length).toBeLessThan(2500);
+      expect(JSON.stringify(result)).not.toContain(secret);
+      expect(formatDryRunTrace(result)).not.toContain(secret);
+    });
+
+    test('reports the last round, also when the check printed nothing', async () => {
+      const result = await exhaust(
+        'if test -f seen; then exit 5; fi; touch seen; echo first-round; exit 4'
+      );
+      expect(result.trace.at(-1)?.lastCheck?.exitCode).toBe(5);
+      expect(result.trace.at(-1)?.lastCheck?.diagnostic).toEndWith(': no diagnostic output');
+    });
+
+    test('stays out of the trace once a later round passes', async () => {
+      const result = await exhaust('test -f seen || { touch seen; echo not-yet; exit 4; }');
+      expect(result.trace.at(-1)?.reason).toBe('until_bash completed after 2 iteration(s)');
+      expect(result.trace.at(-1)).not.toHaveProperty('lastCheck');
+      expect(formatDryRunTrace(result)).not.toContain('not-yet');
+    });
+  });
 });

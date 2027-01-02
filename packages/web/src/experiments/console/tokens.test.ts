@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
+import { CSSConditionRule, type CSSRule, CSSStyleRule, type Element, Window } from 'happy-dom';
 import { compile } from 'tailwindcss';
 import { compileConsoleStylesheet } from './console-stylesheet.test-helpers';
 
@@ -63,5 +64,69 @@ test('the real console stylesheet resolves body and heading tracking tokens', as
     const reference = /letter-spacing: var\((--[\w-]+)\)/.exec(block)?.[1];
     expect(reference).toBeDefined();
     expect(reference && variables.get(reference)).toBe(expected);
+  }
+});
+
+/** Every rule that matches `element` and sets a border colour, as `<layer or condition> <rule>`. */
+function borderColourRules(
+  rules: Iterable<CSSRule>,
+  element: Element,
+  within = 'no layer'
+): string[] {
+  return [...rules].flatMap(rule => {
+    if (rule instanceof CSSConditionRule) {
+      return borderColourRules(rule.cssRules, element, rule.conditionText);
+    }
+    if (!(rule instanceof CSSStyleRule) || !element.matches(rule.selectorText)) return [];
+    const colours = Array.from(rule.style)
+      .filter((property): property is string => property?.startsWith('--sets-') === true)
+      .map(property => `${property.slice(7)}: ${rule.style.getPropertyValue(property)}`);
+    return colours.length === 0 ? [] : [`${within} ${rule.selectorText} { ${colours.join('; ')} }`];
+  });
+}
+
+test('border colour utilities win in the console, and a bare border keeps its scope border token', async () => {
+  const mix = (token: string, percent: number): string =>
+    `color-mix(in oklab, var(--${token}) ${String(percent)}%, transparent)`;
+  const samples = [
+    { inConsole: true, utility: 'border-error/40', colour: mix('error', 40) },
+    { inConsole: true, utility: 'border-warning/50', colour: mix('warning', 50) },
+    { inConsole: true, utility: 'border-border-bright', colour: 'var(--border-bright)' },
+    { inConsole: true },
+    { inConsole: false, utility: 'border-destructive/40', colour: mix('destructive', 40) },
+    { inConsole: false },
+  ];
+  const css = (await compileConsoleStylesheet()).build([
+    'border',
+    ...samples.flatMap(({ utility }) => utility ?? []),
+  ]);
+  const layers = [...css.matchAll(/@layer ([^{;]+)/g)].flatMap(([, names]) =>
+    names.split(',').map(name => name.trim())
+  );
+  expect(layers.indexOf('utilities')).toBeGreaterThan(layers.indexOf('base'));
+
+  // happy-dom drops @layer blocks, the declarations of a rule that nests an at-rule, and colours
+  // it cannot read, such as color-mix. So nested conditions count as met, each layer becomes a
+  // media block of the same name, and what sets a border colour becomes a custom property, which
+  // happy-dom keeps as written.
+  const readable = css
+    .replace(/@(?:supports|media)[^{}]*\{([^{}]*)\}/g, '$1')
+    .replace(/@layer ([^{;]*)\{/g, '@media $1{')
+    .replace(
+      /(?<=[{;]\s*)border(-(top|right|bottom|left|block|inline)(-(start|end))?)?(-color)?(?=:)/g,
+      '--sets-$&'
+    );
+  const { document } = new Window();
+  document.head.innerHTML = `<style>${readable}</style>`;
+  for (const { inConsole, utility, colour } of samples) {
+    document.body.innerHTML = `<div class="${inConsole ? 'console-root' : ''}"><div data-subject class="border ${utility ?? ''}"></div></div>`;
+    const subject = document.querySelector('[data-subject]');
+    if (subject === null) throw new Error('the sample did not render');
+    // Any other rule here could win over the utility or the default, as an unlayered one did in
+    // #7171. The first is Tailwind's own reset, which the default follows in the same layer.
+    expect(borderColourRules(document.styleSheets[0].cssRules, subject).slice(1)).toEqual([
+      ...(utility ? [`utilities .${utility.replace('/', '\\/')} { border-color: ${colour} }`] : []),
+      'base * { border-color: var(--border) }',
+    ]);
   }
 });

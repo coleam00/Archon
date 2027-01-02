@@ -857,6 +857,7 @@ describe('subtasks and settling', () => {
 
   test('an engine turn message reaches the live session at its next step, and the turn settles', async () => {
     const turnMessages = createTurnMessageQueue();
+    let outcome: unknown;
     const received: unknown[] = [];
     mockQuery.mockImplementation(async function* ({ prompt }) {
       if (typeof prompt === 'string') throw new Error('Expected streaming input');
@@ -869,8 +870,16 @@ describe('subtasks and settling', () => {
       };
       yield { type: 'result', subtype: 'success', session_id: 's', result: 'waiting' };
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
-      turnMessages.push('engine check-in');
+      const pushed = turnMessages.push('engine check-in');
+      void pushed?.then(settled => {
+        outcome = settled;
+      });
       received.push((await input.next()).value);
+      // The CLI has the message only once the SDK asks for the next one.
+      await Bun.sleep(0);
+      expect(outcome).toBeUndefined();
+      void input.next();
+      await pushed;
       yield { type: 'system', subtype: 'session_state_changed', state: 'running' };
       yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] };
       yield {
@@ -883,6 +892,7 @@ describe('subtasks and settling', () => {
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
     });
     const chunks = await chunksOf('test', '/workspace', undefined, { turnMessages });
+    expect(outcome).toEqual({ outcome: 'delivered' });
     expect(received).toEqual([
       expect.objectContaining({ message: { role: 'user', content: 'test' } }),
       {
@@ -962,6 +972,95 @@ describe('subtasks and settling', () => {
       { decision: 'block', reason: expect.any(String) },
       { continue: true },
     ]);
+  });
+
+  /** Ends a five-minute wait at once, on the clock too; every other timer keeps its delay. */
+  function shortenFiveMinutes(): { restore: () => void } {
+    const realSetTimeout = globalThis.setTimeout;
+    let now = Date.now();
+    const clock = spyOn(Date, 'now').mockImplementation(() => now);
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: () => void,
+      ms?: number
+    ) =>
+      ms === 5 * 60_000
+        ? realSetTimeout(() => {
+            now += ms;
+            run();
+          }, 0)
+        : realSetTimeout(run, ms)) as typeof setTimeout);
+    return {
+      restore: () => {
+        timer.mockRestore();
+        clock.mockRestore();
+      },
+    };
+  }
+
+  test('a question about an open shell command and an engine message both reach the session', async () => {
+    const turnMessages = createTurnMessageQueue();
+    const received: unknown[] = [];
+    const fiveMinutes = shortenFiveMinutes();
+    mockQuery.mockImplementation(async function* ({ prompt, options }) {
+      if (typeof prompt === 'string') throw new Error('Expected streaming input');
+      const input = prompt[Symbol.asyncIterator]();
+      const read = async (): Promise<void> => {
+        received.push((await input.next()).value?.message.content);
+      };
+      await read();
+      yield { type: 'system', subtype: 'task_started', task_id: 'sh1', task_type: 'local_bash' };
+      const signal = new AbortController().signal;
+      const run = (event: 'PostToolUse' | 'Stop') =>
+        options?.hooks?.[event]
+          ?.at(-1)
+          ?.hooks[0]?.({ hook_event_name: event } as never, undefined, { signal });
+      turnMessages.push('engine check-in');
+      await read();
+      await run('PostToolUse');
+      expect(await run('Stop')).toEqual({ continue: true });
+      await read();
+      turnMessages.push('second check-in');
+      await read();
+    });
+    try {
+      await chunksOf('test', '/workspace', undefined, {
+        turnMessages,
+        outputFormat: { type: 'json_schema', schema: { type: 'object' } },
+      });
+    } finally {
+      fiveMinutes.restore();
+    }
+    expect(received).toEqual([
+      'test',
+      'engine check-in',
+      expect.stringContaining('sh1'),
+      'second check-in',
+    ]);
+  });
+
+  test('a workflow node without structured output is asked while idle and its turn end is not held; a plain call is not asked', async () => {
+    const fiveMinutes = shortenFiveMinutes();
+    const texts: unknown[] = [];
+    mockQuery.mockImplementation(async function* ({ prompt, options }) {
+      if (typeof prompt === 'string') throw new Error('Expected streaming input');
+      const input = prompt[Symbol.asyncIterator]();
+      await input.next();
+      // A held turn end keeps the session from idling, so nothing could wake the agent.
+      expect(options?.hooks?.Stop).toBeUndefined();
+      yield { type: 'system', subtype: 'init', session_id: 's', plugins: [] };
+      yield { type: 'system', subtype: 'task_started', task_id: 'sh1', task_type: 'local_bash' };
+      yield { type: 'result', subtype: 'success', session_id: 's', result: 'waiting' };
+      yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
+      const asked = input.next().then(({ value }) => value?.message.content);
+      texts.push(await Promise.race([asked, Bun.sleep(50)]));
+    });
+    try {
+      await chunksOf('test', '/workspace', undefined, { nodeConfig: { nodeId: 'review' } });
+      await chunksOf('test', '/workspace');
+    } finally {
+      fiveMinutes.restore();
+    }
+    expect(texts).toEqual([expect.stringContaining('sh1'), undefined]);
   });
 
   test('an aborted hold releases the turn end without sending the agent back', async () => {
@@ -2233,7 +2332,12 @@ describe('SDK options', () => {
   });
 
   test.each<[string, RequestOptions, Options['settingSources']]>([
-    ['default to project + user', {}, ['project', 'user']],
+    ['default to every source', {}, ['project', 'user', 'local']],
+    [
+      'assistant without local',
+      { assistantConfig: { settingSources: ['project', 'user'] } },
+      ['project', 'user'],
+    ],
     // A project-only config must NOT be silently widened to the default; that would
     // expand skill/command/agent scope for every project-only deployment.
     ['assistant project-only', { assistantConfig: { settingSources: ['project'] } }, ['project']],
@@ -2315,7 +2419,6 @@ describe('subprocess environment and binary', () => {
 
     const options = await optionsFor({ env: identity });
     expect(options.env).toMatchObject(identity);
-    expect(options.settingSources).toEqual(['project', 'user']);
   });
 
   test('requestOptions.env overrides buildSubprocessEnv values', async () => {
@@ -2700,7 +2803,7 @@ describe('workflow node capabilities', () => {
           nodeConfig: { nodeId: 'no-sources', skills: ['disabled'], settingSources: [] },
         };
       },
-      /effective settingSources currently enables none/,
+      /effective settingSources currently enables neither/,
     ],
     [
       'every declared skill when assistant-level settingSources is empty',
@@ -2711,7 +2814,7 @@ describe('workflow node capabilities', () => {
           nodeConfig: { nodeId: 'assistant-no-sources', skills: ['assistant-disabled'] },
         };
       },
-      /effective settingSources currently enables none/,
+      /effective settingSources currently enables neither/,
     ],
   ])('rejects %s', async (_label, request, evidence) => {
     expect((await workflowFailure(request())).evidence).toMatch(evidence);
@@ -2808,7 +2911,8 @@ describe('workflow node capabilities', () => {
   });
 });
 
-describe('workflow-node plugin scope', () => {
+describe('inline settings', () => {
+  const homeHandoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/install', ARCHON_DOCKER: 'false' };
   const builtinInit = {
     type: 'system',
     subtype: 'init',
@@ -2842,19 +2946,20 @@ describe('workflow-node plugin scope', () => {
     expect(options.settings).toEqual({
       enabledPlugins: { 'posthog@official': false, 'prp-core@prp': false },
       syncClaudeAiPlugins: false,
+      env: {},
     });
-    expect(options.settingSources).toEqual(['project', 'user']);
+    expect(options.settingSources).toEqual(['project', 'user', 'local']);
     expect(options.strictMcpConfig).toBe(true);
   });
 
-  test('delivered auth disables key helpers while retaining capability settings', async () => {
+  test('delivered auth and the home handoff are added to the capability settings', async () => {
     pluginInventorySpy.mockResolvedValue({ installed: ['posthog@official'], managed: [] });
     sdkYields(builtinInit, { type: 'result', session_id: 'sid' });
 
     await nodeChunks(
       { nodeId: 'title' },
       {
-        env: { CLAUDE_CODE_OAUTH_TOKEN: 'user-token' },
+        env: { CLAUDE_CODE_OAUTH_TOKEN: 'user-token', ...homeHandoff },
         protectedEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
         userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
       }
@@ -2863,9 +2968,10 @@ describe('workflow-node plugin scope', () => {
     const options = sdkOptions();
     expect(options.settings).toMatchObject({
       apiKeyHelper: '',
+      env: homeHandoff,
       enabledPlugins: { 'posthog@official': false },
     });
-    expect(options.settingSources).toEqual(['project', 'user']);
+    expect(options.settingSources).toEqual(['project', 'user', 'local']);
   });
 
   test('a named plugin is the only one enabled', async () => {
@@ -2883,6 +2989,7 @@ describe('workflow-node plugin scope', () => {
     expect(sdkOptions().settings).toEqual({
       enabledPlugins: { 'posthog@official': true, 'prp-core@prp': false },
       syncClaudeAiPlugins: false,
+      env: {},
     });
     expect(chunks.find(c => c.type === 'result')?.isError).toBeUndefined();
   });
@@ -2949,6 +3056,14 @@ describe('workflow-node plugin scope', () => {
     expect(chunks.find(c => c.type === 'result')?.failure).toBeUndefined();
   });
 
+  test("a chat turn's settings pin the home handoff and no other request variable", async () => {
+    sdkYields({ type: 'result', session_id: 'sid' });
+
+    await chunksOf('chat', tmpdir(), undefined, { env: { ...homeHandoff, OTHER: 'kept' } });
+
+    expect(sdkOptions().settings).toEqual({ env: homeHandoff });
+  });
+
   test('direct chat reads no inventory and sets no plugin settings', async () => {
     sdkYields({ type: 'result', session_id: 'sid' });
 
@@ -2956,8 +3071,8 @@ describe('workflow-node plugin scope', () => {
     await nodeChunks({ allowed_tools: ['Read'] });
 
     expect(pluginInventorySpy).not.toHaveBeenCalled();
-    expect(sdkOptions(0).settings).toBeUndefined();
-    expect(sdkOptions(1).settings).toBeUndefined();
+    expect(sdkOptions(0).settings).not.toHaveProperty('enabledPlugins');
+    expect(sdkOptions(1).settings).not.toHaveProperty('enabledPlugins');
   });
 
   test('a resumed node gets the same plugin scope as a fresh one', async () => {
@@ -3112,6 +3227,37 @@ describe('typed failures (#1797, #3524)', () => {
     });
     expect(result.errorSubtype).toBe('error_max_structured_output_retries');
   });
+
+  test.each([
+    ['end_turn', { class: 'schema_unmet' }],
+    ['refusal', { class: 'schema_unmet' }],
+    // The engine refuses a cut-off reply itself, from the stop reason.
+    ['max_tokens', undefined],
+  ] as const)(
+    'prose instead of a requested structured answer, stopped by %s, reports %j',
+    async (stopReason, failure) => {
+      sdkYields({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'I cannot answer that.',
+        stop_reason: stopReason,
+        total_cost_usd: 0.2,
+        session_id: 'sid-prose',
+      });
+      const result = onlyResult(
+        await collect(
+          client.sendQuery('test', '/workspace', undefined, {
+            outputFormat: { type: 'json_schema', schema: { type: 'object' } },
+          })
+        )
+      );
+
+      if (failure === undefined) expect(result.failure).toBeUndefined();
+      else expect(result.failure).toMatchObject(failure);
+      expect(result).toMatchObject({ stopReason, cost: 0.2, sessionId: 'sid-prose' });
+    }
+  );
 
   test('an error_during_execution result keeps its subtype and reports unknown', async () => {
     sdkYields({

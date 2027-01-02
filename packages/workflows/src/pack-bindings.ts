@@ -1,24 +1,25 @@
 /**
  * The `bindings:` block of a pack declaration, validated when the pack loads.
  *
- * Each binding is a timer (`schedule:`), an event (`event:`), a run-ended binding
- * (`run_ended:`), an asks-settled binding (`asks_settled:`) or, with none of them, a
- * fire-only binding. The checks that span bindings run here, where all are visible: a
- * sibling reference names a declared binding that is written as a file `trigger fire`
- * reads (a timer or fire-only binding), an event field is read only by an event binding, the
- * met wait only by an event binding with `wake`, a part of the run only by a run-ended or
- * asks-settled binding, except that an event binding with `wake` reads the inputs of the
- * run that left the met wait, the ended run's item key only by a run-ended binding, a
- * linked entry only by a linked run-ended binding with `items`, the settled answers only by
- * an asks-settled binding, and the item's answers by any of these three, except a linked
- * run-ended binding. A `grants` names a declared binding with a `limit`.
+ * Each binding is a timer (`schedule:`), a clock binding (`clock:`), an event (`event:`), a
+ * run-ended binding (`run_ended:`), an asks-settled binding (`asks_settled:`) or, with none of
+ * them, a fire-only binding. The checks that span bindings run here, where all are visible: a
+ * sibling reference names a declared binding that is written as a file `trigger fire` reads (a
+ * timer, clock or fire-only binding), an event field is read only by an event binding, the met
+ * wait only by an event binding with `wake`, a part of the run only by a run-ended or asks-settled
+ * binding, except that an event binding with `wake` reads the inputs of the run that left the met
+ * wait, the ended run's item key only by a run-ended binding, a linked entry only by a linked
+ * run-ended binding with `items`, the settled answers only by an asks-settled binding, and the
+ * item's answers by any of these three, except a linked run-ended binding. A `grants` names a
+ * declared binding with a `limit`.
  */
 import type { Fail } from './pack-settings';
-import { readsItemAnswers, readsLinkedEntry } from './schemas/binding-input-source';
+import { readsItemAnswers, readsLinkedEntry, readsRunInput } from './schemas/binding-input-source';
 import {
   packBindingKind,
   packBindingNameSchema,
   packAsksSettledBindingSchema,
+  packClockBindingSchema,
   packEventBindingSchema,
   packFireBindingSchema,
   packRunEndedBindingSchema,
@@ -30,6 +31,7 @@ import {
 
 const START_SCHEMAS = [
   ['schedule', packTimerBindingSchema],
+  ['clock', packClockBindingSchema],
   ['event', packEventBindingSchema],
   ['run_ended', packRunEndedBindingSchema],
   ['asks_settled', packAsksSettledBindingSchema],
@@ -42,7 +44,7 @@ function parseBinding(id: string, raw: unknown, fail: Fail): PackBinding {
   const starts = START_SCHEMAS.filter(([key]) => key in raw);
   if (starts.length > 1) {
     return fail(
-      `binding '${id}' must set at most one of 'schedule', 'event', 'run_ended' and 'asks_settled'`
+      `binding '${id}' must set at most one of ${START_SCHEMAS.map(([key]) => `'${key}'`).join(', ')}`
     );
   }
   // The key's presence picks the schema, so `schedule:` with no value fails as a timer.
@@ -138,7 +140,7 @@ function wakeSourceProblem(
   kind: PackBindingKind,
   input: Exclude<PackBindingInput, string>
 ): string | undefined {
-  if ('input' in input || readsItemAnswers(input)) return undefined;
+  if (readsRunInput(input) || readsItemAnswers(input)) return undefined;
   if ('result' in input)
     return "reads a result, but a wake start reads the waiting run's inputs, not its result";
   return runSourceProblem(binding, kind, input);
@@ -185,7 +187,7 @@ function siblingProblem(
   const sibling = Object.hasOwn(bindings, id) ? bindings[id] : undefined;
   if (sibling === undefined) return `names unknown binding '${id}'`;
   const kind = packBindingKind(sibling);
-  if (kind === 'timer' || kind === 'fire') return undefined;
+  if (kind === 'timer' || kind === 'clock' || kind === 'fire') return undefined;
   const named = { event: 'event', run_ended: 'run-ended', asks_settled: 'asks-settled' }[kind];
-  return `names ${named} binding '${id}'; only a timer or fire-only binding is a file a run can fire`;
+  return `names ${named} binding '${id}'; only a timer, clock or fire-only binding is a file a run can fire`;
 }

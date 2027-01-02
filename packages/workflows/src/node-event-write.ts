@@ -8,6 +8,7 @@ import {
   nodeDisplayName,
   withComposedOrigin,
   type NodeExecutionResult,
+  type SessionContinuation,
 } from './node-record-serialization';
 import type { WorkflowDeps } from './deps';
 import type { DagNode } from './schemas';
@@ -252,6 +253,12 @@ export async function recordDerivedExecution(
   if (emitted) (sinks.emitter ?? getWorkflowEventEmitter()).emit(emitted);
 }
 
+/** The error a failed node's record holds, its secrets masked: the only one a message may show. */
+export function recordedNodeError(result: NodeExecutionResult): string {
+  if (result.state !== 'failed') throw new Error(`Expected a failed node, got '${result.state}'`);
+  return result.error;
+}
+
 /**
  * Write one node-state fact to every sink. The durable row goes first and is awaited:
  * its rejection is a NodeEventWriteError that must reach the run failure boundary. The
@@ -260,7 +267,7 @@ export async function recordDerivedExecution(
 export async function recordNodeState(
   sinks: NodeStateSinks,
   record: NodeStateRecord,
-  continuation: { resumed?: boolean } = {}
+  continuation: SessionContinuation = {}
 ): Promise<NodeExecutionResult> {
   await persistNodeEvent(sinks.store, serializeNodeStateRecord(record));
   await recordDerivedExecution(sinks, record);

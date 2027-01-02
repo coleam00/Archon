@@ -9,7 +9,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getRunArtifactsDirForRoot, getRunScratchDir } from '@archon/paths/archon-paths';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { ListedWorkflowRun } from '../../schemas/workflow-run';
+
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
 import type { IIsolationStore } from '@archon/isolation';
@@ -144,9 +144,11 @@ export const mockPersistWorkflowEvent = mock<
 >(async () => undefined);
 export const store: WorkflowOperationsDeps['store'] = {
   persistWorkflowEvent: mockPersistWorkflowEvent,
+  canBeShared: () => false,
   getCodebase: async () => null,
   getWorkflowRun: mockGetWorkflowRun,
   listWorkflowRuns: mockListWorkflowRuns,
+  listUnfinishedRuns: async () => [],
   findWorkflowRunsByIdPrefix: async () => [],
   cancelWorkflowRun: mockCancelWorkflowRun,
   requestOperatorPause: async () => {
@@ -185,7 +187,6 @@ export const operationsDeps: WorkflowOperationsDeps = {
   releaseRunResources: mockReleaseRunResources,
 };
 export const {
-  getWorkflowStatus,
   resumeWorkflow,
   abandonWorkflow,
   cancelWorkflow,
@@ -254,20 +255,4 @@ export function makeRunWithScratch(
   const checkout = join(getRunScratchDir(getRunArtifactsDirForRoot(outputRoot, run.id)), 'repro');
   mkdirSync(join(checkout, '.git'), { recursive: true });
   return { run, checkout };
-}
-
-export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
-  return {
-    ...makePausedRun(),
-    codebase_name: 'Archon',
-    item_key: null,
-    item_title: null,
-    start_origin: null,
-    platform_type: 'cli',
-    worker_platform_id: null,
-    parent_platform_id: null,
-    active_nodes: [],
-    queued_nodes: [],
-    ...overrides,
-  };
 }

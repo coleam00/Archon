@@ -14,7 +14,6 @@ Perform a thorough technical code review on recently changed files, checking for
 
 Read the project conventions to understand what standards to enforce:
 - Read `AGENTS.md` for project-wide conventions
-- Read any relevant `.claude/rules/` files for domain-specific patterns
 
 ### 2. Identify Changes to Review
 
@@ -63,7 +62,7 @@ For each changed or new file, analyze for:
 - Import patterns: `import type` for type-only imports, no `import * as core`
 - Use `execFileAsync` not `exec` for git operations
 - Never `git clean -fd`
-- Structured Pino logging with `{domain}.{action}_{state}` event naming
+- Structured logging (`createLogger`) with `{domain}.{action}_{state}` event naming
 - `bun run test` not `bun test` from repo root
 - `mock.module()` isolation (separate test batches for conflicting mocks)
 - Lint passes with zero warnings (`bun run lint`)

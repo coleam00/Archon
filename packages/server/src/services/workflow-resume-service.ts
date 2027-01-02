@@ -9,11 +9,15 @@ import {
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
-import { notContinuableHere, resumeStateRefusal } from '@archon/core/operations/run-resume-refusal';
+import {
+  notContinuableOnServer,
+  resumeStateRefusal,
+} from '@archon/core/operations/run-resume-refusal';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WebAdapter } from '../adapters/web';
@@ -47,9 +51,11 @@ export async function resumeWorkflowRunFromServer(
   run: WorkflowRun,
   actorUserId?: string,
   target: RunDeliveryTarget = { kind: 'headless' },
-  cursor?: ResumeRequestCursor
+  cursor?: ResumeRequestCursor,
+  rerun?: RerunRequest
 ): Promise<ServerResumeOutcome> {
-  const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
+  const resolveTarget = async () => target;
+  const admission = await admitFromServer(host, run, resolveTarget, cursor, actorUserId, rerun);
   if (admission.kind === 'unavailable' && admission.sourceError) {
     log.warn(
       { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
@@ -86,9 +92,9 @@ async function startingWebChat(
  */
 export function serverContinueRun(
   platforms: RunDeliveryPlatforms,
-  webAdapter: WebAdapter
+  webAdapter: Pick<WebAdapter, 'sendMessage'>
 ): RunOperationDeps['continueRun'] {
-  return async (run, actor) => {
+  return async (run, actor, rerun) => {
     const host = createSqlWorkflowHost();
     // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
     const outcome = await resumeWorkflowRunFromServer(
@@ -96,18 +102,22 @@ export function serverContinueRun(
       run,
       actor.kind === 'user' ? actor.userId : undefined,
       await runDeliveryTarget(host.records.conversations, run, platforms),
-      checkedResumeCursor(run)
+      checkedResumeCursor(run),
+      rerun
     );
     if (outcome.kind === 'refused')
       return { ok: false, refusal: resumeStateRefusal(outcome.refusal) };
     if (outcome.kind === 'unavailable')
-      return { ok: false, refusal: notContinuableHere(run.id, outcome.reason) };
+      return { ok: false, refusal: notContinuableOnServer(run.id, outcome.reason) };
     log.info({ runId: run.id, workflowName: run.workflow_name }, 'workflow_run_resumed');
     const webChat = await startingWebChat(run);
     if (webChat !== undefined) {
       // The run continues whether or not its chat can be told.
       await webAdapter
-        .sendNotice(webChat, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`)
+        .sendMessage(webChat, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`, {
+          category: 'workflow_dispatch_status',
+          segment: 'new',
+        })
         .catch((err: unknown) => {
           log.warn({ err, runId: run.id }, 'workflow_run_resume_notice_failed');
         });
@@ -121,7 +131,8 @@ async function admitFromServer(
   run: WorkflowRun,
   resolveTarget: RunDeliveryResolver,
   cursor?: ResumeRequestCursor,
-  actorUserId?: string
+  actorUserId?: string,
+  rerun?: RerunRequest
 ): Promise<ContinuationAdmission> {
   let destination: RunDeliveryDestination | undefined;
   let finishConversation: (() => Promise<void>) | undefined;
@@ -147,7 +158,8 @@ async function admitFromServer(
       };
     },
     cursor,
-    actorUserId
+    actorUserId,
+    { rerun }
   );
   if (admission.kind === 'unavailable' && !admission.sourceError) {
     log.warn(

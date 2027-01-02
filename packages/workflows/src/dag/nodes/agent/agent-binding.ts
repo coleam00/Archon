@@ -37,9 +37,9 @@ export interface AgentBindingRequest {
   resumeIntent: SessionResumeIntent;
   /** The node named by `context: { resume }`, when it resumes one. */
   namedResumeSourceNodeId: string | undefined;
-  /** The point a named resume forks, when it forks one. */
+  /** The point a named resume starts from. */
   fork: ResumeFork | undefined;
-  /** Only inside a loop_group body; tags lifecycle rows with the iteration. */
+  /** Only inside a loop body; tags lifecycle rows with the iteration. */
   iteration: number | undefined;
   nodeContext: SendMessageContext;
 }
@@ -190,7 +190,7 @@ function namedSessionDiagnostics({
   if (source === undefined) return {};
   return {
     sessionSourceNodeId: source,
-    sessionForkRequested: resumeIntent !== 'owner-continuation',
+    sessionForkRequested: resumeIntent !== 'source-continuation',
     ...(fork !== undefined && fork.forkKey !== source ? { sessionForkedNodeId: fork.forkKey } : {}),
     ...(fork !== undefined && fork.dropped.length > 0
       ? { sessionDroppedBranches: [...fork.dropped] }

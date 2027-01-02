@@ -6,10 +6,10 @@
  * Some items open or close by the clock alone, with no write to move the sequence
  * (`attention-deadlines.ts`); the watcher also wakes at the earliest such deadline and reads it
  * again after every wake. It writes nothing, so each process wakes only its own subscribers,
- * and a deadline costs each waiter one read. It never reads the attention list. The kinds
- * that open with neither a write nor a deadline are probed by the host's observer, which
- * advances the sequence (`services/attention-observer.ts`); the process's watcher holds it
- * while it has a subscriber (`whileWatched`).
+ * and a deadline costs each waiter one read. It never reads the attention list. What opens or
+ * closes with neither a write nor a deadline is probed by the host's observer, which advances the
+ * sequence (`services/attention-observer.ts`); the process's watcher holds it while it has a
+ * subscriber (`whileWatched`). `attention-wakes.ts` says which of these wakes each kind has.
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionSignal } from '@archon/workflows/store';
@@ -36,8 +36,11 @@ export interface AttentionSequenceConnection {
   listener: DbNotificationListener | null;
 }
 
+/** How long after a failed read of the next deadline every subscriber wakes and it is read again. */
+const DEADLINE_RETRY_MS = 5000;
+
 /** The longest delay `setTimeout` keeps; a longer one fires at once. */
-const MAX_TIMER_MS = 2_147_483_647;
+export const MAX_TIMER_MS = 2_147_483_647;
 
 /** How the watcher reads and wakes; `now` and `setTimer` are a test's to replace. */
 export interface AttentionWatcherOptions {
@@ -123,17 +126,25 @@ export function createAttentionSequenceWatcher(
         do {
           rearmAgain = false;
           let deadline: number | undefined;
+          let failed = false;
           try {
             deadline = await nextDeadline(new Date(now()));
           } catch (err) {
-            // Arms nothing: the next wake reads again, and each waiter's timeout returns the
-            // current list, so a missed deadline delays an item and never loses it.
             getLog().warn({ err }, 'db.attention_deadline_read_failed');
-            continue;
+            failed = true;
           }
           if (stopped) return;
           cancelDeadline?.();
           cancelDeadline = undefined;
+          if (failed) {
+            // An event stream has no timeout of its own, so only this makes up for the read. It
+            // wakes too: a deadline that passes meanwhile is not the next one any more.
+            cancelDeadline = setTimer(() => {
+              cancelDeadline = undefined;
+              moved();
+            }, DEADLINE_RETRY_MS);
+            continue;
+          }
           if (deadline === undefined) continue;
           const at = deadline;
           cancelDeadline = setTimer(
@@ -170,7 +181,7 @@ export function createAttentionSequenceWatcher(
         seen = value;
         if (wake) moved();
       } catch (err) {
-        // A failed read wakes nothing; the next read or each waiter's timeout covers it.
+        // A failed read wakes nothing: the next one still compares with the last value seen.
         getLog().warn({ err }, 'db.attention_sequence_read_failed');
       }
     };

@@ -5,12 +5,15 @@ import { type CapturedOutput, captureOutput, type OutputChannel } from '@archon/
 import { applyEnvLogLevel, resetLogLevelOverride } from '@archon/paths/logger';
 import type { CliEnv } from '../run-cli';
 import type { CliOperations } from '../routes/operator-operations';
+import { CommandRefused, printRefusal } from '../utils/print-refusal';
 
 /**
  * Runs a command in this process the way `cli.ts` would and captures what it printed:
  * `console.log` and `process.stdout.write` into `stdout`; `console.error`,
  * `process.stderr.write` and the log sink into `stderr`. A returned number is the exit
- * status, as a route function's is; a throw is status 1, as `cli.ts` reports it.
+ * status, as a route function's is; a throw is status 1, as `cli.ts` reports it, but for a
+ * refusal, which prints and exits as without `--json`. For the document, end the command with
+ * `answered`.
  */
 export async function captureCommand(
   env: NodeJS.ProcessEnv,
@@ -40,7 +43,9 @@ async function runCaptured(
     status = (await command()) ?? 0;
   } catch (error) {
     status = 1;
-    captured.record(`${error instanceof Error ? error.message : String(error)}\n`);
+    if (error instanceof CommandRefused)
+      status = await printRefusal(error.refusal, false, error.print);
+    else captured.record(`${error instanceof Error ? error.message : String(error)}\n`);
   } finally {
     try {
       await closeDatabase();
@@ -80,6 +85,9 @@ export async function captureCli(
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
   const { clearRegistry } = await import('@archon/providers');
   const { clearRemoteAliasSource } = await import('@archon/core/services/remote-aliases');
+  const { clearBranchPullRequestSource } = await import(
+    '@archon/core/services/branch-pull-requests'
+  );
   let registered = false;
   const register = spyOn(routeLoader, 'registerProviders').mockImplementation(async () => {
     if (registered) return;
@@ -109,6 +117,7 @@ export async function captureCli(
     register.mockRestore();
     clearRegistry();
     clearRemoteAliasSource();
+    clearBranchPullRequestSource();
   }
 }
 
@@ -127,7 +136,7 @@ export async function captureWorkflowCommand(
       '@archon/core/providers/register-host-providers'
     );
     const { clearRegistry } = await import('@archon/providers');
-    const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
+    const { registerGitHubAppAuthProvider } = await import('@archon/core/github-auth/process-app');
     const { createCliWorkflowHost } = await import('../utils/workflow-host');
     setPlatformPolicies(defaultPlatformPolicies);
     clearRegistry();

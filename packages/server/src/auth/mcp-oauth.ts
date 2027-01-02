@@ -64,10 +64,12 @@
  *   leave them out, so `MCP_OAUTH_WITHHELD_METADATA` strips them from both documents. A later
  *   part that tests one removes it from that list.
  */
+import { createHash } from 'node:crypto';
 import { createResourceServerChallenge } from '@better-auth/oauth-provider';
 import { APIError } from 'better-auth/api';
 import { publicUrl } from '@archon/paths/public-url';
 import { isWebAuthEnabled } from './config';
+import { isMcpLoginFreePath, isMcpPath } from './mcp-login-free-paths';
 
 /** The scopes the token issuer uses for `/mcp`: one for the table's reads, one for the rest. */
 export const MCP_OAUTH_SCOPES = ['operator:read', 'operator:write'] as const;
@@ -110,6 +112,15 @@ export const MCP_OAUTH_TOKEN_PREFIX = {
   refreshToken: 'archon_rt_',
 };
 
+/**
+ * What the provider stores of a token, given without its prefix, and what `verifyMcpAccessToken`
+ * finds it by. It is the provider's own `'hashed'` form, so tokens stored under that setting
+ * stay valid.
+ */
+export function mcpTokenHash(unprefixed: string): string {
+  return createHash('sha256').update(unprefixed).digest('base64url');
+}
+
 export type McpOAuthOn = { kind: 'on'; issuer: string; resource: string };
 export type McpOAuthOffReason = 'no_web_login' | 'no_public_url' | 'public_url_has_path';
 export type McpOAuth = McpOAuthOn | { kind: 'off'; reason: McpOAuthOffReason };
@@ -140,12 +151,12 @@ export function resolveMcpOAuth(env: NodeJS.ProcessEnv = process.env): McpOAuth 
   return { kind: 'on', issuer: `${url.base}/api/auth`, resource: `${url.base}/mcp` };
 }
 
-/** The OAuth provider's paths under Better Auth's `/api/auth`: its endpoints and its document. */
-const OAUTH_PROVIDER_PATHS = /^\/api\/auth\/(?:oauth2\/|\.well-known\/oauth-)/;
-
-/** Whether `path` is one of the OAuth provider's paths under `/api/auth`. */
+/**
+ * Whether `path` is one of the OAuth provider's login-free paths that Better Auth's
+ * `/api/auth/*` handler answers: its endpoints and its document.
+ */
 export function isOAuthProviderPath(path: string): boolean {
-  return OAUTH_PROVIDER_PATHS.test(path);
+  return path.startsWith('/api/auth/') && isMcpLoginFreePath(path);
 }
 
 /**
@@ -185,7 +196,8 @@ export function oauthClientEndpoint(path: string): OAuthClientEndpoint | null {
  */
 export function forMcpOAuth(request: Request, oauth: McpOAuth, path: string): Request {
   if (oauth.kind === 'off') return request;
-  if (!path.startsWith('/.well-known/oauth-') && !isOAuthProviderPath(path)) return request;
+  // `/mcp` never reaches Better Auth; only the discovery documents and provider paths move.
+  if (!isMcpLoginFreePath(path) || isMcpPath(path)) return request;
   const url = new URL(request.url);
   // An absolute path keeps only the issuer's origin, which resolveMcpOAuth makes the public one.
   return new Request(new URL(url.pathname + url.search, oauth.issuer).href, request);

@@ -4,11 +4,10 @@
  */
 import { useState, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
+import { runChanged } from '../lib/changes';
 import { HttpError, errorDetail } from '../lib/http';
 import { isStalled } from '../lib/run-status';
 import * as skill from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 
 type StalledCalls = NonNullable<Run['toolCallAttention']>;
 
@@ -29,10 +28,6 @@ export function EndStalledTurns({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const refresh = (): void => {
-    invalidate('runs');
-    invalidate(K.run(runId));
-  };
   const attempt = async (action: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setNotice(null);
@@ -44,7 +39,7 @@ export function EndStalledTurns({
       // and require a fresh snapshot instead of resubmitting the rejected one.
       if (error instanceof HttpError) {
         setConfirmed(null);
-        refresh();
+        runChanged(runId);
       }
     } finally {
       setBusy(false);
@@ -61,7 +56,7 @@ export function EndStalledTurns({
         ? "The run's owner is gone, so no process can end the turn. Nothing was sent."
         : 'The stall cleared. There is no turn to end.'
     );
-    refresh();
+    runChanged(runId);
   };
   const request = async (calls: StalledCalls): Promise<void> => {
     setNotice(
@@ -71,7 +66,7 @@ export function EndStalledTurns({
       )
     );
     setConfirmed(null);
-    refresh();
+    runChanged(runId);
   };
 
   // Announced on its own: the result is not beside the rows once they clear.

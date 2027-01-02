@@ -339,8 +339,7 @@ export function createForgeBindingSchema<T>(
 }
 
 export type ForgeInputBinding<T> =
-  | { source: 'literal'; value: T }
-  | { source: 'field'; field: ForgeEventField };
+  { source: 'literal'; value: T } | { source: 'field'; field: ForgeEventField };
 
 /** The repository `event` is about. */
 export function eventRepo(event: ForgeEvent): RepoRef {

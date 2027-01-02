@@ -6,7 +6,7 @@
  * starts, a process as in production.
  */
 import { expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -21,6 +21,7 @@ import {
   type RunRow,
   runOf,
   runOn,
+  PROJECT,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -76,7 +77,17 @@ test('each failure of a run on an item starts the bound stage on that item, once
   ]);
 
   const read = itemReadSchema.parse(
-    JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    JSON.parse(
+      await fixture.cli(route.item, [
+        'item',
+        'get',
+        '--project',
+        PROJECT,
+        '--item',
+        'issue-1',
+        '--json',
+      ])
+    )
   );
   const cause = {
     kind: 'run_failed' as const,
@@ -85,9 +96,70 @@ test('each failure of a run on an item starts the bound stage on that item, once
   };
   // The failed run was started by hand.
   expect(read.runs.map(run => run.cause)).toEqual([{ kind: 'operator_start' }, cause, cause]);
-  expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-    `after run ${first?.id.slice(0, 8)} failed`
+  expect(
+    await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+  ).toContain(`after run ${first?.id.slice(0, 8)} failed`);
+});
+
+test('a rule that reads an input the failed workflow does not declare starts nothing until it is corrected', async () => {
+  const fixture = await makeFixture(track, 'failed-mistyped');
+  // In pack `kit`, whose rules follow only its own workflows.
+  const stage = join(fixture.projectRoot, '.archon', 'workflows', 'kit', 'stage-fail');
+  mkdirSync(stage, { recursive: true });
+  writeFileSync(join(stage, 'stage-fail.yaml'), STAGE_FAIL);
+  const bind = (input: string) =>
+    fixture.bind(
+      'repair-after-failure',
+      { runFailed: { workflowName: 'stage-fail', inputs: { issue: { input } } } },
+      { workflowName: 'repair' }
+    );
+  bind('isue');
+  const registered = join(fixture.archonHome, 'triggers', 'repair-after-failure.json');
+  // The same mistake in a rule a pack wrote, which starts another stage.
+  const packed = join(fixture.archonHome, 'triggers', 'packed.json');
+  fixture.bind('packed', {
+    runFailed: {
+      workflowName: 'stage-fail',
+      inputs: { issue: { input: 'isue' }, plan: { input: 'plan' } },
+    },
+  });
+  const pack = { key: 'kit', repository: 'github.com/acme/widgets', binding: 'packed' };
+  writeFileSync(
+    packed,
+    JSON.stringify({ ...(JSON.parse(readFileSync(packed, 'utf8')) as object), pack })
   );
+  const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
+  const { runFailed } = JSON.parse(checked.stdout) as {
+    runFailed: { file: string; fix: string }[];
+  };
+  const fixes = new Map(runFailed.map(({ file, fix }) => [file, fix]));
+  expect(fixes.get(registered)).toContain(`in a copy of ${registered} `);
+  expect(fixes.get(registered)).toContain('archon trigger add');
+  expect(fixes.get(packed)).toContain(
+    'archon pack bindings kit --repo github.com/acme/widgets --apply'
+  );
+
+  await fixture.cli(route.run, runOn('stage-fail', 'issue-1'));
+  await fixture.settleOutputs();
+  // The failure itself is recorded, and attention lists the refused start under it.
+  expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
+    ['stage-fail', 'failed'],
+  ]);
+  const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+  expect(attention).toContain("input 'issue' reads 'isue', which 'stage-fail' does not declare");
+  // Each refused start carries the remedy the check gives its rule.
+  for (const fix of fixes.values()) {
+    expect(fix).not.toContain('trigger remove');
+    expect(attention).toContain(`fix: ${fix}`);
+  }
+
+  rmSync(packed);
+  bind('issue');
+  await fixture.cli(route.run, runOn('stage-fail', 'issue-2'));
+  await fixture.settleOutputs();
+  const started = fixture.rows<RunRow>(RUNS_SQL).at(-1);
+  expect([started?.workflow_name, started?.status]).toEqual(['repair', 'completed']);
+  expect(inputsOf(started)).toEqual({ issue: 'i1' });
 });
 
 test('a failed run on no item starts nothing', async () => {
@@ -97,6 +169,34 @@ test('a failed run on no item starts nothing', async () => {
   await fixture.cli(route.run, [...runOf('stage-fail'), '--input', 'plan=p', '--input', 'issue=i']);
   expect((await fixture.settleOutputs()).map(ran => ran.exitCode)).toEqual([1]);
   expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['stage-fail']);
+});
+
+test("a fire refuses a rule that takes the failed run's checkout, and starts it without", async () => {
+  const fixture = await makeFixture(track, 'failed-fire');
+  const runFailed = { workflowName: 'stage-fail' };
+  const file = join(fixture.archonHome, 'triggers', 'repair-after-failure.json');
+  const fire = ['trigger', 'fire', '--binding', file, '--json'];
+  fixture.bind(
+    'repair-after-failure',
+    { runFailed: { ...runFailed, checkout: 'ended-run' } },
+    { workflowName: 'repair', isolation: { kind: 'default' } }
+  );
+  const refused = await fixture.attempt(route.trigger, fire);
+  expect(refused.exitCode, refused.stderr).toBe(2);
+  expect(JSON.parse(refused.stdout)).toMatchObject({
+    refusal: {
+      code: 'fire_refused',
+      message: expect.stringContaining('on.runFailed.checkout'),
+    },
+  });
+  expect(fixture.rows('SELECT id FROM remote_agent_start_receipts')).toEqual([]);
+
+  fixture.bind('repair-after-failure', { runFailed }, { workflowName: 'repair' });
+  await fixture.cli(route.trigger, fire);
+  await fixture.settle();
+  expect(fixture.rows<RunRow>(RUNS_SQL).map(run => [run.workflow_name, run.status])).toEqual([
+    ['repair', 'completed'],
+  ]);
 });
 
 test("following attention's first command for a failed run does not repeat its completed step", async () => {
@@ -177,8 +277,11 @@ test("the fires of an installed timer's job are its ticks: their failures are on
   expect(await fixture.cli(route.attention, ['workflow', 'attention', '--all'])).toContain(
     'nightly failed 2 times since '
   );
-  const read = JSON.parse(await fixture.cli(route.get, ['workflow', 'get', newest, '--json']));
-  expect(read.metadata.timer).toEqual({ sourceInstanceId: 'nightly', bindingId: 'nightly' });
+  const read = fixture.rows<RunRow>(RUNS_SQL).find(({ id }) => id === newest);
+  expect(JSON.parse(read?.metadata ?? '{}').timer).toEqual({
+    sourceInstanceId: 'nightly',
+    bindingId: 'nightly',
+  });
 
   writeFileSync(passes, '');
   await tick();

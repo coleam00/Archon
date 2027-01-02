@@ -5,7 +5,11 @@
  * created, with force, and keeps its branch unless it never left its start point. Runs in its own `bun test`
  * invocation (declared by @archon-test-isolated) because it mock.module's the DB connection.
  */
+import type { OperatorDeps } from '../../operations/operator-operations';
+import { MODEL_SURFACES } from '../../operations/model-surfaces';
+import type { OperationToolReply } from '../../orchestrator/operation-tools';
 import { setPlatformPolicies } from '../../platforms/registry';
+import { depsWith, operatorDepsWith } from '../../test/operator-deps';
 import * as gitModule from '@archon/git';
 import {
   afterAll,
@@ -50,8 +54,9 @@ import {
   getIsolationProvider,
   worktreeRegistrationMetadata,
 } from '@archon/isolation';
+import { WORKTREE_BASE_BRANCH } from '@archon/isolation/types';
 import type { IsolationEnvironmentRow, IIsolationStore } from '@archon/isolation';
-import * as isolationModule from '@archon/isolation';
+import type { BranchPullRequests } from '@archon/workflows/pull-request-read';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { setLogLevel } from '@archon/paths';
 
@@ -61,7 +66,10 @@ setLogLevel('silent');
 spyOn(gitModule, 'refreshWorktreeIndex').mockResolvedValue(undefined);
 const { SqliteAdapter, sqliteDialect } = await import('../../db/adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
+const connection = await import('../../db/connection');
 mock.module('../../db/connection', () => ({
+  // The operator table, which the chat tool's call loads, links more of it than these tests use.
+  ...connection,
   pool: db,
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
@@ -85,9 +93,16 @@ async function sweepMerged(
 const { readRetainedRemoteBranch, removeEnvironment } = await import('./remove-environment');
 const { checkRemoval } = await import('./run-lock');
 const { completeBranch } = await import('../../operations/isolation-complete');
+const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
 const { assessCompletedRunWorktree, reclaimRunWorktree, releaseCompletedRunWorktree } =
   await import('./run-worktree');
 const codebaseDb = await import('../../db/codebases');
+const { setBranchPullRequestSource } = await import('../branch-pull-requests');
+
+/** What the forge answers about every branch, until the next test. */
+const forgeAnswers = (answer: BranchPullRequests): void => {
+  setBranchPullRequestSource(() => async () => answer);
+};
 
 /** Bind a chat conversation to `envId`, as the drain does for a start that names one. */
 async function bindConversation(envId: string, workingPath: string): Promise<void> {
@@ -98,19 +113,6 @@ async function bindConversation(envId: string, workingPath: string): Promise<voi
      VALUES ($1, 'slack', $1, $2, $3, $4)`,
     [conversationId, codebaseId, envId, workingPath]
   );
-}
-
-function ghJsonOutput(command: string, payload: unknown): string {
-  if (command === 'api' && Array.isArray(payload)) {
-    return payload.map(page => JSON.stringify(page)).join('\n');
-  }
-  return JSON.stringify(payload);
-}
-
-function ghCommitObject(oid: string | null): string {
-  return JSON.stringify({
-    data: { repository: { object: oid === null ? null : { __typename: 'Commit', oid } } },
-  });
 }
 
 async function git(path: string, ...args: string[]): Promise<string> {
@@ -247,8 +249,7 @@ const branchExists = async (name: string): Promise<boolean> =>
 const request = () => ({
   canonicalRepoPath: toRepoPath(repo),
   codebaseId,
-  project: { name: 'test/repo', storage_key: null },
-  workflowType: 'task' as const,
+  project: { name: 'test/repo', storage_key: null, repository_url: null },
   identifier: 'release',
 });
 const status = async () => (await isolationDb.getById(env.id))?.status;
@@ -352,7 +353,8 @@ beforeAll(async () => {
   template = join(base, 'template');
   await mkdir(root);
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
-  repo = join(root, 'repo');
+  // Named `source` so `asManagedClone` can link the project's storage folder to `root`.
+  repo = join(root, 'source');
   await initRepo(repo);
   await writeFile(join(repo, '.gitignore'), '*.secret\n');
   await writeFile(join(repo, 'file'), 'original');
@@ -383,6 +385,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   setPlatformPolicies([]);
+  // The remotes here are local paths, which no forge plugin serves.
+  forgeAnswers({ state: 'no_forge' });
   await emptyDatabase();
   await copyTree(template, track(root));
   process.env.GIT_CONFIG_GLOBAL = join(root, '.gitconfig');
@@ -1060,8 +1064,7 @@ describe('completed run worktree release', () => {
   );
 });
 
-test('both sweeps keep a worktree in a repository with no remote, reporting why', async () => {
-  await git(repo, 'remote', 'remove', 'upstream');
+test('every sweep keeps a worktree in a repository with no merge remote, reporting why', async () => {
   await writeFile(join(env.working_path, 'work'), 'work');
   await git(env.working_path, 'add', 'work');
   await git(env.working_path, 'commit', '-qm', 'work');
@@ -1069,7 +1072,11 @@ test('both sweeps keep a worktree in a repository with no remote, reporting why'
     `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-30 days') WHERE id = $1`,
     [env.id]
   );
+  // Pushed to a remote nobody named for merges, so no unpushed commit keeps it from --days.
+  await git(env.working_path, 'push', '-q', 'upstream', `HEAD:refs/heads/${env.branch_name}`);
+  expect(await cleanByDays(14)).toEqual([NO_MERGE_REMOTE_REASON]);
 
+  await git(repo, 'remote', 'remove', 'upstream');
   const manual = await sweepMerged(codebaseId, repo);
   expect(manual).toMatchObject({
     errors: [],
@@ -1146,7 +1153,6 @@ test.each(['without its .git file', 'with a .git file that leads nowhere'] as co
   'every sweep says how to clear the rest of an unfinished removal: %s',
   async rest => {
     setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const dotGit = await readFile(join(env.working_path, '.git'), 'utf8');
     await git(repo, 'worktree', 'remove', env.working_path);
     await mkdir(env.working_path);
@@ -1158,31 +1164,22 @@ test.each(['without its .git file', 'with a .git file that leads nowhere'] as co
       `UPDATE remote_agent_isolation_environments SET created_by_platform = 'cli', created_at = datetime('now', '-30 days') WHERE id = $1`,
       [env.id]
     );
-    const noPr = spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' });
-    const noCommitPr = spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({
-      state: 'NONE',
-    });
-    try {
-      const failures = [
-        ...(await sweepMerged(codebaseId, repo)).errors.map(failure => failure.error),
-        ...(await sweepStaleCleanup(1)).projects.flatMap(project =>
-          project.worktrees.map(tree => (tree.outcome === 'failed' ? tree.reason : tree.outcome))
-        ),
-        ...(await runScheduledCleanup()).errors.map(failure => failure.error),
-      ];
-      expect(failures).toHaveLength(3);
-      for (const failure of failures)
-        expect(failure).toContain(`Archon keeps the directory at ${env.working_path}`);
-      expect(await readFile(join(env.working_path, 'rest'), 'utf8')).toBe('build output');
-      expect(await status()).toBe('active');
+    const failures = [
+      ...(await sweepMerged(codebaseId, repo)).errors.map(failure => failure.error),
+      ...(await sweepStaleCleanup(1)).projects.flatMap(project =>
+        project.worktrees.map(tree => (tree.outcome === 'failed' ? tree.reason : tree.outcome))
+      ),
+      ...(await runScheduledCleanup()).errors.map(failure => failure.error),
+    ];
+    expect(failures).toHaveLength(3);
+    for (const failure of failures)
+      expect(failure).toContain(`Archon keeps the directory at ${env.working_path}`);
+    expect(await readFile(join(env.working_path, 'rest'), 'utf8')).toBe('build output');
+    expect(await status()).toBe('active');
 
-      await rm(env.working_path, { recursive: true });
-      expect((await sweepMerged(codebaseId, repo)).errors).toEqual([]);
-      expect(await status()).toBe('destroyed');
-    } finally {
-      noPr.mockRestore();
-      noCommitPr.mockRestore();
-    }
+    await rm(env.working_path, { recursive: true });
+    expect((await sweepMerged(codebaseId, repo)).errors).toEqual([]);
+    expect(await status()).toBe('destroyed');
   }
 );
 
@@ -1256,24 +1253,17 @@ test.each(['both', 'head-only', 'branch-only'] as const)(
     if (mode === 'branch-only') await git(env.working_path, 'checkout', '--detach', 'main');
     const branchTip = await git(repo, 'rev-parse', env.branch_name);
     const headTip = await git(env.working_path, 'rev-parse', 'HEAD');
-    const branchPr = spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' });
-    const commitPr = spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' });
-    try {
-      const result = await sweepMerged(codebaseId, repo);
-      expect(result.errors).toEqual([]);
-      expect(result.removed).toEqual([]);
-      // The run's own worktree: the commit no remote holds is what keeps it.
-      expect(result.skipped).toContainEqual({
-        branchName: env.branch_name,
-        reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
-      });
-      expect(await status()).toBe('active');
-      expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
-      expect(await git(env.working_path, 'rev-parse', 'HEAD')).toBe(headTip);
-    } finally {
-      branchPr.mockRestore();
-      commitPr.mockRestore();
-    }
+    const result = await sweepMerged(codebaseId, repo);
+    expect(result.errors).toEqual([]);
+    expect(result.removed).toEqual([]);
+    // The run's own worktree: the commit no remote holds is what keeps it.
+    expect(result.skipped).toContainEqual({
+      branchName: env.branch_name,
+      reason: expect.stringContaining('1 unpushed commit(s)'),
+    });
+    expect(await status()).toBe('active');
+    expect(await git(repo, 'rev-parse', env.branch_name)).toBe(branchTip);
+    expect(await git(env.working_path, 'rev-parse', 'HEAD')).toBe(headTip);
   }
 );
 
@@ -1310,140 +1300,111 @@ test.each([
     if (mode === 'dirty') await writeFile(join(env.working_path, 'feature'), 'operator edits');
     if (mode === 'paused') await seedRunAt(env.working_path, 'paused');
     const failedRun = mode === 'covered' ? await seedRunAt(env.working_path, 'failed') : null;
-    const branchPr = spyOn(isolationModule, 'getPrState').mockResolvedValue(
-      signal === 'closed' ? { state: 'CLOSED', headSha: prHead } : { state: 'NONE' }
-    );
-    const commitPr = spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' });
-    try {
-      if (signal === 'closed') {
-        const withoutOptIn = await sweepMerged(codebaseId, repo);
-        expect(withoutOptIn.removed).toEqual([]);
-        expect(await status()).toBe('active');
-      }
-      const result = await sweepMerged(codebaseId, repo, {
-        includeClosed: signal === 'closed',
+    if (signal === 'closed')
+      forgeAnswers({
+        state: 'none_open',
+        ended: [{ state: 'closed', headSha: prHead }],
+        commits: { kind: 'answered', unknown: false },
       });
-      const reclaimed = mode === 'covered';
-      expect(result.errors).toEqual([]);
-      expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
-      expect(existsSync(env.working_path)).toBe(!reclaimed);
-      expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
-      expect(await git(repo, 'branch', '--list', env.branch_name)).toEqual(
-        reclaimed ? '' : expect.stringContaining(env.branch_name)
-      );
-      if (failedRun)
-        expect(result.releasedFailedRuns).toEqual([
-          {
-            branchName: env.branch_name,
-            runId: failedRun,
-            reason: signal === 'closed' ? 'PR closed' : 'merged',
-          },
-        ]);
-    } finally {
-      branchPr.mockRestore();
-      commitPr.mockRestore();
+    if (signal === 'closed') {
+      const withoutOptIn = await sweepMerged(codebaseId, repo);
+      expect(withoutOptIn.removed).toEqual([]);
+      expect(await status()).toBe('active');
     }
+    const result = await sweepMerged(codebaseId, repo, {
+      includeClosed: signal === 'closed',
+    });
+    const reclaimed = mode === 'covered';
+    expect(result.errors).toEqual([]);
+    expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
+    expect(existsSync(env.working_path)).toBe(!reclaimed);
+    expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
+    expect(await git(repo, 'branch', '--list', env.branch_name)).toEqual(
+      reclaimed ? '' : expect.stringContaining(env.branch_name)
+    );
+    if (failedRun)
+      expect(result.releasedFailedRuns).toEqual([
+        {
+          branchName: env.branch_name,
+          runId: failedRun,
+          reason: signal === 'closed' ? 'PR closed' : 'merged',
+        },
+      ]);
   }
 );
 
 // Dirty and paused checkouts are refused after the verdict; the legacy table covers them.
-test.each(['covered', 'head-base', 'branch-base', 'head-ahead', 'branch-ahead'] as const)(
-  'commit-associated squash merge with a different published name: %s',
-  async mode => {
-    await git(repo, 'remote', 'rename', 'upstream', 'origin');
-    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    for (const value of ['first', 'second', 'third']) {
-      await writeFile(join(env.working_path, 'feature'), value);
-      await git(env.working_path, 'add', 'feature');
-      await git(env.working_path, 'commit', '-qm', value);
-    }
-    const prHead = await git(env.working_path, 'rev-parse', 'HEAD');
-    await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/published-feature');
-    await git(repo, 'merge', '--squash', env.branch_name);
-    await git(repo, 'commit', '-qm', 'squashed feature');
-    await git(repo, 'push', '-q', 'origin', 'main');
-    await git(env.working_path, 'reset', '--hard', 'HEAD~1');
-    if (mode === 'head-ahead' || mode === 'branch-ahead') {
-      await git(env.working_path, 'reset', '--hard', prHead);
-      if (mode === 'head-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
-      await git(env.working_path, 'commit', '--allow-empty', '-qm', 'unpublished work');
-      if (mode === 'branch-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
-    }
-    if (mode === 'head-base') await git(env.working_path, 'checkout', '--detach', `${prHead}~3`);
-    if (mode === 'branch-base') {
-      await git(env.working_path, 'checkout', '--detach', 'HEAD');
-      await git(repo, 'branch', '-f', env.branch_name, `${prHead}~3`);
-    }
-    const baseCommit = await git(repo, 'rev-parse', `${prHead}~3`);
-    const reclaimed = ['covered', 'head-base', 'branch-base'].includes(mode);
-    expect(
-      await gitModule.isBranchMerged(
-        toRepoPath(repo),
-        toBranchName(env.branch_name),
-        toBranchName('origin/main')
-      )
-    ).toBe(mode === 'branch-base');
-    expect(
-      await gitModule.isPatchEquivalent(
-        toRepoPath(repo),
-        toBranchName(env.branch_name),
-        toBranchName('origin/main')
-      )
-    ).toBe(mode === 'branch-base');
-
-    const originalExec = gitModule.execFileAsync;
-    const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(
-      async (file, args, options) => {
-        if (file === 'git' && args.includes('get-url'))
-          return { stdout: 'https://github.com/test/repo.git', stderr: '' };
-        if (file === 'gh') {
-          if (args.includes('graphql'))
-            return {
-              stdout: ghCommitObject(args.at(-1)?.slice(4) ?? ''),
-              stderr: '',
-            };
-          const payload =
-            args[0] === 'pr'
-              ? []
-              : args[0] === 'repo'
-                ? { nameWithOwner: 'test/repo' }
-                : args.some(arg => arg.includes(`/commits/${baseCommit}/`))
-                  ? [[]]
-                  : [
-                      [
-                        {
-                          state: 'closed',
-                          merged_at: '2026-01-01T00:00:00Z',
-                          head: { sha: prHead },
-                          base: { repo: { full_name: 'test/repo' } },
-                        },
-                      ],
-                    ];
-          return {
-            stdout: ghJsonOutput(args[0], payload),
-            stderr: '',
-          };
-        }
-        return originalExec(file, args, options);
-      }
-    );
-    try {
-      const result = await sweepMerged(codebaseId, repo);
-      expect(result.errors).toEqual([]);
-      expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
-      expect(existsSync(env.working_path)).toBe(!reclaimed);
-      expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
-      if (!reclaimed) expect(result.skipped).toHaveLength(1);
-    } finally {
-      exec.mockRestore();
-    }
+test.each([
+  'covered',
+  'head-base',
+  'branch-base',
+  'head-ahead',
+  'branch-ahead',
+  'older-plugin',
+] as const)('squash merge from a branch of another name, deleted on the remote: %s', async mode => {
+  await git(repo, 'remote', 'rename', 'upstream', 'origin');
+  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  for (const value of ['first', 'second', 'third']) {
+    await writeFile(join(env.working_path, 'feature'), value);
+    await git(env.working_path, 'add', 'feature');
+    await git(env.working_path, 'commit', '-qm', value);
   }
-);
+  const prHead = await git(env.working_path, 'rev-parse', 'HEAD');
+  await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/published-feature');
+  await git(repo, 'merge', '--squash', env.branch_name);
+  await git(repo, 'commit', '-qm', 'squashed feature');
+  await git(repo, 'push', '-q', 'origin', 'main', ':refs/heads/published-feature');
+  await git(env.working_path, 'reset', '--hard', 'HEAD~1');
+  if (mode === 'head-ahead' || mode === 'branch-ahead') {
+    await git(env.working_path, 'reset', '--hard', prHead);
+    if (mode === 'head-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
+    await git(env.working_path, 'commit', '--allow-empty', '-qm', 'unpublished work');
+    if (mode === 'branch-ahead') await git(env.working_path, 'checkout', '--detach', prHead);
+  }
+  if (mode === 'head-base') await git(env.working_path, 'checkout', '--detach', `${prHead}~3`);
+  if (mode === 'branch-base') {
+    await git(env.working_path, 'checkout', '--detach', 'HEAD');
+    await git(repo, 'branch', '-f', env.branch_name, `${prHead}~3`);
+  }
+  const reclaimed = ['covered', 'head-base', 'branch-base'].includes(mode);
+  expect(
+    await gitModule.isBranchMerged(
+      toRepoPath(repo),
+      toBranchName(env.branch_name),
+      toBranchName('origin/main')
+    )
+  ).toBe(mode === 'branch-base');
+  expect(
+    await gitModule.isPatchEquivalent(
+      toRepoPath(repo),
+      toBranchName(env.branch_name),
+      toBranchName('origin/main')
+    )
+  ).toBe(mode === 'branch-base');
 
-// How each gh response is read belongs to the isolation package's pr-state tests. Here one
-// failure per lookup (remote, branch PR, commit PRs) and the unknown-commit outcome show
-// that both sweeps retain the checkout and report why.
-test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
+  const update = 'archon plugin update coleam00/Archon/plugins/forge-github';
+  forgeAnswers(
+    mode === 'older-plugin'
+      ? { state: 'none_open', ended: [], commits: { kind: 'unsupported', reason: update } }
+      : {
+          state: 'none_open',
+          ended: [{ state: 'merged', headSha: prHead }],
+          commits: { kind: 'answered', unknown: false },
+        }
+  );
+  const result = await sweepMerged(codebaseId, repo);
+  expect(result.errors).toEqual([]);
+  expect(result.removed).toEqual(reclaimed ? [env.branch_name] : []);
+  expect(existsSync(env.working_path)).toBe(!reclaimed);
+  expect(await status()).toBe(reclaimed ? 'destroyed' : 'active');
+  expect(result.skipped).toHaveLength(reclaimed ? 0 : 1);
+  if (mode === 'older-plugin') expect(result.skipped[0].reason).toContain(update);
+});
+
+// How the forge's answers are read belongs to the adapters' reader test. Here a remote that
+// cannot be read, a failed read and an unknown commit show that both sweeps retain the
+// checkout and report why.
+test.each(['remote', 'failed-read', 'unknown-commit'] as const)(
   'cleanup retains and reports PR inspection: %s',
   async failure => {
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
@@ -1456,50 +1417,27 @@ test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
       "UPDATE remote_agent_isolation_environments SET created_at = '2020-01-01' WHERE id = $1",
       [env.id]
     );
-    const failedGhCommand = {
-      remote: undefined,
-      'missing-gh': 'pr',
-      'commit-pulls': 'pulls',
-      'unknown-commit': 'pulls',
-    }[failure];
-    const ghOutput: Record<string, string> = {
-      pr: '[]',
-      repo: '{"nameWithOwner":"test/repo"}',
-      api: '[]',
-    };
-    const commitObjectOutput = ghCommitObject(failure === 'unknown-commit' ? null : tip);
-    const ghFailure =
+    forgeAnswers(
       failure === 'unknown-commit'
-        ? Object.assign(new Error('association rejected'), {
-            code: 1,
-            stdout: JSON.stringify({ status: '422' }),
-          })
-        : Object.assign(new Error('missing gh'), { code: 'ENOENT' });
+        ? { state: 'none_open', ended: [], commits: { kind: 'answered', unknown: true } }
+        : { failure: { kind: 'rate_limited', message: 'the forge limits requests' } }
+    );
     const originalExec = gitModule.execFileAsync;
     const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(
       async (file, args, options) => {
-        if (file === 'git' && args.includes('get-url')) {
-          if (failure === 'remote') throw new Error('remote inspection failed');
-          return { stdout: 'https://github.com/test/repo.git', stderr: '' };
-        }
-        if (file === 'gh') {
-          if (
-            (args.includes('graphql') ? 'graphql' : args[0] === 'api' ? 'pulls' : args[0]) ===
-            failedGhCommand
-          )
-            throw ghFailure;
-          return {
-            stdout: args.includes('graphql') ? commitObjectOutput : ghOutput[args[0]],
-            stderr: '',
-          };
-        }
+        if (failure === 'remote' && args.includes('get-url'))
+          throw new Error('remote inspection failed');
         return originalExec(file, args, options);
       }
     );
-    const reason =
-      failure === 'unknown-commit'
-        ? 'no pull request covers all local work — a local commit was not found in the configured repository'
-        : 'PR state lookup failed — merge state unverifiable';
+    const reason = {
+      remote:
+        'PR state lookup failed (Git could not read the URL of remote origin) — merge state unverifiable',
+      'failed-read':
+        'PR state lookup failed (the forge limits requests) — merge state unverifiable',
+      'unknown-commit':
+        'no pull request covers all local work — a local commit was not found in the configured repository',
+    }[failure];
     try {
       const manual = await sweepMerged(codebaseId, repo);
       expect(manual.errors).toEqual([]);
@@ -1521,66 +1459,163 @@ test.each(['remote', 'missing-gh', 'commit-pulls', 'unknown-commit'] as const)(
   }
 );
 
-test.each([false, true])(
-  'merged cleanup uses the configured repository despite GH_REPO (configured PR merged=%s)',
-  async merged => {
+/**
+ * Each way a worktree is cleaned up on its own terms, on a remote that a forge serves: how
+ * the worktree gets there, and the cleanup, which returns what kept the worktree.
+ */
+const NONE_OPEN = {
+  state: 'none_open' as const,
+  ended: [],
+  commits: { kind: 'answered' as const, unknown: false },
+};
+/** `isolation cleanup --days <days>` on the fixture's worktree: why it was not removed, if so. */
+async function cleanByDays(days: number): Promise<string[]> {
+  setPlatformPolicies([{ id: 'cli', workspaceRetention: 'age-based' }]);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_by_platform = 'cli' WHERE id = $1`,
+    [env.id]
+  );
+  const { projects } = await sweepStaleCleanup(days);
+  return projects.flatMap(({ worktrees }) =>
+    worktrees.flatMap(tree => (tree.outcome === 'cleaned' ? [] : [tree.reason]))
+  );
+}
+/** Commit a new `file` in the fixture's worktree, dated `days` ago. */
+async function commitDaysAgo(file: string, days: number): Promise<void> {
+  await writeFile(join(env.working_path, file), file);
+  await git(env.working_path, 'add', file);
+  const date = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  process.env.GIT_COMMITTER_DATE = date;
+  try {
+    await git(env.working_path, 'commit', '-qm', file, '--date', date);
+  } finally {
+    delete process.env.GIT_COMMITTER_DATE;
+  }
+}
+const FORGE_ROWS = [
+  {
+    row: 'a named branch, pushed and idle for six weeks, by the schedule',
+    named: true,
+    merged: false,
+    clean: async () => (await runScheduledCleanup()).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch, pushed and idle for six weeks, by --days',
+    named: true,
+    merged: false,
+    clean: () => cleanByDays(14),
+  },
+  {
+    row: 'a named branch already on the base branch, by the merged cleanup',
+    named: true,
+    merged: true,
+    clean: async () => (await sweepMerged(codebaseId, repo)).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: "a run's own pushed branch, by the merged cleanup",
+    named: false,
+    merged: false,
+    clean: async () => (await sweepMerged(codebaseId, repo)).skipped.map(({ reason }) => reason),
+  },
+  {
+    row: 'a named branch already on the base branch, by completing it',
+    named: true,
+    merged: true,
+    clean: async () => {
+      const outcome = await completeBranch({ branch: env.branch_name });
+      return outcome.ok ? [] : [outcome.refusal.message];
+    },
+  },
+];
+
+describe.each(FORGE_ROWS)('on a forge a plugin serves: $row', ({ named, merged, clean }) => {
+  const REMOTE_URL = 'https://forge.example/acme/app.git';
+  const asked: unknown[] = [];
+  let exec: { mockRestore(): void };
+
+  beforeEach(async () => {
+    asked.length = 0;
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
     await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    await writeFile(join(env.working_path, 'unmerged-feature'), 'not integrated');
-    await git(env.working_path, 'add', 'unmerged-feature');
-    await git(env.working_path, 'commit', '-qm', 'feature outside the base');
-    const sharedTip = await git(env.working_path, 'rev-parse', 'HEAD');
-    const remoteUrl = 'git@github.com:test/repo.git';
-    // The selector cleanup's PR lookup passes `gh --repo` for that remote.
-    const configuredRepo = 'github.com/test/repo';
-    const originalGhRepo = process.env.GH_REPO;
-    process.env.GH_REPO = 'other/repo';
-    const originalExec = gitModule.execFileAsync;
-    const exec = spyOn(gitModule, 'execFileAsync').mockImplementation(
-      async (file, args, options) => {
-        if (file === 'git' && args.includes('get-url')) return { stdout: remoteUrl, stderr: '' };
-        if (file !== 'gh') return originalExec(file, args, options);
-        if (args.includes('graphql'))
-          return {
-            stdout: ghCommitObject(args.at(-1)?.slice(4) ?? ''),
-            stderr: '',
-          };
-        const repoFlag = args.indexOf('--repo');
-        const selectedRepo = repoFlag === -1 ? process.env.GH_REPO : args[repoFlag + 1];
-        let payload: unknown = [[]];
-        if (args[0] === 'pr')
-          payload =
-            selectedRepo === configuredRepo && !merged
-              ? []
-              : [{ state: 'MERGED', headRefOid: sharedTip }];
-        if (args[0] === 'repo') payload = { nameWithOwner: 'test/repo' };
-        return {
-          stdout: ghJsonOutput(args[0], payload),
-          stderr: '',
-        };
-      }
+    await commitDaysAgo('feature', 42);
+    await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
+    if (merged) await git(env.working_path, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+    await git(repo, 'fetch', '-q', 'origin');
+    await db.query(
+      `UPDATE remote_agent_isolation_environments
+       SET created_at = datetime('now', '-42 days'), workflow_id = $1 WHERE id = $2`,
+      [named ? 'named' : env.workflow_id, env.id]
     );
-    try {
-      const result = await sweepMerged(codebaseId, repo);
-      expect(result.errors).toEqual([]);
-      expect(result.removed).toEqual(merged ? [env.branch_name] : []);
-      expect(existsSync(env.working_path)).toBe(!merged);
-      expect(await status()).toBe(merged ? 'destroyed' : 'active');
-      if (!merged) {
-        expect(result.skipped).toEqual([
-          {
-            branchName: env.branch_name,
-            reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
-          },
-        ]);
-      }
-    } finally {
-      exec.mockRestore();
-      if (originalGhRepo === undefined) delete process.env.GH_REPO;
-      else process.env.GH_REPO = originalGhRepo;
-    }
+    const originalExec = gitModule.execFileAsync;
+    exec = spyOn(gitModule, 'execFileAsync').mockImplementation(async (file, args, options) =>
+      file === 'git' && args.includes('get-url')
+        ? { stdout: `${REMOTE_URL}\n`, stderr: '' }
+        : originalExec(file, args, options)
+    );
+  });
+  afterEach(() => exec.mockRestore());
+
+  const answers = (answer: BranchPullRequests): void =>
+    setBranchPullRequestSource(() => async query => {
+      asked.push(query);
+      return answer;
+    });
+
+  async function expectKept(kept: boolean): Promise<void> {
+    expect(existsSync(env.working_path)).toBe(kept);
+    expect(await status()).toBe(kept ? 'active' : 'destroyed');
   }
-);
+
+  test('an open pull request keeps it, and the reason says so', async () => {
+    answers({ state: 'open', url: 'https://forge.example/acme/app/pull/7' });
+    expect((await clean()).join()).toMatch(/PR is open|open PR on origin/);
+    await expectKept(true);
+    const commits = [await git(env.working_path, 'rev-parse', 'HEAD')];
+    expect(asked).toEqual([{ remote: REMOTE_URL, branch: env.branch_name, commits, codebaseId }]);
+  });
+
+  test('a lookup that failed keeps it, and the reason names what failed', async () => {
+    answers({ failure: { kind: 'timeout', message: 'forge plugin timed out' } });
+    expect((await clean()).join()).toContain('forge plugin timed out');
+    await expectKept(true);
+  });
+
+  test.each<[string, BranchPullRequests]>([
+    ['no open pull request', NONE_OPEN],
+    ['no forge', { state: 'no_forge' }],
+    [
+      'a plugin that cannot look up a commit',
+      { ...NONE_OPEN, commits: { kind: 'unsupported', reason: 'update the plugin' } },
+    ],
+  ])('%s leaves it to Git, which removes it', async (_answer, answer) => {
+    answers(answer);
+    expect(await clean()).toEqual([]);
+    await expectKept(false);
+  });
+
+  test('no open pull request does not cover a commit that was never pushed', async () => {
+    await commitDaysAgo('unpushed', 42);
+    answers(NONE_OPEN);
+    await clean();
+    await expectKept(true);
+  });
+});
+
+test('--days keeps an old worktree whose last commit is recent, and says so', async () => {
+  await git(repo, 'remote', 'rename', 'upstream', 'origin');
+  await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+  await commitDaysAgo('work', 7);
+  await git(env.working_path, 'push', '-q', 'origin', `HEAD:refs/heads/${env.branch_name}`);
+  await db.query(
+    `UPDATE remote_agent_isolation_environments SET created_at = datetime('now', '-42 days') WHERE id = $1`,
+    [env.id]
+  );
+
+  expect(await cleanByDays(14)).toEqual(['its last commit is newer than 14 day(s)']);
+  expect(await status()).toBe('active');
+  expect(existsSync(env.working_path)).toBe(true);
+  expect(await branchExists(env.branch_name)).toBe(true);
+});
 
 test('merged cleanup reports a gone checkout and leaves its worktrees and records alone', async () => {
   // A worktree outside the checkout survives the checkout's deletion, so the sweep could touch it.
@@ -1733,26 +1768,23 @@ test('merged cleanup retires locally and notes the kept published branch', async
   const ref = `refs/heads/${env.branch_name}`;
   const published = await git(repo, 'ls-remote', 'origin', ref);
   expect(published).toContain(ref);
-  const pr = spyOn(isolationModule, 'getPrState').mockResolvedValue({
-    state: 'MERGED',
-    headSha: await git(env.working_path, 'rev-parse', 'HEAD'),
+  forgeAnswers({
+    state: 'none_open',
+    ended: [{ state: 'merged', headSha: await git(env.working_path, 'rev-parse', 'HEAD') }],
+    commits: { kind: 'answered', unknown: false },
   });
-  try {
-    const result = await sweepMerged(codebaseId, repo);
-    expect(result.removed).toEqual([env.branch_name]);
-    expect(result.warnings).toEqual([]);
-    expect(result.notes).toEqual([
-      {
-        branchName: env.branch_name,
-        message: expect.stringContaining(`'origin/${env.branch_name}' kept`),
-      },
-    ]);
-    expect(await status()).toBe('destroyed');
-    expect(existsSync(env.working_path)).toBe(false);
-    expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
-  } finally {
-    pr.mockRestore();
-  }
+  const result = await sweepMerged(codebaseId, repo);
+  expect(result.removed).toEqual([env.branch_name]);
+  expect(result.warnings).toEqual([]);
+  expect(result.notes).toEqual([
+    {
+      branchName: env.branch_name,
+      message: expect.stringContaining(`'origin/${env.branch_name}' kept`),
+    },
+  ]);
+  expect(await status()).toBe('destroyed');
+  expect(existsSync(env.working_path)).toBe(false);
+  expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
 });
 
 test.each([
@@ -2050,7 +2082,6 @@ describe('cleanup retires only the registration it observed', () => {
   // A window no worktree is stale in: the stale sweep only reconciles.
   test('stale cleanup reconciles only the observed missing registration', async () => {
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     const acquire = isolationDb.withCheckoutRemoval;
     const update = isolationDb.updateStatus;
     let replacement: IsolationEnvironmentRow | undefined;
@@ -2199,20 +2230,10 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
   const assess = () =>
     assessCompletedRunWorktree({ ...run, status: 'completed' }, store, readers());
   const remoteRefs = () => git(repo, 'ls-remote', 'origin');
-  let prLookups: { mockRestore(): void }[] = [];
 
   beforeEach(async () => {
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
     await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    // No pull request names the branch or its commits: only Git can cover the tips.
-    prLookups = [
-      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
-      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
-    ];
-  });
-
-  afterEach(() => {
-    for (const lookup of prLookups) lookup.mockRestore();
   });
 
   /**
@@ -2330,7 +2351,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     expect(result).toMatchObject({
       errors: [],
       removed: [],
-      skipped: [{ branchName: env.branch_name, reason: reason() }],
+      skipped: [{ branchName: env.branch_name, reason: expect.stringContaining(reason()) }],
     });
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
@@ -2363,7 +2384,7 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
@@ -2416,36 +2437,11 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
       skipped: [
         {
           branchName: env.branch_name,
-          reason: `1 unpushed commit(s); remove it explicitly with archon isolation complete --branch ${env.branch_name} --force`,
+          reason: expect.stringContaining('1 unpushed commit(s)'),
         },
       ],
     });
     expect(existsSync(env.working_path)).toBe(true);
-  });
-
-  test('an open pull request on one tip keeps the worktree when another tip is unknown to the forge', async () => {
-    await checkOutPullRequestHead(true);
-    const head = await git(env.working_path, 'rev-parse', 'HEAD');
-    // Both tips are on the remote, so without the open PR nothing would keep it.
-    for (const lookup of prLookups) lookup.mockRestore();
-    prLookups = [
-      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
-      spyOn(isolationModule, 'getPrsForCommit').mockImplementation(async sha =>
-        sha === head
-          ? { state: 'FOUND', prs: [{ state: 'OPEN', headSha: head }] }
-          : { state: 'UNKNOWN_COMMIT' }
-      ),
-    ];
-
-    const manual = await sweepMerged(codebaseId, repo);
-    expect(manual.removed).toEqual([]);
-    expect(manual.skipped).toEqual([
-      { branchName: env.branch_name, reason: 'PR is open (active review)' },
-    ]);
-    const scheduled = await runScheduledCleanup();
-    expect(scheduled.removed.filter(entry => entry.startsWith(env.id))).toEqual([]);
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await status()).toBe('active');
   });
 
   test('open asks that will hand over the checkout keep it until they close', async () => {
@@ -2527,7 +2523,6 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   test('stale cleanup keeps the record of a vanished checkout a run started on after the pre-check', async () => {
-    const { sweepStaleCleanup } = await import('../../operations/isolation-operations');
     await git(repo, 'worktree', 'remove', '--force', env.working_path);
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
@@ -2540,10 +2535,45 @@ describe('a checkout someone holds is never removed', () => {
     expect(await status()).toBe('active');
   });
 
-  test("chat /remove-project removes the project's worktrees from disk", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-    expect(reply).toContain('removed');
+  /** Remove the project as the assistant's `projectRemove` tool does, over the real store and removal. */
+  async function chatRemove(): Promise<OperationToolReply> {
+    const { invokeOperationTool } = await import('../../orchestrator/operation-tools');
+    const { operatorOperations } = await import('../../operations/operator-operations');
+    const { deleteProject } = await import('../../operations/project-delete');
+    return invokeOperationTool(
+      operatorOperations,
+      operatorDepsWith({
+        projects: depsWith<OperatorDeps['projects']>(
+          { codebases: codebaseDb, deleteProject },
+          'project dep'
+        ),
+      }),
+      'projectRemove',
+      { project: 'test/repo' },
+      { kind: 'operator' },
+      MODEL_SURFACES.chat
+    );
+  }
+
+  /** What `deleteProject` reads of the project, registered at `path`. */
+  const project = (path: string) => ({
+    id: codebaseId,
+    name: 'test/repo',
+    default_cwd: path,
+    kind: 'repo' as const,
+    storage_key: null,
+    repository_url: null,
+  });
+
+  /** The refusal the assistant reads. */
+  function refusalMessage(reply: OperationToolReply): string {
+    if (reply.ok || !('refusal' in reply)) throw new Error('The removal was not refused.');
+    return reply.refusal.message;
+  }
+
+  test("the chat tool removes the project's worktrees from disk", async () => {
+    const reply = await chatRemove();
+    expect(reply).toMatchObject({ ok: true });
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
@@ -2552,9 +2582,9 @@ describe('a checkout someone holds is never removed', () => {
     const { deleteProject, ProjectWorktreeCleanupError } = await import(
       '../../operations/project-delete'
     );
-    const project = { id: codebaseId, name: 'test/repo', default_cwd: 'code/repo' };
+    const relative = project('code/repo');
     for (const force of [false, true]) {
-      const refused = await deleteProject(project, { force }).catch((error: unknown) => error);
+      const refused = await deleteProject(relative, { force }).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectWorktreeCleanupError);
       expect((refused as Error).message).toContain('archon project move --project test/repo');
     }
@@ -2571,11 +2601,7 @@ describe('a checkout someone holds is never removed', () => {
     await writeFile(join(env.working_path, 'file'), 'hidden edit');
     expect(await git(env.working_path, 'status', '--porcelain')).toBe('');
 
-    const error = await deleteProject({
-      id: codebaseId,
-      name: 'test/repo',
-      default_cwd: repo,
-    }).catch((e: unknown) => e);
+    const error = await deleteProject(project(repo)).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ProjectWorktreeCleanupError);
     expect((error as Error).message).toContain('git ls-files -v');
     expect(await readFile(join(env.working_path, 'file'), 'utf8')).toBe('hidden edit');
@@ -2584,16 +2610,17 @@ describe('a checkout someone holds is never removed', () => {
   });
 
   /**
-   * The project as Archon's own clone: `default_cwd` names it under the workspaces root
-   * (`ARCHON_HOME/workspaces`, a link to the fixture's root here).
+   * The project as Archon's own clone: `default_cwd` names its managed `source/`
+   * (`ARCHON_HOME/workspaces/test/repo` is a link to the fixture's root here).
    */
   async function asManagedClone(): Promise<{ clone: string; restore: () => void }> {
     const home = join(base, `home-${randomUUID()}`);
-    await mkdir(home);
-    await symlink(root, join(home, 'workspaces'));
+    const projectRoot = join(home, 'workspaces', 'test', 'repo');
+    await mkdir(dirname(projectRoot), { recursive: true });
+    await symlink(root, projectRoot);
     const previous = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;
-    const clone = join(home, 'workspaces', 'repo');
+    const clone = join(projectRoot, 'source');
     await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
       clone,
       codebaseId,
@@ -2607,12 +2634,11 @@ describe('a checkout someone holds is never removed', () => {
     };
   }
 
-  test("chat /remove-project removes Archon's clone with its worktrees and row", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test("the chat tool removes Archon's clone with its worktrees and row", async () => {
     const { restore } = await asManagedClone();
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-      expect(reply).toContain('removed');
+      const reply = await chatRemove();
+      expect(reply).toMatchObject({ ok: true });
     } finally {
       restore();
     }
@@ -2621,13 +2647,12 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test("chat /remove-project keeps Archon's clone while a run works in it without a worktree", async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test("the chat tool keeps Archon's clone while a run works in it without a worktree", async () => {
     const { clone, restore } = await asManagedClone();
     const holder = await seedRunAt(clone, 'running');
     try {
-      const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-      expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
+      const reply = await chatRemove();
+      expect(refusalMessage(reply)).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
     } finally {
       restore();
     }
@@ -2663,11 +2688,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('idle'),
     });
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCloneHoldsOtherCheckoutsError);
       expect((refused as Error).message).toContain('test/nested');
       expect((refused as Error).message).toContain(foreign.id);
@@ -2677,10 +2698,7 @@ describe('a checkout someone holds is never removed', () => {
       expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
 
       // Force removes the clone with what it holds, as before.
-      await deleteProject(
-        { id: codebaseId, name: 'test/repo', default_cwd: clone },
-        { force: true }
-      );
+      await deleteProject(project(clone), { force: true });
     } finally {
       restore();
     }
@@ -2707,7 +2725,7 @@ describe('a checkout someone holds is never removed', () => {
       branch_name: toBranchName('loop'),
     });
     try {
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }
@@ -2721,24 +2739,20 @@ describe('a checkout someone holds is never removed', () => {
       '../../operations/project-delete'
     );
     const { clone, restore } = await asManagedClone();
-    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it. The sibling's
+    // Host paths: `source-sibling` shares the clone's prefix but is not inside it. The sibling's
     // run belongs to no project: any live run of the project itself holds it, wherever it works.
     const sibling = await seedRunAt(`${clone}-sibling`, 'running', null);
     await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
-      const refused = await deleteProject({
-        id: codebaseId,
-        name: 'test/repo',
-        default_cwd: clone,
-      }).catch((error: unknown) => error);
+      const refused = await deleteProject(project(clone)).catch((error: unknown) => error);
       expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
       expect((refused as Error).message).toContain(inside.slice(0, 8));
       expect((refused as Error).message).not.toContain(sibling.slice(0, 8));
       await db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [
         inside,
       ]);
-      await deleteProject({ id: codebaseId, name: 'test/repo', default_cwd: clone });
+      await deleteProject(project(clone));
     } finally {
       restore();
     }
@@ -2746,11 +2760,13 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
-  test('chat /remove-project refuses while a run holds one of its worktrees', async () => {
-    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+  test('the chat tool refuses while a run holds one of its worktrees', async () => {
     const holder = await seedRunAt(env.working_path, 'running');
-    const reply = await handleRemoveProject('/remove-project test/repo', { kind: 'operator' });
-    expect(reply).toContain(`run ${holder.slice(0, 8)} is running`);
+    const reply = await chatRemove();
+    expect(refusalMessage(reply)).toContain(`run ${holder.slice(0, 8)} is running`);
+    expect(refusalMessage(reply)).toContain(
+      `archon project remove --project ${codebaseId} --force`
+    );
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
@@ -2758,7 +2774,6 @@ describe('a checkout someone holds is never removed', () => {
 });
 
 describe('merged cleanup of a worktree whose only change is an untracked copyFiles copy', () => {
-  let prLookups: { mockRestore(): void }[] = [];
   let copiedCreationId: string;
 
   beforeEach(async () => {
@@ -2784,14 +2799,6 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
     // The branch never left main, so Git proves it merged.
     await git(repo, 'remote', 'rename', 'upstream', 'origin');
     await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
-    prLookups = [
-      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
-      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
-    ];
-  });
-
-  afterEach(() => {
-    for (const lookup of prLookups) lookup.mockRestore();
   });
 
   const expectKept = (result: Awaited<ReturnType<typeof sweepMerged>>, reason: string) => {
@@ -2871,17 +2878,6 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
 });
 
 describe('a refusal for kept work names what keeps it', () => {
-  let prLookups: { mockRestore(): void }[] = [];
-  beforeEach(() => {
-    prLookups = [
-      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
-      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
-    ];
-  });
-  afterEach(() => {
-    for (const lookup of prLookups) lookup.mockRestore();
-  });
-
   const uncommittedWork = async () => {
     const outcome = await completeBranch({ branch: env.branch_name });
     if (outcome.ok) throw new Error('Expected completion to be blocked');
@@ -2923,5 +2919,160 @@ describe('a refusal for kept work names what keeps it', () => {
     });
     expect(await uncommittedWork()).toBe('worktree has uncommitted changes');
     expect(await status()).toBe('active');
+  });
+});
+
+describe('completing a branch whose work was squash-merged', () => {
+  const remoteGit = (...args: string[]) => git(join(root, 'remote.git'), ...args);
+  const commitFile = async (file: string): Promise<string> => {
+    await writeFile(join(env.working_path, file), file);
+    await git(env.working_path, 'add', file);
+    await git(env.working_path, 'commit', '-qm', `add ${file}`);
+    return git(env.working_path, 'rev-parse', 'HEAD');
+  };
+  /** Two commits on the branch, squashed into one on `base`. Answers with the branch's commits. */
+  async function squashOnto(base: string): Promise<string[]> {
+    const commits = [await commitFile('one'), await commitFile('two')];
+    await git(repo, 'checkout', '-q', '-B', base, 'main');
+    await git(repo, 'merge', '-q', '--squash', env.branch_name);
+    await git(repo, 'commit', '-qm', 'squashed');
+    await git(repo, 'push', '-q', 'upstream', base);
+    await git(repo, 'checkout', '-q', 'main');
+    return commits;
+  }
+  const recordBase = async (base: string): Promise<void> => {
+    await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+      JSON.stringify({ ...env.metadata, [WORKTREE_BASE_BRANCH]: base }),
+      env.id,
+    ]);
+  };
+  const storeProjectBase = async (base: string): Promise<void> => {
+    await db.query('UPDATE remote_agent_codebases SET default_branch = $1 WHERE id = $2', [
+      base,
+      codebaseId,
+    ]);
+  };
+  const pullRequests = (ended: { state: 'merged'; headSha: string }[], unknown = false): void =>
+    forgeAnswers({ state: 'none_open', ended, commits: { kind: 'answered', unknown } });
+  async function expectCompleted(proof: string): Promise<void> {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    expect(outcome).toMatchObject({ ok: true, result: { branchDeleted: true } });
+    if (outcome.ok) expect(outcome.result.notes[0]).toContain(proof);
+    expect(existsSync(env.working_path)).toBe(false);
+  }
+  /** The refusal's message, once it is shown that nothing was removed. */
+  async function refusal(): Promise<string> {
+    const outcome = await completeBranch({ branch: env.branch_name });
+    if (outcome.ok) throw new Error('Expected completion to be blocked');
+    expect(outcome.refusal.code).toBe('completion_blocked');
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await branchExists(env.branch_name)).toBe(true);
+    return outcome.refusal.message;
+  }
+  beforeEach(() => remoteGit('symbolic-ref', 'HEAD', 'refs/heads/main'));
+
+  test.each([
+    { base: 'main', pushed: true },
+    { base: 'main', pushed: false },
+    { base: 'release', pushed: true },
+  ])('its pull request proves it: $base, branch on the remote $pushed', async one => {
+    const [, head = ''] = await squashOnto(one.base);
+    if (one.pushed) await git(env.working_path, 'push', '-q', 'upstream', 'HEAD');
+    pullRequests([{ state: 'merged', headSha: head }]);
+    await expectCompleted('pull request');
+  });
+
+  test('one more commit, not in the pull request, is refused and named', async () => {
+    const landed = await squashOnto('main');
+    await git(env.working_path, 'push', '-q', 'upstream', 'HEAD');
+    const extra = await commitFile('three');
+    pullRequests([{ state: 'merged', headSha: landed[1] ?? '' }], true);
+    const message = await refusal();
+    expect(message).toContain(extra.slice(0, 7));
+    for (const commit of landed) expect(message).not.toContain(commit.slice(0, 7));
+  });
+
+  test('without a pull request, its content on the recorded base proves it', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    pullRequests([]);
+    await expectCompleted('upstream/release');
+  });
+
+  /** As `git clone --single-branch`: a plain fetch refreshes no other branch. */
+  const fetchOnlyMain = () =>
+    git(repo, 'config', 'remote.upstream.fetch', '+refs/heads/main:refs/remotes/upstream/main');
+
+  test('a base the clone does not fetch proves work that landed on it from elsewhere', async () => {
+    await fetchOnlyMain();
+    await commitFile('one');
+    await commitFile('two');
+    await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:feature');
+    const elsewhere = join(root, 'elsewhere');
+    await git(root, 'clone', '-q', join(root, 'remote.git'), elsewhere);
+    await git(elsewhere, 'checkout', '-q', '-b', 'release');
+    await git(elsewhere, 'merge', '-q', '--squash', 'origin/feature');
+    await git(elsewhere, '-c', 'user.name=T', '-c', 'user.email=t@t', 'commit', '-qm', 'squashed');
+    await git(elsewhere, 'push', '-q', 'origin', 'release', ':feature');
+    await recordBase('release');
+    pullRequests([]);
+    await expectCompleted('upstream/release');
+  });
+
+  test('a base rewritten on the remote without the work proves nothing', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    await fetchOnlyMain();
+    await remoteGit('update-ref', 'refs/heads/release', 'refs/heads/main');
+    // The tracking ref still has the work.
+    expect(await git(repo, 'rev-parse', 'upstream/release')).toBe(
+      await git(repo, 'rev-parse', 'release')
+    );
+    pullRequests([]);
+    expect(await refusal()).toContain('upstream/release');
+  });
+
+  test.each(['recorded', 'project'])(
+    'a %s base that is gone from the remote proves nothing',
+    async named => {
+      await squashOnto('release');
+      await (named === 'recorded' ? recordBase('release') : storeProjectBase('release'));
+      await remoteGit('update-ref', '-d', 'refs/heads/release');
+      pullRequests([]);
+      const message = await refusal();
+      expect(message).toContain('upstream/release was not compared');
+      if (named === 'project') expect(message).toContain('archon project set');
+    }
+  );
+
+  test.each(['main', 'the recorded base'])(
+    'a project base that does not exist does not stop work that is on %s',
+    async place => {
+      if (place === 'main') {
+        await commitFile('one');
+        await git(env.working_path, 'push', '-q', 'upstream', 'HEAD:main');
+      } else {
+        await squashOnto('release');
+        await recordBase('release');
+      }
+      await storeProjectBase('develop');
+      pullRequests([]);
+      expect(await completeBranch({ branch: env.branch_name })).toMatchObject({ ok: true });
+    }
+  );
+
+  test('a host no forge plugin serves: the refusal says pull requests were not checked', async () => {
+    await commitFile('one');
+    forgeAnswers({ state: 'no_forge' });
+    const message = await refusal();
+    expect(message).toContain('pull requests were not checked');
+    expect(message).not.toContain('merged pull request');
+  });
+
+  test('with no remote, its content on the local recorded base proves it', async () => {
+    await squashOnto('release');
+    await recordBase('release');
+    await git(repo, 'remote', 'remove', 'upstream');
+    await expectCompleted('refs/heads/release');
   });
 });

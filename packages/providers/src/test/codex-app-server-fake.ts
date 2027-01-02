@@ -25,6 +25,8 @@ import {
   fakeModel,
   mcpServerStatus,
   pageOf,
+  threadListResponse,
+  threadOf,
   type FakeModel,
   type ServerStatus,
 } from './codex-app-server-lists';
@@ -36,9 +38,9 @@ import type { LoginAccountParams } from '../codex/protocol/v2/LoginAccountParams
 import type { LoginAccountResponse } from '../codex/protocol/v2/LoginAccountResponse';
 import type { McpToolCallStatus } from '../codex/protocol/v2/McpToolCallStatus';
 import type { RateLimitWindow } from '../codex/protocol/v2/RateLimitWindow';
-import type { Thread } from '../codex/protocol/v2/Thread';
 import type { ThreadForkResponse } from '../codex/protocol/v2/ThreadForkResponse';
 import type { ThreadItem } from '../codex/protocol/v2/ThreadItem';
+import type { ThreadListParams } from '../codex/protocol/v2/ThreadListParams';
 import type { ThreadResumeResponse } from '../codex/protocol/v2/ThreadResumeResponse';
 import type { ThreadStartResponse } from '../codex/protocol/v2/ThreadStartResponse';
 import type { TokenUsageBreakdown } from '../codex/protocol/v2/TokenUsageBreakdown';
@@ -69,6 +71,8 @@ export interface FakeTurnScript {
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
   deferAccountRead?: (answer: () => void) => void;
+  /** The model the answer to starting, resuming or forking a thread names (default `gpt-fake`). */
+  model?: string;
   /** Notifications sent after `turn/start` answers, in order. */
   notifications?: ServerNotification[];
   /** End the turn with this `turn/completed` status (default `completed`); `null` sends none. */
@@ -102,6 +106,9 @@ export interface FakeTurnScript {
   installedPlugins?: Record<string, string[]>;
   /** `mcpServerStatus/list` pages for the thread, in order (default: one empty page). */
   mcpStatusPages?: ServerStatus[][];
+  /** Thread ids `thread/list` finds, unarchived and archived (default: none). */
+  listedThreads?: string[];
+  archivedThreads?: string[];
   /** `model/list` pages, in order (default: one empty page). */
   modelPages?: FakeModel[][];
 }
@@ -289,17 +296,30 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           if (!turn.ignoreInitialize) send({ id, result: initializeResponse() });
           break;
         case 'thread/start':
-          send({ id, result: threadStartResponse(THREAD_ID) });
+          send({ id, result: threadStartResponse(THREAD_ID, turn.model) });
           break;
         case 'thread/resume': {
           const { threadId } = params as { threadId: string };
-          send({ id, result: threadResumeResponse(threadId) });
+          send({ id, result: threadResumeResponse(threadId, turn.model) });
           break;
         }
         case 'thread/fork': {
           forks += 1;
           const source = (params as { threadId: string }).threadId;
-          send({ id, result: threadForkResponse(`${source}-fork-${String(forks)}`, source) });
+          send({
+            id,
+            result: threadForkResponse(`${source}-fork-${String(forks)}`, source, turn.model),
+          });
+          break;
+        }
+        case 'thread/list': {
+          const { archived } = params as ThreadListParams;
+          send({
+            id,
+            result: threadListResponse(
+              (archived ? turn.archivedThreads : turn.listedThreads) ?? []
+            ),
+          });
           break;
         }
         case 'turn/start':
@@ -408,49 +428,10 @@ function initializeResponse(): InitializeResponse {
   };
 }
 
-function threadOf(id: string): Thread {
-  return {
-    id,
-    sessionId: id,
-    environments: null,
-    extra: null,
-    canAcceptDirectInput: null,
-    daybreakEnabled: null,
-    daybreakProgramPropagationEnrolled: null,
-    forkedFromId: null,
-    parentThreadId: null,
-    attachedToThreadId: null,
-    preview: '',
-    ephemeral: false,
-    section: null,
-    sectionEnteredAt: null,
-    projectId: null,
-    historyMode: 'paginated',
-    modelProvider: 'openai',
-    model: null,
-    reasoningEffort: null,
-    createdAt: 0,
-    updatedAt: 0,
-    recencyAt: null,
-    status: { type: 'idle' },
-    path: null,
-    cwd: '/workspace',
-    cliVersion: '0.0.0',
-    originator: null,
-    source: 'appServer',
-    threadSource: null,
-    agentNickname: null,
-    agentRole: null,
-    gitInfo: null,
-    name: null,
-    turns: [],
-  };
-}
-
-function threadStartResponse(id: string): ThreadStartResponse {
+function threadStartResponse(id: string, model = 'gpt-fake'): ThreadStartResponse {
   return {
     thread: threadOf(id),
-    model: 'gpt-fake',
+    model,
     runtimeWorkspaceRoots: [],
     activePermissionProfile: null,
     multiAgentMode: 'explicitRequestOnly',
@@ -466,9 +447,9 @@ function threadStartResponse(id: string): ThreadStartResponse {
   };
 }
 
-function threadResumeResponse(id: string): ThreadResumeResponse {
+function threadResumeResponse(id: string, model?: string): ThreadResumeResponse {
   return {
-    ...threadStartResponse(id),
+    ...threadStartResponse(id, model),
     collaborationMode: null,
     initialTurnsPage: null,
     turnsBackwardsCursor: null,
@@ -476,8 +457,8 @@ function threadResumeResponse(id: string): ThreadResumeResponse {
   };
 }
 
-function threadForkResponse(id: string, source: string): ThreadForkResponse {
-  const response = threadStartResponse(id);
+function threadForkResponse(id: string, source: string, model?: string): ThreadForkResponse {
+  const response = threadStartResponse(id, model);
   return { ...response, thread: { ...response.thread, forkedFromId: source } };
 }
 
@@ -580,6 +561,7 @@ function pluginReadResponse(name: string, mcpServers: string[]): PluginReadRespo
 function turnOf(status: TurnStatus, error: TurnError | null, id = TURN_ID): Turn {
   return {
     id,
+    clientTurnId: null,
     rootTurnId: null,
     items: [],
     itemsView: 'notLoaded',
@@ -628,8 +610,13 @@ export function itemCompleted(
   };
 }
 
-export function agentMessage(text: string, id = 'msg-1'): ServerNotification {
-  return itemCompleted({
+export function agentMessage(
+  text: string,
+  id = 'msg-1',
+  threadId = THREAD_ID,
+  turnId = TURN_ID
+): ServerNotification {
+  const item: ThreadItem = {
     type: 'agentMessage',
     moderation: null,
     id,
@@ -638,7 +625,9 @@ export function agentMessage(text: string, id = 'msg-1'): ServerNotification {
     memoryCitation: null,
     delivery: null,
     questions: null,
-  });
+    fileEnvironment: null,
+  };
+  return itemCompleted(item, threadId, turnId);
 }
 
 export function command(

@@ -8,7 +8,12 @@ import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { detail, itemRuns, makeLandFixture, run } from '../test-support/item-results-fixture';
+import {
+  itemRuns,
+  makeLandFixture,
+  run,
+  terminalRecordOf,
+} from '../test-support/item-results-fixture';
 
 const track = trackTempRoots();
 
@@ -19,7 +24,7 @@ test('a result holds at no commit when the checkout moved after the verdict, or 
   await fixture.start(run('review', 'after=commit'));
   const [moved] = await reviews();
   expect(moved?.resultCommit).toBeNull();
-  expect((await detail(fixture, moved?.id)).terminal_record).toMatchObject({
+  expect(terminalRecordOf(fixture, moved?.id)).toMatchObject({
     result_commit: { held: false, reason: 'moved' },
   });
   const { message } = await land();
@@ -44,7 +49,7 @@ test('a result given while a parallel node committed holds at no commit', async 
   await fixture.start(run('review', 'beside=commit'));
   const [beside] = await reviews();
   expect(beside?.resultCommit).toBeNull();
-  expect((await detail(fixture, beside?.id)).terminal_record).toMatchObject({
+  expect(terminalRecordOf(fixture, beside?.id)).toMatchObject({
     result_commit: { held: false, reason: 'concurrent' },
   });
   expect((await land()).landed).toBeNull();
@@ -62,7 +67,7 @@ test('a run that skips the checkout rule holds at no commit when another process
   await checking;
   const [checked] = (await itemRuns(fixture)).filter(read => read.workflow === 'check');
   expect(checked?.resultCommit).toBeNull();
-  expect((await detail(fixture, checked?.id)).terminal_record).toMatchObject({
+  expect(terminalRecordOf(fixture, checked?.id)).toMatchObject({
     result_commit: { held: false, reason: 'moved' },
   });
 });

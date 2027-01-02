@@ -19,6 +19,7 @@
  * any node whose provider lacks the `containerExec` capability.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { releaseRunVerificationImages } from '../container/verification-images';
 import { IsolationFailure } from '../errors';
 import { randomUUID } from 'crypto';
@@ -169,6 +170,7 @@ export class ContainerBackend implements IIsolationBackend {
           { volume, detail: extractDockerError(rmErr) },
           'isolation.container_prepare_volume_cleanup_failed'
         );
+        tellOperator(`Docker volume ${volume} could not be removed: ${extractDockerError(rmErr)}`);
       });
       throw startErr;
     }
@@ -280,6 +282,9 @@ export class ContainerBackend implements IIsolationBackend {
       const teardownFailure = { error: error.message, at: new Date().toISOString() };
       await this.store.updateMetadata(envId, { teardownFailure }).catch((recordErr: unknown) => {
         log.error({ err: recordErr, envId }, 'isolation.container_destroy_failure_record_failed');
+        tellOperator(
+          `That the container of environment ${envId} was not removed could not be recorded: ${(recordErr as Error).message}`
+        );
       });
       throw error;
     }
@@ -296,7 +301,7 @@ export class ContainerBackend implements IIsolationBackend {
   }
 
   /**
-   * Suspend a running container on pause (`docker stop`, default grace). The upper
+   * Suspend a running container on pause or failure (`docker stop`, default grace). The upper
    * volume + container survive so `resumeEnv` can restart it; only the RAM/CPU are
    * released. Idempotent: a container that is already stopped or gone is a no-op
    * (the caller has nothing to reclaim). A GENUINE docker failure throws — a
@@ -362,8 +367,8 @@ export class ContainerBackend implements IIsolationBackend {
    *  - container present + stopped → `docker start` + re-wait for the overlay,
    *  - container GONE but the upper volume survives → recreate a container over the
    *    same volume (the accumulated overlay is preserved),
-   *  - volume ALSO gone → throw LOUD: the un-applied work is lost, never silently
-   *    restart from an empty overlay.
+   *  - volume ALSO gone → mark the row destroyed and throw LOUD: the un-applied work is
+   *    lost, never silently restart from an empty overlay.
    */
   async resumeEnv(envId: string): Promise<PreparedEnv> {
     const meta = await this.loadMetadata(envId);
@@ -393,7 +398,10 @@ export class ContainerBackend implements IIsolationBackend {
       );
       if (presence === 'stopped') {
         await this.docker(['start', containerId]);
-        await waitForReady(this.docker, containerId);
+        await waitForReady(this.docker, containerId).catch(async (notReady: unknown) => {
+          await this.suspend(envId).catch((err: unknown) => tellOperator(String(err)));
+          throw notReady;
+        });
       }
       log.info(
         { envId, containerName },
@@ -407,11 +415,17 @@ export class ContainerBackend implements IIsolationBackend {
     // Container is gone. The overlay lives on the volume — recreate over it, or
     // fail loudly if the volume is gone too (the un-applied work is unrecoverable).
     if (!(await this.volumeExists(volume))) {
+      // Every read that offers a resume sees it is gone. Docker answered here: an unreachable
+      // daemon threw above, and records nothing.
+      await this.store.updateStatus(envId, 'destroyed').catch((err: unknown) => {
+        log.error({ err, envId }, 'isolation.container_gone_record_failed');
+        tellOperator(`Container ${containerName} is gone, which was not recorded: ${String(err)}`);
+      });
       throw new Error(
         `Cannot resume container env '${envId}': both the container and its overlay ` +
           `volume '${volume}' are gone, so the un-applied changes are lost. This run ` +
           'cannot continue — start a fresh --container run. (A `docker volume rm` or ' +
-          'an aggressive prune likely removed it; paused runs are never auto-pruned.)'
+          'an aggressive prune likely removed it; Archon never prunes the one of a paused or failed run.)'
       );
     }
     // Re-apply the host mounts. A recreated container without them would resolve no
@@ -770,12 +784,16 @@ export class ContainerBackend implements IIsolationBackend {
         { containerName, detail: extractDockerError(err) },
         'isolation.container_unwind_rm_failed'
       );
+      tellOperator(
+        `Docker container ${containerName} could not be removed: ${extractDockerError(err)}`
+      );
     });
     await this.docker(['volume', 'rm', '-f', volume]).catch(err => {
       log.warn(
         { volume, detail: extractDockerError(err) },
         'isolation.container_unwind_volume_failed'
       );
+      tellOperator(`Docker volume ${volume} could not be removed: ${extractDockerError(err)}`);
     });
   }
 }

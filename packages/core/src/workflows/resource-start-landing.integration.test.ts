@@ -30,7 +30,7 @@ import { LandingBranchRefusedError } from './item-landing';
 import { landingLane } from './resource-start-landing';
 import { executionLane } from './resource-start-lanes';
 import { createSqlWorkflowHost } from './sql-host';
-import { registerGitHubAppAuthProvider } from './store-adapter';
+import { registerGitHubAppAuthProvider } from '../github-auth/process-app';
 
 // Per-user GitHub mode. The host's own token can read the remote, so a read made with it
 // instead of the run user's credential succeeds where it must be refused.
@@ -123,6 +123,9 @@ const connectRefusal = {
 const worktree = (landing?: string) =>
   ({ kind: 'worktree', ...(landing ? { landing } : {}) }) as const;
 
+/** A workflow that declares nothing about its checkout, so it may mutate it. */
+const mutating = {};
+
 /** A run's `resource_start` origin, as preparation writes it for a start by `bindingId`. */
 const startedBy = (bindingId: string) => ({
   resource_start: { receiptId: crypto.randomUUID(), bindingId },
@@ -138,7 +141,8 @@ test('with no recorded landing the remote is read as the run user: a connected o
       host,
       codebase,
       { item_id: item.id, user_id: connected, metadata: {} },
-      worktree()
+      worktree(),
+      mutating
     )
   ).toMatchObject({ baseOverride: 'feat/order' });
 
@@ -148,7 +152,8 @@ test('with no recorded landing the remote is read as the run user: a connected o
       host,
       codebase,
       { item_id: item.id, user_id: unconnected, metadata: {} },
-      worktree()
+      worktree(),
+      mutating
     )
   ).rejects.toMatchObject(connectRefusal);
 });
@@ -162,7 +167,8 @@ test('a recorded landing the item still records is taken without reading the rem
       createSqlWorkflowHost(),
       codebase,
       { item_id: item.id, user_id: unconnected, metadata: {} },
-      worktree('feat/order')
+      worktree('feat/order'),
+      mutating
     )
   ).toMatchObject({ baseOverride: 'feat/order' });
 });
@@ -177,7 +183,8 @@ test('a recorded landing the item no longer records is read again as the run use
       createSqlWorkflowHost(),
       codebase,
       { item_id: item.id, user_id: connected, metadata: {} },
-      worktree('feat/order')
+      worktree('feat/order'),
+      mutating
     )
   ).toMatchObject({ baseOverride: 'feat/other' });
 
@@ -187,7 +194,8 @@ test('a recorded landing the item no longer records is read again as the run use
       createSqlWorkflowHost(),
       codebase,
       { item_id: item.id, user_id: unconnected, metadata: {} },
-      worktree('feat/order')
+      worktree('feat/order'),
+      mutating
     )
   ).rejects.toMatchObject(connectRefusal);
 });
@@ -205,20 +213,53 @@ test("an operator's explicit base outranks the landing branch; a binding's stati
 
   // One path carries the base to isolation: the lane's own, or `landing`, never both.
   expect(
-    await landingLane(createSqlWorkflowHost(), codebase, run(OPERATOR_START_BINDING_ID), lane)
+    await landingLane(
+      createSqlWorkflowHost(),
+      codebase,
+      run(OPERATOR_START_BINDING_ID),
+      lane,
+      mutating
+    )
   ).toEqual({
     lane,
     baseOverride: 'feat/other',
     landing: undefined,
     remoteIdentity: expect.any(Function),
   });
-  expect(await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane)).toEqual({
+  expect(
+    await landingLane(createSqlWorkflowHost(), codebase, run('binding-1'), lane, mutating)
+  ).toEqual({
     lane: { kind: 'worktree', landing: 'feat/order' },
     baseOverride: 'feat/order',
     landing: toBranchName('feat/order'),
     remoteIdentity: expect.any(Function),
   });
 });
+
+// `main` is the default branch: an item can land on it too.
+test.each(['feat/order', 'main'])(
+  'a read-only in-place start on an item that lands on %s takes it as its base and cuts nothing',
+  async branch => {
+    const item = await itemLandingOn(branch);
+    const connected = await user('connected', 'user-token');
+    const lane = { kind: 'in-place' } as const;
+
+    expect(
+      await landingLane(
+        createSqlWorkflowHost(),
+        codebase,
+        { item_id: item.id, user_id: connected, metadata: {} },
+        lane,
+        { mutates_checkout: false }
+      )
+    ).toEqual({
+      lane,
+      baseOverride: branch,
+      landing: undefined,
+      remoteIdentity: expect.any(Function),
+    });
+  }
+);
 
 describe('the worktree cut for a start', () => {
   let remote: string;
@@ -289,17 +330,22 @@ describe('the worktree cut for a start', () => {
       host,
       managed,
       run,
-      prepared
+      prepared,
+      mutating
     );
     return executionLane(host, {
       run,
       lane,
       landing,
       remoteIdentity,
-      startCommit: await definitionsStartCommit({ ...run, parent_run_id: null }, managed, {
-        baseOverride,
-        remoteIdentity,
-      }),
+      startCommit: await definitionsStartCommit(
+        { ...run, parent_run_id: null, codebase_id: null },
+        managed,
+        {
+          baseOverride,
+          remoteIdentity,
+        }
+      ),
       codebase: managed,
       cwd: clone,
       platformType: 'cli',
@@ -363,7 +409,7 @@ describe('the worktree cut for a start', () => {
       const lane = await layOut(
         null,
         { kind: 'worktree' },
-        { workflow_source: preparedWorkflowSourceRecord(source) }
+        { workflow_source: preparedWorkflowSourceRecord(source, {}) }
       );
 
       expect(lane).toMatchObject({ cutFromCommit: commit, resolvedBaseBranch: 'main' });

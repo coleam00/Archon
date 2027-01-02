@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { writeArchonDb } from '../test-support/archon-db';
 import type { CommandOutput } from '../test-support/command';
 import { route } from '../test-support/cli-route';
 import { queuedStarts } from '../test-support/in-process-executor';
@@ -75,13 +76,27 @@ describe('a delivery fired again', () => {
     const [refused = ''] = receiptIds(fixture);
     const again = await fire();
     for (const { exitCode, stdout, stderr } of [first, again]) {
-      expect(exitCode).toBe(1);
+      expect(exitCode).toBe(2);
       expect(stdout).toBe('');
       expect(stderr).toContain("workflow 'orders' is not in this project");
       expect(stderr).toContain(`archon start retry --start ${startIdOf(fixture, refused)}`);
       expect(stderr).toContain("a repeat of delivery id 'order-1'");
     }
     expect(receiptIds(fixture)).toEqual([refused]);
+    const args = ['--binding', fixture.fireConfig('order', 'orders', 'orders'), '--json'];
+    const json = await fixture.attempt(route.trigger, [
+      ...['trigger', 'fire', '--delivery-id', 'order-1', ...args],
+    ]);
+    expect(json.exitCode).toBe(2);
+    expect(JSON.parse(json.stdout)).toEqual({
+      ok: false,
+      refusal: {
+        code: 'refused',
+        message: expect.stringContaining('was refused, so nothing runs'),
+        startId: startIdOf(fixture, refused),
+        receiptId: refused,
+      },
+    });
 
     writeOrders(fixture);
     await follow(fixture, again, 'start retry');
@@ -121,6 +136,27 @@ describe('a delivery fired again', () => {
     expect(runs(fixture)).toHaveLength(2);
   });
 
+  test("names no restart once its cancelled run was on a pull request's head", async () => {
+    const fixture = await ordersFixture('again-head');
+    const fire = fireOf(fixture, fixture.fireConfig('order', 'orders', 'orders'));
+    const id = printed(await fire()).run?.id ?? '';
+    await fixture.cli(route.retry, ['workflow', 'abandon', '--run', id]);
+    writeArchonDb(fixture.archonHome, database =>
+      database
+        .query(
+          `UPDATE remote_agent_workflow_runs
+              SET metadata = json_set(metadata, '$.pr_head', json('{"pr":{"number":7}}'))
+            WHERE id = ?`
+        )
+        .run(id)
+    );
+    const dead = await fire();
+    expect(dead.exitCode).toBe(1);
+    expect(dead.stderr).toContain('was cancelled');
+    expect(dead.stderr).toContain('start it again with a new event its binding matches');
+    expect(dead.stderr).not.toContain('workflow restart');
+  });
+
   test('fails once its run failed, and leads with the resume that goes on with it', async () => {
     const fixture = await ordersFixture('again-failed', false);
     writeOrders(fixture, 'test -f repaired');
@@ -152,7 +188,7 @@ describe('a delivery fired again', () => {
       ]);
     printed(await onItem('one'));
     const limited = await onItem('two');
-    expect(limited.exitCode).toBe(1);
+    expect(limited.exitCode).toBe(2);
     expect(limited.stdout).toBe('');
     const [, receipt = ''] = receiptIds(fixture);
     expect(limited.stderr).toContain(

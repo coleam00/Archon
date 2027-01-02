@@ -5,6 +5,7 @@
  * that is already loaded, but a `const` export of one loaded later keeps its real value.
  */
 import { setPlatformPolicies } from '../../platforms/registry';
+import { setBranchPullRequestSource } from '../branch-pull-requests';
 import { mock } from 'bun:test';
 import {
   ISOLATION_PROVIDER_TYPES,
@@ -14,7 +15,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import { GitFailure, removalWorkReason, toBranchName } from '@archon/git';
+import { GitFailure, landingBranchRef, removalWorkReason, toBranchName } from '@archon/git';
 import type {
   CheckoutRemoval,
   CheckoutRemovalLease,
@@ -24,10 +25,16 @@ import type {
   IsolationEnvironmentRow,
   WaitingHandoff,
 } from '@archon/isolation';
+import type {
+  BranchPullRequests,
+  EndedPullRequest,
+  ReadBranchPullRequests,
+} from '@archon/workflows/pull-request-read';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CheckoutHolders } from '../../db/isolation-env-users';
 import type { Codebase, Conversation } from '../../types';
 import type * as Git from '@archon/git';
+import type * as ContentLanding from '@archon/git/content-landing';
 import type * as Isolation from '@archon/isolation';
 import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as ConversationDb from '../../db/conversations';
@@ -50,11 +57,21 @@ export const UNKNOWN_PLATFORM_REASON = `platform '${UNKNOWN_PLATFORM}' is not re
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const daysAgo = (days: number): Date => new Date(Date.now() - days * DAY_MS);
 
-export const NO_PR: Isolation.PrLookup = { state: 'NONE' };
-export const PR_HEAD_SHA = 'pr-head-sha';
-export function prAt(state: 'MERGED' | 'OPEN' | 'CLOSED'): Isolation.PrLookup {
-  return { state, headSha: PR_HEAD_SHA };
+/** A forge that was asked about the branch and every tip, and has no open pull request. */
+export function endedPrs(...ended: EndedPullRequest[]): BranchPullRequests {
+  return { state: 'none_open', ended, commits: { kind: 'answered', unknown: false } };
 }
+export const NO_PR = endedPrs();
+export function prAt(state: 'merged' | 'open' | 'closed'): BranchPullRequests {
+  return state === 'open'
+    ? { state, url: 'https://forge.test/acme/app/pull/7' }
+    : endedPrs({ state, headSha: 'pr-head-sha' });
+}
+export const UNANSWERED: BranchPullRequests = {
+  failure: { kind: 'timeout', message: 'forge plugin timed out' },
+};
+export const UNANSWERED_REASON =
+  'PR state lookup failed (forge plugin timed out) — merge state unverifiable';
 
 export function makeEnvironment(
   overrides: Partial<IsolationEnvironmentRow> = {}
@@ -184,6 +201,8 @@ export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockChooseRemote = mock<typeof Git.chooseRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
+export const mockReadContentLanding = mock<typeof ContentLanding.readContentLanding>();
+export const mockCommitOf = mock<typeof Git.commitOf>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
 export const mockIsRevCoveredBy = mock<typeof Git.isRevCoveredBy>();
@@ -193,8 +212,13 @@ export const mockIsWorktreeRegistered = mock<typeof Git.isWorktreeRegistered>();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mockCommitOf,
+  landingBranchRef,
+  isAncestor: mock(async () => false),
   fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   GitFailure,
@@ -228,9 +252,13 @@ mock.module('@archon/git', () => ({
   toWorktreePath: (p: string) => p,
 }));
 
+mock.module('@archon/git/content-landing', () => ({
+  readContentLanding: mockReadContentLanding,
+}));
+
 export const mockDestroy = mock<IIsolationProvider['destroy']>();
-export const mockGetPrsForCommit = mock<typeof Isolation.getPrsForCommit>();
-export const mockGetPrState = mock<typeof Isolation.getPrState>();
+/** What the host's forge plugins answer about a branch and its commits. */
+export const mockReadBranchPullRequests = mock<ReadBranchPullRequests>();
 export const mockContainerDestroy = mock<ContainerBackend['destroy']>();
 export const mockContainerOptions =
   mock<(options: ConstructorParameters<typeof Isolation.ContainerBackend>[0]) => void>();
@@ -250,6 +278,7 @@ export const mockReleaseVerificationImages = mock<typeof Isolation.releaseRunVer
 const {
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -258,7 +287,8 @@ const { handoffHolder, runHolder } = await import('@archon/isolation/types');
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
-  checkWorktreeStartable: mock(async () => undefined),
+  MissingLocalBaseError,
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
@@ -278,8 +308,6 @@ mock.module('@archon/isolation', () => ({
   getIsolationProvider: () => ({
     destroy: mockDestroy,
   }),
-  getPrState: mockGetPrState,
-  getPrsForCommit: mockGetPrsForCommit,
   ContainerBackend: MockContainerBackend,
 }));
 
@@ -424,6 +452,16 @@ mock.module('./checkout-presence', () => ({
 export const branchUnmergedHeadAtTip: typeof Git.isPatchEquivalent = (_path, rev) =>
   Promise.resolve(rev === 'HEAD');
 
+/** The commits `ls-remote` advertises for the base branches these suites use. */
+export const MAIN_COMMIT = 'a'.repeat(40);
+export const DEV_COMMIT = 'd'.repeat(40);
+
+/** The advertised bases to `ls-remote`, and a commit to any other Git call. */
+export const gitAnswers: typeof Git.execFileAsync = async (_file, args) => {
+  const refs = `${MAIN_COMMIT}\trefs/heads/main\n${DEV_COMMIT}\trefs/heads/dev\n`;
+  return { stdout: args.includes('ls-remote') ? refs : MAIN_COMMIT, stderr: '' };
+};
+
 export function resetCleanupMocks(): void {
   setPlatformPolicies([
     ...ageBasedPolicies,
@@ -439,6 +477,8 @@ export function resetCleanupMocks(): void {
   mockIsWorktreeRegistered.mockReset().mockResolvedValue(true);
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
+  mockReadContentLanding.mockReset().mockResolvedValue('not_landed');
+  mockCommitOf.mockReset().mockResolvedValue('a'.repeat(40));
   mockLocalBranchExists.mockReset().mockResolvedValue(true);
   mockGetLastCommitDate.mockReset().mockResolvedValue(null);
   // Default: the local branch tip is the PR's head commit (or behind it).
@@ -450,9 +490,9 @@ export function resetCleanupMocks(): void {
     directoryClean: true,
     warnings: [],
   });
-  mockExecFileAsync.mockReset().mockResolvedValue({ stdout: 'a'.repeat(40), stderr: '' });
-  mockGetPrsForCommit.mockReset().mockResolvedValue({ state: 'NONE' });
-  mockGetPrState.mockReset().mockResolvedValue(NO_PR);
+  mockExecFileAsync.mockReset().mockImplementation(gitAnswers);
+  mockReadBranchPullRequests.mockReset().mockResolvedValue(NO_PR);
+  setBranchPullRequestSource(() => mockReadBranchPullRequests);
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);
   mockContainerOptions.mockReset();
   mockListAllActiveWithCodebase.mockReset().mockResolvedValue([]);

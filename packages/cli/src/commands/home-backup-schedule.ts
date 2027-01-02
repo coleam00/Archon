@@ -26,6 +26,7 @@ import {
   inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
+  scheduledJobEnvironment,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleTarget,
@@ -37,17 +38,18 @@ import {
   parseHomeBackupSettings,
   runHomeBackupSchedule,
   scheduledBackupRefusal,
-  USAGE,
   type HomeBackupSettings,
   type Values,
 } from './home-backup-job';
 import {
+  describeFailedStart,
   describeScheduleHealth,
   parseScheduleOperation,
   runScheduleCommand,
   type ScheduleOutcome,
 } from './schedule-command';
-import { commandExit, type CliExit } from '../utils/exit-codes';
+import type { CliExit } from '../utils/exit-codes';
+import { refused } from '../utils/print-refusal';
 
 /** One day. */
 export const HOME_BACKUP_INTERVAL_SECONDS = 86400;
@@ -116,6 +118,9 @@ export function homeBackupScheduleConfig(
 
 const NOT_INSTALLED = 'No home backup schedule is installed.';
 
+/** What a refusal of the install prints beside it. */
+const INSTALL = { beside: { action: 'home backup-schedule install' } };
+
 export async function installHomeBackupSchedule(
   values: Values,
   scheduler: NativeScheduleOptions = {}
@@ -126,14 +131,12 @@ export async function installHomeBackupSchedule(
   });
   const intervalSeconds = parseIntervalSeconds(values, HOME_BACKUP_INTERVAL_SECONDS);
   // What every run would refuse before writing, so such a schedule is never installed.
-  const refused = await scheduledBackupRefusal(settings);
-  if (refused) return refused;
+  const target = await scheduledBackupRefusal(settings);
+  if (target) throw refused('home backup-schedule', target.refusal, INSTALL);
   const config = homeBackupScheduleConfig(settings, intervalSeconds);
-  const unheld = jobEnvironmentRefusal(config);
-  if (unheld) return unheld;
+  assertJobEnvironment(config);
   const { path, log } = await installNativeSchedule(config, scheduler);
   return {
-    ok: true,
     result: { path, log },
     text: `Installed the home backup schedule (every ${String(intervalSeconds)}s, keeping ${String(settings.keep)} backups in ${settings.to}): ${path}`,
   };
@@ -145,15 +148,17 @@ function heldAs(source: HomeBackupSource): string {
 }
 
 /**
- * The refusal of a schedule whose job would not hold what `archon home backup` holds here.
+ * Refuses a schedule whose job would not hold what `archon home backup` holds here.
  * The timer starts the job with only ARCHON_HOME, PATH and its launch key, so the job's
  * environment is what the CLI loads on top of that from the home's `.env`. A GitHub App key
  * this command's environment names otherwise (the shell, or a
  * repository's `.archon/.env`) would be missing from every scheduled backup while each run
  * reported success, so it is refused, by env key only: an inline key's value is never printed.
  */
-function jobEnvironmentRefusal(config: NativeScheduleConfig): ScheduleOutcome | undefined {
-  const jobEnv: NodeJS.ProcessEnv = { ARCHON_HOME: config.archonHome, PATH: config.path };
+function assertJobEnvironment(config: NativeScheduleConfig): void {
+  // The schedule primitive declares the job's environment; the config carries no launch key,
+  // so the check loads `.env` over ARCHON_HOME and PATH only, as the job's key changes nothing.
+  const jobEnv: NodeJS.ProcessEnv = scheduledJobEnvironment(config);
   loadArchonEnv(config.workingDirectory, { env: jobEnv });
   const held = (env: NodeJS.ProcessEnv) =>
     new Map(
@@ -164,18 +169,19 @@ function jobEnvironmentRefusal(config: NativeScheduleConfig): ScheduleOutcome | 
   const differ = [...new Set([...job.keys(), ...here.keys()])].filter(
     name => job.get(name) !== here.get(name)
   );
-  if (differ.length === 0) return undefined;
+  if (differ.length === 0) return;
   const envFile = getArchonEnvPath(jobEnv);
-  return {
-    ok: false,
-    refusal: {
+  throw refused(
+    'home backup-schedule',
+    {
       code: 'setting_outside_home_env',
       message:
         `${differ.join(' and ')} differ between this command's environment and ${envFile}. ` +
         `The scheduled job sees only ${envFile} (with ARCHON_HOME and PATH), so its backups would not hold what \`archon home backup\` holds here. ` +
         `Set ${differ.join(' and ')} in ${envFile}, then install again.`,
     },
-  };
+    INSTALL
+  );
 }
 
 export async function removeHomeBackupSchedule(
@@ -187,7 +193,6 @@ export async function removeHomeBackupSchedule(
     if (error.code !== 'ENOENT') throw error;
   });
   return {
-    ok: true,
     result: { removed },
     text: removed ? 'Removed the home backup schedule.' : NOT_INSTALLED,
   };
@@ -259,7 +264,7 @@ export async function homeBackupScheduleStatus(
 ): Promise<ScheduleOutcome> {
   const target = homeBackupScheduleTarget();
   const inspected = await inspectInstalledSchedule(target, scheduler);
-  if (!inspected) return { ok: true, result: { installed: false }, text: NOT_INSTALLED };
+  if (!inspected) return { result: { installed: false }, text: NOT_INSTALLED };
   const { status: installed } = inspected;
   const settings = installedSettings(inspected.job?.programArguments);
   const last = await lastResult(target, inspected.job?.key);
@@ -274,15 +279,16 @@ export async function homeBackupScheduleStatus(
       ? homeBackupScheduleConfig(settings, installed.intervalSeconds).installCommand
       : 'archon home backup-schedule install with the same --to and --keep';
   const repair = `Remove it, then install it again: ${REMOVE_COMMAND}, then ${reinstall}.`;
-  const unhealthy = describeScheduleHealth('home backup schedule', installed, repair);
-  if (unhealthy !== undefined) return { ok: true, result, text: `${unhealthy} ${last.text}` };
+  const unhealthy =
+    describeScheduleHealth('home backup schedule', installed, repair) ??
+    describeFailedStart('home backup schedule', installed, repair);
+  if (unhealthy !== undefined) return { result, text: `${unhealthy} ${last.text}` };
   const every =
     installed.intervalSeconds === null ? '' : ` every ${String(installed.intervalSeconds)}s`;
   const what = settings
     ? `, backing up${every} to ${settings.to}${settings.insideHome ? ' (inside the home, on purpose)' : ''} and keeping its newest ${String(settings.keep)}`
     : every && `, running${every}`;
   return {
-    ok: true,
     result,
     text: `The home backup schedule is installed${what}: ${installed.path}. ${last.text} Output: ${installed.log}`,
   };
@@ -293,16 +299,11 @@ export async function homeBackupScheduleCommand(
   values: Values,
   scheduler: NativeScheduleOptions = {}
 ): Promise<CliExit> {
-  if (args[0] === 'run' && args.length === 1) return runHomeBackupSchedule(values);
-  const code = await runScheduleCommand(
-    `home backup-schedule ${args[0] ?? ''}`.trim(),
-    values.json === true,
-    async () => {
-      const operation = parseScheduleOperation(args, USAGE);
-      if (operation === 'install') return installHomeBackupSchedule(values, scheduler);
-      if (operation === 'remove') return removeHomeBackupSchedule(scheduler);
-      return homeBackupScheduleStatus(scheduler);
-    }
-  );
-  return commandExit('home backup-schedule', code);
+  if (args[0] === 'run') return runHomeBackupSchedule(values);
+  return runScheduleCommand('home backup-schedule', args[0], values.json === true, async () => {
+    const operation = parseScheduleOperation(args);
+    if (operation === 'install') return installHomeBackupSchedule(values, scheduler);
+    if (operation === 'remove') return removeHomeBackupSchedule(scheduler);
+    return homeBackupScheduleStatus(scheduler);
+  });
 }

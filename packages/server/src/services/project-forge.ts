@@ -6,7 +6,7 @@ import {
   publicError,
   type ProjectCodebase,
   type ProjectForgeAccess,
-} from '@archon/adapters/project-forge-access';
+} from '@archon/core/services/project-forge-access';
 import type { ForgeError } from '@archon/forge/operations';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import { repoCredentialSource, unsupportedOpRemedy } from '@archon/forge/dispatch';
@@ -102,8 +102,8 @@ async function readProjectForge(
       repo: forge.repo,
       since: new Date(deps.now().getTime() - SINCE_MS).toISOString(),
     },
-    // The credential environment is the project's resolved run environment, so a GitHub
-    // App refresh goes through the shim a run of this project uses, not the server's `gh`.
+    // The credential environment is the project's resolved run environment, so as the GitHub
+    // App the read has the reach of this project.
     { discovery, credentialEnv, appRefreshInCredentialEnv: true }
   );
   if (!overview.ok) {

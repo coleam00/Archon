@@ -3,6 +3,8 @@
  */
 import { z } from 'zod';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '../deps';
+import { claimHolderText } from './attention-claim';
+import { itemActFields } from './item-act';
 
 // ---------------------------------------------------------------------------
 // WorkflowEventRow
@@ -62,10 +64,26 @@ export function describeProviderSlotWait(step: string, data: ProviderSlotWaitEve
 }
 
 /**
+ * What readers use of a `loop_iteration_started`, `_completed` or `_failed` row's data.
+ * Started has `maxIterations`, completed has `duration_ms`, failed has `duration_ms` and
+ * `error`. An older row names the time `duration`; readers get `duration_ms` from either.
+ */
+export const loopIterationEventDataSchema = z
+  .object({
+    iteration: z.number().int().positive(),
+    maxIterations: z.number().int().positive().optional(),
+    duration_ms: z.number().optional(),
+    duration: z.number().optional(),
+    error: z.string().optional(),
+  })
+  .transform(({ duration, duration_ms = duration, ...data }) => ({ ...data, duration_ms }));
+
+/**
  * `stall_message` data. `sent: true` is a message the engine handed the stalled session
  * (`count` of `limit` for that node attempt). `sent: false` is one the session did not
  * get: `reason: 'provider_refused'` when the provider's runtime refused the message it was
- * handed (`count` names that message, `error` is the provider's report), and
+ * handed (`count` names that message, `error` is the provider's report),
+ * `reason: 'turn_ended'` when the turn ended before the provider confirmed it, and
  * `reason: 'provider_unsupported'`, written once per attempt, when the provider cannot
  * take one, so the stall stays with attention and `end-turn`.
  */
@@ -121,5 +139,96 @@ export function describeStallMessage(
   if (data.sent) return `[${where}] engine sent the stalled session a message${of}`;
   if (data.reason === 'provider_refused')
     return `[${where}] provider ${data.provider} refused the engine's message${of}: ${data.error ?? 'no reason given'}`;
+  if (data.reason === 'turn_ended')
+    return `[${where}] the turn ended before provider ${data.provider} confirmed the engine's message${of}`;
   return `[${where}] provider ${data.provider} cannot take an engine message; end the stalled turn with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'end-turn', runId)}`;
+}
+
+export const operatorMessageFields = {
+  messageId: z.string().min(1),
+  /** The node attempt the operator wrote to; the message reaches no other. */
+  attemptId: z.string().min(1),
+  text: z.string().min(1),
+  via: itemActFields.via,
+  by: itemActFields.by,
+  byProof: itemActFields.byProof,
+  fromRun: itemActFields.fromRun,
+};
+/** A message an operator sent a running step, and who sent it. */
+const operatorMessageSchema = z.object(operatorMessageFields).catchall(z.unknown());
+const operatorMessageOutcomeFields = {
+  ...operatorMessageFields,
+  provider: z.string(),
+  iteration: z.number().int().positive().optional(),
+};
+
+/**
+ * `operator_message` data. `requested`: an operator sent the step a message, and the process
+ * that owns the run has not handled it. Each message then gets one outcome: `delivered` when
+ * the agent's session was handed the text, which does not say that the agent read or followed
+ * it, or `not_delivered` with a `reason`: `provider_refused` (`error` is the provider's
+ * report), `turn_ended` when the turn ended before the provider confirmed it, `step_ended` when the
+ * attempt ended before the message was handed over. An outcome repeats the message, because
+ * its readers read one row at a time.
+ */
+export const operatorMessageEventDataSchema = z.discriminatedUnion('state', [
+  operatorMessageSchema.extend({ state: z.literal('requested') }),
+  z
+    .object({ ...operatorMessageOutcomeFields, state: z.literal('delivered') })
+    .catchall(z.unknown()),
+  z
+    .object({
+      ...operatorMessageOutcomeFields,
+      state: z.literal('not_delivered'),
+      reason: z.string(),
+      error: z.string().optional(),
+    })
+    .catchall(z.unknown()),
+]);
+
+export type OperatorMessage = z.infer<typeof operatorMessageSchema>;
+export type OperatorMessageEventData = z.infer<typeof operatorMessageEventDataSchema>;
+export type UndeliveredOperatorMessage = Extract<
+  OperatorMessageEventData,
+  { state: 'not_delivered' }
+>;
+
+/**
+ * An `operator_message` record as it is told. `run_ended` is what a read makes of a request
+ * without an outcome in a run that has ended (`messagesLeftByRunEnd`); no row holds it.
+ */
+export type OperatorMessageStanding =
+  OperatorMessageEventData | (OperatorMessage & { state: 'run_ended' });
+
+/** One line naming what became of an operator's message, without the message's text. */
+export function describeOperatorMessage(step: string, data: OperatorMessageStanding): string {
+  const iteration =
+    data.state === 'delivered' || data.state === 'not_delivered' ? data.iteration : undefined;
+  const where = iteration === undefined ? step : `${step} iteration ${String(iteration)}`;
+  const from =
+    data.fromRun === null ? '' : ` from node ${data.fromRun.nodePath} of run ${data.fromRun.runId}`;
+  const message = `[${where}] message from ${claimHolderText(data.by, data.byProof)} via ${data.via}${from}`;
+  switch (data.state) {
+    case 'requested':
+      return `${message}, recorded for delivery`;
+    case 'delivered':
+      return `${message}, handed to the agent`;
+    case 'not_delivered':
+      return `${message}, not handed over: ${undeliveredText(data)}`;
+    case 'run_ended':
+      return `${message}, not handed over: the run ended and no handover was recorded`;
+  }
+}
+
+function undeliveredText({ reason, provider, error }: UndeliveredOperatorMessage): string {
+  switch (reason) {
+    case 'provider_refused':
+      return `provider ${provider} refused it: ${error ?? 'no reason given'}`;
+    case 'turn_ended':
+      return `the turn ended before provider ${provider} confirmed it`;
+    case 'step_ended':
+      return 'the step ended first';
+    default:
+      return reason;
+  }
 }

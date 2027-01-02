@@ -8,7 +8,8 @@ import type { RunRecord } from '../../factory/api';
 import { wordsOf } from '../../factory/lib/graph-view.test-fixtures';
 import { CardsContext } from '../../factory/cards-context';
 import type { CardPack } from '../../factory/lib/item-card';
-import { toRun, type ItemAsk } from '../../primitives/run';
+import { type ItemAsk, toAttentionRun } from '../../primitives/run';
+import { attentionRun } from '../../primitives/run.test-fixtures';
 import type { ItemRead } from '../../skills/items';
 import { invalidate, set } from '../../store/cache';
 import { K } from '../../store/keys';
@@ -77,6 +78,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
     questions: [],
     answers: [],
     links: [],
+    pullRequest: null,
     merged:
       runs.length === 0
         ? null
@@ -250,6 +252,32 @@ test('an item that waits on a question with no open ask shows its state label, n
   }
 });
 
+test('a card says its run waits for an answer only for a run that asks, and links to that run', async () => {
+  const base = READS[0]!;
+  const card = (key: string, questions: object[]): ItemRead =>
+    ({
+      ...base,
+      item: { ...base.item, id: `id-${key}`, key },
+      questions,
+    }) as unknown as ItemRead;
+  const limited = { kind: 'usage_limit', run: { id: 'limited' } };
+  const view = await mount([
+    card('issue-14', [limited]),
+    card('issue-15', [limited, { kind: 'ask', run: { id: 'asking' } }]),
+  ]);
+  try {
+    expect(view.container.querySelector('[data-item="issue-14"]')?.textContent).not.toContain(
+      'waits for an answer'
+    );
+    const link = [
+      ...view.container.querySelectorAll('[data-item="issue-15"] [data-card-actions] a'),
+    ].find(action => action.textContent === 'Its run waits for an answer');
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/asking');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a card whose run lost its owner says so and offers no answer', async () => {
   const base = READS[0]!;
   const runId = base.runs[0]?.id ?? 'run';
@@ -257,15 +285,13 @@ test('a card whose run lost its owner says so and offers no answer', async () =>
     ...base,
     item: { ...base.item, id: 'id-issue-10', key: 'issue-10' },
     standing: { runId, state: 'stopped', pack: base.standing.pack },
-    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, observedStatus: 'running' }],
+    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, cause: 'its owner is gone' }],
   } as unknown as ItemRead;
   const view = await mount([read]);
   try {
     const card = view.container.querySelector('[data-item="issue-10"]');
     expect(card?.textContent).not.toContain('waits for an answer');
-    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
-      'lost the process running it'
-    );
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain('its owner is gone');
   } finally {
     await view.unmount();
   }
@@ -300,16 +326,14 @@ test('a live stalled sub-run still shows on a card whose run lost its owner', as
     item: { ...base.item, id: 'id-issue-12', key: 'issue-12' },
     standing: { runId: 'parent', state: 'stopped', pack: base.standing.pack },
     questions: [
-      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, observedStatus: 'paused' },
+      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, cause: 'its owner is gone' },
       { kind: 'stalled', ref: 'live-child:stream', run: { id: 'live-child' } },
     ],
   } as unknown as ItemRead;
   const view = await mount([read]);
   try {
     const card = view.container.querySelector('[data-item="issue-12"]');
-    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
-      'lost the process running it'
-    );
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain('its owner is gone');
     expect(card?.querySelector('[data-stalled-link]')?.getAttribute('href')).toBe(
       '/console/p/web/r/live-child'
     );
@@ -448,7 +472,7 @@ test("a card words its run's outcome by its display label in its meta, Done chip
       'stopped'
     );
     expect(card('issue-12')?.querySelector('[data-item-reason]')?.textContent).toBe(
-      'Checks ended (asked you) and nothing followed: It asked and nobody answered'
+      'Checks ended (asked you) and nothing followed. It asked and nobody answered'
     );
   } finally {
     await view.unmount();
@@ -478,7 +502,7 @@ test("an outcome the view does not word, and an unplaced run's workflow, read as
       expect(card(key)?.textContent).not.toContain('send-back');
     }
     expect(card('issue-22')?.querySelector('[data-item-reason]')?.textContent).toBe(
-      'Checks ended (Send back) and nothing followed: It asked and nobody answered'
+      'Checks ended (Send back) and nothing followed. It asked and nobody answered'
     );
     expect(card('issue-21')?.querySelector('[data-item-reason]')?.textContent).toBe(
       'Archon assist failed'
@@ -502,14 +526,16 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
   // issue-7 also has a paused run, which the tab lists beside its ask.
-  const paused = toRun({
-    id: 'paused-7',
-    workflow_name: 'build',
-    codebase_id: 'web',
-    item_key: 'issue-7',
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-  });
+  const paused = toAttentionRun(
+    attentionRun({
+      id: 'paused-7',
+      workflow_name: 'build',
+      codebase_id: 'web',
+      item_key: 'issue-7',
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+    })
+  );
   const attention = {
     runs: [paused],
     stuck: [],
@@ -561,7 +587,8 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
       ['2', '2'],
     ]);
   } finally {
-    for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+    for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+      invalidate(prefix);
   }
 });
 

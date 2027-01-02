@@ -1,5 +1,5 @@
 import type { WorkflowDeps } from '@archon/workflows/deps';
-import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
+import { createRunEndRelease } from '../services/cleanup/run-end-release';
 import { createLogger } from '@archon/paths';
 import { WORKFLOW_EVENT_NOTIFY_CHANNEL } from '../db/adapters/types';
 import * as connection from '../db/connection';
@@ -40,7 +40,7 @@ export function createSqlWorkflowOperations(
   store: IWorkflowStore = createWorkflowStore(),
   hostStore: IWorkflowHostStore = createWorkflowHostStore(),
   effects: Pick<WorkflowDeps, 'releaseRunResources'> = {
-    releaseRunResources: createRunResourceRelease(store),
+    releaseRunResources: createRunEndRelease(store),
   }
 ): WorkflowOperations {
   return createWorkflowOperations({
