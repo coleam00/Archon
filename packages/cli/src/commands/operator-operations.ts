@@ -603,8 +603,10 @@ export async function cliOperatorDeps(
       bundled: bundledSourcePlugins,
       codebases: host.records.codebases,
       store: host.deps.store,
+      users: host.records.users,
     },
     endTurns: { store: host.deps.store },
+    steering: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
       getConversation: id => host.records.conversations.getConversationById(id),

@@ -397,7 +397,7 @@ describe('workflow: artifact pointers across the child boundary (#2453)', () => 
 
   /**
    * A child that writes a file under its own `$ARTIFACTS_DIR` and returns a pointer to
-   * it. `$WORKFLOW_ID` is engine-substituted into shell bodies, so the script names its
+   * it. The engine gives a shell body its `$WORKFLOW_ID`, so the script names its
    * own run without the engine inferring it — the pointer is an ordinary authored value.
    */
   async function writePointerChild(pointerPath: string, write = true): Promise<void> {
@@ -412,7 +412,7 @@ nodes:
   - id: emit
     bash: |
       ${write ? 'printf \'# the full plan\' > "$ARTIFACTS_DIR/plan.md"' : 'true'}
-      printf '{"ready":true,"plan":{"type":"archon_artifact","run_id":"%s","path":"${pointerPath}"}}' '$WORKFLOW_ID'
+      printf '{"ready":true,"plan":{"type":"archon_artifact","run_id":"%s","path":"${pointerPath}"}}' "$WORKFLOW_ID"
     output_format:
       type: object
       properties:

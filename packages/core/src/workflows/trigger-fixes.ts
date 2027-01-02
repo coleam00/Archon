@@ -5,6 +5,7 @@
  * (`trigger-files.ts`).
  */
 import { basename, dirname, resolve } from 'node:path';
+import { RUN_AS_USER_CHANGE } from '@archon/workflows/schemas/binding-refusal';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import {
   getTriggersPath,
@@ -35,16 +36,14 @@ export function ruleFix(
 
 /**
  * What gives a file's binding a run-as user this install knows, corrected as `ruleFix` says.
- * Without a file, for a start that knows only its binding, it says what to set. That text also
- * reaches chat and MCP, in the stored problem of a refused start, so its command is labelled.
+ * Without a file, for a start that knows only its binding, it says what to set.
  */
 export function runAsUserFix(file?: Pick<OnBindingFile, 'file' | 'pack'>): string {
-  const known = 'a user this install knows (on the CLI: `archon trigger whoami` prints yours)';
-  if (file === undefined) return `set its runAsUserId to ${known}`;
+  if (file === undefined) return RUN_AS_USER_CHANGE;
   const apply = packApply(file.pack);
   if (apply !== undefined)
     return `${apply}, with --run-as <user-id> for a user other than you and the other flags you registered it with`;
-  return ruleFix(file, `set runAsUserId to ${known}`);
+  return ruleFix(file, RUN_AS_USER_CHANGE);
 }
 
 /**

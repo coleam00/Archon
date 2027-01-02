@@ -1,7 +1,7 @@
 // @archon-test-isolated
 /**
  * A webhook delivery whose binding was rejected before its start was recorded (by its source
- * while mapping the event, or while its wake was resolved) starts again when the delivery is
+ * while mapping the event, for its run-as user, or while its wake was resolved) starts again when the delivery is
  * redelivered after the cause is fixed: through the real GitHub and Standard
  * Webhooks plugins, the real receive path and a real SQLite store. The message of a source that
  * can map it again, as Standard Webhooks can, is kept too, and `archon start retry` starts it
@@ -41,6 +41,8 @@ import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 
 const PROJECT_ID = '33333333-3333-4333-8333-333333333333';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
+/** A user id this install does not know. */
+const NOBODY = '99999999-9999-4999-8999-999999999999';
 const GITHUB_SECRET = 'redelivery-secret';
 const STANDARD_SECRET = `whsec_${Buffer.from('standard-redelivery-secret').toString('base64')}`;
 const ENV_KEYS = ['ARCHON_HOME', 'DATABASE_URL', 'REDELIVERY_GITHUB', 'REDELIVERY_STANDARD'];
@@ -435,6 +437,39 @@ describe('a GitHub delivery refused while its event was mapped', () => {
       deliveryOf(changed),
     ]);
   });
+});
+
+test('a GitHub delivery starts its healthy binding, and the one with an unknown run-as user once it is fixed', async () => {
+  const mapped = (fields: Record<string, JsonValue>) =>
+    checkBinding({
+      inputMapping: { name: { source: 'field', field: 'check.unit.name' } },
+      ...fields,
+    });
+  const healthy = mapped({ bindingId: 'healthy' });
+  const broken = await github([healthy, mapped({ runAsUserId: NOBODY })]);
+  expect(await broken.receive('github', delivery('d-1'))).toBe('accepted');
+  const rows = async () =>
+    (await Promise.all((await receipts()).map(({ id }) => store().getStartReceipt(id)))).flatMap(
+      receipt => receipt?.bindings ?? []
+    );
+  const first = await rows();
+  expect(first.find(row => row.bindingId === 'healthy')?.status).toBe('pending');
+  const refused = first.find(row => row.bindingId === 'react');
+  expect(refused).toMatchObject({
+    status: 'rejected',
+    refusal: { fault: { kind: 'run_as', userId: NOBODY } },
+    intent: { launch: { workflowName: 'react' } },
+  });
+  // Nothing of the event is stored with a start that was not made.
+  expect(refused?.intent?.eventInputs).toBeUndefined();
+  expect(await refusedStarts()).toMatchObject([{ item: { key: 'check-build' } }]);
+
+  const fixed = await github([healthy, mapped({})]);
+  await fixed.receive('github', delivery('d-1'));
+  await fixed.receive('github', delivery('d-1'));
+  const started = (await rows()).filter(row => row.status === 'pending');
+  expect(started.map(row => row.bindingId).sort()).toEqual(['healthy', 'react']);
+  expect(await refusedStarts()).toEqual([]);
 });
 
 describe('a redelivery of a delivery not refused while mapped stays a replay', () => {
@@ -858,7 +893,6 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
   test('a rule with an unknown run-as user starts nothing and says so', async () => {
     await threeRefused();
     const named = await newest();
-    const nobody = '99999999-9999-4999-8999-999999999999';
     await standard('/data/name');
     await writeEventFiles([
       {
@@ -866,7 +900,7 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
         module: 'archon:standard-webhooks',
         config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
         bindings: [
-          { binding: binding({ inputMapping: { name: '/data/name' }, runAsUserId: nobody }) },
+          { binding: binding({ inputMapping: { name: '/data/name' }, runAsUserId: NOBODY }) },
         ],
       },
     ]);
@@ -876,6 +910,49 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     });
     expect(await receipts()).toHaveLength(3);
     expect(await kept()).toHaveLength(3);
+  });
+
+  test('a rule with an unknown run-as user stops only itself, and starts from the same message once it is fixed', async () => {
+    const rules = (runAsUserId: string) =>
+      standard('/data/name', {
+        ...{ bindingId: 'other', runAsUserId },
+        inputMapping: { name: '/data/name' },
+      });
+    const broken = await rules(NOBODY);
+    expect(await broken.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await startedWith()).toEqual([['react', { name: 'build' }]]);
+    // Sent again before the fix, it is refused again and still counts once.
+    expect(await broken.receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await entries()).toMatchObject([
+      {
+        messages: { count: 1, kept: 1 },
+        start: { bindingId: 'other', fault: { kind: 'run_as', userId: NOBODY } },
+      },
+    ]);
+
+    const fixed = await rules(USER_ID);
+    await fixed.receive('standard', message('msg-1'));
+    await fixed.receive('standard', message('msg-1'));
+    expect(await startedWith()).toEqual([
+      ['react', { name: 'build' }],
+      ['other', { name: 'build' }],
+    ]);
+    expect(await entries()).toEqual([]);
+    expect(await kept()).toEqual([]);
+  });
+
+  test('a message whose only rule has an unknown run-as user is kept, and the command starts it after the fix', async () => {
+    const rule = (runAsUserId: string) =>
+      standardRules({ inputMapping: { name: '/data/name' }, runAsUserId });
+    expect(await (await rule(NOBODY)).receive('standard', message('msg-1'))).toBe('accepted');
+    expect(await startedWith()).toEqual([]);
+
+    await rule(USER_ID);
+    expect(await retrySameFault(await newest())).toMatchObject({
+      result: { started: [{}], notStarted: [] },
+    });
+    expect(await startedWith()).toEqual([['react', { name: 'build' }]]);
+    expect(await entries()).toEqual([]);
   });
 
   test('a message withdrawn while the command maps it starts nothing, and its content is gone', async () => {

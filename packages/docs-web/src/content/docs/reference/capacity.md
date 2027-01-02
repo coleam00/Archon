@@ -31,7 +31,8 @@ A workflow names its resource with `resource:`, and a rule can name one too. A n
 ## See what holds it
 
 ```bash
-archon capacity list          # each resource: its limit, who holds it, which paused runs go next, the queue;
+archon capacity list          # each resource: its limit, who holds it, which paused runs go next, and the queue
+                              # in the order it is admitted, with why a start goes ahead;
                               # then who holds a provider slot
 archon workflow status --all  # live runs, and nodes that wait for a slot
 ```
@@ -53,7 +54,17 @@ archon capacity set --resource build --limit 5
 
 After an edit to the file by hand, queued starts wait for the next pass.
 
-A start by hand queues too, unless you pass `--no-queue`. An item with priority goes to the front of the queue, but never takes a slot that is held.
+A start by hand queues too, unless you pass `--no-queue`.
+
+## Which start goes next
+
+Starts that wait for the same resource go in this order, the oldest first within each group:
+
+1. Starts on an item with priority, its own or from a work order it is part of.
+2. Starts on an item that has already run on this resource, such as a repair of a change that was built there.
+3. All others. An item that ended and was ordered again counts as new.
+
+There is nothing to set, and no start takes a slot that is held. New work waits longer while work underway keeps coming. With `runs` set, the same groups order the starts of one host across its resources.
 
 ## Too much runs
 

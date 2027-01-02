@@ -5,7 +5,9 @@ import { toolCallDisplayName } from '@archon/provider-contract';
 import {
   describeProviderSlotWait,
   providerSlotWaitEventDataSchema,
+  describeOperatorMessage,
   describeStallMessage,
+  operatorMessageEventDataSchema,
   stallMessageEventDataSchema,
   type WorkflowEventRow,
 } from '@archon/workflows/schemas/workflow-event';
@@ -162,6 +164,13 @@ export function workflowEventLine(
       return verbose ? toolLine(row, openToolCalls) : undefined;
     case 'stall_message':
       return stallMessageLine(row);
+    case 'operator_message': {
+      const parsed = operatorMessageEventDataSchema.safeParse(row.data);
+      if (!parsed.success) return undefined;
+      const line = describeOperatorMessage(row.step_name ?? '?', parsed.data);
+      // The text is shown once, when it is recorded; the outcome names the same message.
+      return parsed.data.state === 'requested' ? `${line}: ${parsed.data.text}` : line;
+    }
     case 'provider_slot_wait': {
       const parsed = providerSlotWaitEventDataSchema.safeParse(row.data);
       return parsed.success

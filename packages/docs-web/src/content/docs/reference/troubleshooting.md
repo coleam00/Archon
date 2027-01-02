@@ -85,7 +85,7 @@ archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operat
 
 This makes one real read with your token or `gh` login, and says why it fails. One is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. See [forge](/reference/forge/).
 
-**With a GitHub App, this command does not test the App, and you need no login.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
+**With a GitHub App and no `gh` login, this command tests the App.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
 
 ## Why did a node do that?
 

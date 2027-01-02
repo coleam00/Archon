@@ -1,6 +1,6 @@
 import type { AuthoredDagNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
 import { inputEnvKey, isBindingDirectiveShape, isLoopGroupNode } from '../schemas';
-import { execInputReferences } from '../exec-input-references';
+import { execInputReferences } from '../exec-references';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
 import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
 import { parseWhenExpression } from '../when-atom';
@@ -168,7 +168,7 @@ export function applyInputsMacro(
     if (slot.surface === 'condition') return substituteWhen(slot.value);
     // Executable source never receives an input value (#2115). A shell body keeps its
     // reference, which is rendered as an environment read when the node runs, directly or
-    // included alike (exec-input-references.ts); a script that names one did not load.
+    // included alike (exec-references.ts); a script that names one did not load.
     if (slot.surface === 'shell' || slot.surface === 'script') {
       for (const name of unsuppliedShellInputs(slot, args)) missing.add(name);
       return slot.value;

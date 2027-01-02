@@ -220,7 +220,7 @@ function observed(runtime: ProcessAgentProvider, abortSignal?: AbortSignal) {
 }
 
 test(
-  'after a crash, a child still running is named and left alone',
+  'after a crash, a child outside the host group is named and left alone, and ended on Windows',
   async () => {
     const directory = mkdtempSync(join(tmpdir(), 'archon-provider-leftover-'));
     const file = join(directory, 'pids');
@@ -231,13 +231,15 @@ test(
       pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
       const [inGroup, detached] = pids;
       const running = await processes().running();
-      expect(running).toEqual([detached]);
-      // The child that stayed with the host ends with it, on Windows too, where a process that is
-      // ending still answers to its PID for a moment.
+      // On Windows a detached child is still in the host's job.
+      const ended = process.platform === 'win32';
+      expect(running).toEqual(ended ? [] : [detached]);
+      // What was ended can, on Windows, still answer to its PID for a moment.
+      const ending = ended ? pids : [inGroup];
       const deadline = Date.now() + 5000;
-      while (!processHasExited(inGroup) && Date.now() < deadline) await Bun.sleep(25);
+      while (!ending.every(processHasExited) && Date.now() < deadline) await Bun.sleep(25);
       expect(processHasExited(inGroup)).toBe(true);
-      expect(processHasExited(detached)).toBe(false);
+      expect(processHasExited(detached)).toBe(ended);
       for (const pid of running) process.kill(pid, 'SIGKILL');
       expect(await processes().running()).toEqual([]);
     } finally {

@@ -29,7 +29,7 @@ import {
 } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { startBindingsFrom } from './start-bindings-sql';
 import { storedRetry } from './start-receipt-reads';
 import { storedStartCause } from './item-step';
@@ -378,7 +378,7 @@ export async function listHeldStarts(
     item_id: string | null;
     created_at: string | Date;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.host_id, r.resource_key, r.launch, r.item_id, r.created_at
        FROM remote_agent_resource_start_requests r WHERE r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`

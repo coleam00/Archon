@@ -58,6 +58,7 @@ export function capacityConformance(host: ConformanceHost): void {
       requestId,
       hostId,
       workflowName: 'build',
+      rank: 'new' as const,
     });
 
     test('a list is what admission reads: the slot, and a configured number no start used yet', async () => {

@@ -6,6 +6,9 @@ import { drainableStarts } from './host-start-decision';
 import { decideStart, storedBlocker, type ResumeFacts } from './start-admission';
 import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 import { itemHoldKey } from './item-hold';
+import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
+
+const NEW = queueRankNumber('new');
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -31,8 +34,12 @@ const newStartBlocker = (
   slot: ResourceSlotOccupancy,
   launch: PreparedWorkflowLaunch,
   hostId: string,
-  itemId: string | null
-) => storedBlocker(decideStart({ resource: { slot, launch, hostId, itemId } }));
+  itemId: string | null,
+  rank: QueueRank = 'new'
+) =>
+  storedBlocker(
+    decideStart({ resource: { slot, launch, hostId, itemId, rank: queueRankNumber(rank) } })
+  );
 /** The blocker a failed or paused run's resume is refused for (`decideStart` on its slot). */
 const resumeBlocker = (slot: ResourceSlotOccupancy, run: ResumeFacts['run']) =>
   storedBlocker(decideStart({ resume: { slot, run } }));
@@ -45,7 +52,6 @@ const slot = (): ResourceSlotOccupancy => ({
   heldCheckouts: new Map(),
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
-  priorityItems: new Set(),
   usageLimits: NO_USAGE_LIMITS,
 });
 test('local checkout occupancy takes precedence, including for read-only starts', () => {
@@ -122,6 +128,7 @@ test('drains admit read-only starts together, hold a start that may mutate behin
     launch,
     hostId,
     itemId: null,
+    rank: NEW,
   });
   const queue = [start('readonly', readonly), start('guarded', guarded), start('second', readonly)];
   expect(drainableStarts({ ...slot(), queue }, 'host').map(start => start.id)).toEqual([
@@ -149,7 +156,7 @@ test('drains admit read-only starts together, hold a start that may mutate behin
 });
 
 test('a free slot goes to a new start before an older start of another host, never of its own', () => {
-  const queue = [{ id: 'older', hostId: 'other', launch: launch(false), itemId: null }];
+  const queue = [{ id: 'older', hostId: 'other', launch: launch(false), itemId: null, rank: NEW }];
   const free = { ...slot(), capacity: 1, queue };
   // A hand start shares a host with no queued request, so it takes the free slot.
   expect(newStartBlocker(free, launch(false), 'direct-start', null)).toBeNull();
@@ -165,34 +172,34 @@ test('a free slot goes to a new start before an older start of another host, nev
   });
 });
 
-test('a new start on an item with priority passes older ordinary starts of its host, not older priority ones', () => {
-  const ordinary = { id: 'ordinary', hostId: 'host', launch: launch(false), itemId: 'plain' };
-  const urgent = { id: 'urgent', hostId: 'host', launch: launch(false), itemId: 'wo' };
-  const free = { ...slot(), capacity: 1, priorityItems: new Set(['wo', 'member']) };
-  expect(
-    newStartBlocker({ ...free, queue: [ordinary] }, launch(false), 'host', 'member')
-  ).toBeNull();
-  expect(
-    newStartBlocker({ ...free, queue: [urgent, ordinary] }, launch(false), 'host', 'member')
-  ).toEqual({ kind: 'request', id: 'urgent' });
-  // An ordinary start still waits for every older start of its host.
-  expect(
-    newStartBlocker({ ...free, queue: [urgent, ordinary] }, launch(false), 'host', 'plain')
-  ).toEqual({ kind: 'request', id: 'urgent' });
-  // Priority never takes a held slot.
-  expect(
+test('a new start passes the queued starts of its host behind its rank, never one of its own rank or a held slot', () => {
+  const queued = (rank: QueueRank) => ({
+    id: rank,
+    hostId: 'host',
+    launch: launch(false),
+    itemId: null,
+    rank: queueRankNumber(rank),
+  });
+  const behind = (rank: QueueRank, queue: QueueRank[], holders: { id: string }[] = []) =>
     newStartBlocker(
-      { ...free, queue: [ordinary], holders: [{ id: 'holder' }] },
+      { ...slot(), capacity: 1, holders, queue: queue.map(queued) },
       launch(false),
       'host',
-      'member'
-    )
-  ).toEqual({ kind: 'run', id: 'holder' });
+      null,
+      rank
+    );
+  expect(behind('priority', ['underway', 'new'])).toBeNull();
+  expect(behind('underway', ['new'])).toBeNull();
+  for (const rank of ['priority', 'underway', 'new'] as const)
+    expect(behind(rank, [rank])).toEqual({ kind: 'request', id: rank });
+  expect(behind('underway', ['priority', 'new'])).toEqual({ kind: 'request', id: 'priority' });
+  expect(behind('new', ['underway'])).toEqual({ kind: 'request', id: 'underway' });
+  expect(behind('priority', ['new'], [{ id: 'holder' }])).toEqual({ kind: 'run', id: 'holder' });
 });
 
 test('failed resume ignores foreign-blocked promises but yields to runnable read-only ones', () => {
   const foreign = heldCheckouts([{ id: 'foreign', working_path: '/shared' }], []);
-  const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null }];
+  const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null, rank: NEW }];
   const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
   expect(resumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)).toBeNull();
   queue[0]!.launch = launch(false);
@@ -212,6 +219,7 @@ for (const guard of ['false', null]) {
       hostId: 'host',
       launch,
       itemId: null,
+      rank: NEW,
     }));
     const logs: string[] = [];
     setLogSink(line => logs.push(line));
@@ -290,6 +298,7 @@ test('drains reserve registered aliases in both orders, including read-only and 
         id: launch.run.id,
         hostId: 'host',
         itemId: null,
+        rank: NEW,
         launch,
       }));
       expect(
@@ -342,6 +351,7 @@ test('unknown foreign checkout identity only blocks guarded shared checkouts', (
     id: launch.run.id,
     hostId: 'host',
     itemId: null,
+    rank: NEW,
     launch,
   }));
   expect(drainableStarts({ ...occupied, queue }, 'host')).toEqual(queue.slice(1));
@@ -363,7 +373,13 @@ test('an item held for a workflow blocks its starts whatever the capacity, and a
     start.run.workflow_name = workflow;
     // A worktree lane without a branch has a checkout of its own, so only the item rule applies.
     start.execution.isolation = { kind: 'worktree' };
-    return { id, hostId: 'host', launch: { ...start, run: { ...start.run, id } }, itemId };
+    return {
+      id,
+      hostId: 'host',
+      launch: { ...start, run: { ...start.run, id } },
+      itemId,
+      rank: NEW,
+    };
   };
   const held = new Map([[itemHoldKey('test', 'k1'), 'holder']]);
   // A new start on a held item is blocked by the holding run even with free slots.

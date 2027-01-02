@@ -1,6 +1,8 @@
 // The one owner of the GitHub host rule: github.com's API lives at
 // api.github.com, a GitHub Enterprise Server's at `<origin>/api/v3`.
 
+import { EnvSettingError } from '@archon/paths/env-setting-error';
+
 /** A GitHub host: github.com, or a GitHub Enterprise Server. */
 export interface GitHubHost {
   /** Lowercased authority (`host[:port]`) of the web URL. */
@@ -67,7 +69,7 @@ export function readGitHubHost(env: NodeJS.ProcessEnv = process.env): GitHubHost
 export function resolveGitHubHost(env: NodeJS.ProcessEnv = process.env): GitHubHost {
   const github = readGitHubHost(env);
   if (!github) {
-    throw new Error(
+    throw new EnvSettingError(
       'GITHUB_URL must be the base URL of a GitHub Enterprise Server, e.g. https://github.example.com, with no path, query or credentials.'
     );
   }

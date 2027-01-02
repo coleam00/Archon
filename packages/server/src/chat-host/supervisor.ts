@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import {
   connectChat,
@@ -12,7 +11,8 @@ import {
   PluginRemoteError,
 } from '@archon/provider-contract/plugin';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
-import { stopOwnedGroup, validateCommand } from '@archon/paths/plugin-process';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
+import { validateCommand } from '@archon/paths/plugin-process';
 import { createLogger } from '@archon/paths';
 import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
 import { ChatPluginUnavailableError, type ChatConnection } from './platform';
@@ -157,13 +157,12 @@ export class ChatSupervisor implements ChatConnection {
     const { descriptor, argv, configSource } = this.plugin;
     let retryable = true;
     let sustained = false;
-    const spawnedAt = Date.now();
-    const child = spawn(argv[0], argv.slice(1), {
-      detached: process.platform !== 'win32',
-      windowsHide: true,
+    const tree = spawnOwnedTree(argv[0], argv.slice(1), {
       env: buildProviderSubprocessEnv({}),
       stdio: ['pipe', 'pipe', 'pipe'],
+      windowsJob: true,
     });
+    const { child } = tree;
     let stderrBytes = 0;
     child.stderr.on('data', (data: Buffer) => {
       stderrBytes += data.byteLength;
@@ -190,23 +189,20 @@ export class ChatSupervisor implements ChatConnection {
     this.dispose = (): Promise<void> =>
       (disposal ??= (async (): Promise<void> => {
         child.stdin.end();
-        await Promise.race([
-          closed,
-          new Promise<void>(resolve => {
-            const timer = setTimeout(resolve, this.options.graceMs ?? 10_000);
-            void closed.then(() => {
-              clearTimeout(timer);
-            });
-          }),
-        ]);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const graceOver = new Promise<void>(resolve => {
+          timer = setTimeout(resolve, this.options.graceMs ?? 10_000);
+        });
+        // A plugin that could not start closes without an exit.
+        await Promise.race([ended, closed, graceOver]);
+        clearTimeout(timer);
         try {
-          // A plugin that exited within the grace period gets no signal: its group id may
-          // already be someone else's, so descendants it left behind are not stopped.
-          await stopOwnedGroup(child, spawnedAt);
+          await tree.stop();
         } finally {
           child.stdin.destroy();
           child.stdout.destroy();
           child.stderr.destroy();
+          tree.release();
         }
         await closed;
       })());

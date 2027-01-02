@@ -857,6 +857,7 @@ describe('subtasks and settling', () => {
 
   test('an engine turn message reaches the live session at its next step, and the turn settles', async () => {
     const turnMessages = createTurnMessageQueue();
+    let outcome: unknown;
     const received: unknown[] = [];
     mockQuery.mockImplementation(async function* ({ prompt }) {
       if (typeof prompt === 'string') throw new Error('Expected streaming input');
@@ -869,8 +870,16 @@ describe('subtasks and settling', () => {
       };
       yield { type: 'result', subtype: 'success', session_id: 's', result: 'waiting' };
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
-      turnMessages.push('engine check-in');
+      const pushed = turnMessages.push('engine check-in');
+      void pushed?.then(settled => {
+        outcome = settled;
+      });
       received.push((await input.next()).value);
+      // The CLI has the message only once the SDK asks for the next one.
+      await Bun.sleep(0);
+      expect(outcome).toBeUndefined();
+      void input.next();
+      await pushed;
       yield { type: 'system', subtype: 'session_state_changed', state: 'running' };
       yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] };
       yield {
@@ -883,6 +892,7 @@ describe('subtasks and settling', () => {
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
     });
     const chunks = await chunksOf('test', '/workspace', undefined, { turnMessages });
+    expect(outcome).toEqual({ outcome: 'delivered' });
     expect(received).toEqual([
       expect.objectContaining({ message: { role: 'user', content: 'test' } }),
       {

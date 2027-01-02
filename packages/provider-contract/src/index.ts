@@ -71,7 +71,9 @@ export {
 export { awaitingTurnSettlement, providerSettledSchema, type ProviderSettled } from './settled';
 export {
   createTurnMessageQueue,
-  TURN_MESSAGE_REFUSED_WARNING_CODE,
+  LAST_ANSWER_RULE,
+  type TurnMessage,
+  type TurnMessageOutcome,
   type TurnMessageQueue,
 } from './turn-messages';
 export { providerCapabilitiesSchema, type ProviderCapabilities } from './capabilities';

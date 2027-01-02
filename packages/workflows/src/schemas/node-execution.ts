@@ -164,6 +164,12 @@ export const executionBindingSchema = z.object({
   effort: effortLevelSchema.optional(),
   sessionPreview: z.string().max(SESSION_PREVIEW_LENGTH).optional(),
   sessionOrigin: z.enum(['fresh', 'resumed', 'resume-failed-cold']).optional(),
+  /**
+   * Whether the attempt's agent takes messages while it works: the provider declares
+   * `turnMessages`, and the Archon that runs the attempt reads operator messages. Absent on a
+   * node that runs no agent, and on a record an Archon from before it wrote.
+   */
+  takesMessages: z.boolean().optional(),
 });
 export type ExecutionBinding = z.infer<typeof executionBindingSchema>;
 

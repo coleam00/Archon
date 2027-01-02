@@ -1040,7 +1040,7 @@ describe('item start indexes', () => {
     expect(plan(skippedItemStartsSql)).toContain(
       'USING INDEX idx_resource_start_item (item_id=? AND status=?)'
     );
-    expect(plan(queuedItemStartsSql)).toContain(
+    expect(plan(queuedItemStartsSql())).toContain(
       'USING INDEX idx_resource_start_item (item_id=? AND status=?)'
     );
     expect(plan(receiptBindingsSql)).toContain(

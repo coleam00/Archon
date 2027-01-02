@@ -46,25 +46,28 @@ export interface DeliveryChecks {
 }
 
 /**
- * Whether a delivery is already recorded and, for a new one, why its first refused binding is
- * refused. A redelivery keeps the binding snapshot of its first acceptance, so today's users
+ * Whether a delivery is already recorded and, for a new one, which of its bindings are refused and
+ * why. A redelivery keeps the binding snapshot of its first acceptance, so today's users
  * must not turn a recorded delivery into a failure; the store answers replay or conflict for
  * it. This lookup is the only run-as gate before persistence. It holds because receipts are
  * never deleted: retention would let a vanished receipt pass here as an unvalidated first
  * acceptance.
  */
-export async function judgeDelivery(
+export async function judgeDelivery<
+  Binding extends Pick<ResourceStartBindingIntent, 'runAsUserId'>,
+>(
   { sourceInstanceId, deliveryId }: { sourceInstanceId: string; deliveryId: string | null },
-  bindings: readonly Pick<ResourceStartBindingIntent, 'runAsUserId'>[],
+  bindings: readonly Binding[],
   checks: DeliveryChecks
-): Promise<{ recorded: boolean; refusal: BindingRefusal | null }> {
+): Promise<{ recorded: boolean; refused: { binding: Binding; refusal: BindingRefusal }[] }> {
   if (deliveryId !== null && (await checks.hasDeliveryReceipt(sourceInstanceId, deliveryId)))
-    return { recorded: true, refusal: null };
+    return { recorded: true, refused: [] };
+  const refused = [];
   for (const binding of bindings) {
     const refusal = await bindingRefusal(binding, checks.isKnownUser);
-    if (refusal !== null) return { recorded: false, refusal };
+    if (refusal !== null) refused.push({ binding, refusal });
   }
-  return { recorded: false, refusal: null };
+  return { recorded: false, refused };
 }
 
 /**
