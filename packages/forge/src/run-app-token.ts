@@ -19,13 +19,16 @@ import {
 
 const TIMEOUT_MS = 15_000;
 
-/** The project that work acts for as the GitHub App, and the web root of its GitHub host. */
+/** The repository project that work acts for as the GitHub App, and the web root of its GitHub host. */
 export interface AppProject {
   project: string;
   url: URL;
 }
 
-/** The App project `env` was given, or undefined where the work does not act as the App. */
+/**
+ * The App project `env` was given, or undefined where the work does not act as the App. A folder
+ * project's work is given none, although its git does act as the App.
+ */
 export function appProjectOf(env: NodeJS.ProcessEnv): AppProject | undefined {
   const project = env[GITHUB_APP_REPO_ENV];
   const url = env[GITHUB_APP_URL_ENV];

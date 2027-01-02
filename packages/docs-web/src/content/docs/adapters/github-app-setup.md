@@ -95,8 +95,8 @@ githubApp:
 ```
 
 - **A folder project has no repository of its own, so without an entry it gets nothing.** `archon project list` shows its key.
-- For a listed repository of another owner, `git` and `archon forge` work but `gh` does not: `gh` holds one token, for the project's own owner.
-- `archon forge` is refused on any other repository, a public one too.
+- **In a folder project, only `git` works as the App.** `gh` and `archon forge` use the `gh` login of the user Archon runs as, with that login's reach, and fail when there is none.
+- In a repository project, `git` and `archon forge` work for a listed repository of another owner, but `gh` does not: `gh` holds one token, for the project's own owner. `archon forge` is refused on a repository that is not listed, a public one too.
 - A repository cannot widen its own reach. The setting counts only in the install's file.
 - The App must be installed on every listed repository of the project's own owner. Otherwise the run stops before its first node, and a chat answers with the error.
 - **In chat, the access ends with the reply.** A process the assistant left running gets no new token.
@@ -105,12 +105,14 @@ githubApp:
 
 ## Long runs, and your own shell
 
-In a run that works as the App, `git` and `archon forge` ask Archon for a fresh token at each call, on every system and in every agent's shell, so the run may take longer than an hour. `gh` does too, except in two places:
+In a repository project's run that works as the App, `git` and `archon forge` ask Archon for a fresh token at each call, on every system and in every agent's shell, so the run may take longer than an hour. `gh` does too, except in two places:
 
 - **in the shell of a Codex agent**
 - **on Windows, in every node**
 
 There `gh` fails once the token from the run's start has expired. That can be after an hour or after a few minutes, because Archon reuses a token until shortly before it ends. Use `archon forge` there instead. For something only `gh` can do, resume the run: it then gets a token again.
+
+In a folder project's run only `git` gets these tokens, [as above](#what-a-token-reaches).
 
 A run that works with a person's connected account keeps that person's token from its start, on every system. If it expires, resume the run. If that does not help, the person connects the account again first.
 

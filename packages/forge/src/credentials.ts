@@ -50,7 +50,7 @@ interface CredentialSelection {
 }
 
 /**
- * The credential of one call: in work that acts as the GitHub App, a current App token; else the
+ * The credential of one call: where the env names an App project, a current App token; else the
  * environment's token, then the machine's `gh` login, then, only where the machine has no login
  * for the host, the GitHub App `appForHost` gives. A credential that fails is reported, never
  * replaced, so the identity does not change silently.
