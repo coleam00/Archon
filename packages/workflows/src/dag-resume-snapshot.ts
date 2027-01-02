@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { tellOperator } from '@archon/paths/operator-warning';
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
@@ -198,7 +199,7 @@ function foldExecutedInvocation(
 function forgetReplayedInvocations(fold: ResumeFold, record: NodeRecord): void {
   if (!isReplayEvent(record.eventType)) return;
   const { path, data } = record;
-  const groupId = data.node?.kind === 'loop_group' ? data.node.id : undefined;
+  const groupId = data.node?.kind === STORED_LOOP_KIND ? data.node.id : undefined;
   for (const [key, unfinished] of fold.unfinishedInvocations) {
     // Node ids may contain dots, so the path alone does not show that a step is in the body.
     const inBody =

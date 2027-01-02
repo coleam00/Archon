@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import {
   declaredOutputPathsSchema,
   rootOutputFields,
@@ -382,7 +383,7 @@ function usageFields(record: NodeExecutionRecord): SerializedNodeData {
   const { node, binding, timing, spend } = record;
   return {
     ...(timing.durationMs !== undefined ? { duration_ms: timing.durationMs } : {}),
-    ...(spend.tokens.source === 'provider' && node.kind !== 'loop_group'
+    ...(spend.tokens.source === 'provider' && node.kind !== STORED_LOOP_KIND
       ? { tokens: spend.tokens.value }
       : {}),
     ...(spend.costUsd.source === 'provider' ? { cost_usd: spend.costUsd.value } : {}),

@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { getRunArtifactsDirForRoot, resolveRunStorageRoot } from '@archon/paths/archon-paths';
 import {
   type ArtifactManifest,
@@ -379,7 +380,7 @@ const RECORDS_WHILE_RUNNING: Record<NodeDescriptor['kind'], boolean> = {
   gate: false,
   wait: false,
   halt: false,
-  loop_group: false,
+  [STORED_LOOP_KIND]: false,
   compose_fan_out: false,
   compose_fan_out_instance: false,
 };

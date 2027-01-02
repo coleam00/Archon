@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { waitMessageRenderer } from './attention-message';
 import {
   pauseWaitRespectingExternalTransition,
@@ -72,7 +73,7 @@ function resumableWaitContext(
   const owned =
     loopOwner === undefined
       ? raw.owner === 'node' && raw.nodeId === node.id
-      : raw.owner === 'loop_group' &&
+      : raw.owner === STORED_LOOP_KIND &&
         raw.nodeId === loopOwner.groupId &&
         raw.bodyWaitId === node.id &&
         raw.iteration === loopOwner.iteration;
@@ -193,7 +194,7 @@ async function beginWaitExecution(
 function waitOwner(node: WaitNode, loopOwner: WaitLoopOwner | undefined) {
   if (loopOwner === undefined) return { owner: 'node', nodeId: node.id } as const;
   return {
-    owner: 'loop_group',
+    owner: STORED_LOOP_KIND,
     nodeId: loopOwner.groupId,
     bodyWaitId: node.id,
     iteration: loopOwner.iteration,

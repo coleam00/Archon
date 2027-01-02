@@ -92,8 +92,8 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     ]),
   }),
   execNodeSchema.pick({ id: true, kind: true, runtime: true }).extend(composedField),
-  // A single-prompt loop an older version ran: it made its own provider call, which is why
-  // the loop that repeats nodes is stored as `loop_group`. Its records stay readable.
+  // A single-prompt loop an older version ran: it made its own provider call (see
+  // `STORED_LOOP_KIND`). Its records stay readable.
   z
     .object({ id: z.string(), kind: z.literal('loop'), command: z.string().optional() })
     .extend(composedField),

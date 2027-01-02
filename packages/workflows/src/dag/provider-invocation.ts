@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type {
   AgentNode,
   AuthoredLoopGroupNode,
@@ -37,7 +38,7 @@ export function providerInvocation(node: AuthoredNode): ProviderInvocation<Autho
   switch (node.kind) {
     case 'agent':
       return { kind: 'invokes', node };
-    case 'loop_group':
+    case STORED_LOOP_KIND:
       return { kind: 'group', node };
     case 'compose_fan_out': {
       const body = readComposedFanOutBody(node);

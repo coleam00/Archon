@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { NodeEventWriteError } from '../../../node-event-write';
 import type { ReadExecutionEvent } from '../../../node-record-reader';
@@ -80,7 +81,7 @@ export interface InterruptedIteration {
  *    that is known to have run (`checked`), and the group goes on to the next round.
  */
 export interface LoopGroupResume {
-  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
+  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: typeof STORED_LOOP_KIND }> | undefined;
   isEscalatedWaitResume: boolean;
   /**
    * Set only for the failure, kill or operator-pause shape; `done` means the round does not
@@ -194,7 +195,7 @@ export async function ownsTerminalWait(
         : undefined;
   return (
     isWorkflowWaitContext(wait) &&
-    wait.owner === 'loop_group' &&
+    wait.owner === STORED_LOOP_KIND &&
     wait.nodeId === run.node.id &&
     wait.bodyWaitId === bodyWaitId &&
     wait.iteration === iteration

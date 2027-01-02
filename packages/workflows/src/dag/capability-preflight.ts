@@ -137,7 +137,7 @@ export function walkRunProviderNodes(
     if (!resolved.ok) throw resolved.error;
     const { provider } = resolved.resolution;
     // A group calls no provider itself, and only a group resolves without one.
-    if (node.kind === 'loop_group' || provider === undefined) return;
+    if (isLoopGroupNode(node) || provider === undefined) return;
     visit(node, { ...resolved.resolution, provider });
   });
 }

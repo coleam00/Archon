@@ -1,4 +1,5 @@
 /** Walks a graph plan node by node: the reach checks every node shares, then its kind's simulator. */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { peerAdmissions } from '../interaction-admission';
 import { hasMixedCheckoutGuards } from '../dag/checkout-guard';
 import { settledValuesOrThrow } from '../dag/node-source';
@@ -9,7 +10,13 @@ import {
 } from '../dag/trigger-rule';
 import { assertIncludeSettings } from '../dag/include-settings';
 import { evaluateCondition } from '../condition-evaluator';
-import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
+import {
+  canSuspend,
+  isLoopGroupNode,
+  type DagNode,
+  type GraphPlan,
+  type NodeOutput,
+} from '../schemas';
 import {
   bindingShellContext,
   DRY_RUN_ID,
@@ -114,7 +121,7 @@ function simulateNodeKind(
   execution: SimulatedExecution
 ): Promise<void> | void {
   switch (node.kind) {
-    case 'loop_group':
+    case STORED_LOOP_KIND:
       return simulateLoopGroup(node, outputs, ctx, iteration);
     case 'wait':
       return simulateWait(node, outputs, ctx, iteration);
@@ -141,7 +148,7 @@ async function simulateNode(
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
-  if (origin !== undefined && node.kind !== 'loop_group' && canSuspend(node)) {
+  if (origin !== undefined && !isLoopGroupNode(node) && canSuspend(node)) {
     recordSkipped(
       node,
       outputs,
@@ -272,9 +279,7 @@ function shouldStopDryRun(ctx: DryRunContext): boolean {
 
 /** Peers run at once only when more than one of them executes code. */
 function runsInParallel(segment: readonly PlacedNode[], ctx: DryRunContext): boolean {
-  return (
-    segment.filter(({ node }) => node.kind === 'loop_group' || executesCode(node, ctx)).length > 1
-  );
+  return segment.filter(({ node }) => isLoopGroupNode(node) || executesCode(node, ctx)).length > 1;
 }
 
 async function simulateInteractivePhase(
@@ -323,8 +328,9 @@ async function simulateParallelSegment(
   // leak into their body. `phaseSegments` already isolates any node that can set `halted`.
   const results = await Promise.allSettled(
     segment.map(async peer => {
-      const peerCtx: DryRunContext =
-        peer.node.kind === 'loop_group' ? { ...ctx } : { ...ctx, guardedLayerSnapshots };
+      const peerCtx: DryRunContext = isLoopGroupNode(peer.node)
+        ? { ...ctx }
+        : { ...ctx, guardedLayerSnapshots };
       try {
         await simulateLayerNode(peer, outputs, peerCtx, iteration);
       } finally {
@@ -338,7 +344,7 @@ async function simulateParallelSegment(
 /** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
 function canStopDryRun(node: DagNode): boolean {
   if (node.kind === 'wait' || node.kind === 'halt') return true;
-  return node.kind === 'loop_group' && node.loop_group.nodes.some(canStopDryRun);
+  return isLoopGroupNode(node) && node.loop_group.nodes.some(canStopDryRun);
 }
 
 /** Split a phase only at nodes that can halt the dry-run walk; other peers share a segment. */

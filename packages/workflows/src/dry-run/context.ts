@@ -1,4 +1,5 @@
 /** The state one dry-run simulation threads through every node, and the helpers each node kind shares. */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type { WorkflowConfig } from '../deps';
 import type { InteractionAdmission } from '../interaction-admission';
 import { join } from 'node:path';
@@ -271,7 +272,7 @@ export function bindingShellContext(
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
   const type = nodeTypeName(node);
-  if (type !== 'command' && type !== 'prompt' && type !== 'loop_group') {
+  if (type !== 'command' && type !== 'prompt' && type !== STORED_LOOP_KIND) {
     return undefined;
   }
   const resolved = resolveNodeModelScope(node, ctx.scope, ctx.assistantModels, ctx.aiProfile);

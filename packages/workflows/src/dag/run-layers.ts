@@ -328,7 +328,7 @@ async function suppressFailedLoopInteraction(
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
-  if (origin !== undefined && node.kind !== 'loop_group' && canSuspend(node)) {
+  if (origin !== undefined && !isLoopGroupNode(node) && canSuspend(node)) {
     const output = await recordNodeState(
       { store: ctx.deps.store, logDir: ctx.logDir },
       finishNodeExecution(beginExecution(ctx, node), {

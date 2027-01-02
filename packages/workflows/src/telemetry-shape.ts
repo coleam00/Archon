@@ -27,6 +27,7 @@ import {
   unqualifiedResourceName,
 } from './packaged-workflow';
 import type { DagNode } from './schemas/dag-node';
+import { isLoopGroupNode } from './schemas/node-guards';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { nodeTypeName } from './node-type-name';
 
@@ -34,7 +35,7 @@ import { nodeTypeName } from './node-type-name';
 function flattenNodes(nodes: readonly DagNode[], prefix = ''): { path: string; node: DagNode }[] {
   return nodes.flatMap(node => {
     const path = prefix + node.id;
-    const body = node.kind === 'loop_group' ? flattenNodes(node.loop_group.nodes, `${path}/`) : [];
+    const body = isLoopGroupNode(node) ? flattenNodes(node.loop_group.nodes, `${path}/`) : [];
     return [{ path, node }, ...body];
   });
 }

@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { safeSendMessage } from '../../../platform-messages';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
@@ -329,7 +330,7 @@ async function readInterruptedIteration(
     throw new Error(
       `Loop node '${node.id}' was started by an older version of Archon as a loop over one prompt, whose rounds this version cannot continue. Abandon run ${ctx.workflowRun.id} and start it again.`
     );
-  if (unfinished?.node.kind !== 'loop_group') return undefined;
+  if (unfinished?.node.kind !== STORED_LOOP_KIND) return undefined;
   const { lifecycle } = unfinished;
   const checkpoint = await readLoopCheckpoint(ctx, stepName);
   if (checkpoint === undefined && lifecycle.status !== 'failed' && lifecycle.status !== 'started')

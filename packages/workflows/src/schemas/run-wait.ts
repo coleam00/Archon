@@ -3,6 +3,7 @@
  * attention waits owned by a node or a loop_group body, a node's wait on its sub-runs,
  * and the readers that answer what an attention wait accepts.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
@@ -246,7 +247,7 @@ export const bodySessionCursorAncestrySchema = z.record(
 export type BodySessionCursorAncestry = z.infer<typeof bodySessionCursorAncestrySchema>;
 
 const workflowWaitLoopOwnerFields = {
-  owner: z.literal('loop_group'),
+  owner: z.literal(STORED_LOOP_KIND),
   nodeId: z.string().min(1),
   bodyWaitId: z.string().min(1),
   iteration: z.number().int().positive(),
@@ -324,7 +325,7 @@ export function isWorkflowWaitContext(value: unknown): value is WorkflowWaitCont
 }
 
 export function workflowWaitStepName(wait: WorkflowWaitContext): string {
-  return wait.owner === 'loop_group' ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
+  return wait.owner === STORED_LOOP_KIND ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
 }
 
 /**

@@ -4,6 +4,7 @@
  *
  * Every rule about which stored records count lives here; the stores return raw rows.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { z } from 'zod';
 import {
   meanInterval,
@@ -95,7 +96,7 @@ interface ReportContext {
  */
 const RELAYING_NODE_TYPES: ReadonlySet<string> = new Set([
   'workflow',
-  'loop_group',
+  STORED_LOOP_KIND,
   'compose_fan_out_instance',
 ] satisfies NodeDescriptor['kind'][]);
 

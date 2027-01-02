@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { attemptSpend } from '../../../run-budget';
 import { executeWaitNode } from '../wait/wait';
 import { snapshotBodySessionCursorAncestry } from '../../pause';
@@ -38,7 +39,7 @@ import { restorePreviousIteration } from './previous-iteration';
 import { ownerCursorsFromRounds } from './sessions';
 
 interface ResumeShape {
-  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
+  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: typeof STORED_LOOP_KIND }> | undefined;
   ownerInvocationKey: string;
   restoredAncestry: BodySessionCursorAncestry | undefined;
   /** A wait recorded for this node id, whatever its owner or shape. */
@@ -160,7 +161,7 @@ function hasIncompleteGroupCost(ctx: RunLayersContext, ownerInvocationKey: strin
   return (
     saved !== undefined &&
     saved.runId === ctx.workflowRun.id &&
-    saved.node.kind === 'loop_group' &&
+    saved.node.kind === STORED_LOOP_KIND &&
     nodeInvocationKey(saved.path, saved.invocation.loopPath) === ownerInvocationKey &&
     attemptSpend(saved).kind === 'unavailable'
   );
@@ -184,7 +185,7 @@ function detectResumeShape(
 ): ResumeShape {
   const rawWait = ctx.workflowRun.metadata?.wait;
   const loopWaitMeta = isWorkflowWaitContext(rawWait) ? rawWait : undefined;
-  const loopOwnedWaitMeta = loopWaitMeta?.owner === 'loop_group' ? loopWaitMeta : undefined;
+  const loopOwnedWaitMeta = loopWaitMeta?.owner === STORED_LOOP_KIND ? loopWaitMeta : undefined;
   const rawAncestry = loopOwnedWaitMeta?.bodySessionCursorAncestry;
   const restoredAncestry =
     rawAncestry === undefined ? undefined : bodySessionCursorAncestrySchema.parse(rawAncestry);
@@ -232,7 +233,7 @@ function readPausedInvocation(
  * without ancestry: nothing else persisted names the iterations it paused in.
  */
 function waitPauseLoopPath(rawWait: unknown): NodeInvocation['loopPath'] | undefined {
-  if (!isWorkflowWaitContext(rawWait) || rawWait.owner !== 'loop_group') return undefined;
+  if (!isWorkflowWaitContext(rawWait) || rawWait.owner !== STORED_LOOP_KIND) return undefined;
   if (rawWait.bodySessionCursorAncestry === undefined) return undefined;
   let ownerLoopPath: NodeInvocation['loopPath'] = [];
   for (const key of Object.keys(rawWait.bodySessionCursorAncestry)) {

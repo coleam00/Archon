@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { authoredNodeWord } from '../node-type-name';
 import { observesItem } from '../schemas/item-role';
 import type { AuthoredDagNode, AuthoredNode, WorkflowDefinition, DagNode } from '../schemas';
@@ -344,7 +345,7 @@ const RUN_BUDGET_SUPPORTS_KIND: Record<AuthoredNode['kind'], boolean> = {
   halt: true,
   wait: true,
   include: true,
-  loop_group: false,
+  [STORED_LOOP_KIND]: false,
   workflow: false,
   compose_fan_out: false,
 };

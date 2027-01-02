@@ -8,6 +8,7 @@ import { isReleaseBinary, resolveInstallKind, type InstallKind } from './install
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
 import { isPluginId } from './plugin-id';
 import { readSourceCommit } from './source-commit';
+import { STORED_LOOP_KIND } from './stored-loop-kind';
 import { getTelemetryId } from './telemetry-consent';
 import type { WORKFLOW_SOURCES } from './workflow-source';
 
@@ -306,7 +307,7 @@ export const WORKFLOW_NODE_TYPES = [
   'bash',
   'script',
   'loop',
-  'loop_group',
+  STORED_LOOP_KIND,
   'approval',
   'wait',
   'workflow',

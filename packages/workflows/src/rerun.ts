@@ -2,6 +2,7 @@
  * Which steps run again when an operator's resume names finished ones, and whether each can. Only
  * an operator asks for it: the engine never decides by itself that a result is out of date.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { indexDependencies, loopBodyStepNamePrefix } from './graph-plan';
 import { describeExecutionNode } from './node-execution';
 import type { DagNode, ResolvedWorkflow } from './schemas';
@@ -81,7 +82,7 @@ function namedRefusal({ name, nodes }: ResolvedWorkflow, id: string): string | u
     case 'agent':
     case 'exec':
       return undefined;
-    case 'loop_group':
+    case STORED_LOOP_KIND:
       return 'it is a loop. Name the step before it to run the loop again from its first round';
     case 'wait':
       return 'it is a wait. Name the step its question comes from, and the wait asks again';

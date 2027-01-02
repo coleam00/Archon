@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { randomUUID } from 'node:crypto';
 import type { ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { DagNode } from './schemas/dag-node';
@@ -82,7 +83,7 @@ function defaultNodeAccounting(node: NodeDescriptor): NodeExecutionRecord['accou
   switch (node.kind) {
     case 'compose_fan_out_instance':
       return 'instance';
-    case 'loop_group':
+    case STORED_LOOP_KIND:
     case 'compose_fan_out':
       return 'aggregate';
     default:

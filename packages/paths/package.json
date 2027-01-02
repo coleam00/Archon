@@ -12,6 +12,7 @@
     "./engine-fingerprint": "./src/engine-fingerprint.ts",
     "./workflow-scope": "./src/workflow-scope.ts",
     "./workflow-source": "./src/workflow-source.ts",
+    "./stored-loop-kind": "./src/stored-loop-kind.ts",
     "./release-asset": "./src/release-asset.ts",
     "./server-launch": "./src/server-launch.ts",
     "./run-artifacts": "./src/run-artifacts.ts",

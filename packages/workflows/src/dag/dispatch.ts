@@ -1,6 +1,7 @@
 /**
  * Dispatch one admitted node to the executor for its kind.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { executeWaitNode } from './nodes/wait/wait';
 import { executeHaltNode } from './nodes/halt/halt';
 import { executeLoopGroupNode } from './nodes/loop/loop';
@@ -33,7 +34,7 @@ export async function dispatchNode(
       return { nodeId: node.id, output: await runExecNode(ctx, node) };
     }
 
-    case 'loop_group': {
+    case STORED_LOOP_KIND: {
       // Materialized before provider resolution for the group's AI-configuration
       // text. Body nodes re-enter runLayers and establish their own observation.
       const listings = await writeInvocationListings(ctx, node);

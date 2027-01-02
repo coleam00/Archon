@@ -15,6 +15,7 @@
  * nodes, and a module that imported `dagNodeSchema` back from here would make the
  * import order decide whether the mode table below can read it.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { INPUTS_SCOPE } from '../reference-scopes';
 import { z } from 'zod';
 import { agentDefinitionSchema } from '@archon/provider-contract';
@@ -109,13 +110,11 @@ export const loopGroupNodeConfigSchema: z.ZodType<AuthoredLoopGroupNodeConfig> =
  * with a warning, and `model`/`provider` are forwarded to body AI nodes unless overridden
  * per-node.
  *
- * Authors write `loop:`; the engine, stored rows, waits and the API say `loop_group`. In
- * stored rows the kind `loop` is the removed single-prompt loop, which made its own provider
- * call, and the usage and metrics readers count it as one, so this kind must not take that
- * name. `NODE_BUILDERS.loop` (node-normalize.ts) is the one place the word changes.
+ * Its kind is the stored word: see {@link STORED_LOOP_KIND}. `NODE_BUILDERS.loop`
+ * (node-normalize.ts) is the one place the word changes.
  */
 export const loopGroupNodeSchema = dagNodeBaseSchema.extend({
-  kind: z.literal('loop_group'),
+  kind: z.literal(STORED_LOOP_KIND),
   loop_group: loopGroupNodeConfigSchema,
   timeout: execNodeSchema.shape.timeout,
 });

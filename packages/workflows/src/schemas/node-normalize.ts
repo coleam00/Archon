@@ -3,6 +3,7 @@
  * flat node into the `DagNode` (or `IncludeDirective`) that mode describes. Every
  * builder copies only the fields its kind carries, and only the ones the author set.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type { AgentNode } from './agent-node';
 import type { AuthoredNode, DagNodeFields, AuthoredLoopGroupNode, NodeMode } from './dag-node';
 import {
@@ -231,16 +232,15 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       // (executeFanOutWorkflowNode), where the child's `mutates_checkout` is knowable.
       ...definedFields(data, ['isolation', 'fan_out']),
     }) as WorkflowNode,
-  // The one place the authored word `loop` becomes the engine's kind `loop_group`; see
-  // `loopGroupNodeSchema` for why the kind keeps that name. Provider fields ride along so
-  // loop-level model/provider survive parsing: the executor forwards them to body AI nodes
+  // The one place the authored word `loop` becomes `STORED_LOOP_KIND`. Provider fields ride
+  // along so loop-level model/provider survive parsing: the executor forwards them to body AI nodes
   // unless overridden per-node. The rest are the ones LOOP_GROUP_NODE_AI_FIELDS declares
   // unsupported: the loader warns about them and the run ignores them.
   loop: data =>
     ({
       ...executableFields(data),
       ...providerFields(data),
-      kind: 'loop_group',
+      kind: STORED_LOOP_KIND,
       loop_group: selectedField(data.loop, 'loop'),
       ...definedFields(data, ['timeout']),
     }) as AuthoredLoopGroupNode,
