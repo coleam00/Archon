@@ -9,7 +9,7 @@ import {
   MIN_PROCESS_SECRET_LENGTH,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
-import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
+import { agentHomeHandoff } from '@archon/paths/archon-paths';
 import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 import {
   buildProviderSubprocessEnv,
@@ -506,11 +506,4 @@ export class ProcessAgentProvider implements IAgentProvider {
       await process.dispose(true);
     }
   }
-}
-
-/** The agent home handoff keys `env` carries, and nothing else from it. */
-function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
-  return Object.fromEntries(
-    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
-  );
 }
