@@ -408,10 +408,13 @@ Each optional feature is a capability in the descriptor plus a method on the plu
 
 | Capability | Method | What it adds |
 | --- | --- | --- |
+| `files` | `readFile` | The files people send with a message |
 | `runEvents` | `onRunEvent` | Workflow progress and results for runs started in one of your conversations |
 | `attentionNotices` | `attentionNotice` | A message to a place the operator chose when any run needs attention |
 | `stallNotices` | `attentionNotice` | Also a `stalled` notice when a running run's tool calls report no progress; needs `attentionNotices` |
 | `resultFooter` | `resultFooter` | Cost and token use after a reply |
+
+To pass on files, name each in the message's `files` with an `id` that `readFile` can find it by, and download nothing yet. When the host handles the message it calls `readFile({ id, maxBytes })` for each. Return the name, type and base64 content, or `{ status: 'unavailable', message }` when you cannot, or when the file is larger than `maxBytes`. Archon posts that `message` in the conversation and the assistant does not get the person's message, so write what the person can do, and leave out credentials and raw errors. Answer within 30 seconds; stop a slow download yourself before that. Send your platform's token only to the platform's own addresses. In the conformance test, the `inbound` driver must then pass `files` on, and your fake platform must hold the file.
 
 To render an attention notice, offer each of its options as a control and send the click with `ctx.runAction` as `{ action: 'answer', ref, sender, choose: [<id>], text? }`, or `recommended: true` in place of `choose`. When the notice has `other`, also offer a control that collects text, and send `choose: [other.id]` with that `text`; without text the answer is refused. Every `attention` notice carries the pause's `ref`. The ref names one pause, so a click on an old message cannot answer a newer question. `answer` is the only action that decides a pause: the other run actions are `resume` and `cancel`. The result is `{ kind: 'answered', resumed }`. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
 

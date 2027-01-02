@@ -6,7 +6,7 @@ import { NO_DEFAULT_PROVIDER_REFUSALS } from '@archon/provider-contract';
 import { pageLimitSchema } from './common.schemas';
 import { conversationRowSchema } from '@archon/core/schemas/conversation';
 import { messageRowSchema } from '@archon/core/schemas/message';
-import { MAX_FILES_PER_MESSAGE, MAX_UPLOAD_BYTES } from '../api-message-dispatch';
+import { MAX_FILES_PER_MESSAGE, MAX_UPLOAD_BYTES } from '../../services/message-files';
 
 /** A conversation record (wire shape with ISO string dates). */
 export const conversationSchema = conversationRowSchema
