@@ -43,7 +43,8 @@ const jobBun = join(root, WINDOWS ? 'job-bun.exe' : 'job-bun');
 
 interface Status {
   path: string;
-  lastStart?: { state: string };
+  lastStart?: { state: string; reason?: string };
+  lastPass?: { pid: number };
   lastRun: { outcome: string; reason?: string };
 }
 
@@ -65,13 +66,15 @@ const statusOf = (job: Job): Status =>
 
 /** Starts the job through its scheduler, ending a run that still goes on. */
 function startAgain(job: Job): void {
-  const path = statusOf(job).path;
+  const { path, lastPass } = statusOf(job);
   const label = basename(path, extname(path));
   if (process.platform === 'darwin')
     run('/bin/launchctl', ['kickstart', '-k', `gui/${String(process.getuid?.())}/${label}`]);
   else if (WINDOWS) {
     // It fails when no run goes on.
     spawnSync('schtasks.exe', ['/End', '/TN', `\\Archon\\${label}`]);
+    // It ends the task's own process and leaves the watcher, which would go on recording passes.
+    if (lastPass !== undefined) spawnSync('taskkill.exe', ['/F', '/PID', String(lastPass.pid)]);
     run('schtasks.exe', ['/Run', '/TN', `\\Archon\\${label}`]);
   } else run('systemctl', ['--user', 'restart', '--no-block', `${label}.service`]);
 }
@@ -79,7 +82,10 @@ function startAgain(job: Job): void {
 const lines: string[] = [];
 let missed = false;
 
-/** Waits until `status` says `outcome`, with a reason when it failed, and keeps what it said. */
+/**
+ * Waits until `status` says `outcome`, with a reason when it failed, which is the scheduler's own
+ * when its `lastStart` is the cause. Keeps what it said.
+ */
 async function expectOutcome(
   step: string,
   job: Job,
@@ -95,7 +101,9 @@ async function expectOutcome(
     holds =
       seen.lastRun.outcome === outcome &&
       (outcome === 'succeeded' || Boolean(seen.lastRun.reason)) &&
-      (lastStart === undefined || seen.lastStart?.state === lastStart);
+      (lastStart === undefined ||
+        (seen.lastStart?.state === lastStart &&
+          seen.lastRun.reason?.includes(seen.lastStart.reason ?? '') === true));
   } while (!holds && Date.now() < deadline);
   const text = archon(process.execPath, job, 'status').trim();
   const shown = holds && text.includes(outcome) && text.includes(seen.lastRun.reason ?? '');
