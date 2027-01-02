@@ -26,7 +26,7 @@ export interface StallMessengerOptions {
   /** The persisted step name the events are written under. */
   stepName: string;
   provider: string;
-  /** The loop iteration, for a loop node. */
+  /** The round, inside a loop. */
   iteration?: number;
   capabilities: Pick<ProviderCapabilities, 'turnMessages'>;
   /** The run's `workflows` policy: `stallMessageLimit` and `toolCallAttentionMs`. */

@@ -62,7 +62,6 @@ describe('user-controlled runtime variable delivery', () => {
           '/artifacts',
           'dev',
           'docs/',
-          values.loopPrevOutput,
           on(surface)
         );
 
@@ -72,7 +71,9 @@ describe('user-controlled runtime variable delivery', () => {
           expect(EXEC_NODE_ENVIRONMENT_NAMES.has(name)).toBe(true);
         }
       }
-      expect(substitute('prompt')).toBe(names.map(name => env[name]).join(' | '));
+      // A prompt reads a round's outputs by node id; only shell and script text has this one.
+      const filled: Record<string, string> = { ...env, LOOP_PREV_OUTPUT: '' };
+      expect(substitute('prompt')).toBe(names.map(name => filled[name]).join(' | '));
       expect(substitute('shell')).toBe(template);
       expect(env).toEqual({
         ARTIFACTS_DIR: '/artifacts',
@@ -103,15 +104,14 @@ describe('user-controlled runtime variable delivery', () => {
 describe('substituteWorkflowVariables', () => {
   it('retains prefix matching for ordinary user variables', () => {
     const prompt = substituteWorkflowVariables(
-      '$USER_MESSAGE_SUFFIX $ARGUMENTS_SUFFIX $LOOP_PREV_OUTPUT_SUFFIX',
+      '$USER_MESSAGE_SUFFIX $ARGUMENTS_SUFFIX',
       'run-1',
       'message',
       '/tmp',
       'main',
-      'docs/',
-      'previous'
+      'docs/'
     );
-    expect(prompt).toBe('message_SUFFIX message_SUFFIX previous_SUFFIX');
+    expect(prompt).toBe('message_SUFFIX message_SUFFIX');
   });
 
   it('replaces $NODE_SCRATCH_DIR with the node scope directory', async () => {
@@ -160,7 +160,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { stateDir: '/home/u/.archon/workspaces/acme/widget/state' }
     );
     expect(prompt).toBe('Read /home/u/.archon/workspaces/acme/widget/state/triage-state.json');
@@ -195,7 +194,6 @@ describe('substituteWorkflowVariables', () => {
         '/a',
         'main',
         'docs/',
-        undefined,
         on('shell')
       );
     expect(substitute).toThrow(/not loaded from a pack/);
@@ -241,7 +239,6 @@ describe('substituteWorkflowVariables', () => {
         '/tmp/artifacts',
         'main',
         'docs/',
-        undefined,
         on(surface)
       );
     const envValue = (): string | undefined =>
@@ -281,7 +278,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { typedArtifactsFile: '/tmp/artifacts/.archon/typed-artifacts/list.json' }
     );
     expect(prompt).toBe('Read /tmp/artifacts/.archon/typed-artifacts/list.json');
@@ -308,7 +304,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { nodeOutcomesFile: '/tmp/artifacts/.archon/node-outcomes/o.json' }
     );
     expect(prompt).toBe('Read /tmp/artifacts/.archon/node-outcomes/o.json');
@@ -323,7 +318,6 @@ describe('substituteWorkflowVariables', () => {
         '/tmp/artifacts',
         'main',
         'docs/',
-        undefined,
         { typedArtifactsFile: '/listing.json' }
       )
     ).toThrow(/has no node-outcome listing/);
@@ -337,7 +331,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { typedArtifactsFile: '' }
     );
     expect(prompt).toBe('Read []');
@@ -388,7 +381,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { inputs: makeInputScope({ plan: 'do the thing', mode: 'fast' }) }
     );
     expect(prompt).toBe('Plan: do the thing and mode fast');
@@ -403,7 +395,6 @@ describe('substituteWorkflowVariables', () => {
         '/tmp/artifacts',
         'main',
         'docs/',
-        undefined,
         { inputs: makeInputScope({ plan: 'x' }) }
       )
     ).toThrow('$INPUTS.plan');
@@ -417,7 +408,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp/artifacts',
       'main',
       'docs/',
-      undefined,
       { ...on('shell'), inputs: makeInputScope({ plan: 'x' }) }
     );
     expect(prompt).toBe('echo "$INPUTS.plan"');
@@ -478,13 +468,18 @@ describe('substituteWorkflowVariables', () => {
   });
 
   describe('names Archon no longer fills', () => {
-    const fill = (template: string, options?: Parameters<typeof substituteWorkflowVariables>[7]) =>
-      substituteWorkflowVariables(template, 'r', 'msg', '/a', 'main', 'docs/', undefined, options);
+    const fill = (template: string, options?: Parameters<typeof substituteWorkflowVariables>[6]) =>
+      substituteWorkflowVariables(template, 'r', 'msg', '/a', 'main', 'docs/', options);
 
-    it.each(['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'])('$%s', name => {
-      expect(retiredVariableProblem(`Fix this: $${name}.`)).toBe(
-        `names '$${name}', which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead`
-      );
+    it.each([
+      ['CONTEXT', '$INPUTS.<name>'],
+      ['EXTERNAL_CONTEXT', '$INPUTS.<name>'],
+      ['ISSUE_CONTEXT', '$INPUTS.<name>'],
+      ['LOOP_PREV_OUTPUT', '$LOOP_PREV.<id>.output'],
+    ])('$%s, naming %s instead', (name, instead) => {
+      const problem = retiredVariableProblem(`Fix this: $${name}.`);
+      expect(problem).toContain(`'$${name}'`);
+      expect(problem).toContain(`'${instead}'`);
       // A run admitted before the refusal still gets empty text.
       expect(fill(`Fix this: $${name}.`)).toBe('Fix this: .');
       expect(fill(`echo "$${name}"`, on('shell'))).toBe(`echo "$${name}"`);
@@ -501,44 +496,6 @@ describe('substituteWorkflowVariables', () => {
     });
   });
 
-  it('replaces $LOOP_PREV_OUTPUT with the previous iteration output', () => {
-    const prompt = substituteWorkflowVariables(
-      'Last pass said:\n$LOOP_PREV_OUTPUT',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      'docs/',
-      'QA failed: 2 type errors in users.ts'
-    );
-    expect(prompt).toBe('Last pass said:\nQA failed: 2 type errors in users.ts');
-  });
-
-  it('clears $LOOP_PREV_OUTPUT when not provided (first iteration)', () => {
-    const prompt = substituteWorkflowVariables(
-      'Previous output: $LOOP_PREV_OUTPUT (end)',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      'docs/'
-    );
-    expect(prompt).toBe('Previous output:  (end)');
-  });
-
-  it('does not affect prompts that omit $LOOP_PREV_OUTPUT', () => {
-    const prompt = substituteWorkflowVariables(
-      'Plain prompt with no loop variable.',
-      'run-1',
-      'msg',
-      '/tmp',
-      'main',
-      'docs/',
-      'unused previous output'
-    );
-    expect(prompt).toBe('Plain prompt with no loop variable.');
-  });
-
   it('skips user-controlled variables in executable text', () => {
     const prompt = substituteWorkflowVariables(
       'echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT',
@@ -547,7 +504,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp',
       'main',
       'docs/',
-      'prev-output',
       on('shell')
     );
     expect(prompt).toBe('echo $USER_MESSAGE $ARGUMENTS $LOOP_PREV_OUTPUT $CONTEXT');
@@ -562,7 +518,6 @@ describe('substituteWorkflowVariables', () => {
         '/tmp/artifacts',
         'main',
         'docs/',
-        undefined,
         { stateDir: '/state', ...on(surface) }
       );
     expect(fill('script')).toBe('cd /tmp/artifacts && cat "/state/s" \\docs/ # run-1');
@@ -579,7 +534,6 @@ describe('substituteWorkflowVariables', () => {
       '/tmp',
       'main',
       'docs/',
-      undefined,
       { inputs: makeInputScope({ plan: 'plan $ARGUMENTS $$' }) }
     );
     expect(prompt).toBe("msg $& $' $INPUTS.plan $CONTEXT | plan $ARGUMENTS $$");

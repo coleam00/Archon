@@ -218,7 +218,7 @@ export function validateInlineExecInputs(
   for (const node of workflow.nodes) {
     if (isIncludeDirective(node)) continue;
     visitNodeTemplateSlots(node, slot => {
-      if (slot.name !== 'loop.until_bash' && slot.name !== 'loop_group.until_bash') return;
+      if (slot.name !== 'loop.until_bash') return;
       if (context.admittedRun !== true) {
         const source: ExecInputSource = { text: slot.value, label: slot.path, runtime: 'sh' };
         errors.push(...refusedReferences(slot.owner.id, source));
@@ -340,14 +340,10 @@ export function packSettingReads(
       }
     });
   }
-  for (const { name, compiledPrompt, inFanOutBody } of commandFileUses(nodes)) {
+  for (const { name, inFanOutBody } of commandFileUses(nodes)) {
     // A fan-out body receives only what its fan-out node's `with:` passes, and that
     // binding was scanned above with the node's other slots.
     if (inFanOutBody) continue;
-    if (compiledPrompt !== undefined) {
-      scanTemplate(compiledPrompt);
-      continue;
-    }
     const body = commandContents.get(name);
     if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();

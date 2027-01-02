@@ -37,7 +37,6 @@ const storeWith = ({
   getItemMerge: async id => (merged && id === 'item-1' ? merge : null),
   getHoldingItemEnd: async () => null,
   listItemLinks: async () => [],
-  listItemStarts: async () => [],
   getWorkflowRunForAttention: async id => (id === carrier?.id ? carrier : null),
 });
 
@@ -70,7 +69,7 @@ const failedRun = (over: Partial<WorkflowRun> = {}): WorkflowRun => ({
 
 const iterations: FailedResume = { resumeRefusal: 'max_iterations' };
 const WHY =
-  'it cannot be resumed: a loop_group in it used all its max_iterations, and a resume starts no other round';
+  'it cannot be resumed: a loop in it used all its max_iterations, and a resume starts no other round';
 interface Case {
   resume?: FailedResume;
   merged?: boolean;
@@ -261,7 +260,7 @@ describe('what a failed run says where the console shows nothing beside it', () 
       'go on from the run that started it, since a sub-run is not restarted alone: archon workflow get run-1';
     expect(await whole(child, { resume: resumable })).toEqual([toParent]);
     expect(await whole(child, { resume: { ...resumable, childLimits } })).toEqual([
-      'the limit is in review, which it started: a loop_group in it used all its max_iterations',
+      'the limit is in review, which it started: a loop in it used all its max_iterations',
       toParent,
     ]);
 

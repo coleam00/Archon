@@ -72,11 +72,13 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
   return {
     queue: operatorAttentionQueue(store, records.isolation, hostWaking),
     operations: createSqlWorkflowOperations(),
+    turnGithub: createWorkflowDeps(),
     // The one role lookup the table reads to check an admin-only operation's caller.
     userOf: getUserById,
     projects: {
       codebases: codebaseDb,
       renameProject: codebaseDb.renameCodebase,
+      isolation: records.isolation,
       moveProject: codebaseDb.moveCodebase,
       deleteProject,
       githubAppAuth: host.githubAppAuth,

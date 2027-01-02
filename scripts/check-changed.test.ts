@@ -16,6 +16,7 @@ import {
   packageShippedInputs,
   runSteps,
   scopedTypeChecks,
+  staticSteps,
 } from './check-changed';
 import type { TestResults } from './test-results';
 import { REPO_ROOT } from './type-check';
@@ -173,6 +174,17 @@ describe('lintPlan', () => {
 
   test('a change that reaches everything runs every lint check whole', () => {
     expect(Object.values(runs(['bun.lock'])).every(run => run === 'whole')).toBe(true);
+  });
+});
+
+describe('staticSteps', () => {
+  test('lint for the scope and the ratchet, with no type-check and no test', () => {
+    const files = ['packages/leaf/src/index.ts'];
+    const lint = lintPlan(changeScope(files, graph, inputs), files, graph, new Set());
+    const labels = staticSteps(lint, 'origin/dev').map(step => step.label);
+    expect(labels).toContain('lint: check-mock-modules (scoped: packages/leaf)');
+    expect(labels.at(-1)).toBe('ratchet against origin/dev');
+    expect(labels.filter(label => /type-check|tests/.test(label))).toEqual([]);
   });
 });
 

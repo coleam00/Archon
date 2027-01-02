@@ -3,6 +3,7 @@
  * failure, and the ways to clear it that the engine accepts now. One failed run read on its own
  * says the same ways (`failedRunWayOnLines`).
  */
+import { hostname } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -35,12 +36,18 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   checkout_missing: {
     why: 'its working directory does not exist on this host; if another host has it, resume it there',
   },
+  other_home: {
+    why: 'only the Archon home that has its workflow files can resume it',
+  },
+  source_home_unknown: {
+    why: 'its workflow files are not on this machine and it does not record which one has them; resume it on the machine that started it',
+  },
   budget_refused: {
     why: 'its run budget refuses more work, and a resume keeps that budget and what the run used',
     first: 'raise or change the budget in the workflow, then ',
   },
   max_iterations: {
-    why: 'a loop_group in it used all its max_iterations, and a resume starts no other round',
+    why: 'a loop in it used all its max_iterations, and a resume starts no other round',
     first: 'raise max_iterations in the workflow, then ',
   },
   child_limit: {
@@ -48,6 +55,11 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   },
   child_cancelled: {
     why: 'a sub-run was cancelled, and a resume takes it as it ended and fails again',
+  },
+  workflow_not_loadable: {
+    why: 'this version of Archon no longer loads the workflow it started with',
+    first:
+      'change the workflow until it loads (`archon validate workflows` shows how, a loop in an old form included), then ',
   },
 };
 
@@ -58,7 +70,7 @@ const CHILD_LIMIT_TEXT: Record<ChildLimit['limit'], { used: string; raise: strin
     raise: 'raise or change the budget',
   },
   max_iterations: {
-    used: 'a loop_group in it used all its max_iterations',
+    used: 'a loop in it used all its max_iterations',
     raise: 'raise max_iterations',
   },
 };
@@ -111,12 +123,13 @@ const supersedeRunCommand = (run: RunRecord): string =>
   );
 
 /**
- * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
- * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
- * names operations and labels their CLI forms.
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs, and the
+ * files sent with the message only with the input that message filled (`takenOver` in core). So a
+ * message given again would lose them. A chat or MCP caller reads it in a refusal, so it names
+ * operations and labels their CLI forms.
  */
 const supersedeLeavesMessage = (runId: string): string =>
-  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
+  `the new run takes over the inputs of run ${runId}; if its message filled one (an input with \`from: message\`), give no message, and the new run has that input and the files sent with it; if not, its message is not taken over: if it came with files, send it with them again in the chat, else read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
@@ -150,7 +163,18 @@ function startAgainText(runId: string, restart: RestartWay, run = 'it', closes =
 }
 
 /** Whether a failed run can be resumed, and its children's used-up limits (`readFailedResume`). */
-export type FailedResume = Pick<RunFailedQueueItem['failed'], 'resumeRefusal' | 'childLimits'>;
+export type FailedResume = Pick<
+  RunFailedQueueItem['failed'],
+  'resumeRefusal' | 'resumeHost' | 'childLimits'
+>;
+
+/** What a run's text calls the other Archon home it belongs to, last run on `host`. */
+export function otherHomeName(host: string | undefined): string {
+  if (host === undefined) return 'the Archon home on another machine';
+  return host === hostname()
+    ? `another Archon home on this machine (${host})`
+    : `the Archon home on host ${host}`;
+}
 
 /** The limits the run's children used up, then why it cannot be resumed when it cannot. */
 const limitsAndRefusal = ({ resumeRefusal, childLimits = [] }: FailedResume): string[] => [
@@ -180,7 +204,19 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
           checkout === undefined ? '' : ` in this run's checkout (${checkout})`
         )
       : 'fix what its error names';
-  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+}
+
+/** The resume of a failed run, here or in the home that can make it; none when nothing can. */
+function resumeWays(runId: string, resume: FailedResume, run: string): string[] {
+  switch (resume.resumeRefusal) {
+    case null:
+      return [resumeText(runId, resume, run)];
+    case 'other_home':
+      return [`in ${otherHomeName(resume.resumeHost)}, ${resumeText(runId, resume, run)}`];
+    default:
+      return [];
+  }
 }
 
 /** Gives the run up, the last way of every failure; an entry for several runs names the newest. */
@@ -193,8 +229,8 @@ const waysToClear = (ways: readonly string[]): string[] =>
 /**
  * How a failed run goes on and what closes its entry, the same on an item's stop and on a run's
  * own entry. The resume leads, since it repeats the least; a run it refuses (`resumeRefusal`) says
- * why instead. A limit a child used up (`childLimits`) is raised before either. The restart
- * follows, and then the entry's `others`.
+ * why first, and keeps the resume only when another Archon home can make it. A limit a child used
+ * up (`childLimits`) is raised before either. The restart follows, and then the entry's `others`.
  */
 export function failedRunAdvice(
   runId: string,
@@ -221,7 +257,7 @@ export function failedRunAdvice(
       ? startAgainText(runId, restart, run, ', and closes this once it completes')
       : undefined;
   const ways = [
-    ...(resume.resumeRefusal === null ? [resumeText(runId, resume, run)] : []),
+    ...resumeWays(runId, resume, run),
     ...(again === undefined ? [] : [`${raiseFirst(resume)}${again}`]),
     ...others,
   ];
@@ -242,11 +278,14 @@ export function failedRunAdvice(
  */
 export function unknownOutcomeAdvice(runId: string, resume: FailedResume): string[] {
   const abandon = `abandon it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
-  return resume.resumeRefusal === null
-    ? [
-        `check what it did, then resume it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`,
-      ]
-    : [...limitsAndRefusal(resume), `check what it did, then ${abandon}`];
+  const refusal = resume.resumeRefusal === null ? [] : limitsAndRefusal(resume);
+  if (resume.resumeRefusal !== null && resume.resumeRefusal !== 'other_home')
+    return [...refusal, `check what it did, then ${abandon}`];
+  const where = resume.resumeRefusal === null ? '' : ` in ${otherHomeName(resume.resumeHost)}`;
+  return [
+    ...refusal,
+    `check what it did, then resume it${where} with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}, or ${abandon}`,
+  ];
 }
 
 /** How the work of a failed run goes on; `readFailedRunWayOn` decides it. */
@@ -275,18 +314,25 @@ export interface FailedRunWayOn {
 export const FAILURE_CLOSED_TEXT =
   'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done';
 
-/** What does the work of failed run `runId` again, or waits to. */
-function repairLine(runId: string, repair: RunRepair): string {
+/** What does the work of failed run `runId` again, or waits to, and the command that shows it. */
+export function describeRepair(
+  runId: string,
+  repair: RunRepair
+): { says: string; inspect: string } {
   switch (repair.by) {
     case 'run':
-      return `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`;
+      return {
+        says: `run ${repair.runId} is already doing its work again`,
+        inspect: command(`get ${repair.runId}`),
+      };
     case 'start': {
       const { standing, inspect } = describeOpenStart(repair.start);
-      return `a superseding start will do its work again, and is ${standing}: ${inspect}`;
+      return { says: `a superseding start will do its work again, and is ${standing}`, inspect };
     }
     case 'restart': {
       const { standing, inspect } = describeOpenStart(repair.restart);
-      return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
+      const restart = repair.of === runId ? 'its restart' : 'a later restart';
+      return { says: `${restart} does its work again, and is ${standing}`, inspect };
     }
   }
 }
@@ -297,9 +343,9 @@ function repairLine(runId: string, repair: RunRepair): string {
  * it makes the parent's resume fail, so only one whose parent was deleted names them.
  */
 function subRunLines(runId: string, resume: FailedResume, parentRunId: string | null): string[] {
-  const resumable = resume.resumeRefusal === null;
-  if (resumable && parentRunId === null)
-    return waysToClear([resumeText(runId, resume, 'it'), abandonFailedText(runId)]);
+  const ways = resumeWays(runId, resume, 'it');
+  const resumable = ways.length > 0;
+  if (resumable && parentRunId === null) return waysToClear([...ways, abandonFailedText(runId)]);
   // Where a limit is raised for a resume, the parent's read says: it may be in its checkout.
   const first = resumable ? '' : raiseFirst(resume);
   const parent = parentRunId === null ? '' : `: ${command(`get ${parentRunId}`)}`;
@@ -324,8 +370,10 @@ export function failedRunWayOnLines(
       return unknownOutcomeAdvice(runId, resume);
     case 'sub_run':
       return [...why, ...subRunLines(runId, resume, on.parentRunId)];
-    case 'repaired':
-      return page ? why : [...why, repairLine(runId, on.repair)];
+    case 'repaired': {
+      const { says, inspect } = describeRepair(runId, on.repair);
+      return page ? why : [...why, `${says}: ${inspect}`];
+    }
     case 'closed':
       return [...why, FAILURE_CLOSED_TEXT];
     case 'carried_on':
@@ -333,7 +381,7 @@ export function failedRunWayOnLines(
         ...why,
         ...waysToClear([
           `go on from run ${on.runId}, which did its work again and failed too: ${command(`get ${on.runId}`)}`,
-          ...(resume.resumeRefusal === null ? [resumeText(runId, resume, 'this run')] : []),
+          ...resumeWays(runId, resume, 'this run'),
         ]),
       ];
     case 'start_again':

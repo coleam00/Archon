@@ -2,7 +2,8 @@
  * Resolve what a run's sub-run tree needs now, without waiting: the attention a waiter
  * would report, or whether the tree still needs a live owner. A parent blocked on
  * children is never an item of its own; the walk reports the child that is. Each run is read
- * through `rowQueuedAttention`, so a run the hosts gave up on is one that needs someone. Shared by
+ * through `rowQueuedAttention`, so a run the hosts gave up on is one that needs someone, and as
+ * `withLoadRefusal` gives it, so one whose workflow no longer loads is too. Shared by
  * `workflow wait` (`waitForRunAttention`, @archon/core) and the attention queue's list and
  * single read, so they cannot disagree about which run an answer belongs to.
  */
@@ -20,6 +21,7 @@ import {
 import { runStopRequest } from './schemas/run-stop-request';
 import type { IWorkflowStore } from './store';
 import { rowQueuedAttention } from './given-up-attention';
+import { withLoadRefusal } from './captured-workflow-load';
 import { readParentRecord } from './item-of-run';
 import { readContinuationGiveUp } from './schemas/continuation-give-up';
 
@@ -219,10 +221,11 @@ export async function resolveRunAttention(
 
 async function resolveFrom(
   store: RunAttentionReadStore,
-  current: WorkflowRun,
+  row: WorkflowRun,
   rootId: string,
   visited: Set<string>
 ): Promise<RunResolution> {
+  const current = await withLoadRefusal(row);
   // The queue has no item for a run that ended, one blocked on children, or one running with an
   // unreadable record of stalled calls. The walk needs all three, so it falls back to them.
   // Only a give-up names the parent's way on, and few runs hold one.

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { modelCallUsageSchema } from '@archon/provider-contract';
@@ -120,6 +121,9 @@ export function readableRequestEvidence(
   }
   if (fields.length === 0) return raw;
   getLog().warn({ ...context, fields }, 'workflow.node_record_calls_invalid_ignored');
+  tellOperator(
+    `Some recorded model calls of run ${String(context.runId)} cannot be read and are left out.`
+  );
   return result;
 }
 
@@ -258,6 +262,7 @@ export function warnUnreadableEventData(entry: {
     },
     'workflow.event_data_unreadable'
   );
+  tellOperator(`An event of run ${entry.runId} cannot be read and is left out.`);
 }
 
 /**

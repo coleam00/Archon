@@ -22,12 +22,12 @@
 import { existsSync } from 'node:fs';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
+import { runPackKey } from '@archon/workflows/run-pack';
 import { chosenAskOption, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   readAsksCheckout,
   type AsksCheckout,
-  type AsksSettledTrigger,
   type EndedCheckout,
   type ResourceStartBindingIntent,
   type SourceReceiptAcceptance,
@@ -50,7 +50,7 @@ import {
 } from './run-ended';
 import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
 import type { RunInputs } from './declared-inputs';
-import { mayBindEnd } from './trigger-files';
+import { followsWorkflow, mayBindEnd } from './trigger-files';
 import type { ItemAnswerRows } from '@archon/workflows/item-answers';
 import { itemAnswers, readItemAnswerRows, settledAnswer } from './item-answers';
 
@@ -112,8 +112,9 @@ export function createAsksSettledStarts(
       unread = files.unread
         .filter(file => mayBindEnd(file, ask.workflowName))
         .map(({ file, reason, fix }) => ({ file, reason, fix }));
-      const named = files.bindings.filter(
-        candidate => candidate.trigger.workflowName === ask.workflowName
+      // The ask names no pack; the settling transaction decides it on the run's row.
+      const named = files.bindings.filter(candidate =>
+        followsWorkflow(candidate, { workflowName: ask.workflowName, pack: undefined })
       );
       if (named.length > 0) {
         const item = await dependencies.getItem(ask.itemId);
@@ -183,7 +184,7 @@ export function settledReceipts(
     const settledAs = settlement(rows);
     const from = settledSources(runId, rows, run, item, runInputs);
     return candidates
-      .filter(({ trigger }) => bindsSettlement(trigger, rows))
+      .filter(candidate => bindsSettlement(candidate, rows, run))
       .map(candidate =>
         bindingReceipt(
           candidate,
@@ -210,13 +211,19 @@ function settlement(rows: readonly StoredItemAsk[]): 'answered' | 'withdrawn' {
 /**
  * Whether an asks-settled binding starts on this settled set: a run of its workflow left
  * it, and it settled as `settled` says, or with `option`, every answer chose that option.
+ * The pack of a deleted run is not known, so only the name decides and no answer is lost.
  * The matcher's rule, which the rebuild of a waiting start applies again.
  */
 function bindsSettlement(
-  { workflowName, settled, option }: AsksSettledTrigger,
-  rows: readonly StoredItemAsk[]
+  file: AsksSettledBinding,
+  rows: readonly StoredItemAsk[],
+  run: AskingRunRow | null
 ): boolean {
-  if (rows[0]?.workflowName !== workflowName) return false;
+  const workflowName = rows[0]?.workflowName;
+  if (workflowName === undefined) return false;
+  const pack = run === null ? undefined : runPackKey(run);
+  if (!followsWorkflow(file, { workflowName, pack })) return false;
+  const { settled, option } = file.trigger;
   return option === undefined
     ? settled === 'any' || settled === settlement(rows)
     : choseOption(rows, option);
@@ -266,14 +273,14 @@ export async function rebuildAsksSettledStart(
   const { rows, item } = found
     ? await readSettledSet(reads.store, found.item.id, runId)
     : { rows: [], item: { events: [], asks: [], rulings: [] } };
-  if (!bindsSettlement(file.trigger, rows))
+  const run = await reads.store.getWorkflowRun(runId);
+  if (!bindsSettlement(file, rows, run))
     return {
       refused: {
         reason: 'launch_preparation_failed',
         detail: `${file.file} no longer starts on the asks run '${runId}' left on item '${receipt.itemKey}'`,
       },
     };
-  const run = await reads.store.getWorkflowRun(runId);
   const runInputs =
     run !== null && readsAskingInputs(file) ? await recordedRunInputs(run, reads) : undefined;
   const mapped = mappedInputs(
@@ -372,12 +379,11 @@ export function createAsksCheckout(
     const recorded = (): Promise<AsksCheckout> =>
       askingCheckoutNow(run, dependencies.endedCheckout, dependencies.getRun);
     if (waits) return recorded();
+    const ran = { workflowName: run.workflow_name, pack: runPackKey(run) };
     const candidates = (
       await readAsksSettledBindings(dependencies.triggersDirectory())
     ).bindings.filter(
-      candidate =>
-        candidate.trigger.workflowName === run.workflow_name &&
-        candidate.trigger.checkout !== undefined
+      candidate => followsWorkflow(candidate, ran) && candidate.trigger.checkout !== undefined
     );
     if (candidates.length === 0) return undefined;
     const item = await dependencies.getItem(run.item_id);

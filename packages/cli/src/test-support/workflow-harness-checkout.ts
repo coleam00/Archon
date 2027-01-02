@@ -17,6 +17,7 @@ const {
   worktreeRegistrationMetadata,
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -24,7 +25,8 @@ const {
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
-  checkWorktreeStartable: mock(async () => undefined),
+  MissingLocalBaseError,
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
@@ -86,6 +88,7 @@ export const mockGetCurrentBranchStrict = mock(
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),

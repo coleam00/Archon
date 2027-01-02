@@ -42,7 +42,7 @@ const body = (() => {
 const node = (() => {
   const parsed = makeTestResolvedNode({
     id: 'grp',
-    loop_group: {
+    loop: {
       max_iterations: 3,
       until_bash: 'true',
       nodes: [{ id: 'work', bash: 'echo work' }],
@@ -268,7 +268,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
     if (check.kind !== 'wait') throw new Error('Expected wait');
     const group = makeTestResolvedNode({
       id: 'grp',
-      loop_group: {
+      loop: {
         max_iterations: 2,
         until_bash:
           'test $work.output = second && test $LOOP_PREV.work.output.value = first && test $LOOP_PREV.outerWork.output = outer-first',
@@ -306,6 +306,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       bodyNodes: [body, check],
       ctx: {
         ...options,
+        mutatesCheckout: true,
         workflowPack: undefined,
         inputs: makeInputScope(),
         providerLimitDeadline: createProviderLimitDeadlineResolver(),

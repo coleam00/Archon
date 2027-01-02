@@ -10,6 +10,7 @@ import type { IWorkflowStore } from './store';
  * once its implementation is read and found to write nothing.
  */
 export type WorkflowStoreReadMethod =
+  | 'canBeShared'
   | 'countRuns'
   | 'findAdoptingRuns'
   | 'findChildRuns'
@@ -41,7 +42,6 @@ export type WorkflowStoreReadMethod =
   | 'listAllHeldItemStarts'
   | 'listAttentionClaims'
   | 'listAttentionQueueRows'
-  | 'listAttentionWaitStarts'
   | 'listDrainableStarts'
   | 'listDueWorkflowContinuations'
   | 'listEndedRuns'
@@ -71,6 +71,7 @@ export type WorkflowStoreReadMethod =
   | 'listRuns'
   | 'listSkippedItemStarts'
   | 'listStartsNotPrepared'
+  | 'listStartsWithoutRun'
   | 'listStateDocuments'
   | 'listStateRevisions'
   | 'listStoppedItemRuns'
@@ -81,6 +82,7 @@ export type WorkflowStoreReadMethod =
   | 'openRestarts'
   | 'listUsageHistories'
   | 'listUsageLimitedStarts'
+  | 'listWaitStarts'
   | 'listWithdrawnItemStarts'
   | 'listWorkflowEvents'
   | 'listWorkflowNoticeRows'

@@ -160,9 +160,8 @@ describe('dagNodeSchema — ExecNode', () => {
     command: { command: 'review' },
     prompt: { prompt: 'Review this.' },
     bash: { bash: 'echo hi' },
-    loop: { loop: { prompt: 'Review this.', until_bash: 'false', max_iterations: 1 } },
-    loop_group: {
-      loop_group: {
+    loop: {
+      loop: {
         until_bash: 'false',
         max_iterations: 1,
         nodes: [{ id: 'review', prompt: 'Review this.' }],
@@ -256,7 +255,7 @@ describe('dagNodeSchema — ExecNode', () => {
     );
     expect(untilBashError.issues[0]?.path).toEqual(['until_bash']);
     expect(untilBashError.issues[0]?.message).toBe(
-      "is only honoured inside 'loop:' or 'loop_group:'; at the top level nothing reads it."
+      "is only honoured inside 'loop:'; at the top level nothing reads it."
     );
 
     const misplacedOnLoop = dagNodeSchema.safeParse({

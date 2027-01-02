@@ -18,7 +18,7 @@ import {
 import { migrateColumns } from './sqlite-migrations';
 import { prepareAll, prepareGet } from './sqlite-statements';
 import { isSqliteBusy, retryWhileBusy, retryWhileBusySync } from './sqlite-busy';
-import { configureConnection } from './sqlite-connection';
+import { openForWriting } from './sqlite-connection';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -104,8 +104,7 @@ export class SqliteAdapter implements IDatabase {
       mkdirSync(dir, { recursive: true });
     }
 
-    this.db = new Database(dbPath);
-    configureConnection(this.db);
+    this.db = openForWriting(dbPath);
 
     // Initialize schema if needed
     try {
@@ -623,7 +622,9 @@ export class SqliteAdapter implements IDatabase {
         item_id TEXT REFERENCES remote_agent_items(id),
         completed_outcome TEXT,
         files_retired_at TEXT,
-        owner_seen_at TEXT
+        owner_seen_at TEXT,
+        tracker_settled_end TEXT,
+        push_settled_end TEXT
       );
 
       -- The durable thing runs are about; see migrations/000_combined.sql.
@@ -809,7 +810,8 @@ export class SqliteAdapter implements IDatabase {
         subject_kind TEXT,
         subject_number INTEGER,
         about_kind TEXT NOT NULL DEFAULT 'commit',
-        since_commit TEXT
+        since_commit TEXT,
+        cannot_end_reason TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_item_waits_open ON remote_agent_item_waits(workflow_name, event, about) WHERE closed_as IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_waits_run_id ON remote_agent_item_waits(run_id);
@@ -966,7 +968,7 @@ export class SqliteAdapter implements IDatabase {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
         ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
-      -- What the forge last said of an awaited pull request; see migrations/000_combined.sql.
+      -- What the forge last said of a pull request read without a run; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
         pull_request TEXT PRIMARY KEY,
         url TEXT,

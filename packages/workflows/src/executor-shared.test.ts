@@ -8,7 +8,6 @@ import { redactSubprocessError, runSubprocess, type RawSubprocessRejection } fro
 import type { NodeOutput } from './schemas';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import {
-  describeUnmetCompletion,
   isInlineScript,
   formatSubprocessFailure,
   formatHostSpawnFailure,
@@ -595,22 +594,6 @@ describe('typed provider failures decide retry — #3520', () => {
       config: 'fatal',
       outcome_unknown: 'fatal',
     });
-  });
-});
-
-describe('describeUnmetCompletion', () => {
-  // The max-iterations failure message for both loop variants, so the two executors
-  // describe the same loop identically.
-  it('names the check when only until_bash is declared', () => {
-    expect(describeUnmetCompletion({ until_bash: 'bun run test' })).toBe(
-      "without a passing 'until_bash' check"
-    );
-  });
-
-  it('names both when both are declared', () => {
-    expect(describeUnmetCompletion({ until_bash: 'test -f x', until_field: 'done' })).toBe(
-      "without a passing 'until_bash' check or 'done' ever being true"
-    );
   });
 });
 

@@ -16,8 +16,9 @@ const literalVariablesIn = (text: string): string[] =>
   LITERAL_VARIABLES.filter(name => new RegExp(`\\$${name}(?!\\w|\\.output)`).test(text));
 
 /**
- * Each workflow variable a wait's question or a label names and does not fill. A warning: the
- * run works, and the person asked reads the variable's name where its value was meant.
+ * Each workflow variable a wait's question, a label or a named file's path names and does not fill. A warning: the
+ * run works, and the person asked reads the variable's name where its value was meant, or a
+ * named file is reported missing.
  */
 export function validateWaitQuestion(validation: ResourceValidation, node: DagNode): void {
   if (!isWaitNode(node)) return;
@@ -29,6 +30,11 @@ export function validateWaitQuestion(validation: ResourceValidation, node: DagNo
       field: 'wait.labels',
       where: `label '${key}'`,
       text,
+    })),
+    ...(Array.isArray(condition.artifacts) ? condition.artifacts : []).map(({ path }) => ({
+      field: 'wait.artifacts',
+      where: `the path '${path}'`,
+      text: path,
     })),
   ];
   for (const { field, where, text } of texts)

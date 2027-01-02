@@ -48,6 +48,7 @@ import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './stor
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type { IEndedRunStore } from './run-ended-list';
+import type { IWaitStartStore } from './store/wait-starts';
 import type { IRunListStore } from './run-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
@@ -88,6 +89,7 @@ export * from './store/projects';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
+export * from './store/wait-starts';
 export type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
@@ -121,14 +123,6 @@ export interface IRunTreeStore {
    * guard (reject a child whose target name is already an ancestor).
    */
   getRunAncestry(runId: string): Promise<WorkflowRun[]>;
-}
-
-/** One attention wait as its `wait_started` row recorded it. */
-export interface AttentionWaitStart {
-  runId: string;
-  startedAt: string;
-  /** The row's raw `data`: its labels and ask record, as far as the row recorded them. */
-  data: Record<string, unknown>;
 }
 
 /** One `workflow_notice` row as recorded. */
@@ -196,6 +190,7 @@ export interface IWorkflowStore
     IUsageHistoryStore,
     IWorkflowEventFeed,
     IEndedRunStore,
+    IWaitStartStore,
     IRunListStore,
     IAttentionClaimStore {
   setToolCallAttention(
@@ -249,8 +244,8 @@ export interface IWorkflowStore
     input: { rulingId: string } & ItemAct
   ): Promise<import('./schemas/item-ruling').ItemRulingWritten>;
   /**
-   * The newest end on an item while no step on it is live or started or resumed since, or
-   * null. Runs only: readers call `readHoldingItemEnd`, which adds `listItemStarts`. An
+   * The newest end on an item while it holds, or null: no step on the item is live, queued, or
+   * started or resumed since. An observer opens nothing, nor does a start not yet prepared. An
    * unreadable row is reported, not thrown.
    */
   getHoldingItemEnd(
@@ -447,10 +442,15 @@ export interface IWorkflowStore
    */
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
+   * Record why open wait `waitId` cannot end at the moment (`StoredItemWait.cannotEndReason`), or
+   * null when it can. Changes nothing on a wait that closed meanwhile.
+   */
+  recordItemWaitReason(waitId: string, reason: string | null): Promise<void>;
+  /**
    * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
    * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
-   * while the item stands at it and nothing moves the item. And every run that failed with stop reason
-   * `outcome_unknown`, until resumed or abandoned. `scope` keeps only those it covers, in order.
+   * while the item stands at it and nothing moves it. And every `outcome_unknown` failure until resumed
+   * or abandoned. `scope` keeps those it covers, in order; without it, a merged item may list failures only.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
@@ -572,16 +572,6 @@ export interface IWorkflowStore
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
-   * Return at most `limit` due continuations, defaulting to 25: time and usage-limit waits past
-   * their deadline, usage limits a credential switch released, signaled event waits with a pause
-   * id, due quota resumes, attention waits answered (`answeredPauseContinuation`) or past their
-   * deadline (`overduePause`), and runs with an unreadable source (`readSourceRelease`). Timed
-   * ones earliest first, answered pauses after.
-   * A run refused for capacity (`readCapacityWait`) is due only while no other run keeps it out of
-   * its slot (`resumeRunHolder`). When the slots cannot be read it is due, and its claim decides.
-   */
-  listDueWorkflowContinuations(now: Date, limit?: number): Promise<WorkflowRun[]>;
-  /**
    * Back off only the unchanged wait, quota, answered or source occurrence; a stale cursor writes
    * nothing. The same write records `refused` as why the run was not continued, or clears an
    * earlier record when the caller gives none.
@@ -630,12 +620,6 @@ export interface IWorkflowStore
    * names. `@archon/workflows/attention-queue` builds items from readable rows.
    */
   listAttentionQueueRows(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
-  /**
-   * The `wait_started` row of every attention wait on the install, open or answered,
-   * oldest first, for runs that still exist. Rows are raw: `countAttentionWaitStarts`
-   * decides which count.
-   */
-  listAttentionWaitStarts(): Promise<AttentionWaitStart[]>;
   /**
    * Every `workflow_notice` row on the install, oldest first, for runs that still exist;
    * a run's rows of one moment stay in the order it emitted them.

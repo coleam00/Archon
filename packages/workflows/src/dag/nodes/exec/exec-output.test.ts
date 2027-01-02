@@ -296,7 +296,11 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     const node = dagNodeSchema.parse({
       id: 'my-loop',
       timeout: 600_000,
-      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
+      loop: {
+        until_bash: 'true',
+        max_iterations: 1,
+        nodes: [{ id: 'step', prompt: 'Do a task.' }],
+      },
     });
 
     const execSpy = spyOnExec();
@@ -325,7 +329,11 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
   it('passes no deadline when a loop node declares no timeout', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-loop-no-timeout',
-      loop: { prompt: 'Do a task.', until_bash: 'true', max_iterations: 1 },
+      loop: {
+        until_bash: 'true',
+        max_iterations: 1,
+        nodes: [{ id: 'step', prompt: 'Do a task.' }],
+      },
     });
 
     const execSpy = spyOnExec();
@@ -353,11 +361,11 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
 
   // The loop_group predicate call site (groupBashPath). The body node is AI-only (prompt),
   // not bash, so the ONLY node command here is the until_bash invocation itself.
-  it('applies the node timeout to a loop_group until_bash subprocess', async () => {
+  it('applies the node timeout to a loop until_bash subprocess', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-group',
       timeout: 600_000,
-      loop_group: {
+      loop: {
         until_bash: 'true',
         max_iterations: 1,
         nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
@@ -393,10 +401,10 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     ['bash node', { id: 'b', bash: 'echo UNDECLARED' }],
     ['script node', { id: 's', script: 'console.log("UNDECLARED")', runtime: 'bun' }],
     [
-      'loop_group until_bash',
+      'loop until_bash',
       {
         id: 'g',
-        loop_group: {
+        loop: {
           until_bash: 'echo UNDECLARED',
           max_iterations: 1,
           nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
@@ -1040,60 +1048,6 @@ describe('retained exec output', () => {
     expect((consumerEvent?.[0].data as { node_output: string }).node_output).toBe(
       String(paddingBytes + 8)
     );
-  });
-
-  it('retains an until_bash probe per iteration it runs in', async () => {
-    // The probe is exactly the case the hand-rolled substitute could not cover: a
-    // non-zero exit is TOLERATED ("not done yet"), so nothing else in the run records
-    // why the loop kept going.
-    const logDir = join(testDir, 'until-bash-logs');
-    const counterPath = join(testDir, 'iterations');
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'working' };
-      yield { type: 'result', sessionId: 's-1' };
-    });
-    const workflowRun = makeWorkflowRun('retain-until-bash');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        conversationId: 'conv-retained-probe',
-        cwd: testDir,
-        workflow: {
-          name: 'retain-until-bash',
-          nodes: [
-            {
-              id: 'poll',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Keep working.',
-                max_iterations: 2,
-                // Iteration 1 prints and exits 1 (keep looping); iteration 2 exits 0.
-                until_bash: `printf 'x' >> ${JSON.stringify(counterPath)}; printf 'checked\\n'; printf 'not ready\\n' >&2; test "$(wc -c < ${JSON.stringify(counterPath)} | tr -d ' ')" -ge 2`,
-              },
-            },
-          ],
-        },
-        workflowRun,
-        artifactsDir: join(testDir, 'until-bash-artifacts'),
-        stateDir: join(testDir, 'until-bash-state'),
-        logDir,
-      })
-    );
-
-    const rows = await readTranscript(logDir, workflowRun.id);
-    const probeRows = rows.filter(candidate => candidate.type === 'exec_output');
-    expect(probeRows.map(row => row.step)).toEqual(['poll-iteration-1', 'poll-iteration-2']);
-    for (const row of probeRows) {
-      expect(row.content).toBe('<until_bash>');
-      expect(row.stdout_tail).toBe('checked');
-      expect(row.stderr_tail).toBe('not ready');
-    }
-    // The tolerated non-zero exit is retained as such, not flattened into the success
-    // shape — that difference IS the answer to "why did the loop run again?".
-    expect(probeRows[0].exit_code).toBe(1);
-    expect(probeRows[1].exit_code).toBe(0);
   });
 
   it("retains a loop_group's until_bash probe under the group's own iteration key", async () => {

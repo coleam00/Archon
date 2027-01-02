@@ -1,4 +1,6 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
@@ -54,14 +56,15 @@ export function pendingDurableWait(run: WorkflowRun): DurableWaitCursor | undefi
 export const WAIT_CONTINUATION_POLL_MS = 5_000;
 
 /**
- * Whether the store lists `run` as due for a wake pass now. It owns that rule, including when a
- * refused continuation may be tried again.
+ * Whether a wake pass on this host would take `run` now (`eligibleDueContinuations`), including
+ * when a refused continuation may be tried again.
  */
 export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise<boolean> {
   try {
     // The whole list: this run could sit past the default page. `Date.now()` is the clock the
     // callers judge the wait's deadline by.
-    const due = await host.deps.store.listDueWorkflowContinuations(
+    const due = await eligibleDueContinuations(
+      host.deps.store,
       new Date(Date.now()),
       Number.MAX_SAFE_INTEGER
     );
@@ -70,6 +73,9 @@ export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise
     // This process may be the run's only waker, so a failed read must not end its wait. The next
     // poll asks again.
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.due_continuations_read_failed');
+    tellOperator(
+      `Could not read which waiting runs are due, and will look again: ${(error as Error).message}`
+    );
     return false;
   }
 }

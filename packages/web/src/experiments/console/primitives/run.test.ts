@@ -14,8 +14,9 @@ import {
   detailRun,
   listedRun,
   type ListedRun,
+  withTokens,
 } from './run.test-fixtures';
-import { runStatusLabel } from '../lib/run-status';
+import { operatorPauseHint, runStatusLabel } from '../lib/run-status';
 
 describe('runDetailPath', () => {
   test('uses the projectless route for unassigned runs, encoding the run id', () => {
@@ -243,6 +244,22 @@ describe('a run read from the server — cost', () => {
       usd: null,
       state: 'unknown',
       gaps: [{ reason: 'total_unavailable' }],
+      cost: 'not_reported',
+    },
+    {
+      name: 'a run cancelled before any step ran',
+      status: 'cancelled',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'total_unavailable' }],
+      cost: null,
+    },
+    {
+      name: 'a run that still runs and has no cost yet',
+      status: 'running',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'run_not_ended' }],
       cost: null,
     },
   ] as const)(
@@ -253,6 +270,42 @@ describe('a run read from the server — cost', () => {
       ).toEqual(cost);
     }
   );
+});
+
+describe('a run read from the server — tokens', () => {
+  const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
+  const counts = { input: 1_200_000, output: 30_000 };
+  const notEnded = [{ reason: 'run_not_ended' }] as const;
+
+  test.each([
+    {
+      name: 'an ended run that knows its tokens and no cost',
+      status: 'completed',
+      usage: withTokens(noCost, counts, 'complete'),
+      cost: 'not_reported',
+      tokens: { ...counts, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run without a token total',
+      status: 'completed',
+      usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      cost: 'not_reported',
+      tokens: 'not_reported',
+    },
+    {
+      name: 'a run that still runs and has no figures yet',
+      status: 'running',
+      usage: withTokens(costReport(null, 'unknown', notEnded), null, 'unknown', notEnded),
+      cost: null,
+      tokens: null,
+    },
+  ] as const)('$name', ({ status, usage, cost, tokens }) => {
+    expect(toDetailRun(detailRun({ status, usage }))).toMatchObject({ cost, tokens });
+  });
+
+  test('a list row has none, and says nothing of a cost it does not store', () => {
+    expect(toListedRun(listedRun())).toMatchObject({ cost: null, tokens: null });
+  });
 });
 
 describe('a run read from the server — operator pause', () => {
@@ -272,6 +325,7 @@ describe('a run read from the server — operator pause', () => {
             fromRun: null,
           },
           pausedAt: '2026-10-05T10:01:00Z',
+          who: 'cli',
         },
         metadata: {
           wait: {
@@ -375,7 +429,7 @@ describe('a run read from the server — durable wait', () => {
         message: 'Re-run CI, then resume.',
         answer: { decision: 'a', text: '' },
       },
-      label: 'Answered, continuing',
+      label: 'Answered',
     },
     {
       // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
@@ -448,6 +502,7 @@ describe('a run read from the server — durable wait', () => {
       },
       expected: {
         nodeId: 'recover-ci.pause',
+        loopPath: [{ groupId: 'recover-ci', iteration: 14 }],
         kind: 'attention',
         waitingSince,
         message: 'Re-run CI, then resume.',
@@ -497,11 +552,46 @@ test('an operator pause reads as one, not as a wait for approval', () => {
       id: 'r1',
       workflow_name: 'durable-wait',
       status: 'paused',
-      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      operator_pause: {
+        state: 'paused',
+        requested,
+        who: 'cli',
+        pausedAt: '2026-08-25T09:01:00.000Z',
+      },
       attention: null,
     })
   );
   expect(runStatusLabel(r)).toBe('Paused by operator');
+});
+
+test('an operator pause names who the server says asked, and how to resume once paused', () => {
+  const hint = (state: 'requested' | 'paused'): string | null =>
+    operatorPauseHint(
+      toListedRun(
+        listedRun({
+          id: 'r1',
+          workflow_name: 'deliver',
+          status: state === 'paused' ? 'paused' : 'running',
+          operator_pause: {
+            state,
+            requested: {
+              by: { declared: 'alice' },
+              byProof: 'token',
+              via: 'cli',
+              at: '2026-08-25T09:00:00.000Z',
+              fromRun: null,
+            },
+            pausedAt: state === 'paused' ? '2026-08-25T09:01:00.000Z' : null,
+            who: 'the served name',
+          },
+        })
+      )
+    );
+  const resume = 'archon workflow resume --run r1';
+  expect(hint('requested')).toContain('the served name');
+  expect(hint('requested')).not.toContain(resume);
+  expect(hint('paused')).toContain('the served name');
+  expect(hint('paused')).toContain(resume);
 });
 
 describe('stop reason', () => {
@@ -606,7 +696,7 @@ test('running advisories are normalized through API metadata and disappear for t
     runStatusLabel({
       ...live,
       ownerObservation: 'unreachable',
-      operatorPause: { state: 'requested', requested, pausedAt: null },
+      operatorPause: { state: 'requested', requested, who: 'cli', pausedAt: null },
     })
   ).toBe('Running · owner not answering');
   expect(
@@ -627,6 +717,21 @@ describe('a run waiting to start', () => {
     const started = toListedRun(listedRun({ id: 'r', workflow_name: 'build', status: 'running' }));
     expect(runStatusLabel(started)).toBe('Running');
   });
+
+  // A setup that has begun has its own words, and is still not running work.
+  test.each(['starting', 'unknown', 'unowned'] as const)(
+    'with an executor the server finds %s, it is never live',
+    async state => {
+      const { isBeingSetUp, isRunLive, statusLabel } = await import('../lib/run-status');
+      const awaiting_execution = { requestId: 'p', hostId: 'mini', state, executor: null };
+      const run = toListedRun(
+        listedRun({ id: 'p', workflow_name: 'build', status: 'pending', awaiting_execution })
+      );
+      expect(isBeingSetUp(run)).toBe(state !== 'unowned');
+      expect(runStatusLabel(run) === statusLabel.pending).toBe(state === 'unowned');
+      expect(isRunLive(run)).toBe(false);
+    }
+  );
 
   // A cancelled or failed start may keep the record; only a pending run's counts.
   test('reads what it waits for only while it is pending', () => {

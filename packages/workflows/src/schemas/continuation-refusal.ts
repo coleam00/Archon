@@ -16,14 +16,20 @@ export const CONTINUATION_REFUSED_METADATA_KEY = 'continuation_refused';
 /**
  * The refusals an operator is shown: the run's user lacks a connection its workflow requires, git
  * does not link the run's worktree to its project's repository, the run's AI configuration or login
- * cannot be used, or the run's directory was not found on the host that tried. That directory can also come back without the operator (another
- * host has it, a disk is mounted again), so like the others it is retried, never given up on.
+ * cannot be used, this version no longer loads the workflow the run started with (only an abandon
+ * and a new start help then), the run's directory was not found on the host that tried, or its
+ * workflow files were not and it does not say which machine has them. The directory can also come
+ * back without the operator (another host has it, a disk is mounted again), and another machine may
+ * have the files or an Archon version that loads them, so all of these are retried, never given up
+ * on.
  */
 export const continuationRefusalReasonSchema = z.enum([
   'requirement_unmet',
   'checkout_unlinked',
   'ai_not_ready',
   'checkout_missing',
+  'workflow_not_loadable',
+  'source_home_unknown',
 ]);
 export type ContinuationRefusalReason = z.infer<typeof continuationRefusalReasonSchema>;
 

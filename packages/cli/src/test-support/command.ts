@@ -136,7 +136,7 @@ export async function captureWorkflowCommand(
       '@archon/core/providers/register-host-providers'
     );
     const { clearRegistry } = await import('@archon/providers');
-    const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
+    const { registerGitHubAppAuthProvider } = await import('@archon/core/github-auth/process-app');
     const { createCliWorkflowHost } = await import('../utils/workflow-host');
     setPlatformPolicies(defaultPlatformPolicies);
     clearRegistry();

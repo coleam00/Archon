@@ -25,7 +25,7 @@ What a workflow or node sets itself (`provider:`, `model:`, `effort:`) wins over
 
 **Some variables beat the files:** `BOT_DISPLAY_NAME` beats `botName` (`GITHUB_BOT_MENTION` beats both for the GitHub mention), `MAX_CONCURRENT_CONVERSATIONS` beats `concurrency.maxConversations`, and `SLACK_STREAMING_MODE` beats `streaming.slack`.
 
-`archon project config <project>` shows the merged assistants, tiers and aliases of one project, the names of its variables, and the base branch its settings name with where it comes from, without secrets.
+`archon project config <project>` shows the merged assistants, tiers and aliases of one project, the names of its variables, and the base branch its settings name with where it comes from, without secrets. `archon pack graph <pack>` shows the result for a pack's registered rules: the model each alias runs on, and which of these layers set it.
 
 ## The install's file
 
@@ -82,7 +82,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `retention.days` | install | How long ended runs keep their files. Default 14; `false` keeps them |
 | `streaming.slack` | install | `batch` (default) or `stream` |
 | `attentionNotices`, `itemTracker` | install | [Notifications](/guides/notifications/) |
-| `githubApp.tokenRepositories` | install | [Which repositories a run's token reaches](/adapters/github-app-setup/) |
+| `githubApp.tokenRepositories` | install | [Which repositories a token reaches, in runs and in chat](/adapters/github-app-setup/) |
 | `forge` | install | [Forge plugins and hosts](/reference/forge/) |
 | `chat.plugins` | install | Chat plugins run from a command |
 | `botName` | install | The @mention the GitHub bot answers to |

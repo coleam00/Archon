@@ -126,8 +126,11 @@ function priorFate(
     return 'replay_failure';
   }
   if (!prior.completedNodes.has(node.id) || node.always_run) return 'run';
-  if (!depsFixed || (readComposedMeta(node)?.boundaries?.length ?? 0) > 0) return 'may_run';
-  // The node has no include boundary, so its boundary decision is `run`.
+  const gated = (readComposedMeta(node)?.boundaries ?? []).some(
+    boundary => boundary.dependsOn.length > 0 || boundary.when !== undefined
+  );
+  if (!depsFixed || gated) return 'may_run';
+  // No include around the node has a dependency or a `when:`, so its boundary decision is `run`.
   const fate = priorSuccessFate(
     node,
     { decision: 'run' },

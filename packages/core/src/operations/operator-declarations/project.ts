@@ -120,7 +120,8 @@ export const projectDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Move a registered project to another checkout path',
+      summary:
+        'Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect',
       failure: 'Failed to move the project',
     },
   },
@@ -162,7 +163,7 @@ export const projectDeclarations = declareOperations({
     permission: 'admin',
     readOnly: false,
     deletes:
-      'The worktrees of the project, with the git-ignored files in them, its registration and its stored env vars. A worktree with uncommitted changes keeps the project.\nFor a project Archon cloned, the whole clone: uncommitted files, unpushed commits and local branches. A directory registered in place is kept, and the result names its path. A repository registered at the exact folder Archon would clone it into counts as the clone.\nWith force: also checkouts that a run, a waiting start or an open ask still holds, and any checkout of another project inside the clone.',
+      "The worktrees of the project, with the git-ignored files in them, its registration and its stored env vars. A worktree with uncommitted changes keeps the project. When the project's own folder is gone, worktree folders stay on disk and the result names them.\nFor a project Archon cloned, the whole clone: uncommitted files, unpushed commits and local branches. A directory registered in place is kept, and the result names its path. A repository registered at the exact folder Archon would clone it into counts as the clone.\nLogs, artifacts and state are kept, and the result names their folder.\nWith force: also checkouts that a run, a waiting start or an open ask still holds, and any checkout of another project inside the clone.",
     cli: {
       input: {
         project: {

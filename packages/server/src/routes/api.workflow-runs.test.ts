@@ -48,6 +48,7 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
+import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
 import { tmpdir } from 'os';
@@ -166,6 +167,52 @@ describe('workflow run API event wait ref', () => {
     for (const wire of serialized(paused)) expect(wire.event_wait_ref).toBe(`${paused.id}:pause-1`);
     for (const wire of serialized(MOCK_RUNNING_RUN)) expect(wire.event_wait_ref).toBeNull();
   });
+});
+
+describe('workflow run API operator pause', () => {
+  const at = '2026-10-15T09:00:00.000Z';
+  test.each([
+    {
+      state: 'requested',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        metadata: {
+          operator_pause: {
+            requested: { by: { declared: 'alice' }, byProof: 'token', via: 'cli', at },
+          },
+        },
+      },
+      names: ['alice', 'token', 'cli'],
+    },
+    {
+      state: 'paused',
+      run: {
+        ...MOCK_RUNNING_RUN,
+        status: 'paused',
+        metadata: {
+          pause_cause: 'operator',
+          operator_pause: { requested: { via: 'web', at }, pausedAt: '2026-10-15T09:01:00.000Z' },
+        },
+      },
+      names: ['web'],
+    },
+  ] as const)(
+    'the run API serves who asked for a $state pause as the engine describes it',
+    ({ state, run, names }) => {
+      const pause = operatorPause(run);
+      if (pause === null) throw new Error('the fixture is not in an operator pause');
+      const dashboardRun = makeDashboardWorkflowRun(run);
+      for (const wire of [
+        apiWorkflowRunSchema.parse(toApiWorkflowRun(run)),
+        apiDashboardWorkflowRunSchema.parse(toApiDashboardWorkflowRun(dashboardRun, null, null)),
+      ]) {
+        expect(wire.operator_pause?.state).toBe(state);
+        const who = wire.operator_pause?.who ?? '';
+        for (const name of names) expect(who).toContain(name);
+        expect(describeOperatorPause(pause)).toContain(who);
+      }
+    }
+  );
 });
 
 describe('workflow run API displayed outcome', () => {
@@ -1405,6 +1452,22 @@ describe('GET /api/dashboard/runs', () => {
     });
     expect(body.total).toBe(result.total);
     expect(body.counts).toEqual(result.counts);
+  });
+
+  test('serves what failed a run that could not launch, and null for any other failure', async () => {
+    const failed = (reason: string) =>
+      makeDashboardWorkflowRun({
+        ...MOCK_COMPLETED_RUN,
+        status: 'failed',
+        metadata: { error: 'postCreate exited 3', stop_reason: { reason } },
+      });
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({ runs: [failed('launch_failed'), failed('outcome_unknown')] })
+    );
+    const body = z
+      .object({ runs: z.array(listedWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(run => run.launch_error)).toEqual(['postCreate exited 3', null]);
   });
 
   test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {

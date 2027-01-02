@@ -106,7 +106,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         },
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 2,
             nodes: [
@@ -580,8 +580,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       nodes: [
         { id: '__proto__', prompt: 'prototype' },
         { id: 'constructor', prompt: 'constructor' },
-        { id: 'first', loop_group: body() },
-        { id: 'second', loop_group: body() },
+        { id: 'first', loop: body() },
+        { id: 'second', loop: body() },
       ],
     });
     const directory = temporaryDirectory();
@@ -629,9 +629,9 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'retained-shared-candidate',
       nodes: [
-        { id: 'first', loop_group: body(['A', 'B']) },
-        { id: 'second', loop_group: body(['B', 'A', 'C']) },
-        { id: 'third', loop_group: body(['C', 'B']) },
+        { id: 'first', loop: body(['A', 'B']) },
+        { id: 'second', loop: body(['B', 'A', 'C']) },
+        { id: 'third', loop: body(['C', 'B']) },
       ],
     });
 
@@ -665,8 +665,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     const workflow = makeTestWorkflow({
       name: 'incompatible-stub-keys',
       nodes: [
-        { id: 'first', loop_group: body('first') },
-        { id: 'second', loop_group: body('second') },
+        { id: 'first', loop: body('first') },
+        { id: 'second', loop: body('second') },
       ],
     });
 
@@ -848,43 +848,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(strict.missingStubs).toEqual(['one__step-1', 'three__step-1']);
   });
 
-  test('defaults loops to completion and still executes code under execCode', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'default-loop-stubs',
-      nodes: [
-        {
-          id: 'field',
-          loop: { prompt: 'work', until_field: 'done', max_iterations: 2 },
-          output_format: {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          },
-        },
-        { id: 'code', bash: 'printf live', depends_on: ['field'] },
-      ],
-    });
-
-    const scaffold = await createDryRunStubScaffold(workflow);
-    const result = await dryRunWorkflow({
-      workflow,
-      defaultStubs: true,
-      execCode: true,
-    });
-
-    expect(scaffold).toEqual({ field: { done: true }, code: 'TODO' });
-    expect(result.outcome).toBe('completed');
-    expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
-      "'done' is true"
-    );
-    expect(result.trace.find(entry => entry.nodeId === 'code')).toMatchObject({
-      state: 'completed',
-      reason: 'executed locally',
-      output: 'live',
-    });
-  });
-
-  test.each(['agent', 'exec', 'loop'] as const)(
+  test.each(['agent', 'exec'] as const)(
     'hydrates canonical string output through authored and generated routes for %s',
     async kind => {
       const workflow = (trigger_rule?: 'all_done') =>
@@ -893,11 +857,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
           nodes: [
             {
               id: 'result',
-              ...(kind === 'loop'
-                ? { loop: { prompt: 'Result', until_bash: 'true', max_iterations: 1 } }
-                : kind === 'exec'
-                  ? { bash: 'echo unused' }
-                  : { prompt: 'Result' }),
+              ...(kind === 'exec' ? { bash: 'echo unused' } : { prompt: 'Result' }),
               ...(trigger_rule === undefined ? {} : { trigger_rule }),
               output_format: { type: 'string', enum: ['DONE'] },
             },
@@ -915,9 +875,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
         expect(result).toMatchObject({ outcome: 'completed', authoredOutcome: null });
         expect(result.trace[0]?.output).toBe('DONE');
         expect(result.summary).toBe('DONE');
-        if (kind === 'loop') {
-          expect(result.trace[0]?.reason).toContain('assumed complete');
-        }
       }
     }
   );

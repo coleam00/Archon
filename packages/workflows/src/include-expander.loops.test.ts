@@ -20,7 +20,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
       {
         id: 'lg',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 3,
           nodes: [
@@ -45,13 +45,13 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     expect(inlinePrompt(body)).toBe('prev=$LOOP_PREV.inner.output outer=$rev__seed.output');
   });
 
-  test('a loop_group body id shadowing a parent top-level id is rejected', () => {
+  test('a loop body id shadowing a parent top-level id is rejected', () => {
     const block = wf('lgblk', [
       { id: 'seed', bash: 'echo seed' },
       {
         id: 'lg',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 2,
           nodes: [{ id: 'clash', prompt: 'work', depends_on: [] }],
@@ -94,12 +94,12 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
       {
         until_bash: 'true',
         max_iterations: 2,
-        nodes: [{ id: 'deeper', loop_group: readsOutput }],
+        nodes: [{ id: 'deeper', loop: readsOutput }],
       },
     ],
   ])("a caller's include id cannot capture %s to a block's own body node", (_reads, group) => {
     const talk = wf('talk', [{ id: 'chat', prompt: 'hello' }]);
-    const block = wf('b', [{ id: 'lg', loop_group: group }]);
+    const block = wf('b', [{ id: 'lg', loop: group }]);
     const parent = wf('parent', [
       { id: 'local', include: 'talk' },
       { id: 'b', include: 'b', depends_on: ['local'] },
@@ -117,7 +117,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     const block = wf('b', [
       {
         id: 'lg',
-        loop_group: {
+        loop: {
           until_bash: 'test "$local.output" = done',
           max_iterations: 2,
           nodes: [
@@ -146,7 +146,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
   });
 });
 
-describe('expandWorkflowIncludes — loop_group body composition (#2623)', () => {
+describe('expandWorkflowIncludes — loop body composition (#2623)', () => {
   test('expands a body include in local scope and binds completion to its declared return', () => {
     const block: WorkflowDefinition = {
       ...wf('review-block', [
@@ -172,7 +172,7 @@ describe('expandWorkflowIncludes — loop_group body composition (#2623)', () =>
     const parent = wf('parent', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'test "$review.output.done" = true || test -n "$LOOP_PREV.review.output"',
           max_iterations: 3,
           nodes: [
@@ -231,7 +231,7 @@ describe('expandWorkflowIncludes — loop_group body composition (#2623)', () =>
     const parent = wf('parent', [
       {
         id: 'outer',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [
@@ -239,7 +239,7 @@ describe('expandWorkflowIncludes — loop_group body composition (#2623)', () =>
             { id: 'second', include: 'block', depends_on: ['first'] },
             {
               id: 'inner',
-              loop_group: {
+              loop: {
                 until_bash: 'test -n "$third.output"',
                 max_iterations: 1,
                 nodes: [{ id: 'third', include: 'block' }],
@@ -274,7 +274,7 @@ describe('expandWorkflowIncludes — loop_group body composition (#2623)', () =>
     const parent = wf('parent', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'missing', include: 'does-not-exist' }],
@@ -298,7 +298,7 @@ describe('named loop owner ancestry after composition', () => {
       {
         id: 'corrections',
         depends_on: ['implement'],
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 2,
           nodes: [{ id: 'owner', prompt: 'Correct', context: { resume: 'implement' } }],

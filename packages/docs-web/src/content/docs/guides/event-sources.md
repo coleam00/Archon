@@ -9,7 +9,7 @@ sidebar:
   order: 23
 ---
 
-An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can receive webhooks, or poll GitHub, which needs no public address.
+An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can poll GitHub, which needs no public address, and receive webhooks.
 
 If a pack declares its event rules, write no files: [register the pack](/guides/triggers/#register-a-packs-rules).
 
@@ -75,7 +75,7 @@ archon trigger check
 - `item` puts the run on the item `issue-<number>`, so all work on one issue is together.
 - `labellers` limits who can start work with a label. Without it, anyone who may label in the repository can. It does nothing for rules on other events.
 
-Polling runs inside a watcher, which is the same process as a [waker](/guides/starts/#who-starts-the-work): `archon serve`, or the job that `archon workflow wake schedule install` installs. It reads GitHub with the credential that `archon forge` uses. Polls spend that credential's rate limit, which your other GitHub calls share. If you poll many labels, use a longer interval; 15 seconds is the shortest.
+Polling runs inside a watcher, which is the same process as a [waker](/guides/starts/#who-starts-the-work): `archon serve`, or the job that `archon workflow wake schedule install` installs. It reads GitHub with `GH_TOKEN` or `GITHUB_TOKEN`, then the login of `gh`, then the install's [GitHub App](/adapters/github-app-setup/#what-works-without-a-gh-login) if `gh` has no login for the host. Polls spend that credential's rate limit, which your other GitHub calls share. If you poll many labels, use a longer interval; 15 seconds is the shortest.
 
 ### What a poll starts, and what it does not
 
@@ -88,7 +88,9 @@ Polling runs inside a watcher, which is the same process as a [waker](/guides/st
 
 Webhooks are faster than polling, and some events arrive no other way.
 
-1. Give the server a [public address](/deployment/public-url/).
+There are two ways in. The [webhook address](/deployment/public-url/#the-webhook-address) of the watcher opens one narrow path and only makes a poll happen at once. Prefer it when the events you need are in the first four rows [below](#which-events-need-a-webhook). `archon serve` takes every event, but puts the server on the internet.
+
+1. For `archon serve`, give the server a [public address](/deployment/public-url/#1-add-a-login-first). For the webhook address, do step 2 and go on there.
 2. Put a secret in `~/.archon/.env`, for example as `WEBHOOK_SECRET`. Save `{ "version": 1, "host": "github.com", "webhookSecretEnv": "WEBHOOK_SECRET" }` as `github-config.json` and run `archon event source set github --config github-config.json`.
 3. Restart `archon serve`.
 4. In the repository's webhook settings on GitHub, use the URL `https://<your-host>/webhooks/sources/<sourceInstanceId>`, the content type `application/json` and the same secret.
@@ -130,13 +132,13 @@ This binding starts a review when a pull request is opened against `main`, whoev
 
 ### Which events need a webhook
 
-| Event | A poll can start it | A webhook alone can start it |
-|---|---|---|
-| A label is added (`label.changed`, `added`) | Yes | No |
-| An issue is opened (`issue.lifecycle`, `opened`) | Yes | No |
-| An item waits for a commit's or branch's checks (`checks.settled`, `branch.checks.settled`, `check.changed` with `wake`) | Yes | No |
-| An item waits for a review (`review.changed` with `wake`) | Yes | No |
-| Everything else: comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for | No | Yes |
+| Event | A poll can start it | The webhook address takes it | A webhook to `archon serve` alone can start it |
+|---|---|---|---|
+| A label is added (`label.changed`, `added`) | Yes | Yes | No |
+| An issue is opened (`issue.lifecycle`, `opened`) | Yes | Yes | No |
+| An item waits for a commit's or branch's checks (`checks.settled`, `branch.checks.settled`, `check.changed` with `wake`) | Yes | Yes | No |
+| An item waits for a review (`review.changed` with `wake`) | Yes | Yes | No |
+| Everything else: comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for | No | No | Yes |
 
 The first four are always decided by reading GitHub. A webhook only makes that read happen at once. A source that receives webhooks and has such a binding must therefore poll too, or that binding does not load. A slow poll is enough, and it also finds what a lost delivery missed:
 
@@ -309,7 +311,7 @@ done < "$poll_dir/items.jsonl"
 exit "$failed"
 ```
 
-One order that fails does not stop the orders after it; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
+One failed order does not stop the next; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
 
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
 

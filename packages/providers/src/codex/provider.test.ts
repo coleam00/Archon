@@ -121,6 +121,20 @@ function collabSpawn(status: CollabItem['status'], receiverThreadIds: string[] =
   };
 }
 
+/** `model/rerouted`: Codex moves a turn to another model. */
+function modelRerouted(toModel: string, threadId = THREAD_ID): ServerNotification {
+  return {
+    method: 'model/rerouted',
+    params: {
+      threadId,
+      turnId: TURN_ID,
+      fromModel: 'gpt-fake',
+      toModel,
+      reason: 'highRiskCyberActivity',
+    },
+  };
+}
+
 function resultOf(chunks: MessageChunk[]): Extract<MessageChunk, { type: 'result' }> {
   const results = chunks.filter(
     (c): c is Extract<MessageChunk, { type: 'result' }> => c.type === 'result'
@@ -886,8 +900,33 @@ describe('CodexProvider', () => {
           type: 'result',
           sessionId: THREAD_ID,
           tokens: { input: 120, output: 7, cacheRead: 100, cacheWrite: 3 },
+          resolvedModel: { id: 'gpt-fake' },
         },
       ]);
+    });
+
+    test.each([
+      ['new', undefined, false],
+      ['resumed', 'existing-thread', false],
+      ['forked', 'existing-thread', true],
+    ] as const)(
+      'a %s thread records the model Codex names, not the requested one',
+      async (_label, resumeId, forkSession) => {
+        const { provider } = providerWith({ model: 'gpt-answered' });
+        const chunks = await run(provider, { model: 'gpt-request', forkSession }, resumeId);
+        expect(resultOf(chunks).resolvedModel).toEqual({ id: 'gpt-answered' });
+      }
+    );
+
+    test('a turn moved to another model records the new one; a subagent’s move does not count', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          modelRerouted('gpt-rerouted'),
+          modelRerouted('gpt-child', 'child-thread'),
+          agentMessage('done'),
+        ],
+      });
+      expect(resultOf(chunks).resolvedModel).toEqual({ id: 'gpt-rerouted' });
     });
 
     // Snapshots recorded from `codex app-server` 0.160.0: a turn of three requests on a new
@@ -1208,6 +1247,7 @@ describe('CodexProvider', () => {
         ]
       );
       expect(results[1].sessionId).toBe(results[0].sessionId);
+      expect(results.map(r => r.resolvedModel?.id)).toEqual(['gpt-fake', 'gpt-fake']);
       expect(chunks.at(-1)).toEqual({ type: 'settled' });
     });
 
@@ -1389,21 +1429,55 @@ describe('CodexProvider', () => {
       expect(new Set(['existing-thread', ...ids]).size).toBe(3);
     });
 
-    test.each(['thread/fork', 'thread/resume'] as const)(
-      'a thread that %s refuses fails the turn with Codex’s words, without trying another way',
-      async method => {
+    describe.each(['thread/fork', 'thread/resume'] as const)('when Codex refuses %s', method => {
+      const refusal = { code: -32600, message: 'no rollout found for thread id x' };
+      const refused = async (script: FakeTurnScript) => {
         const { provider, server } = providerWith({
-          errors: { [method]: { code: -32600, message: 'no rollout found for thread id x' } },
+          ...script,
+          errors: { [method]: refusal, ...script.errors },
         });
         const result = resultOf(
           await run(provider, { forkSession: method === 'thread/fork' }, 'x')
         );
+        return { result, requests: server.processes[0].requests };
+      };
+
+      test('a thread in no list is reported gone, with Codex’s refusal as the failure', async () => {
+        const { result, requests } = await refused({});
+        expect(result.sessionNotFound).toBe(true);
         expect(result.failure?.class).toBe('unknown');
-        expect(result.failure?.evidence).toContain('no rollout found for thread id x');
+        expect(result.failure?.evidence).toContain(refusal.message);
         expect(result.resumed).toBeUndefined();
-        expect(server.processes[0].methods).toEqual(['initialize', method]);
-      }
-    );
+        expect(requests.map(r => r.method)).toEqual([
+          'initialize',
+          method,
+          'thread/list',
+          'thread/list',
+        ]);
+        // Codex's default filters leave out other sources, model providers and archived threads.
+        const lists = requests.slice(2).map(r => r.params);
+        expect(lists.map(params => params.archived)).toEqual([false, true]);
+        for (const params of lists) {
+          expect(params).toMatchObject({ includedThreadIds: ['x'], modelProviders: [] });
+          expect(params.sourceKinds).toContain('exec');
+        }
+      });
+
+      test.each<[string, FakeTurnScript]>([
+        ['is listed', { listedThreads: ['x'] }],
+        ['is archived', { archivedThreads: ['x'] }],
+        ['cannot be looked up', { errors: { 'thread/list': { code: -32602, message: 'no' } } }],
+        // Codex's store was unreadable, so its empty lists say nothing.
+        [
+          'was refused as an internal error',
+          { errors: { [method]: { ...refusal, code: -32603 } } },
+        ],
+      ])('a thread that %s is not reported gone', async (_label, script) => {
+        const { result } = await refused(script);
+        expect(result.failure?.evidence).toContain(refusal.message);
+        expect(result).not.toHaveProperty('sessionNotFound');
+      });
+    });
 
     test('the request env is laid over the process env, and CODEX_HOME is left as the user set it', async () => {
       const { provider, server } = providerWith();
@@ -1759,7 +1833,7 @@ describe('CodexProvider', () => {
       });
       expect(chunks).toEqual([
         { type: 'agent_thought_chunk', text: 'first\n\nsecond' },
-        { type: 'result', sessionId: THREAD_ID },
+        { type: 'result', sessionId: THREAD_ID, resolvedModel: { id: 'gpt-fake' } },
       ]);
     });
   });
@@ -1864,6 +1938,23 @@ describe('CodexProvider', () => {
         expect.objectContaining({ type: 'warning', code: 'codex.structured_output_not_json' })
       );
       expect(resultOf(chunks).structuredOutput).toBeUndefined();
+    });
+
+    // How codex-cli 0.180.0 ended a turn whose model response stopped at `max_output_tokens`.
+    test('a reply cut off at the output limit fails the turn and gives no structured output', async () => {
+      const chunks = await streamOf(
+        {
+          notifications: [agentMessage('{"summary":"par')],
+          completion: {
+            status: 'failed',
+            error: turnError('other', 'Incomplete response returned, reason: max_output_tokens'),
+          },
+        },
+        { outputFormat: { type: 'json_schema', schema } }
+      );
+      const result = resultOf(chunks);
+      expect(result.failure).toBeDefined();
+      expect(result.structuredOutput).toBeUndefined();
     });
 
     test('leaves structuredOutput unset when no format was requested', async () => {
@@ -2020,6 +2111,17 @@ describe('CodexProvider', () => {
         expect(server.processes).toHaveLength(2);
         expect(result.failure).toBeDefined();
         expect(result.tokens).toMatchObject({ input: 100, output: 10 });
+      });
+
+      // The engine would answer `sessionNotFound` by running the finished tool work again.
+      test('a final turn whose thread is gone does not report the session gone', async () => {
+        const { provider, server } = providerWith(
+          scripted(toolTurn, { errors: { 'thread/resume': { code: -32600, message: 'gone' } } })
+        );
+        const result = resultOf(await run(provider, options('glm-5.3')));
+        expect(server.processes[1].methods).toContain('thread/list');
+        expect(result.failure).toBeDefined();
+        expect(result).not.toHaveProperty('sessionNotFound');
       });
 
       test('a tool turn process that exited abnormally never settles, even when the final turn then fails', async () => {
@@ -2375,6 +2477,7 @@ describe('CodexProvider', () => {
       expect(result.failure?.class).toBe('transient');
       expect(result.failure?.evidence).toContain('exited (code 1)');
       expect(result.failure?.evidence).toContain('Reconnecting... 1/5');
+      expect(result.resolvedModel).toEqual({ id: 'gpt-fake' });
       // The thread is still reported, so the next attempt can resume it.
       expect(result.sessionId).toBe(THREAD_ID);
     });
@@ -2397,7 +2500,11 @@ describe('CodexProvider', () => {
       const chunks = await streamOf({
         notifications: [errorNotification('Reconnecting... 1/5', true), agentMessage('done')],
       });
-      expect(resultOf(chunks)).toEqual({ type: 'result', sessionId: THREAD_ID });
+      expect(resultOf(chunks)).toEqual({
+        type: 'result',
+        sessionId: THREAD_ID,
+        resolvedModel: { id: 'gpt-fake' },
+      });
     });
 
     test('each retry Codex announces is a warning with its cause and no vendor text', async () => {
@@ -2426,7 +2533,7 @@ describe('CodexProvider', () => {
       });
       expect(chunks).toEqual([
         { type: 'agent_message_chunk', text: 'done' },
-        { type: 'result', sessionId: THREAD_ID },
+        { type: 'result', sessionId: THREAD_ID, resolvedModel: { id: 'gpt-fake' } },
       ]);
     });
 

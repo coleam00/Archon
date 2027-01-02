@@ -26,17 +26,10 @@ describe('provider slot wait record', () => {
     await removeTempTree(cwd);
   });
 
-  async function slotWaitEvents(kind: 'agent' | 'loop', sendQuery: IAgentProvider['sendQuery']) {
+  async function slotWaitEvents(sendQuery: IAgentProvider['sendQuery']) {
     const store = createMockStore();
     const base = { id: 'work', provider: 'codex', retry: { max_attempts: 0 } };
-    const node: DagNode =
-      kind === 'agent'
-        ? { ...base, kind, source: { kind: 'inline', prompt: 'Work.' } }
-        : {
-            ...base,
-            kind,
-            loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 1, fresh_context: false },
-          };
+    const node: DagNode = { ...base, kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } };
     await executeDagWorkflow(
       dagOptions({
         cwd,
@@ -63,37 +56,35 @@ describe('provider slot wait record', () => {
 
   const slot = { provider: 'codex', capacity: 1 };
 
-  for (const kind of ['agent', 'loop'] as const) {
-    it(`${kind}: records the wait for a slot and its admission, in order`, async () => {
-      const events = await slotWaitEvents(kind, async function* (_p, _c, _s, options) {
-        options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'waiting' });
-        await Bun.sleep(5);
-        options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
-        yield { type: 'result', text: 'Done.' };
-        yield { type: 'settled' };
-        options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
-      });
-      const iteration = kind === 'loop' ? { iteration: 1 } : {};
-      expect(events).toEqual([
-        {
-          step: 'work',
-          data: { state: 'waiting', nodeId: 'work', attemptId: 'a1', ...slot, ...iteration },
-        },
-        {
-          step: 'work',
-          data: { state: 'admitted', nodeId: 'work', attemptId: 'a1', ...slot, ...iteration },
-        },
-      ]);
+  it(`agent: records the wait for a slot and its admission, in order`, async () => {
+    const events = await slotWaitEvents(async function* (_p, _c, _s, options) {
+      options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'waiting' });
+      await Bun.sleep(5);
+      options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
+      yield { type: 'result', text: 'Done.' };
+      yield { type: 'settled' };
+      options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
     });
+    const iteration = {};
+    expect(events).toEqual([
+      {
+        step: 'work',
+        data: { state: 'waiting', nodeId: 'work', attemptId: 'a1', ...slot, ...iteration },
+      },
+      {
+        step: 'work',
+        data: { state: 'admitted', nodeId: 'work', attemptId: 'a1', ...slot, ...iteration },
+      },
+    ]);
+  });
 
-    it(`${kind}: records nothing for a slot taken without waiting`, async () => {
-      const events = await slotWaitEvents(kind, async function* (_p, _c, _s, options) {
-        options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
-        yield { type: 'result', text: 'Done.' };
-        yield { type: 'settled' };
-        options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
-      });
-      expect(events).toEqual([]);
+  it(`agent: records nothing for a slot taken without waiting`, async () => {
+    const events = await slotWaitEvents(async function* (_p, _c, _s, options) {
+      options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'admitted' });
+      yield { type: 'result', text: 'Done.' };
+      yield { type: 'settled' };
+      options?.onAdmission?.({ ...slot, attemptId: 'a1', state: 'released' });
     });
-  }
+    expect(events).toEqual([]);
+  });
 });

@@ -2,6 +2,7 @@
  * `archon workflow get`: the CLI's part in the `runGet` operation (a short id, and the run as
  * text), and its one mode outside the operation, `--events --json`.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { runGetOperationEntries } from '@archon/core/operations/run-get-operation';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { isFullRunId } from '@archon/core/workflows/run-id';
@@ -16,7 +17,7 @@ import type { CliReaders } from '../utils/command-host';
 import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 import { runsProject } from './cwd-project-scope';
-import type { OperationHost } from './operator-operations';
+import type { OperationCallText, OperationHost } from './operator-operations';
 import { waitingStartLines } from './queued-start-text';
 import { missingRunLines } from './run-target';
 import { readLeftArtifacts, runDetailLines } from './workflow-inspect';
@@ -49,7 +50,7 @@ export function keptRunReader(reader: RunReader): KeptRunReader {
   };
 }
 
-/** The full id of `runId`, which may be the short one `workflow runs` prints for a run in `cwd`'s project. */
+/** The full id of `runId`, which may be a short one: the start of the id of a run in `cwd`'s project. */
 async function fullRunId(host: CliReaders, runId: string, cwd: string): Promise<string> {
   if (isFullRunId(runId)) return runId;
   const project = (await runsProject(host, cwd)) ?? undefined;
@@ -67,15 +68,47 @@ async function fullRunId(host: CliReaders, runId: string, cwd: string): Promise<
 async function textFact<T>(
   run: WorkflowRun,
   event: string,
+  what: string,
   read: () => Promise<T>
 ): Promise<T | undefined> {
   try {
     return await read();
   } catch (error) {
     getLog().warn({ err: error as Error, runId: run.id }, event);
+    tellOperator(`Could not read ${what} of run ${run.id}: ${(error as Error).message}`);
     return undefined;
   }
 }
+
+/** How `runGet` reads as text: the run its operation read through `reads`, with what `host` keeps of it. */
+export const runGetText = (
+  host: WorkflowHost,
+  reads: KeptRunReader
+): OperationCallText<RunGet, 'runGet'> => ({
+  text: async (_result, _store, { input }) => {
+    const { read } = reads.last();
+    if (read.kind === 'missing') throw new Error('A missing run has no text');
+    if (read.kind === 'start') return waitingStartLines(read.start).join('\n');
+    const { run } = read.read;
+    const transcriptPath = await textFact(
+      run,
+      'cli.workflow_get_transcript_failed',
+      'where the transcript is',
+      () => resolveRunTranscriptPath(host, run)
+    );
+    const artifacts = await textFact(
+      run,
+      'cli.workflow_get_leave_behind_failed',
+      'the artifacts',
+      () => readLeftArtifacts(host, run)
+    );
+    return runDetailLines(read, {
+      transcriptPath: transcriptPath ?? null,
+      artifacts,
+      verbose: input.verbose,
+    }).join('\n');
+  },
+});
 
 /** The CLI host's part in `runGet`, over the reader the operation reads through. */
 export const runGetHost = (
@@ -84,23 +117,6 @@ export const runGetHost = (
   reads: KeptRunReader
 ): OperationHost<RunGet, 'runGet'> => ({
   input: async input => ({ ...input, run: await fullRunId(host, input.run, cwd) }),
-  text: async (_result, _store, { input }) => {
-    const { read } = reads.last();
-    if (read.kind === 'missing') throw new Error('A missing run has no text');
-    if (read.kind === 'start') return waitingStartLines(read.start).join('\n');
-    const { run } = read.read;
-    const transcriptPath = await textFact(run, 'cli.workflow_get_transcript_failed', () =>
-      resolveRunTranscriptPath(host, run)
-    );
-    const artifacts = await textFact(run, 'cli.workflow_get_leave_behind_failed', () =>
-      readLeftArtifacts(host, run)
-    );
-    return runDetailLines(read, {
-      transcriptPath: transcriptPath ?? null,
-      artifacts,
-      verbose: input.verbose,
-    }).join('\n');
-  },
   // The run is shown with what could be read; the command still fails with what could not. The
   // document says it in `unread` instead.
   follow: async (_result, _flags, json) => {

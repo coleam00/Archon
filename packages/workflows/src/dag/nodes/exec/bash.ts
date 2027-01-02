@@ -34,7 +34,6 @@ export async function executeBashNode(
     artifactsDir,
     baseBranch,
     docsDir,
-    undefined,
     {
       stateDir,
       ...listings,

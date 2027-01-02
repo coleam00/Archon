@@ -10,6 +10,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { WORKTREE_BRANCH_REMOVED_AT } from '@archon/isolation/types';
 import { toBranchName } from '@archon/git';
 import {
   resolveRegisteredWorktree,
@@ -362,6 +363,36 @@ describe('resolveWorkflowAdoption', () => {
       })
     ).lane;
     expect(lane).toEqual({ kind: 'fresh-worktree' });
+  });
+
+  test('refuses a released run whose branch was removed with its commits held elsewhere', async () => {
+    const commit = 'a'.repeat(40);
+    const err = await resolveWorkflowAdoption({
+      ...baseArgs,
+      adoptedRunId: 'run-1',
+      deps: makeDeps({
+        run: runRow({
+          status: 'completed',
+          working_path: '/ws/repo/.worktrees/released',
+          metadata: {
+            owned_worktree: {
+              envId: 'env-released',
+              creationId: '00000000-0000-4000-8000-000000000001',
+            },
+            worktree_disposition: { disposition: 'release' },
+          },
+        }),
+        environment: envRow({
+          id: 'env-released',
+          working_path: '/ws/repo/.worktrees/released',
+          branch_name: 'held-branch',
+          status: 'destroyed',
+          metadata: { [WORKTREE_BRANCH_REMOVED_AT]: commit },
+        }),
+      }),
+    }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(WorkflowAdoptionError);
+    expect((err as Error).message).toContain(`git branch held-branch ${commit}`);
   });
 
   test('still refuses missing branch when worktree_disposition is retained rather than release', async () => {

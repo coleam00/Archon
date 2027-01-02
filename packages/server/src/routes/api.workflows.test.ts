@@ -294,6 +294,29 @@ describe('GET /api/workflows', () => {
     expect(Array.isArray(body.workflows[0].workflow.nodes)).toBe(true);
   });
 
+  test('lists a workflow that runs only when included, marked as such', async () => {
+    mockDiscoverWorkflows.mockImplementationOnce(async () => ({
+      workflows: [
+        makeTestWorkflowWithSource(
+          { name: 'review-cycle', inputs: { implementor: { session: true } } },
+          'project'
+        ),
+        makeTestWorkflowWithSource({ name: 'deliver' }, 'project'),
+      ],
+      errors: [],
+    }));
+
+    const response = await makeApp().request(`/api/workflows${inDefault}`);
+    const body = (await response.json()) as {
+      workflows: { workflow: { name: string }; includeOnly: boolean }[];
+    };
+
+    expect(body.workflows.map(entry => [entry.workflow.name, entry.includeOnly])).toEqual([
+      ['review-cycle', true],
+      ['deliver', false],
+    ]);
+  });
+
   test("serves each node's closed kind and leaves ids and edges as they are", async () => {
     const body = makeTestWorkflow({ name: 'body', nodes: [{ id: 'leaf', bash: 'true' }] });
     const deliver = makeTestWorkflow({
@@ -304,7 +327,7 @@ describe('GET /api/workflows', () => {
         { id: 'child', workflow: 'other', depends_on: ['gate'] },
         {
           id: 'rounds',
-          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+          loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
         },
         {
           id: 'fan',

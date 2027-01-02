@@ -678,7 +678,7 @@ describe('a run-as user this install does not know', () => {
       expect(fix).toContain('`archon trigger whoami`');
       expect(fix).not.toContain('remove');
       // A registration is never edited in place; a timer's config elsewhere is.
-      if (timer) expect(fix).toStartWith(`set runAsUserId in ${file} to`);
+      if (timer) expect(fix).toEndWith(`prints yours) in ${file}`);
       else
         expect(fix).toContain(`in a copy of ${file} that keeps its name, then archon trigger add`);
     }
@@ -730,6 +730,8 @@ describe('a run-as user this install does not know', () => {
         expect.stringContaining('does not exist'),
       ]);
       expect(fix).toContain('`archon trigger whoami`');
+      // The other problem's remedy is not lost behind the first one's.
+      expect(fix).toContain(`restore the directory ${join(root, 'gone')}`);
     }
   });
 });
@@ -740,11 +742,11 @@ test('reports a timer that omits a required input, naming it', async () => {
   await writeFile(path, JSON.stringify(config({})));
   await installTimer(path);
 
-  // A config outside the triggers directory is fixed in place or its timer removed, never
+  // A config outside the triggers directory is fixed in place, never
   // by `trigger remove`, which reaches only the registered directory.
   const [timer] = (await check()).bindings;
   expect(timer?.problems).toEqual(["Workflow 'stage' requires input 'a'."]);
-  expect(timer?.fix).toStartWith(`fix ${path}, or remove its timer by hand: `);
+  expect(timer?.fix).toBe(`correct what the problem names in ${path}`);
   expect(timer?.fix).not.toContain('archon trigger remove');
 });
 
@@ -835,7 +837,7 @@ describe('an installed timer whose file has no `schedule`', () => {
     expect(own).toMatchObject({
       timer: null,
       problems: [expect.stringContaining("does not declare input 'b'")],
-      fix: 'archon trigger remove timer',
+      fix: expect.stringContaining('archon trigger add <copy>'),
     });
     expect(leftover).toHaveLength(2);
     expect(new Set(leftover.map(({ timer }) => timer)).size).toBe(2);
@@ -854,11 +856,19 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
-  // With a problem it carries the fix a binding with `on` does.
-  expect((await check()).bindings[0]).toMatchObject({
-    problems: [expect.stringContaining("does not declare input 'b'")],
-    fix: 'archon trigger remove timer',
-  });
+  const [registered] = (await check()).bindings;
+  expect(registered?.problems).toEqual([expect.stringContaining("does not declare input 'b'")]);
+  expect(registered?.fix).toContain(`in a copy of ${path} that keeps its name`);
+  expect(registered?.fix).toContain('archon trigger add');
+  expect(registered?.fix).not.toContain('remove');
+
+  const pack = { key: 'kit', repository: 'github.com/acme/widgets', binding: 'b' };
+  await writeFile(path, JSON.stringify({ ...config({ b: 1 }, false), pack }));
+  const [packed] = (await check()).bindings;
+  expect(packed?.fix).toStartWith(
+    'archon pack bindings kit --repo github.com/acme/widgets --apply'
+  );
+  expect(packed?.fix).not.toContain('remove');
 });
 
 test('a clock rule must give every required input but the scheduled one', async () => {
@@ -1012,6 +1022,45 @@ describe('a rule on each event of a workflow with two outcomes', () => {
   });
 });
 
+test("a pack's rule collides with no other pack's, and one on a workflow of no pack is a problem", async () => {
+  const { root, archonHome, config, check } = await fixture();
+  for (const key of ['a', 'b']) {
+    const pack = join(root, key, '.archon', 'workflows', key);
+    for (const folder of ['.pack', 'plan', 'stage'])
+      await mkdir(join(pack, folder), { recursive: true });
+    await writeFile(join(pack, '.pack', 'pack.yaml'), '{}\n');
+    await writeFile(join(pack, 'plan', 'plan.yaml'), PLAN);
+    await writeFile(join(pack, 'stage', 'stage.yaml'), WORKFLOW);
+  }
+  await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+  const rule = async (key: string, source: { discoveryCwd?: string }): Promise<void> => {
+    const { binding, ...rest } = config({ a: 1 }, false);
+    const launch = { ...binding.launch, ...source, isolation: { kind: 'default' } };
+    await writeFile(
+      join(archonHome, 'triggers', `${key}.json`),
+      JSON.stringify({
+        ...rest,
+        sourceInstanceId: key,
+        pack: { key, repository: 'github.com/acme/widgets', binding: 'stage' },
+        binding: { ...binding, bindingId: key, launch },
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      })
+    );
+  };
+  await rule('a', { discoveryCwd: join(root, 'a') });
+  await rule('b', { discoveryCwd: join(root, 'b') });
+  // Read from the project, whose `plan` is of no pack.
+  await rule('c', {});
+
+  const { runEnded, exitCode } = (await check()) as unknown as {
+    runEnded: { problems: string[] }[];
+    exitCode: number;
+  };
+
+  expect(runEnded.map(({ problems }) => problems.length)).toEqual([0, 0, 1]);
+  expect(exitCode).toBe(1);
+});
+
 /** The whole report on valid and invalid rules of each kind, and on rules that collide. */
 test('reports every kind of `on` rule, alone and beside the others, entry by entry', async () => {
   const { root, archonHome, user, check } = await fixture();
@@ -1041,9 +1090,24 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
     `workflow 'fixed' runs in place (worktree.enabled: false), so it cannot take the ${run} run's checkout`,
     "Workflow 'fixed' declares no inputs; a trigger cannot pass event-mapped input 'b'. Declare them under 'inputs:' in the workflow.",
   ];
-  const noCheckout = `binding.launch.cwd '${gone}' does not exist, so this binding never starts; fix the path or remove the file`;
+  const noCheckout = `binding.launch.cwd '${gone}' does not exist, so this binding never starts`;
   const unknownUser =
     "the binding names unknown run-as user 'nobody', so this install refuses every new start of it";
+
+  /** One remedy per kind of problem; only what is gone or doubled offers a removal. */
+  const remedyOf = (problem: string, id: string): string => {
+    const inCopy = `in a copy of ${pathOf(id)} that keeps its name, then archon trigger add <copy>`;
+    const unwanted = `; when nobody wants this rule any more, archon trigger remove ${id}`;
+    if (problem === unknownUser)
+      return `set runAsUserId to a user this install knows (on the CLI: \`archon trigger whoami\` prints yours) ${inCopy}`;
+    if (problem === noCheckout)
+      return `restore the directory ${gone}, or set binding.launch.cwd to one that exists ${inCopy}${unwanted}`;
+    if (problem === "workflow 'missing' is not in this project")
+      return `make workflow 'missing' load where the rule reads it (restore or repair it), or name another workflow ${inCopy}${unwanted}`;
+    if (problem.startsWith('binds the same ') || problem.startsWith('starts when option '))
+      return `keep only one of the files the problem names, and if that is not this one, archon trigger remove ${id}; or, to keep both, change what starts this rule ${inCopy}`;
+    return `correct what the problem names ${inCopy}`;
+  };
 
   /** What each file starts, on what, and the problems reported for it, by kind in file order. */
   type Rule = {
@@ -1184,10 +1248,7 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
         pathOf(id),
         JSON.stringify({ version: 1, sourceInstanceId: id, binding, on: { [kind]: on } })
       );
-      const fix =
-        runAsUserId === user.id
-          ? `archon trigger remove ${id}`
-          : `set runAsUserId to a user this install knows (on the CLI: \`archon trigger whoami\` prints yours) in a copy of ${pathOf(id)} that keeps its name, then archon trigger add <copy>`;
+      const fix = [...new Set(problems.map(problem => remedyOf(problem, id)))].join('\n');
       entries.push({
         file: pathOf(id),
         sourceInstanceId: id,

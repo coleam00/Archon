@@ -83,7 +83,9 @@ ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS=120000
 archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operations":["pr.view"]}'
 ```
 
-This makes one real read with the credential Archon would use, and says why it fails. One credential is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. In GitHub App mode, set neither: the server refuses to start with one. See [forge](/reference/forge/).
+This makes one real read with your token or `gh` login, and says why it fails. One is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. See [forge](/reference/forge/).
+
+**With a GitHub App, this command does not test the App, and you need no login.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
 
 ## Why did a node do that?
 
@@ -133,9 +135,25 @@ An install from an older version can hold both. `archon project list` and the co
 archon project move --project <id|name|key> --path <new-absolute-path>
 ```
 
-The project keeps its runs, items and state. After a folder moved, also [repair the worktree](/guides/failure-and-resume/#what-a-resume-runs-again) of each unfinished run that has one; until then the run is not resumed. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
+The project keeps its runs, items and state. The move also reconnects the project's worktrees to the new folder, and changes no file in them. The result names them in `reconnectedWorktrees`. If the project already has the new path but its worktrees are still broken, as after a move with an older version, run the same command again.
+
+`unlinkedWorktrees` names each worktree that was not reconnected, with the reason and what to do. A worktree that still works with another checkout, such as the original after you moved the project to a copy, is left alone. It also names a worktree whose own folder is not at the path Archon has for it, for example because it moved with the project. Put the folder back at that path, which `archon isolation list` shows, then repeat `archon project move` with the project's current path.
+
+If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
+
+### A worktree directory was deleted by hand
+
+Git still lists the worktree, so a new run on that branch is refused. If the directory is on a disk that is not mounted, mount it and run again. If it is gone for good, clear its entry, then start the same run again:
+
+```bash
+git -C <repository> worktree remove <path>
+```
+
+This keeps the branch and its commits. Uncommitted files went with the directory. `archon isolation complete --branch <name>` also clears the entry while Archon still has a record of the worktree, but it deletes the local branch too.
+
+If the entry is locked, Git refuses that command. `git -C <repository> worktree list --porcelain` shows the lock and its reason. Find out who holds it: another start may be creating the worktree. Only when nothing uses it, run `git -C <repository> worktree unlock <path>`, then the command above.
 
 ### Runs start from an old base branch
 
@@ -151,6 +169,26 @@ archon project set --project <id|name|key> --clear-base-branch
 
 An older registration or a manual change can leave a worktree of another clone at the path Archon wants. Look at `git worktree list` in both clones. Save what is in it, and remove it from the clone that owns it. Archon does not take it over.
 
+### Git cannot read objects that are there
+
+Git says `Could not read <id>`, `unable to read tree` or `unable to read sha1 file`, in a refused start, a worktree that cannot be created, or a command in a run. Archon adds the cause when it finds it: git's pack table (`multi-pack-index`) names packs that are gone. Git 2.56 and newer read past such a table. Delete the table in the clone, then start again:
+
+```bash
+rm -f "$(git rev-parse --git-path objects/pack/multi-pack-index)"
+```
+
+The table holds no objects, and git reads the packs without it.
+
+If git still cannot read, run `git fsck --connectivity-only`. What it reports as missing is really gone from this clone. Do no more work in it until you have the commits back: fetch pushed ones into a fresh clone, and take the others from another clone that has them.
+
+**How it happens.** Git packs a clone by itself after a commit or a fetch. In git 2.54 that work drops its lock when it moves to the background (git 2.55 corrects it), so two worktrees can repack one clone at the same time. That can leave a wrong table, and it can lose new commits for good. Git that Archon or a run on the host starts uses `git gc` for it, as versions before 2.54 do, and the lock of `git gc` holds. This goes for every repository they commit or fetch in.
+
+Your own shell is not covered, and Archon does not change a repository's settings. If you use git 2.54 by hand in a clone that runs share, set the same there:
+
+```bash
+git config maintenance.strategy gc
+```
+
 ## A repository was renamed or transferred
 
 GitHub redirects the old address, so most things go on working. But the project still records the old one: an event under the new name matches no project. `archon doctor` finds this and prints a command such as:
@@ -161,11 +199,23 @@ archon project rename --project <id> --name new-owner/api --repository new-owner
 
 1. Run the command that doctor printed. It changes the name, the recorded remote, and the remotes in the checkout. The project keeps its runs, items and state.
 2. Run `archon doctor` again.
-3. Update what else has the old name: the `repository` in your event bindings, `launch.inputs` in trigger files, and in GitHub App mode the entries under `githubApp.tokenRepositories`. For a pack's rules, run `archon pack bindings` with the new `--repo`. The App must be installed for the new owner.
 
 If the command was interrupted, run it again. If doctor says that another project has the new name, an event probably registered it. Archon does not merge projects: remove the new one with `archon project remove`, then run doctor again. If Archon cloned that project, this deletes the clone with any unpushed work.
 
 If doctor could not check the repository, it does not mean that it moved. A repository your credential cannot see looks the same as a deleted one. Look on GitHub.
+
+Then update what else has the old name:
+
+1. In rules you wrote yourself, change the `repository` in event bindings and `launch.inputs` in trigger files. In GitHub App mode, change the entries under `githubApp.tokenRepositories`, and install the App for the new owner.
+2. Let the starts that still wait begin first: `archon trigger list` shows them. One that waits under an old rule of a pack is refused when that rule is replaced. The apply then names it, and you start its work by hand.
+3. Replace the rules of each pack. Run this in the checkout, read the plan, and run it again without `--dry-run`:
+
+   ```bash
+   archon pack bindings <pack> --repo github.com/new-owner/api --run-as <user-id> <your other flags> --apply --dry-run
+   ```
+
+   The plan shows each old rule as `replace <new file> (was <old file>)`. What you turned off stays off, and your labellers and timers carry over. If you used your own `--out` folder, pass it again. An old rule or timer that runs with an edit you made by hand refuses the apply, and the message says what to do. A timer you remove for this stays off until you schedule its new file: the plan prints the command.
+4. Run `archon trigger check`.
 
 ## Report a bug
 

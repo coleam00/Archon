@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readProviderEventRows } from '@archon/workflows/provider-event-reader';
 import { WORKFLOW_ORIGIN_ANCHOR_ID } from './workflow-origin-anchor';
 import {
@@ -84,6 +85,9 @@ function parseEventData(row: { id: string; workflow_run_id: string; data: unknow
       { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
     );
+    tellOperator(
+      `Run ${row.workflow_run_id} has events whose data cannot be read; they are shown without it.`
+    );
     return {};
   }
 }
@@ -156,6 +160,9 @@ export async function createWorkflowEvent(data: ObservabilityEventInput): Promis
           : {}),
       },
       'db.workflow_event_create_failed'
+    );
+    tellOperator(
+      `A '${data.event_type}' event of run ${data.workflow_run_id} was not recorded: ${(error as Error).message}`
     );
     // Fire-and-forget: never throw
   }
@@ -478,6 +485,9 @@ export async function listLatestAgentMessages(
         return [runId, await readLatestAgentMessage(runId)];
       } catch (error) {
         getLog().error({ err: error as Error, runId }, 'db.latest_agent_message_read_failed');
+        tellOperator(
+          `The latest message of run ${runId} could not be read: ${(error as Error).message}`
+        );
         return [runId, null];
       }
     })

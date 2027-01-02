@@ -95,11 +95,22 @@ function pausedStatusLabel(run: Run): string {
   // The server no longer asks about this attention wait. The answer is read only to say
   // "Answered": a wait kept after a bare resume or a source release has none, and must
   // neither ask the operator to act nor claim an answer was recorded.
-  if (run.wait.kind === 'attention')
-    return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
+  if (run.wait.kind === 'attention') return run.wait.answer === undefined ? 'Paused' : 'Answered';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   if (run.wait.kind === 'children') return 'Waiting on sub-runs';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
+}
+
+/**
+ * Whether a run waiting to start is being set up: it is admitted, and the server does not find
+ * that no process runs it.
+ */
+export function isBeingSetUp(run: Pick<Run, 'waitingToStart' | 'awaitingExecution'>): boolean {
+  return (
+    run.waitingToStart === true &&
+    run.awaitingExecution != null &&
+    run.awaitingExecution.state !== 'unowned'
+  );
 }
 
 /** What every surface calls a stall. */
@@ -138,7 +149,7 @@ export function runTone(
 // An owner that is gone outranks a requested stop or pause, because no process is left to carry
 // it out. A stop outranks a stall it ends, and a stall an unknown owner and a requested pause.
 function runningStatusLabel(run: Run): string {
-  if (run.waitingToStart === true) return statusLabel.pending;
+  if (run.waitingToStart === true) return isBeingSetUp(run) ? 'Being set up' : statusLabel.pending;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.stopping === true) return 'Running · stopping';
   if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
@@ -188,23 +199,9 @@ export function ownerObservationHint(run: Run): string | null {
 export function operatorPauseHint(run: Run): string | null {
   const pause = run.operatorPause;
   if (pause == null) return null;
-  const { by, byProof, via, at } = pause.requested;
-  // The generated type loses the answerer union to `unknown`; it is `{ declared }`,
-  // `{ userId }` or null.
-  const name =
-    typeof by === 'object' && by !== null
-      ? 'declared' in by
-        ? by.declared
-        : 'userId' in by
-          ? by.userId
-          : null
-      : null;
-  // How the name was established: an operator token, or declared and unchecked.
-  const proof = byProof == null ? '' : ` (${byProof})`;
-  const who = typeof name === 'string' ? `${name}${proof} via ${via}` : via;
   if (pause.state === 'requested')
-    return `Pause requested by ${who} at ${formatDateTime(at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
-  return `Paused by ${who} at ${formatDateTime(pause.pausedAt ?? at)}. Resume: archon workflow resume --run ${run.id}`;
+    return `Pause requested by ${pause.who} at ${formatDateTime(pause.requested.at)}; the run pauses when its running nodes, loop rounds and list items finish.`;
+  return `Paused by ${pause.who} at ${formatDateTime(pause.pausedAt ?? pause.requested.at)}. Resume: archon workflow resume --run ${run.id}`;
 }
 
 /**

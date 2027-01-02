@@ -30,11 +30,6 @@ const ENGINE_METADATA = Symbol('archon.engine-metadata');
  */
 interface NodeEngineMetadata {
   /**
-   * A `loop.command` body as composition compiled it. Holds refs: both rewrite passes
-   * visit its prompt through the template walker.
-   */
-  compiledLoopCommand?: CompiledLoopCommand;
-  /**
    * The node-local `with:` map a command node carried before include expansion compiled
    * its body into an inline prompt (#2964). Holds refs: both rewrite passes visit it.
    *
@@ -128,17 +123,6 @@ function setEngineMetadata<K extends keyof NodeEngineMetadata>(
   if (value === undefined) delete next[field];
   else next[field] = value;
   (node as NodeWithEngineMetadata)[ENGINE_METADATA] = next;
-}
-
-export type CompiledLoopCommand =
-  { prompt: string; error?: never } | { prompt?: never; error: string };
-
-export function readCompiledLoopCommand(node: object): CompiledLoopCommand | undefined {
-  return readEngineMetadata(node)?.compiledLoopCommand;
-}
-
-export function attachCompiledLoopCommand(node: object, compiled: CompiledLoopCommand): void {
-  setEngineMetadata(node, 'compiledLoopCommand', compiled);
 }
 
 export type ComposedBindings = Record<string, JsonValue | BindingDirective>;
@@ -311,8 +295,9 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *    block. The executor clears the sequential session cursor at it, so the block's
  *    first AI node begins as coldly as it would standalone, even when the block starts
  *    with a `bash:` or `script:` node.
- *  - `boundaries` — caller-level activation predicates for enclosing include instances,
- *    outermost first. Non-entry descendants enforce them before their local trigger rule.
+ *  - `boundaries` — every enclosing include instance, outermost first, each with its
+ *    caller-level activation predicate; one with no `dependsOn` and no `when` always runs.
+ *    Non-entry descendants enforce them before their local trigger rule.
  *  - `pack` — the pack the authoring workflow was loaded from, which `$PACK_DIR` names.
  *    Write-once like `origin`, and absent when that workflow is not in a pack: the
  *    includer's pack is never this node's.
@@ -330,7 +315,7 @@ export interface ComposedNodeMeta {
   pack?: Pick<WorkflowPack, 'source' | 'key'>;
   inputs?: Record<string, JsonValue>;
   blockSessionStart?: true;
-  boundaries?: ComposedBlockBoundary[];
+  boundaries: ComposedBlockBoundary[];
   forwarded?: string[];
 }
 

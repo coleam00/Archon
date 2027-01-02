@@ -73,10 +73,10 @@ describe('executeDagWorkflow -- a run stopped while its subprocess runs', () => 
       {
         id: 'hang',
         loop: {
-          prompt: 'work',
           fresh_context: false,
           max_iterations: 2,
           until_bash: 'sleep 30 & echo $! > job; touch started; wait',
+          nodes: [{ id: 'step', prompt: 'work' }],
         },
       },
       'Command cancelled',

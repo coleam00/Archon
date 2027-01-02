@@ -169,10 +169,12 @@ export type ExecuteWorkflowOptions = ResumePayload &
       branchName?: string;
     };
     /**
-     * Discovery source of the workflow (bundled / global / project). Used only
-     * for anonymous telemetry — bundled workflows report their real name, custom
-     * ones report `"custom"`. Optional: defaults to the `"custom"`/project
-     * treatment when a caller doesn't thread it through.
+     * Where the workflow was discovered (bundled, project, global or installed). Both
+     * callers that start a run fresh, the admitted start and a `workflow:` child's start,
+     * pass the source of the definition the run froze. The run records it as
+     * `dispatch.source`, which telemetry and the failed-child limit report read. On a
+     * resume the run's own record wins (`resolveRunDispatch`). Optional because a resumed
+     * run's record may hold no source.
      */
     source?: WorkflowSource;
     /**
@@ -339,6 +341,7 @@ export async function executeWorkflow(
       deps,
       platform,
       conversationId,
+      workflow,
       workflowRun,
       paths.workflowSourceDir,
       opts,

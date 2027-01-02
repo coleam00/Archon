@@ -1,3 +1,4 @@
+import { hostGitHubApp } from '@archon/core/github-auth/process-app';
 import { forgePluginsOnce, type ForgeHostOptions } from '@archon/adapters/forge-host';
 
 let plugins: ReturnType<typeof forgePluginsOnce> | undefined;
@@ -10,4 +11,5 @@ let plugins: ReturnType<typeof forgePluginsOnce> | undefined;
 export const serverForgeOptions: ForgeHostOptions = {
   plugins: () => (plugins ??= forgePluginsOnce(process.env))(),
   env: process.env,
+  githubApp: hostGitHubApp,
 };

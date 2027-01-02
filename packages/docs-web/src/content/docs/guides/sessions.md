@@ -50,7 +50,7 @@ Details of the default: the node must run on the same provider as the one before
 
 `context: { resume: build }` copies the session `build` ended with. The original stays as it is, so several nodes can resume the same one.
 
-- The named node must be an agent node or a `loop` that runs before this one. It may also be an `include`, which stands for the node that it returns.
+- The named node must be an agent node that runs before this one. It may also be an `include`, which stands for the node that it returns, or a `loop` whose rounds end in one agent node, which stands for that node in the last round.
 - Both nodes must run on the same provider.
 - **It never falls back to a new session.** If the session is gone, the node fails.
 - When two nodes in a row resume `build`, the second continues what the first left. When they run in parallel, each gets its own copy, and a later node that resumes `build` sees neither of them.
@@ -64,7 +64,7 @@ name: until-ready
 description: Build, check, and let the builder correct its own work
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 4
       until_bash: 'result=$check.output; [ "$result" = PASS ]'
       nodes:
@@ -82,7 +82,9 @@ The node continues, in this order: its session from the round before; else the l
 
 If the node now runs on another provider or model, it starts new and the run says so. Do not use `same` for a reviewer: it tends to defend what it said before.
 
-A `loop` with one prompt continues its own session from round to round. Set `fresh_context: true` in the loop to start each round new.
+Without `context:`, the first agent of a round continues the last session of the round before. Set `fresh_context: true` in the loop to start each round new.
+
+A node after the loop does not continue a session from inside it, unless it names the loop: `context: { resume: rounds }`.
 
 ## Remember across the runs of a chat
 
@@ -123,9 +125,13 @@ Such a workflow runs only through `include:`, and not with `fan_out`.
 
 A provider can lose a session, for example when its files were deleted or the run continues on another machine.
 
-- **Claude and Pi:** the node starts new and the run shows a warning.
-- **Codex:** the node fails, and fails again on every try.
+- **Claude, Codex and Pi:** the node starts new and the run shows a warning.
 - **`{ resume: <node> }`:** the node fails, on every provider.
+
+Two cases on Codex are not a lost session, and the node fails on every try:
+
+- **The conversation is archived.** Run `codex unarchive <id>`.
+- **Only the files of an earlier run are gone.** A conversation continued across runs also needs the files of the runs before. Reset the saved session, as below.
 
 To forget the saved sessions of `same` and `persist_session`, so that the next run starts new:
 
@@ -134,5 +140,7 @@ archon workflow reset-sessions --workflow <name> --scope <conversation-id>
 archon workflow reset-sessions --workflow <name> --scope item:<item-id>
 archon workflow reset-sessions --workflow <name> --all-scopes
 ```
+
+`<item-id>` is the item's `id` in `archon item list --project <project> --json`, not the key you gave to `--item`.
 
 To make a lost session harmless, let the node write what it learned to a file, and tell the next node to read it.

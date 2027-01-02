@@ -7,6 +7,14 @@
  */
 
 import type { components } from '../../../lib/api.generated';
+import { isRecord, readNumberOrNull, readString, readStringOrNull } from '../lib/read-record';
+import {
+  readNodeExecution,
+  type NodeExecution,
+  type Reported,
+  type StepBinding,
+  type TokenUsage,
+} from './node-execution';
 
 interface RunEventBase {
   id: string;
@@ -36,28 +44,25 @@ export interface ArtifactEvent extends RunEventBase {
   path: string | null;
 }
 
-export interface NodeTransitionEvent extends RunEventBase {
+export interface NodeTransitionEvent extends RunEventBase, NodeExecution {
   kind: 'node_transition';
   nodeName: string;
   transition: 'started' | 'completed' | 'failed' | 'skipped';
   durationMs: number | null;
+  /** The attempt that wrote the row, as its provider events name it; null when it ran none. */
+  attemptId: string | null;
+  /** The round the node ran in; empty outside a loop. */
+  loopPath: RoundPath;
   /** Only populated for `skipped` — the server's skip reason (e.g. `when_condition`, `trigger_rule`, `prior_success`). */
   skipReason: string | null;
   /** Only populated for `skipped` — the evaluated expression that gated it. */
   skipExpr: string | null;
-  /**
-   * Completion enrichment from the persisted row. `foldNodeRuns` copies it from the
-   * latest `completed` transition only when the engine's node state is `completed`.
-   */
-  costUsd: number | null;
-  costPartial: boolean;
   /** The server's scope for `costUsd`; null when the row carries no cost. */
   costScope: CostScope | null;
+  /** From the `completed` row, like the figures of `NodeExecution`. */
   stopReason: string | null;
-  numTurns: number | null;
-  tokens: TokenUsage | null;
   /**
-   * A `bash:` or `script:` node's stdout, from its `completed` row. Null for every other
+   * A `bash:` or `script:` node's stdout, from the row that ended it. Null for every other
    * node kind: an AI node's output is already in the stream as the agent's messages.
    */
   output: NodeOutput | null;
@@ -142,38 +147,6 @@ function isWorkflowEventType(eventType: string): eventType is WorkflowEventType 
   return Object.hasOwn(EVENT_MAPPERS, eventType);
 }
 
-type Execution = NonNullable<components['schemas']['DagNodeSseEvent']['execution']>;
-type TokenUsage = Pick<
-  Extract<Execution['spend']['tokens'], { source: 'provider' }>['value'],
-  'input' | 'output'
->;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function readTokens(value: unknown): TokenUsage | null {
-  if (!isRecord(value)) return null;
-  const input = readNumberOrNull(value, 'input');
-  const output = readNumberOrNull(value, 'output');
-  return input === null || output === null ? null : { input, output };
-}
-
-function readString(obj: Record<string, unknown>, key: string): string {
-  const v = obj[key];
-  return typeof v === 'string' ? v : '';
-}
-
-function readStringOrNull(obj: Record<string, unknown>, key: string): string | null {
-  const v = obj[key];
-  return typeof v === 'string' ? v : null;
-}
-
-function readNumberOrNull(obj: Record<string, unknown>, key: string): number | null {
-  const v = obj[key];
-  return typeof v === 'number' ? v : null;
-}
-
 type EventBase = Pick<RunEventBase, 'id' | 'runId' | 'timestamp' | 'nodeId'>;
 type EventData = RawWorkflowEvent['data'];
 type EventMapper = (raw: RawWorkflowEvent, base: EventBase) => RunEvent;
@@ -194,27 +167,31 @@ function toNodeTransition(
   const data = raw.data;
   return {
     ...base,
+    ...readNodeExecution(data, transition === 'completed'),
     kind: 'node_transition',
     nodeName: readString(data, 'name') || (raw.step_name ?? ''),
     transition,
     // Server persists `duration_ms` (NOT `duration`); reading the wrong key here
     // left every node duration null in the UI.
     durationMs: readNumberOrNull(data, 'duration_ms'),
+    attemptId: isRecord(data.attempt) ? readStringOrNull(data.attempt, 'id') : null,
+    loopPath: isRecord(data.invocation) ? readLoopPath(data.invocation.loopPath) : [],
     skipReason: transition === 'skipped' ? readStringOrNull(data, 'reason') : null,
     skipExpr: transition === 'skipped' ? readStringOrNull(data, 'expr') : null,
-    costUsd: readNumberOrNull(data, 'cost_usd'),
-    costPartial:
-      data.cost_partial === true ||
-      (isRecord(data.spend) && isRecord(data.spend.costUsd) && data.spend.costUsd.partial === true),
     costScope: raw.cost_scope ?? null,
     stopReason: readStringOrNull(data, 'stop_reason'),
-    numTurns: readNumberOrNull(data, 'num_turns'),
-    tokens: readTokens(data.tokens),
-    output: transition === 'completed' ? readExecOutput(data) : null,
+    output: readExecOutput(data),
     structuredOutput: transition === 'completed' ? (data.structured_output ?? null) : null,
     error: transition === 'failed' ? readStringOrNull(data, 'error') : null,
     failureKind: transition === 'failed' ? readStringOrNull(data, 'failure_kind') : null,
   };
+}
+
+function readLoopPath(value: unknown): RoundPath {
+  return (Array.isArray(value) ? value : []).map((frame: Record<string, unknown>) => ({
+    groupId: readString(frame, 'groupId'),
+    iteration: readNumberOrNull(frame, 'iteration') ?? 0,
+  }));
 }
 
 const EXEC_NODE_TYPES = new Set(['bash', 'script']);
@@ -561,8 +538,16 @@ export function toRunEvent(raw: RawWorkflowEvent): RunEvent {
   return mapper(raw, base);
 }
 
+type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
+
 /** The engine's state for one node, served as `run.nodes` on the run-detail response. */
-export type RunNodeState = components['schemas']['WorkflowRunDetail']['run']['nodes'][number];
+export type RunNodeState = DetailRun['nodes'][number];
+
+/** One round of one loop, with its nodes' states, times and outputs (`run.loop_rounds`). */
+export type LoopRound = NonNullable<DetailRun['loop_rounds']>[number];
+
+/** The loops around a step, outermost first, each with the round it is in; empty at the top. */
+export type RoundPath = LoopRound['loop_group_path'];
 
 /**
  * One node's display record: its `node_transition` events grouped under the
@@ -582,16 +567,18 @@ export interface NodeRun {
    */
   endedAt: string | null;
   durationMs: number | null;
+  /** From the attempt behind the state; null for a pending or skipped node and for non-AI nodes. */
+  binding: StepBinding | null;
   /** From the `node_completed` behind a `completed` state; null for non-AI nodes and every other state. */
-  costUsd: number | null;
+  costUsd: Reported<number>;
   costPartial: boolean;
   costScope: CostScope | null;
-  numTurns: number | null;
-  tokens: TokenUsage | null;
+  numTurns: Reported<number>;
+  tokens: Reported<TokenUsage>;
   stopReason: string | null;
   skipReason: string | null;
   skipExpr: string | null;
-  /** From the `node_completed` behind a `completed` state of a `bash:` or `script:` node. */
+  /** A `bash:` or `script:` node's, from the row behind a `completed` or `failed` state. */
   output: NodeOutput | null;
   /** The typed result from the same `node_completed`; null when it has none. */
   structuredOutput: unknown;
@@ -666,6 +653,7 @@ function groupTransitionsByNode(events: RunEvent[]): Map<string, NodeTransitionE
 interface TransitionScan {
   startedAt: string;
   nodeName: string;
+  lastStarted: NodeTransitionEvent | null;
   lastCompleted: NodeTransitionEvent | null;
   lastSkipped: NodeTransitionEvent | null;
   /** The latest transition matching the node's state; null for a non-terminal state. */
@@ -679,6 +667,7 @@ function scanTransitions(
   const scan: TransitionScan = {
     startedAt: transitions[0]?.timestamp ?? '',
     nodeName: '',
+    lastStarted: null,
     lastCompleted: null,
     lastSkipped: null,
     ended: null,
@@ -688,7 +677,8 @@ function scanTransitions(
       scan.startedAt = t.timestamp;
     }
     if (scan.nodeName === '' && t.nodeName !== '') scan.nodeName = t.nodeName;
-    if (t.transition === 'completed') scan.lastCompleted = t;
+    if (t.transition === 'started') scan.lastStarted = t;
+    else if (t.transition === 'completed') scan.lastCompleted = t;
     else if (t.transition === 'skipped') scan.lastSkipped = t;
     if (t.transition === endingTransition) scan.ended = t;
   }
@@ -704,21 +694,34 @@ function nodeResult(
   ended: NodeTransitionEvent | null
 ): Pick<NodeRun, 'output' | 'structuredOutput' | 'error' | 'failureKind'> {
   return {
-    output: completed?.output ?? null,
+    output: (completed ?? ended)?.output ?? null,
     structuredOutput: completed?.structuredOutput ?? null,
     error: ended?.error ?? null,
     failureKind: ended?.failureKind ?? null,
   };
 }
 
+/** What the attempt behind the node's state ran on, so a retry never shows an earlier one's model. */
+function nodeBinding(state: RunNodeState['state'], scan: TransitionScan): StepBinding | null {
+  switch (state) {
+    case 'completed':
+      return scan.lastCompleted?.binding ?? null;
+    case 'failed':
+      return scan.ended?.binding ?? null;
+    case 'running':
+      return scan.lastStarted?.binding ?? null;
+    case 'pending':
+    case 'skipped':
+      return null;
+  }
+}
+
 function toNodeRun(
   node: RunNodeState,
   transitions: NodeTransitionEvent[]
 ): Omit<NodeRun, 'slotWait'> {
-  const { startedAt, nodeName, lastCompleted, lastSkipped, ended } = scanTransitions(
-    transitions,
-    TRANSITION_FOR_STATE[node.state]
-  );
+  const scan = scanTransitions(transitions, TRANSITION_FOR_STATE[node.state]);
+  const { startedAt, nodeName, lastCompleted, lastSkipped, ended } = scan;
   // The attempt behind a `completed` state. A prior-success replay (a `skipped`
   // transition) restates the latest completion rather than producing one, so that
   // completion still owns the cost and end. Any other state shows no cost: a node
@@ -733,6 +736,7 @@ function toNodeRun(
     startedAt,
     endedAt: end?.timestamp ?? null,
     durationMs: end?.durationMs ?? null,
+    binding: nodeBinding(node.state, scan),
     costUsd: completed?.costUsd ?? null,
     costPartial: completed?.costPartial ?? false,
     costScope: completed?.costScope ?? null,

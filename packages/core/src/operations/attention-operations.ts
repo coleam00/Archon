@@ -11,6 +11,7 @@ import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
 } from '@archon/workflows/attention-queue';
+import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import {
   attentionLabelKeySchema,
@@ -309,6 +310,8 @@ export const attentionStartSchema = z.object({
       workflow: z.string().nullable(),
       status: startBindingPreparationStatusSchema,
       error: z.string().nullable(),
+      /** When it is prepared again after `error`; null when no time is set. */
+      retry: preparationRetrySchema.nullable(),
       /**
        * `archon start retry` can start it again: it was refused, recorded its start or
        * has its message kept, and no retry has taken it on yet (`refusedBindingRetryable`).
@@ -418,7 +421,7 @@ async function answerOutcome(
           answered: 'run',
           item: result.item,
           runId: result.item.run.id,
-          continuation: await runContinuation(deps, result.item.run.id, result.continues),
+          continuation: await runContinuation(deps, result.run, result.continues),
         },
       };
     case 'unknown':

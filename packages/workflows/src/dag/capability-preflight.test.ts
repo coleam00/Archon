@@ -107,6 +107,7 @@ describe('container preflight provider equivalence with dispatch', () => {
     kind: 'loop_group',
     loop_group: {
       max_iterations: 1,
+      until_bash: 'true',
       fresh_context: false,
       nodes: [body],
     },
@@ -321,7 +322,7 @@ describe('collectStrictSchemaViolations', () => {
     expect(violations).toEqual([]);
   });
 
-  it('flags loop_group body agent under Codex', () => {
+  it('flags loop body agent under Codex', () => {
     const group = {
       id: 'g',
       kind: 'loop_group',
@@ -679,7 +680,7 @@ describe('assertRunCapabilities', () => {
 });
 
 describe('a node kind that ignores the field it declares', () => {
-  it('warns at load and refuses nothing for a Codex loop_group tool restriction', () => {
+  it('warns at load and refuses nothing for a field a Codex loop ignores', () => {
     const parsed = parseWorkflow(
       `
 name: group-restriction
@@ -687,12 +688,12 @@ description: a group whose own AI fields are inert
 nodes:
   - id: group
     provider: codex
-    allowed_tools: [Read]
+    skills: [review]
     agents:
       helper:
         description: d
         prompt: p
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: "true"
       nodes:
@@ -705,7 +706,7 @@ nodes:
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
     expect(parsed.warnings).toContain(
-      "Node 'group': 'allowed_tools', 'agents' are not supported on this node type (loop_group) — they are ignored at run time."
+      "Node 'group': 'skills', 'agents' are not supported on this node type (loop) — they are ignored at run time."
     );
     expect(() =>
       assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
@@ -722,7 +723,7 @@ description: a body node that does apply the restriction
 nodes:
   - id: group
     provider: codex
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: "true"
       nodes:
@@ -740,97 +741,6 @@ nodes:
         kind: 'host',
       })
     ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
-  });
-
-  // A `loop:` names the same ignored fields a loop_group does, but it calls the provider
-  // on every iteration, so a required capability it names must still fail the run before
-  // the first one rather than be exempted as inert.
-  it('refuses a loop that names a skill its provider cannot load, before its first iteration', async () => {
-    const testDir = await mkdtemp(join(tmpdir(), 'dag-loop-capability-'));
-    try {
-      mockSendQueryDag.mockClear();
-      await expect(
-        executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(),
-            cwd: testDir,
-            workflow: {
-              name: 'loop-skills',
-              nodes: [
-                {
-                  id: 'grind',
-                  kind: 'loop',
-                  provider: 'codex',
-                  skills: ['required-skill'],
-                  loop: {
-                    prompt: 'work',
-                    fresh_context: false,
-                    max_iterations: 3,
-                    until_bash: 'false',
-                  },
-                },
-              ],
-            },
-            workflowRun: makeWorkflowRun('loop-capability'),
-          })
-        )
-      ).rejects.toThrow("Node 'grind' (provider 'codex') names skills");
-      expect(mockSendQueryDag).not.toHaveBeenCalled();
-    } finally {
-      await removeTempTree(testDir);
-    }
-  });
-
-  it('refuses a loaded loop that names only a tool restriction its provider cannot apply', () => {
-    const parsed = parseWorkflow(
-      `
-name: loop-restriction
-description: a loop whose provider cannot apply the restriction it names
-nodes:
-  - id: grind
-    provider: codex
-    denied_tools: [WebSearch]
-    loop:
-      prompt: work
-      max_iterations: 2
-      until_bash: "false"
-`,
-      'loop-restriction.yaml'
-    );
-    expect(parsed.error).toBeNull();
-    if (parsed.workflow === null) throw new Error(parsed.error.error);
-    expect(() =>
-      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
-        kind: 'host',
-      })
-    ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
-  });
-
-  // An empty allow list selects no tools, so it is a restriction like any other and not
-  // the absence of one.
-  it('refuses a loaded loop that names only an empty allow list its provider cannot apply', () => {
-    const parsed = parseWorkflow(
-      `
-name: loop-empty-allow
-description: a loop whose provider cannot apply the empty allow list it names
-nodes:
-  - id: grind
-    provider: codex
-    allowed_tools: []
-    loop:
-      prompt: work
-      max_iterations: 2
-      until_bash: "false"
-`,
-      'loop-empty-allow.yaml'
-    );
-    expect(parsed.error).toBeNull();
-    if (parsed.workflow === null) throw new Error(parsed.error.error);
-    expect(() =>
-      assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('codex'), {
-        kind: 'host',
-      })
-    ).toThrow("Node 'grind' (provider 'codex') names allowed_tools/denied_tools");
   });
 });
 
@@ -1030,10 +940,9 @@ describe('providerInvocation', () => {
     exec: { id: 'exec', bash: 'echo' },
     halt: { id: 'halt', cancel: 'stop' },
     wait: { id: 'wait', wait: { duration_ms: 10 } },
-    loop: { id: 'loop', loop: { prompt: 'work', until_bash: 'true', max_iterations: 2 } },
     loop_group: {
       id: 'loop_group',
-      loop_group: {
+      loop: {
         max_iterations: 2,
         until_bash: 'true',
         nodes: [{ id: 'body', prompt: 'work' }],
@@ -1049,7 +958,6 @@ describe('providerInvocation', () => {
   };
   const expected: Record<Kind, ProviderInvocation['kind']> = {
     agent: 'invokes',
-    loop: 'invokes',
     loop_group: 'group',
     exec: 'none',
     halt: 'none',
@@ -1059,7 +967,7 @@ describe('providerInvocation', () => {
     include: 'none',
   };
 
-  it('selects exactly agent, loop and loop_group', () => {
+  it('selects exactly agent and loop_group', () => {
     const classified = Object.fromEntries(
       Object.entries(authored).map(([kind, input]) => {
         const node = dagNodeSchema.parse(input);
@@ -1128,11 +1036,11 @@ describe('assertRunCapabilities — session capability on the resolved provider'
     ).not.toThrow();
   });
 
-  it('does not give a loop_group body the workflow-level persist_sessions default', () => {
+  it('does not give a loop body the workflow-level persist_sessions default', () => {
     const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
     const group = {
       id: 'group',
-      loop_group: { until_bash: 'true', max_iterations: 2, nodes: body },
+      loop: { until_bash: 'true', max_iterations: 2, nodes: body },
     };
     expect(assert([group], true)).not.toThrow();
     expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(

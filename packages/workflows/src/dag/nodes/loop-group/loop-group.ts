@@ -1,22 +1,21 @@
-import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { safeSendMessage } from '../../../platform-messages';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../../../node-event-write';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
 import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
 import { loopBodyStepNamePrefix } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { publishGroupExports } from './sessions';
-import type {
-  InterruptedIteration,
-  LoopGroupBodyResult,
-  LoopGroupRun,
-  LoopGroupProgress,
+import { publishGroupExports, publishLoopSession } from './sessions';
+import {
+  leftToRecovery,
+  type InterruptedIteration,
+  type LoopGroupBodyResult,
+  type LoopGroupRun,
+  type LoopGroupProgress,
 } from './loop-group-state';
 import {
   completeEscalatedResume,
@@ -33,10 +32,10 @@ import { exhaustLoop } from '../../loop-completion';
 import { readLoopCheckpoint } from '../../loop-checkpoint';
 
 /**
- * Execute a loop-group node — runs a multi-node sub-DAG body repeatedly until its
+ * Execute a `loop:` node — runs a multi-node sub-DAG body repeatedly until its
  * `until_bash` completion check passes or `max_iterations` is reached.
  *
- * Mirrors {@link executeLoopNode} at subgraph granularity: each iteration runs the body's
+ * Each iteration runs the body's
  * topological layers via {@link runLayers} against a fresh scoped `nodeOutputs` map. The
  * body is a sealed sub-DAG. Every persisted body event — both runLayers' own control
  * events (skip/trigger_rule/when) AND the node executors' lifecycle events
@@ -86,13 +85,7 @@ export async function executeLoopGroupNode(
       workflowPreset
     );
   } catch (error) {
-    // These interruptions leave lifecycle ownership to run recovery.
-    if (
-      isWorkflowExecutionInterruption(error) ||
-      error instanceof NodeEventWriteError ||
-      error instanceof RunSourceUnreadableError
-    )
-      throw error;
+    if (leftToRecovery(error)) throw error;
     const err = error instanceof Error ? error : new Error(String(error));
     getLog().error({ err, nodeId: node.id }, 'loop_group_node.execution_failed');
     result = {
@@ -107,7 +100,7 @@ export async function executeLoopGroupNode(
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop-group node '${node.id}' failed: ${recordedNodeError(failed)}`,
+      `Loop node '${node.id}' failed: ${recordedNodeError(failed)}`,
       { workflowId: ctx.workflowRun.id, nodeName: node.id }
     );
     return failed;
@@ -156,10 +149,7 @@ async function recordGroupResult(
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(execution, lifecycle, {
-      output: {
-        text: result.output,
-        ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
-      },
+      output: groupOutput(result),
       costUsd: result.costUsd,
       costPartial: result.costPartial,
       tokens: result.tokens,
@@ -175,6 +165,14 @@ async function recordGroupResult(
       },
     })
   );
+}
+
+function groupOutput(result: LoopGroupBodyResult): NonNullable<NodeExecutionRecord['output']> {
+  return {
+    text: result.output,
+    ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
+    ...('declaredOutputPaths' in result ? { declaredOutputPaths: result.declaredOutputPaths } : {}),
+  };
 }
 
 function runningGroupOutput(
@@ -233,6 +231,7 @@ async function executeLoopGroupBody(
   };
   const result = await runGroupBody(run);
   if (result.state !== 'completed') return result;
+  await publishLoopSession(run);
   const { dropped, carried } = await publishGroupExports(
     run.ctx,
     run.node,
@@ -324,6 +323,12 @@ async function readInterruptedIteration(
   stepName: string
 ): Promise<InterruptedIteration | undefined> {
   const unfinished = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopGroupPath));
+  // Only a run from before source capture gets here: any other is refused when its captured
+  // workflow does not load.
+  if (unfinished?.node.kind === 'loop')
+    throw new Error(
+      `Loop node '${node.id}' was started by an older version of Archon as a loop over one prompt, whose rounds this version cannot continue. Abandon run ${ctx.workflowRun.id} and start it again.`
+    );
   if (unfinished?.node.kind !== 'loop_group') return undefined;
   const { lifecycle } = unfinished;
   const checkpoint = await readLoopCheckpoint(ctx, stepName);
@@ -342,7 +347,7 @@ async function readInterruptedIteration(
     const { nextIteration, session } = checkpoint;
     if (found?.iteration !== nextIteration - 1) {
       throw new Error(
-        `Loop group '${node.id}' was paused before iteration ${String(nextIteration)}, but its last recorded iteration is ${String(found?.iteration ?? 0)}`
+        `Loop '${node.id}' was paused before iteration ${String(nextIteration)}, but its last recorded iteration is ${String(found?.iteration ?? 0)}`
       );
     }
     return { ...found, checked: true, session };

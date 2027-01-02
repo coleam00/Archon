@@ -35,7 +35,7 @@ description: Three rounds.
 mutates_checkout: false
 nodes:
   - id: group
-    loop_group:
+    loop:
       max_iterations: ${String(max)}
       until_bash: test "$(wc -l < rounds)" -ge 3
       nodes:
@@ -123,7 +123,7 @@ test("rounds used up in a child's child: raised there, the printed resume comple
     childLimits: [{ workflow: 'kid', limit: 'max_iterations' }],
   });
   const limit = lines.indexOf(
-    'the limit is in kid, which it started: a loop_group in it used all its max_iterations'
+    'the limit is in kid, which it started: a loop in it used all its max_iterations'
   );
   expect(limit).toBeGreaterThan(0);
   expect(lines[limit + 1]).toStartWith(

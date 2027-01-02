@@ -5,7 +5,6 @@ import type {
   DagNode,
   ExecNode,
   AuthoredLoopGroupNode,
-  LoopNode,
   WaitNode,
   WorkflowNode,
 } from './schemas';
@@ -20,13 +19,11 @@ import {
   isHaltNode,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './schemas';
 import {
   cloneNodeWithEngineMetadata,
-  readCompiledLoopCommand,
   readComposedBindings,
   readComposedMeta,
 } from './compiled-command';
@@ -45,16 +42,15 @@ export type TemplateSlotName =
   | 'binding.if_skipped'
   | 'exec.bash'
   | 'exec.script'
-  | 'loop.prompt'
   | 'loop.until_bash'
-  | 'loop.compiled_prompt'
-  | 'loop_group.until_bash'
   | 'cancel.reason'
   | 'wait.until'
   | 'wait.event'
   | 'wait.attention'
   | 'wait.options'
   | 'wait.recommendation'
+  | 'wait.artifacts'
+  | 'wait.artifacts.*'
   | 'wait.labels.*'
   | 'workflow.input'
   | 'workflow.with.*'
@@ -88,16 +84,15 @@ export const SLOT_SPEC = {
   },
   'exec.bash': { surface: 'shell', outputReference: true },
   'exec.script': { surface: 'script', outputReference: true },
-  'loop.prompt': { surface: 'prompt', outputReference: true },
   'loop.until_bash': { surface: 'shell', outputReference: true },
-  'loop.compiled_prompt': { surface: 'prompt', outputReference: true },
-  'loop_group.until_bash': { surface: 'shell', outputReference: true },
   'cancel.reason': { surface: 'prompt', outputReference: true },
   'wait.until': { surface: 'value', outputReference: true },
   'wait.event': { surface: 'value', outputReference: true },
   'wait.attention': { surface: 'prompt', outputReference: true },
   'wait.options': { surface: 'value', outputReference: true },
   'wait.recommendation': { surface: 'value', outputReference: true },
+  'wait.artifacts': { surface: 'value', outputReference: true },
+  'wait.artifacts.*': { surface: 'value', outputReference: true },
   'wait.labels.*': { surface: 'value', outputReference: true },
   'workflow.input': { surface: 'value', outputReference: true },
   'workflow.with.*': { surface: 'value', outputReference: true, valuePosition: 'workflow_with' },
@@ -170,7 +165,6 @@ function walk(
   walkSharedSlots(node, emit);
   if (isAgentNode(node)) walkAgent(node, emit);
   else if (isExecNode(node)) walkExec(node, emit);
-  else if (isLoopNode(node)) walkLoop(node, emit);
   else if (isLoopGroupNode(node)) {
     walkLoopGroup(node, emit);
     if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
@@ -289,34 +283,13 @@ function walkExec(node: ExecNode, emit: SlotEmitter): void {
   });
 }
 
-function walkLoop(node: LoopNode, emit: SlotEmitter): void {
-  if (typeof node.loop.prompt === 'string')
-    emit.slot('loop.prompt', 'loop.prompt', node.loop.prompt, value => (node.loop.prompt = value));
-  if (node.loop.until_bash !== undefined)
-    emit.slot(
-      'loop.until_bash',
-      'loop.until_bash',
-      node.loop.until_bash,
-      value => (node.loop.until_bash = value)
-    );
-  const compiled = readCompiledLoopCommand(node);
-  if (compiled?.prompt !== undefined)
-    emit.slot(
-      'loop.compiled_prompt',
-      'loop.compiled_prompt',
-      compiled.prompt,
-      value => (compiled.prompt = value)
-    );
-}
-
 function walkLoopGroup(node: AuthoredLoopGroupNode, emit: SlotEmitter): void {
-  if (node.loop_group.until_bash !== undefined)
-    emit.slot(
-      'loop_group.until_bash',
-      'loop_group.until_bash',
-      node.loop_group.until_bash,
-      value => (node.loop_group.until_bash = value)
-    );
+  emit.slot(
+    'loop.until_bash',
+    'loop.until_bash',
+    node.loop_group.until_bash,
+    value => (node.loop_group.until_bash = value)
+  );
 }
 
 function walkLoopGroupBodies(
@@ -325,8 +298,7 @@ function walkLoopGroupBodies(
   prefix: string
 ): void {
   for (const [index, body] of node.loop_group.nodes.entries())
-    if (!isIncludeDirective(body))
-      walk(body, callbacks, `${prefix}loop_group.nodes.${index}.`, true);
+    if (!isIncludeDirective(body)) walk(body, callbacks, `${prefix}loop.nodes.${index}.`, true);
 }
 
 function walkWait(node: WaitNode, emit: SlotEmitter): void {
@@ -356,12 +328,34 @@ function walkWait(node: WaitNode, emit: SlotEmitter): void {
       const wait = node.wait;
       if (wait.attention !== undefined) node.wait = { ...wait, recommendation: value };
     });
+  walkWaitArtifacts(node, emit);
   for (const [key, label] of Object.entries(node.wait.labels ?? {}))
     emit.slot('wait.labels.*', `wait.labels.${key}`, label, value => {
       const wait = node.wait;
       if (wait.attention !== undefined)
         node.wait = { ...wait, labels: { ...wait.labels, [key]: value } };
     });
+}
+
+function walkWaitArtifacts(node: WaitNode, emit: SlotEmitter): void {
+  const { artifacts } = node.wait;
+  if (typeof artifacts === 'string')
+    emit.slot('wait.artifacts', 'wait.artifacts', artifacts, value => {
+      const wait = node.wait;
+      if (wait.attention !== undefined) node.wait = { ...wait, artifacts: value };
+    });
+  else
+    for (const [index, { path }] of (artifacts ?? []).entries())
+      emit.slot('wait.artifacts.*', `wait.artifacts.${String(index)}.path`, path, value => {
+        const wait = node.wait;
+        if (wait.attention !== undefined && Array.isArray(wait.artifacts))
+          node.wait = {
+            ...wait,
+            artifacts: wait.artifacts.map((file, at) =>
+              at === index ? { ...file, path: value } : file
+            ),
+          };
+      });
 }
 
 function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitter): void {

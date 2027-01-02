@@ -3,6 +3,7 @@
  * request needs into a new locked worktree, and deleting branches on destroy.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { deleteBranchAt } from '@archon/git/delete-branch';
 import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
@@ -12,7 +13,6 @@ import { createHash } from 'crypto';
 import {
   commitOf,
   execFileAsync,
-  fetchBaseBranch,
   fetchWithRetry,
   inspectRemoteBranch,
   landingBranchRef,
@@ -25,44 +25,17 @@ import {
 } from '@archon/git';
 import { sameDirectory } from '@archon/paths/canonical-path';
 import { ExistingBranchDivergedError, IsolationFailure, recordCleanupFailure } from '../../errors';
-import type { DestroyResult, IsolationRequest, PRIsolationRequest, PrHeadFetch } from '../../types';
-import { WorktreeAddError, addLockedWorktree, asAddError, rollBackOnFailure } from './setup-lock';
-import { getForkReviewBranch, getLog } from './shared';
+import type { DestroyResult, IsolationRequest, PrHeadFetch } from '../../types';
+import { WorktreeAddError, addLockedWorktree, asAddError } from './setup-lock';
+import { getLog } from './shared';
 import type { WorktreeRemote } from './shared';
 
 /**
- * Generate semantic branch name based on workflow type
- *
- * For same-repo PRs: Use the actual PR branch name
- * For fork PRs: Use synthetic pr-N-review branch
- *
- * Thread identifiers are hashed via shortHash() (8 hex chars).
- * Task identifiers use a lowercase slug with a digest when it exceeds 50 chars.
+ * The branch a request works on. A branch the request names is used verbatim; otherwise
+ * the name is a slug of the identifier, with a digest when the slug exceeds 50 chars.
  */
 export function generateBranchName(request: IsolationRequest): string {
-  switch (request.workflowType) {
-    case 'issue':
-      return `archon/issue-${request.identifier}`;
-    case 'pr':
-      // Same-repo PRs use actual branch (already exists on remote), fork PRs use synthetic
-      if (!request.isForkPR) {
-        return request.prBranch;
-      }
-      return `archon/pr-${request.identifier}-review`;
-    case 'review':
-      return `archon/review-${request.identifier}`;
-    case 'thread':
-      // Use short hash for arbitrary thread IDs (Slack threads)
-      return `archon/thread-${shortHash(request.identifier)}`;
-    case 'task':
-      if (request.taskBranch?.kind === 'existing') {
-        return request.taskBranch.branch;
-      }
-      if (request.taskBranch?.branch) {
-        return request.taskBranch.branch;
-      }
-      return generatedTaskBranch(request.identifier);
-  }
+  return request.taskBranch?.branch ?? generatedTaskBranch(request.identifier);
 }
 
 export function generatedTaskBranch(identifier: string): string {
@@ -91,14 +64,6 @@ export function isGeneratedTaskBranch(env: {
       // Existing records retain the branch spelling used before long slugs gained a digest.
       env.branch_name === `archon/task-${slugify(env.workflow_id).substring(0, 50)}`)
   );
-}
-
-/**
- * Generate short hash for thread identifiers
- */
-function shortHash(input: string): string {
-  const hash = createHash('sha256').update(input).digest('hex');
-  return hash.substring(0, 8);
 }
 
 /**
@@ -131,88 +96,6 @@ async function remoteBranchExists(
 }
 
 /**
- * Create worktree from PR
- *
- * For same-repo PRs: Use the actual branch name so changes push directly to PR
- * For fork PRs: Use synthetic branch (pr-N-review) since we can't push to forks
- *
- * A fork PR's worktree is created at the head commit the forge reported (detached
- * HEAD), then its review branch is created there.
- */
-export async function createFromPR(
-  request: PRIsolationRequest,
-  worktreePath: string,
-  setupLockReason: string,
-  remote: string
-): Promise<{ branchCreated: boolean }> {
-  const repoPath = request.canonicalRepoPath;
-  const prNumber = request.identifier;
-
-  try {
-    if (!request.isForkPR) {
-      // Same-repo PR: Use the actual branch so changes push directly to PR
-      const branchCreated = await createFromSameRepoPR(
-        repoPath,
-        worktreePath,
-        request.prBranch,
-        setupLockReason,
-        remote
-      );
-      return { branchCreated };
-    }
-    // Fork PR: Use synthetic review branch, which is always (re)created here
-    await createFromForkPR(request, worktreePath, setupLockReason, remote);
-    return { branchCreated: true };
-  } catch (error) {
-    const err = error instanceof Error ? error : new Error(String(error));
-    const wrapped = new Error(`Failed to create worktree for PR #${prNumber}: ${err.message}`, {
-      cause: err,
-    });
-    const { cleanupFailure } = err as Error & { cleanupFailure?: string };
-    if (cleanupFailure) recordCleanupFailure(wrapped, cleanupFailure);
-    throw wrapped;
-  }
-}
-
-/**
- * Create worktree for same-repo PR using the actual branch.
- * Returns whether the local branch was created here (false when it already existed).
- */
-async function createFromSameRepoPR(
-  repoPath: string,
-  worktreePath: string,
-  prBranch: string,
-  setupLockReason: string,
-  remote: string
-): Promise<boolean> {
-  try {
-    await fetchBaseBranch(toRepoPath(repoPath), toBranchName(prBranch), { remote });
-  } catch (error) {
-    const err = error as Error;
-    throw new Error(`Fetch ${remote}/${prBranch} failed: ${err.message}`, { cause: err });
-  }
-
-  const branchExisted = await localBranchExists(
-    toRepoPath(repoPath),
-    toBranchName(prBranch),
-    GIT_TREE_TIMEOUT_MS
-  );
-  if (branchExisted) {
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, prBranch);
-  } else {
-    await addWorktreeOnNewBranch(
-      repoPath,
-      worktreePath,
-      prBranch,
-      `refs/remotes/${remote}/${prBranch}`,
-      setupLockReason
-    );
-  }
-  await trackRemoteBranch(worktreePath, remote, prBranch);
-  return !branchExisted;
-}
-
-/**
  * Set the checked-out branch's upstream for push and pull. A failure is logged and the
  * worktree kept: it is usable without one.
  */
@@ -234,6 +117,7 @@ async function trackRemoteBranch(
     );
   } catch (err) {
     getLog().warn({ err, worktreePath, branch }, 'upstream_tracking_failed');
+    tellOperator(`Branch '${branch}' does not track its remote branch: ${(err as Error).message}`);
   }
 }
 
@@ -328,39 +212,6 @@ export async function fetchPrHead(
   );
 }
 
-/**
- * Create worktree for fork PR using synthetic review branch, at the head the forge reported.
- */
-async function createFromForkPR(
-  request: PRIsolationRequest,
-  worktreePath: string,
-  setupLockReason: string,
-  remote: string
-): Promise<void> {
-  const repoPath = request.canonicalRepoPath;
-  const prNumber = request.identifier;
-  const reviewBranch = getForkReviewBranch(prNumber);
-  const head = request.head;
-  if (!head) {
-    throw new IsolationFailure(
-      'pr_head_missing',
-      `The forge did not report PR #${prNumber}'s head, so its review cannot be checked out.`
-    );
-  }
-  await fetchPrHead(toRepoPath(repoPath), remote, head);
-  await addLockedWorktree(repoPath, worktreePath, setupLockReason, head.commit);
-  await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
-    if (
-      await localBranchExists(toRepoPath(repoPath), toBranchName(reviewBranch), GIT_TREE_TIMEOUT_MS)
-    ) {
-      await runWorktreeCommand(repoPath, { run: 'force-delete-branch', branch: reviewBranch });
-    }
-    await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
-      timeout: GIT_TREE_TIMEOUT_MS,
-    });
-  });
-}
-
 /** Materialize an existing local branch without changing its history. */
 export async function createFromExistingBranch(
   repoPath: string,
@@ -384,9 +235,25 @@ export async function createFromExistingBranch(
 
 /** The explicit start point (`--from`, a hand-off commit) a request cuts its branch from. */
 export function requestedStartPoint(request: IsolationRequest): string | undefined {
-  return request.workflowType === 'task' && request.taskBranch?.kind === 'new'
-    ? request.taskBranch.fromBranch
-    : undefined;
+  return request.taskBranch?.kind === 'new' ? request.taskBranch.fromBranch : undefined;
+}
+
+/**
+ * Refuse a start whose explicit start point names no commit, before it is admitted. It is
+ * read in the registered checkout `repoPath`, where the cut reads it: in the linked worktree
+ * a start was launched from, `HEAD~1` can name another commit.
+ */
+export async function refuseMissingStartPoint(
+  repoPath: RepoPath,
+  startPoint: string
+): Promise<void> {
+  if (await commitOf(repoPath, startPoint)) return;
+  throw new IsolationFailure(
+    'start_commit_missing',
+    `Start point '${startPoint}' does not exist in ${repoPath}. Create or fetch it there ` +
+      '(a branch fetched from a remote is named `<remote>/<branch>`), or ' +
+      'start from an existing commit or branch (on the CLI: `--from <ref>`).'
+  );
 }
 
 /**
@@ -474,10 +341,9 @@ async function checkOutNewBranch(
 ): Promise<{ cutFromCommit?: string; resolvedBaseBranch?: string; branchCreated: boolean }> {
   const fromBranch = requestedStartPoint(request);
   const remoteEnv = request.remoteEnv;
-  const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const startPoint =
     fromBranch ??
-    startCommit?.commit ??
+    request.startCommit?.commit ??
     landingBranchRef(remote.kind === 'remote' ? remote.name : null, baseBranch);
 
   const localExists = await localBranchExists(

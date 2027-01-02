@@ -105,6 +105,38 @@ nodes:
 
 The console, chat and command line refuse an answer the form does not allow.
 
+### Name the files to read
+
+When the question is about a file the run wrote, name the file instead of copying its text into the question:
+
+```yaml
+name: approve-plan
+description: Write a plan to a file and ask an operator to approve it
+nodes:
+  - id: plan
+    prompt: |
+      Write an implementation plan for $ARGUMENTS
+      to $ARTIFACTS_DIR/plan.md.
+
+  - id: review
+    depends_on: [plan]
+    wait:
+      form: approval
+      attention: Approve this plan before the build starts?
+      artifacts:
+        - type: archon_artifact
+          run_id: $WORKFLOW_ID
+          path: plan.md
+```
+
+The console opens each file beside the answer buttons: Markdown as a document, anything else as plain text. The command line, chat and a tracked issue list each file with the command that prints it, such as `archon workflow artifacts <run-id> plan.md`. `--json`, the HTTP API and MCP return the list as `artifacts`.
+
+- Every form takes `artifacts`. Only files of the run itself can be named, so `run_id` is always `$WORKFLOW_ID`.
+- `path` is relative to `$ARTIFACTS_DIR` and can hold a reference, such as `reports/$plan.output.name`. The whole list can come from an earlier node: `artifacts: $plan.output.files`.
+- If a file is missing, empty or not readable when the run pauses, the question is still asked and says so. Pointers that an earlier node returns are [checked when that node ends](/guides/results/#return-a-large-file), so a missing file there fails that node and the question is not asked.
+- A path that leads out of the folder, also through a link, fails the node.
+- An older Archon on the same database does not show the files, and drops them when it changes a label on the question.
+
 To ask several independent questions at once, start one child run per question with `max_parallel: all`. See [Composition](/guides/composition/). To ask again after each revision, see [Loops](/guides/loop-nodes/#ask-between-rounds).
 
 ### Answer
@@ -118,7 +150,7 @@ The first command lists each open question with its ref. A ref names one pause, 
 
 When a `workflow:` child asks, answer the child's own ref. The parent continues when the child has finished.
 
-If the question has changed by the time the run continues, for example because an earlier node now returns something else, the old answer is dropped and the question is asked again, once. The answer after that is always taken.
+If the question has changed by the time the run continues, for example because an earlier node now returns something else, the old answer is dropped and the question is asked again, once. The answer after that is always taken. Naming other files changes the question; new text in a named file does not.
 
 ### When nobody answers in time
 
@@ -226,7 +258,9 @@ If the run's AI login no longer works when the wait is over, the run stays pause
 
 An `archon workflow signal` also tries to continue the run at once, and an `archon workflow run` that is still following the run continues it when a time is reached.
 
-If an answered run stays paused, nothing is waking. `archon workflow attention` says so.
+After an answer, the console and the command line say when something else must continue the run, with the command.
+
+If an answered run stays paused, nothing is waking. `archon workflow attention` says so. When machines share a database, only [the machine that started the run](/guides/stop-and-resume/#the-run-was-started-on-another-machine) continues it.
 
 ## Keep others out while an operator decides
 
@@ -271,7 +305,7 @@ While the question is open, a second `release` queues and a `hotfix` goes throug
 ## Where a wait is not allowed
 
 - In a [container run](/guides/container-isolation/). The run is refused before it starts.
-- In the middle of a `loop_group`. It must be the one last node.
+- In the middle of a `loop`. It must be the one last node.
 - In a block that `include:` runs once per item with `fan_out`. Use a `workflow:` child per item.
 
 A wait takes no `output_format`, `retry` or `always_run`.

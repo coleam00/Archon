@@ -107,9 +107,13 @@ const FINAL_ANSWER_INSTRUCTION =
 interface CodexRun {
   connection: AppServerConnection | undefined;
   threadId: string | undefined;
+  /** Codex no longer has the thread a turn asked to continue. */
+  threadGone: boolean;
   turnId: string | undefined;
   /** The context window Codex last reported for the thread's model. */
   contextWindow: number | undefined;
+  /** The model Codex last named for the running call. */
+  model: string | undefined;
 }
 
 type NativeTools = ReturnType<typeof buildCodexNativeTools>;
@@ -172,15 +176,20 @@ function appServerArgs(
   ];
 }
 
-/** A turn's result as `sendQuery` reports it, with the thread id as Archon's session id. */
+/**
+ * A turn's result as `sendQuery` reports it, with the thread id as Archon's session id and
+ * the model Codex named.
+ */
 function reportResult(
   result: ResultChunk,
+  model: string | undefined,
   abortSignal: AbortSignal | undefined,
   catalogId: string | undefined
 ): void {
   // An interrupted turn completes before its process ends; a cancel is not a result.
   if (abortSignal?.aborted) throw new Error('Query aborted');
   if (result.sessionId) result.sessionId = codexSessionId.encode(result.sessionId, catalogId);
+  if (model) result.resolvedModel = { id: model };
 }
 
 /** The failure result for an error that ended the turn before it reported one. */
@@ -235,6 +244,10 @@ async function* stoppedCallChunks(
     threadId: run.threadId,
     catalogId: stop.catalogId,
   });
+  // A split call's final turn continues the call's own thread, after model work: a fresh
+  // retry would repeat that work, so losing the thread there stays a plain failure.
+  if (run.threadGone && !call.toolTurnResult) result.sessionNotFound = true;
+  if (run.model) result.resolvedModel = { id: run.model };
   yield withToolTurnOf(result, call.toolTurnResult);
 }
 
@@ -413,8 +426,10 @@ export class CodexProvider implements IAgentProvider {
     const run: CodexRun = {
       connection: undefined,
       threadId: undefined,
+      threadGone: false,
       turnId: undefined,
       contextWindow: undefined,
+      model: undefined,
     };
     const call: CallState = {
       resultReported: false,
@@ -493,7 +508,7 @@ export class CodexProvider implements IAgentProvider {
         connection: run.connection,
         turnMessages: requestOptions?.turnMessages,
       };
-      yield* reportedTurn(streamTurn(toolTurn), call, {
+      yield* reportedTurn(streamTurn(toolTurn), run, call, {
         holdsSuccess: finalTurn !== undefined,
         catalogId,
         abortSignal,
@@ -551,7 +566,7 @@ export class CodexProvider implements IAgentProvider {
         connection: run.connection,
         resumeSessionId: run.threadId,
       });
-      yield* reportedTurn(stream, call, {
+      yield* reportedTurn(stream, run, call, {
         holdsSuccess: false,
         catalogId,
         abortSignal: request.abortSignal,
@@ -645,6 +660,7 @@ interface CallState {
  */
 async function* reportedTurn(
   stream: AsyncIterable<MessageChunk>,
+  run: CodexRun,
   call: CallState,
   turn: { holdsSuccess: boolean; catalogId: string | undefined; abortSignal?: AbortSignal }
 ): AsyncGenerator<MessageChunk> {
@@ -659,7 +675,7 @@ async function* reportedTurn(
       // The first result carries the tool turn's tokens; a later one, which a final turn whose
       // subagents outlive its first result reports, carries only the usage reported since.
       if (call.toolTurnResult) call.toolTurnResult = { ...call.toolTurnResult, tokens: undefined };
-      reportResult(chunk, turn.abortSignal, turn.catalogId);
+      reportResult(chunk, run.model, turn.abortSignal, turn.catalogId);
       call.resultReported = true;
     }
     yield chunk;
@@ -765,11 +781,17 @@ function turnRequestOf(
     onThread: id => {
       run.threadId = id;
     },
+    onThreadGone: () => {
+      run.threadGone = true;
+    },
     onTurn: id => {
       run.turnId = id;
     },
     onContextWindow: tokens => {
       run.contextWindow = tokens;
+    },
+    onModel: model => {
+      run.model = model;
     },
   };
   return { request, finalTurn };

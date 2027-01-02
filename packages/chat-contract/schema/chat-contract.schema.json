@@ -703,6 +703,13 @@
                       "command"
                     ]
                   }
+                },
+                "artifacts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
                 }
               },
               "required": [

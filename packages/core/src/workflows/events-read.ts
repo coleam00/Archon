@@ -46,6 +46,7 @@ import {
   latestBindingReads,
   readEventWatchers,
   type RecordedEventWatcher,
+  webhookAddressSchema,
 } from './event-watchers';
 import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
@@ -83,8 +84,17 @@ export const listedEventBindingSchema = z.object({
   /** Whether a watcher's reads start it, and how often its source is polled. */
   observed: z.boolean().nullable(),
   everySeconds: z.number().nullable(),
-  /** Whether a signed delivery to a server starts it by itself. */
+  /** Whether a signed delivery starts it by itself: only one to `archon serve` does. */
   delivered: z.boolean().nullable(),
+  /**
+   * Which of its events reach it through a watcher's webhook address, which only makes a read
+   * happen at once: `some` when a read covers part of them and the rest are `delivered`, `none`
+   * when no read covers any, and `refused` when a read does but its source takes no deliveries
+   * there. Null when no running watcher has such an address, or the binding is not described.
+   */
+  addressTakes: z.enum(['all', 'some', 'none', 'refused']).nullable(),
+  /** What the address does not take of it, and why, as a sentence; null when nothing is to say. */
+  addressNote: z.string().nullable(),
   /** The running watchers that still run the version they loaded, when its files do not load. */
   keptBy: z.array(z.string()),
   /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
@@ -182,6 +192,8 @@ export const eventsReadSchema = z.object({
       record: z.string(),
       /** How the files it last read differ from the ones there now. */
       differences: z.array(z.string()),
+      /** Where it takes signed deliveries, or why it does not; null for one without an address. */
+      webhookAddress: webhookAddressSchema.nullable(),
     })
   ),
   /** The files that do not load as they are, each with its fix; the others are unaffected. */
@@ -339,6 +351,26 @@ function reasonOf(
     : null;
 }
 
+/** Which of a binding's events a webhook address takes: those one of its reads covers. */
+function addressPart(
+  source: LoadedSource | undefined,
+  { reads, delivered }: DescribedBinding
+): Pick<ListedEventBinding, 'addressTakes' | 'addressNote'> {
+  if (reads.length === 0)
+    return { addressTakes: 'none', addressNote: 'the webhook address does not take its events' };
+  if (source?.bells === undefined)
+    return {
+      addressTakes: 'refused',
+      addressNote: `the webhook address refuses its deliveries: ${source?.noBells ?? "its source's plugin does not ring for them"}`,
+    };
+  return delivered
+    ? {
+        addressTakes: 'some',
+        addressNote: 'the webhook address takes only its events that a read covers',
+      }
+    : { addressTakes: 'all', addressNote: null };
+}
+
 /** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
 function describedPart(
   source: LoadedSource | undefined,
@@ -376,11 +408,18 @@ function listedBinding(
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
   const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  const hasAddress = watchers.some(
+    ({ watcher }) =>
+      watcher.webhookAddress !== undefined && eventWatcherStanding(watcher) === 'running'
+  );
   return {
     sourceInstanceId,
     bindingId,
     file: file.file,
     ...describedPart(source, description),
+    ...(hasAddress && description
+      ? addressPart(source, description)
+      : { addressTakes: null, addressNote: null }),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     keptBy,
@@ -534,6 +573,7 @@ export async function readEvents(
       at: watcher.at,
       record: path,
       differences: eventFileDifferences(watcher, files),
+      webhookAddress: watcher.webhookAddress ?? null,
     })),
     faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
     oldSources: distinct([

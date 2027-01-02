@@ -233,6 +233,10 @@ export class ForgeError extends Error {
     this.kind = failure.error.kind;
     this.mutation = failure.mutation;
     this.retryAt = failure.error.retryAt;
+    // Bun prints every enumerable field of an uncaught error. These repeat the message, and
+    // would push earlier output out of the limited text a failed step keeps.
+    for (const field of Object.keys(this))
+      Object.defineProperty(this, field, { enumerable: false });
   }
 }
 

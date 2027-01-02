@@ -10,19 +10,20 @@
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
 import './boot/load-env';
-import { BUNDLED_IS_BINARY } from '@archon/paths';
+import { BUNDLED_IS_BINARY, getArchonConfigPath, getPluginsPath } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs. A release server takes both from `bin.ts`.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { recordLoadedEngine } from '@archon/paths/engine-fingerprint';
+import { archonBuild } from '@archon/git/archon-build';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) {
   publishArchonCliCommand();
   recordLoadedEngine();
 }
+await archonBuild(); // Each run this server executes records it; the checkout can move later.
 
-import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { checkAiAuth } from './boot/ai-auth-check';
 import { assertPublicUrlAtBoot } from './boot/public-url-check';
@@ -45,8 +46,7 @@ import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
 import { SSETransport } from './adapters/web/transport';
 import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
-import { DashboardEventPoller, wakeOnLocalEvents } from './adapters/web/dashboard-event-poller';
-import { PgNotifyListener } from './adapters/web/pg-notify-listener';
+import { startDashboardFeed } from './adapters/web/dashboard-feed';
 import { AttentionRouter } from './services/attention-router';
 import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import { WebPushDestination } from './services/web-push';
@@ -78,6 +78,7 @@ import {
   type InstallTriggerHost,
   serverDrainedHosts,
 } from '@archon/core/workflows/trigger-host';
+import { hostGitHubApp } from '@archon/core/github-auth/process-app';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import {
@@ -90,7 +91,6 @@ import {
   ConversationLockManager,
   startCleanupScheduler,
   stopCleanupScheduler,
-  getDbNotificationListener,
   loadConfig,
   logConfig,
   getPort,
@@ -101,7 +101,6 @@ import {
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
-import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import {
   logArchonPaths,
   validateAppDefaultsPaths,
@@ -125,7 +124,6 @@ import {
   removeServerRecord,
   writeServerRecord,
 } from '@archon/paths/server-discovery';
-import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { setServerForgeSources } from './services/forge-sources';
 import { serverOperatorDeps } from './services/operator-deps';
@@ -158,7 +156,7 @@ export async function exitAfterTelemetryFlush(code: number): Promise<never> {
 }
 
 /** The launch options `archon serve` passes, plus options only in-process callers set. */
-export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion'> {
+export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion' | 'logLevel'> {
   /** Run in standalone web-only mode (no platform adapters or chat plugins). */
   skipPlatformAdapters?: boolean;
 }
@@ -219,7 +217,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info({ maxConcurrent }, 'lock_manager_initialized');
 
   const web = await startWebAdapter();
-  const dashboard = await startDashboardFeed(web.transport);
+  const stopDashboard = await startDashboardFeed(createWorkflowStore(), web.transport);
   const registry: PlatformRegistry = {
     workflowPlatforms: new Map([[web.adapter.getPlatformType(), web.adapter]]),
     activePlatforms: ['Web'],
@@ -259,7 +257,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   if (!opts.skipPlatformAdapters) warnRetiredAdapters(adapterContext.installedChatIds);
   const chat = await startChatHosting(chatPlugins, config, lockManager, registry, operatorDeps);
   const tracker = config.itemTracker
-    ? new ItemTracker(config.itemTracker, hostItemTrackerForge())
+    ? new ItemTracker(config.itemTracker, hostItemTrackerForge(hostGitHubApp))
     : undefined;
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
@@ -283,7 +281,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     drainQueuedStarts: resourceStarts.drain,
     operatorDeps,
     webDistPath: opts.webDistPath,
-    commit: await readArchonCommit(),
+    commit: (await archonBuild()).commit,
   });
 
   warnWebAuthHeaderTrust(bind);
@@ -330,7 +328,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info(resourceStarts.triggerHost, 'resource_start_host_enabled');
 
   const { eventWatcher, rules } = resourceStarts;
-  onStopSignal(createShutdown({ web, dashboard, chat, tracker, eventWatcher, rules }));
+  onStopSignal(createShutdown({ web, stopDashboard, chat, tracker, eventWatcher, rules }));
   // Published only once shutdown is wired, so a clean stop always removes it.
   recordListeningServer({ port: server.port, host: bind.hostname, storeId });
   chat.host.start();
@@ -457,30 +455,6 @@ async function startWebAdapter(): Promise<WebPlatform> {
   return { transport, persistence, adapter };
 }
 
-interface DashboardFeed {
-  poller: DashboardEventPoller;
-  stopLocalWake: () => void;
-  pgNotifyListener: PgNotifyListener | undefined;
-}
-
-/**
- * Stream workflow runs started in ANY process (this server, the `archon` CLI, a detached
- * executor) to the console dashboard. The poller follows the store's event feed
- * and is the dashboard's only source. This server's own workflow events wake it at
- * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
- * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
- */
-async function startDashboardFeed(transport: SSETransport): Promise<DashboardFeed> {
-  const poller = new DashboardEventPoller(createWorkflowStore());
-  const dbNotifier = getDbNotificationListener();
-  await poller.start(transport, dbNotifier ? 10_000 : 1_500);
-  const stopLocalWake = wakeOnLocalEvents(poller, getWorkflowEventEmitter());
-  if (!dbNotifier) return { poller, stopLocalWake, pgNotifyListener: undefined };
-  const pgNotifyListener = new PgNotifyListener(dbNotifier, poller);
-  await pgNotifyListener.start();
-  return { poller, stopLocalWake, pgNotifyListener };
-}
-
 function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
   for (const notice of retiredAdapterNotices(process.env, installedChatIds)) {
     getLog().warn(
@@ -587,7 +561,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
-  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  /** Ask the forge about the pull requests due a read; the next drain starts what merged. */
   readPullRequests: () => void;
   /** Starts the clock and attention rules. */
   rules: RuleStarts;
@@ -621,7 +595,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   const observer = createItemWaitObserver({
     sources: webhookSources,
     store: workflowHost.deps.store,
-    forge: hostSourceForgeReader(),
+    forge: hostSourceForgeReader(hostGitHubApp),
     record: eventWatcher,
   });
   for (const { sourceInstanceId, everySeconds } of observer.observing)
@@ -686,7 +660,7 @@ function warnWebAuthHeaderTrust(bind: BindHost): void {
 
 interface ServerServices {
   web: WebPlatform;
-  dashboard: DashboardFeed;
+  stopDashboard: () => Promise<void>;
   chat: ChatHosting;
   tracker: ItemTracker | undefined;
   eventWatcher: EventWatcherRecorder;
@@ -726,7 +700,7 @@ function createShutdown(services: ServerServices): () => void {
 
 async function stopServices({
   web,
-  dashboard,
+  stopDashboard,
   chat,
   tracker,
   eventWatcher,
@@ -747,9 +721,7 @@ async function stopServices({
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
-    dashboard.stopLocalWake();
-    dashboard.pgNotifyListener?.stop();
-    dashboard.poller.stop();
+    await stopDashboard();
     await web.adapter.stop();
   } catch (error) {
     getLog().error({ err: error }, 'adapter_stop_error');
@@ -778,8 +750,8 @@ async function checkGhAuth(githubAppAuth: ReturnType<typeof startGitHubAppAuth>)
     if (githubAppAuth) {
       getLog().info(
         'gh_auth.host_login_unavailable — `gh auth status` failed on this machine. Runs on ' +
-          'repositories the GitHub App serves do not use its gh login. Event sources, the item ' +
-          'tracker, and runs of projects with no repository on the GitHub host can use it. Run `gh auth login` if you need one of these.'
+          'repositories the GitHub App serves do not use its gh login. Event sources and the item tracker use the App only ' +
+          'if gh has no login for the host. Run `gh auth login` to repair a login that fails, or `gh auth logout` to remove it.'
       );
       return;
     }
