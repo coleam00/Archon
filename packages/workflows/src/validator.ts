@@ -121,7 +121,7 @@ export async function validateWorkflowResources(
 }
 
 /**
- * The script runtimes a workflow's nodes run: top level, loop-group bodies and composed
+ * The script runtimes a workflow's nodes run: top level, loop bodies and composed
  * fan-out bodies. The node's declared `runtime` is what runs, for a named script too: a
  * file that disagrees with it is a `runtime_mismatch` error at validation and at run start.
  */

@@ -128,7 +128,7 @@ test('a cancel node and the node before it are both recorded as finished, and th
   }
 });
 
-test('a cancel node inside a loop_group is named with the group prefix', async () => {
+test('a cancel node inside a loop is named with the loop prefix', async () => {
   const { result } = await runEnds(
     [
       '  - id: rounds',

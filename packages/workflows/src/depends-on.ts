@@ -1,7 +1,7 @@
 /**
  * The nodes upstream of `nodeId`: the one definition of "has settled before it starts".
  * They are every node it transitively depends on through `depends_on` among `nodes`'
- * declarations, plus `enclosing`. For a loop_group body, `enclosing` is what is upstream of
+ * declarations, plus `enclosing`. For a loop body, `enclosing` is what is upstream of
  * the group in the scope that holds it, because the whole body runs after that.
  */
 export function transitiveDepsLookup(

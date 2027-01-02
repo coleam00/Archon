@@ -6,7 +6,7 @@ import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
 import { webSearchModeSchema } from './schemas/workflow';
 import { validateInlineExecInputs } from './exec-input-validation';
-import { isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isIncludeDirective, isLoopNode } from './schemas';
 import { PACK_DIR_REFERENCE } from './workflow-variables';
 import { getLog } from './loader/log';
 import {
@@ -485,8 +485,8 @@ function includePassingPackDir(nodes: readonly AuthoredNode[]): string | undefin
         PACK_DIR_REFERENCE.test(JSON.stringify(value))
       );
       if (passes) return node.id;
-    } else if (isLoopGroupNode(node)) {
-      const nested = includePassingPackDir(node.loop_group.nodes);
+    } else if (isLoopNode(node)) {
+      const nested = includePassingPackDir(node.loop.nodes);
       if (nested !== undefined) return nested;
     }
   }

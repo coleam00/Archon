@@ -72,8 +72,8 @@ const implementFixReport = [
   prompt('report', ['fix'], 'implement'),
 ];
 
-/** `implement`, `fix`, then a group whose owner resumes `implement`, then `report`. */
-function chainThroughGroup(maxIterations: number): DagNode[] {
+/** `implement`, `fix`, then a loop whose owner resumes `implement`, then `report`. */
+function chainThroughLoop(maxIterations: number): DagNode[] {
   return [
     prompt('implement'),
     prompt('fix', ['implement'], 'implement'),
@@ -190,7 +190,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
 
   it('starts a loop owner from the newest upstream resumer and exports its final session', async () => {
     mockSessionPerPrompt();
-    const store = await fixture.runAddressableWorkflow(chainThroughGroup(2));
+    const store = await fixture.runAddressableWorkflow(chainThroughLoop(2));
 
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     // The second turn forks the first, so its session is new and the first stays intact.
@@ -219,7 +219,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
    */
   const APPROVED = 'test $pause.output.decision = approve';
 
-  /** `implement`, `fix`, a group whose nested group's owner resumes `implement`, `report`. */
+  /** `implement`, `fix`, a loop whose nested loop's owner resumes `implement`, `report`. */
   function nestedOwner(withOuterApproval: boolean): DagNode[] {
     const loop = (nodes: unknown[], untilBash = 'exit 1') => ({
       max_iterations: 1,
@@ -256,7 +256,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     ];
   }
 
-  it("carries a nested owner's session past its groups, starting from the middle resumer", async () => {
+  it("carries a nested owner's session past its loops, starting from the middle resumer", async () => {
     mockSessionPerPrompt();
     await fixture.runAddressableWorkflow(nestedOwner(false));
 
@@ -273,8 +273,8 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 
-  /** `s`, a one-round group with `body`, then `report` resuming `s` after it. */
-  function aroundGroup(body: unknown[], maxIterations = 1, untilBash = 'exit 1'): DagNode[] {
+  /** `s`, a one-round loop with `body`, then `report` resuming `s` after it. */
+  function aroundLoop(body: unknown[], maxIterations = 1, untilBash = 'exit 1'): DagNode[] {
     return [
       prompt('s'),
       makeTestResolvedNode({
@@ -320,10 +320,10 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(second.failWorkflowRun).not.toHaveBeenCalled();
   }
 
-  it("exports an owner's session when its group completes after an approval resumed it", async () => {
+  it("exports an owner's session when its loop completes after an approval resumed it", async () => {
     mockSessionPerPrompt();
     await approveAndResume(
-      aroundGroup(
+      aroundLoop(
         [
           { id: 'owner', prompt: 'owner', context: { resume: 's' } },
           {
@@ -344,7 +344,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
   it('passes on the session two owners forked from a third, and drops both', async () => {
     mockSessionPerPrompt();
     const store = await fixture.runAddressableWorkflow(
-      aroundGroup([
+      aroundLoop([
         { id: 'a', prompt: 'a', context: { resume: 's' } },
         { id: 'b', prompt: 'b', context: { resume: 's' }, depends_on: ['a'] },
         { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
@@ -354,15 +354,15 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('b')).toEqual([['a-session', true]]);
     expect(resumedBy('c')).toEqual([['a-session', true]]);
     expect(resumedBy('report')).toEqual([['a-session', true]]);
-    const groupCompleted = persistedEvents(store).find(
+    const loopCompleted = persistedEvents(store).find(
       event => event.event_type === 'node_completed' && event.step_name === 'g'
     );
-    expect(groupCompleted?.data).toMatchObject({ session_dropped_branches: ['b', 'c'] });
+    expect(loopCompleted?.data).toMatchObject({ session_dropped_branches: ['b', 'c'] });
   });
 
-  it('exports nothing from a loop group that failed at max_iterations', async () => {
+  it('exports nothing from a loop that failed at max_iterations', async () => {
     mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(chainThroughGroup(1));
+    await fixture.runAddressableWorkflow(chainThroughLoop(1));
 
     expect(resumedBy('owner')).toEqual([['fix-session', true]]);
     expect(resumedBy('report')).toEqual([['fix-session', true]]);
@@ -389,9 +389,9 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
         ...(resumeSessionId !== undefined ? { resumed: true } : {}),
       };
     });
-    const nodes = chainThroughGroup(2);
-    const group = nodes[2];
-    const owner = group?.kind === 'loop_group' ? group.loop_group.nodes[0] : undefined;
+    const nodes = chainThroughLoop(2);
+    const loop = nodes[2];
+    const owner = loop?.kind === 'loop_group' ? loop.loop.nodes[0] : undefined;
     if (owner === undefined || owner.kind !== 'agent') throw new Error('missing owner');
     // Set after parsing: the schema's delay floor would slow the test, not change it.
     owner.retry = { max_attempts: 1, delay_ms: 1 };
@@ -475,12 +475,12 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     ]);
   }
 
-  it("never restores a group's export row while the group itself has not completed", async () => {
-    // The group runs again and fails, so it publishes no export of its own; the report
+  it("never restores a loop's export row while the loop itself has not completed", async () => {
+    // The loop runs again and fails, so it publishes no export of its own; the report
     // runs anyway (all_done) and must not find the stale row.
     mockSessionPerPrompt(['owner']);
     await fixture.runAddressableWorkflow(
-      chainThroughGroup(2),
+      chainThroughLoop(2),
       createMockStore(),
       new Map([
         ['implement', { output: 'implement' }],
@@ -497,9 +497,9 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['prior-fix', true]]);
   });
 
-  it("replaces a nested group's earlier export when a later invocation exports nothing", async () => {
-    // `flag` prints `one` in the outer group's first round and `two` in its second. The
-    // inner group exports `a` in round one; in round two `a` and `b` diverge, so it
+  it("replaces a nested loop's earlier export when a later invocation exports nothing", async () => {
+    // `flag` prints `one` in the outer loop's first round and `two` in its second. The
+    // inner loop exports `a` in round one; in round two `a` and `b` diverge, so it
     // exports nothing, and round one's export must not outlive that.
     const calls = new Map<string, number>();
     mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {
@@ -641,7 +641,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['fix-session', true]]);
   });
 
-  it("restores a completed group's owner session when the owner skipped its last round", async () => {
+  it("restores a completed loop's owner session when the owner skipped its last round", async () => {
     const nodes: DagNode[] = [
       prompt('implement'),
       makeTestResolvedNode({
@@ -670,7 +670,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['owner-session', true]]);
   });
 
-  it('clears a nested loop_group export when the nested group is skipped in a later outer round (#6808)', async () => {
+  it('clears a nested loop export when the nested loop is skipped in a later outer round (#6808)', async () => {
     const nodes: DagNode[] = [
       prompt('s'),
       makeTestResolvedNode({
@@ -713,7 +713,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['s-session', true]]);
   });
 
-  it('clears a nested loop_group export when the nested group fails in a later outer round (#6808)', async () => {
+  it('clears a nested loop export when the nested loop fails in a later outer round (#6808)', async () => {
     const nodes: DagNode[] = [
       prompt('s'),
       makeTestResolvedNode({

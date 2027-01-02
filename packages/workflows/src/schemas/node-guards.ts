@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type { AgentNode } from './agent-node';
 import type { AuthoredNode } from './dag-node';
 import type { ExecNode } from './exec-node';
@@ -38,11 +39,11 @@ export function startsSequentialSession(node: AuthoredNode): node is AgentNode {
   return isAgentNode(node);
 }
 
-/** Type guard: check if a DAG node is a loop (authored `loop:`, kind `loop_group`) */
-export function isLoopGroupNode<N extends AuthoredNode>(
+/** Type guard: check if a DAG node is a loop */
+export function isLoopNode<N extends AuthoredNode>(
   node: N
-): node is Extract<N, { kind: 'loop_group' }> {
-  return node.kind === 'loop_group';
+): node is Extract<N, { kind: typeof STORED_LOOP_KIND }> {
+  return node.kind === STORED_LOOP_KIND;
 }
 
 /** Type guard: check if a DAG node is a workflow (runtime sub-run) node */

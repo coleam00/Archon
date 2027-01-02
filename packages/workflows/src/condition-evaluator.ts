@@ -67,7 +67,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * `OutputRefError('unknown-node')` (a typo must fail, not silently resolve to '').
  * Whole-text `$node.output` on a known node → output text; a FAILED producer THROWS
  * instead (#2713) — its stored output is never trusted, even when non-empty (a
- * `loop_group`'s failure paths leave real, last-completed-iteration text behind).
+ * loop's failure paths leave real, last-completed-iteration text behind).
  * For `$node.output.field`, the no-silent-drop contract (`resolveNodeOutputField`)
  * applies: a declared-optional-absent field resolves to ''; a field not in the
  * producer's schema, a schemaless node whose output isn't JSON / lacks the key, a

@@ -4,7 +4,7 @@ import { clearRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderDefaults } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
-import { isLoopGroupNode, type DagNode } from '../schemas';
+import { isLoopNode, type DagNode } from '../schemas';
 import type { ParseResult } from '../loader';
 
 /** Restore the built-in registry after a test registers extra providers. */
@@ -215,7 +215,7 @@ nodes:
     );
   });
 
-  it('proves nested ancestry at each enclosing group entry', () => {
+  it('proves nested ancestry at each enclosing loop entry', () => {
     const yaml = `
 name: nested-owner
 description: nested owner
@@ -254,7 +254,7 @@ nodes:
   });
 
   it('accepts an upstream same-body source and rejects other same-body and cross-body shapes', () => {
-    const withConsumer = (consumer: string, siblingGroup = '') =>
+    const withConsumer = (consumer: string, siblingLoop = '') =>
       parseAddressable(`
 name: same-body
 description: same-body
@@ -270,7 +270,7 @@ nodes:
           prompt: other
         - id: consumer
 ${consumer}
-${siblingGroup}`);
+${siblingLoop}`);
 
     expect(
       withConsumer(`          prompt: continue
@@ -399,9 +399,9 @@ describe('persist_session capability gating', () => {
       });
       expect(result.errors).toEqual([]);
       const nodes = result.workflows[0].workflow.nodes as DagNode[];
-      const group = nodes.find(n => n.id === 'group');
-      expect(group && isLoopGroupNode(group)).toBe(true);
-      const body = group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined;
+      const loop = nodes.find(n => n.id === 'group');
+      expect(loop && isLoopNode(loop)).toBe(true);
+      const body = loop && isLoopNode(loop) ? loop.loop.nodes[0] : undefined;
       expect(body).toBeDefined();
       expect((body as DagNode | undefined)?.persist_session).toBeUndefined();
       // The top-level AI node still receives it — only the body is excluded.
@@ -441,14 +441,14 @@ nodes:
     bash: echo recorded
     depends_on: [work]
 `;
-  const parent = (build: string, groupDependsOn = 'build'): string => `name: parent
+  const parent = (build: string, loopDependsOn = 'build'): string => `name: parent
 description: one owner corrects what the included build made
 nodes:
 ${build}
   - id: other
     bash: echo other
   - id: corrections
-    depends_on: [${groupDependsOn}]
+    depends_on: [${loopDependsOn}]
     loop:
       until_bash: exit 0
       max_iterations: 2
@@ -462,9 +462,9 @@ ${build}
   async function load(files: Record<string, string>) {
     const result = await discoverFiles(root(), files);
     const loaded = result.workflows.find(entry => entry.workflow.name === 'parent')?.workflow;
-    const group = (loaded?.nodes as DagNode[] | undefined)?.find(n => n.id === 'corrections');
+    const loop = (loaded?.nodes as DagNode[] | undefined)?.find(n => n.id === 'corrections');
     return {
-      owner: group && isLoopGroupNode(group) ? (group.loop_group.nodes[0] as DagNode) : undefined,
+      owner: loop && isLoopNode(loop) ? (loop.loop.nodes[0] as DagNode) : undefined,
       error: result.errors.map(e => e.error).join('\n'),
     };
   }
@@ -519,7 +519,7 @@ ${build}
     );
   });
 
-  it('refuses an include the group does not depend on', async () => {
+  it('refuses an include the loop does not depend on', async () => {
     const { error } = await load({
       'block.yaml': LOOP_BLOCK,
       'parent.yaml': parent(include('build-loop'), 'other'),

@@ -111,7 +111,7 @@ describe('executeDagWorkflow -- typed-outputs bindings', () => {
         id: 'rounds',
         kind: 'loop_group',
         depends_on: ['first'],
-        loop_group: {
+        loop: {
           until_bash: `test "$(cat "${counter}")" -ge 2`,
           max_iterations: 3,
           fresh_context: false,

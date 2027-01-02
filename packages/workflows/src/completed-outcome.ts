@@ -6,7 +6,7 @@
 import type { RunEndedFacts } from './deps';
 import { observesItem } from './schemas/item-role';
 import type { AuthoredNode, DagNode, NodeOutput, RunCompletedOutcome } from './schemas';
-import { outputContractNode } from './schemas/loop-group-body';
+import { outputContractNode } from './schemas/loop-body';
 import type { ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { readSubrunMetadata } from './schemas/run-metadata';

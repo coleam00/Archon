@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { waitQuestionTokens, type WaitQuestionValues } from '../../../workflow-variables';
 import { inputRefToken, substituteTemplate } from '../../../output-ref';
 import {
@@ -83,7 +84,7 @@ export function waitMessageRenderer(
   }
   const raw = readWorkflowWaitContext(ctx.workflowRun.metadata?.wait);
   const persisted =
-    raw?.owner === 'loop_group' &&
+    raw?.owner === STORED_LOOP_KIND &&
     raw.nodeId === owner.groupId &&
     raw.bodyWaitId === node.id &&
     raw.iteration === owner.iteration &&

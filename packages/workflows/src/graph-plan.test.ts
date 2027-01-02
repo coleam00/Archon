@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { planGraph, resolveWorkflow } from './graph-plan';
 import type {
   AgentNode,
-  AuthoredLoopGroupNode,
+  AuthoredLoopNode,
   AuthoredNode,
   DagNode,
   IncludeDirective,
@@ -18,11 +18,11 @@ function node(id: string, depends_on?: string[]): AgentNode {
   };
 }
 
-function authoredGroup(id: string, nodes: AuthoredNode[]): AuthoredLoopGroupNode {
+function authoredLoop(id: string, nodes: AuthoredNode[]): AuthoredLoopNode {
   return {
     id,
     kind: 'loop_group',
-    loop_group: { until_bash: 'false', max_iterations: 1, fresh_context: false, nodes },
+    loop: { until_bash: 'false', max_iterations: 1, fresh_context: false, nodes },
   };
 }
 
@@ -129,21 +129,21 @@ describe('planGraph', () => {
     ).toThrow("include node 'block'");
   });
 
-  it('rejects an include directive two loop groups deep and names it', () => {
+  it('rejects an include directive two loops deep and names it', () => {
     const include: IncludeDirective = { id: 'nested', kind: 'include', include: 'child' };
-    const outer = authoredGroup('outer', [authoredGroup('inner', [include])]);
+    const outer = authoredLoop('outer', [authoredLoop('inner', [include])]);
     expect(() =>
       resolveWorkflow({ name: 'invalid', description: 'invalid', nodes: [outer] })
     ).toThrow("include node 'nested'");
   });
 
   it('gives a loop body as DagNodes by type only once the workflow is resolved', () => {
-    const authored = authoredGroup('group', [node('work')]);
-    // @ts-expect-error An authored group may hold an include, so it is not a resolved node.
+    const authored = authoredLoop('group', [node('work')]);
+    // @ts-expect-error An authored loop may hold an include, so it is not a resolved node.
     const unresolved: DagNode = authored;
-    const [group] = resolveWorkflow({ name: 'w', description: 'w', nodes: [unresolved] }).nodes;
-    if (group?.kind !== 'loop_group') throw new Error('Expected the group');
-    const body: readonly DagNode[] = group.loop_group.nodes;
+    const [loop] = resolveWorkflow({ name: 'w', description: 'w', nodes: [unresolved] }).nodes;
+    if (loop?.kind !== 'loop_group') throw new Error('Expected the loop');
+    const body: readonly DagNode[] = loop.loop.nodes;
     expect(body.map(item => item.id)).toEqual(['work']);
   });
 });

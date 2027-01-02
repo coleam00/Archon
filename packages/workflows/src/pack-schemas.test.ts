@@ -60,7 +60,7 @@ test('CHECK-15 INTEG-5 named schemas load across blocks and each node owns its m
     'named/named.yaml': yaml('named', [node('check'), { ...node('check'), id: 'second' }]),
     'other/other.yaml': yaml('other', [node('check')]),
     'grouped/grouped.yaml': `name: grouped
-description: A named schema inside a loop group.
+description: A named schema inside a loop.
 nodes:
   - id: group
     loop:
@@ -79,7 +79,7 @@ nodes:
   const [named, second] = nodes('named');
   const [other] = nodes('other');
   for (const candidate of [named, second, other]) expect(candidate?.output_format).toEqual(schema);
-  expect(nodes('grouped')[0]).toMatchObject({ loop_group: { nodes: [{ output_format: schema }] } });
+  expect(nodes('grouped')[0]).toMatchObject({ loop: { nodes: [{ output_format: schema }] } });
 
   // Each node holds its own copy, down to nested objects.
   const nested = (named?.output_format?.properties as typeof schema.properties).approved;

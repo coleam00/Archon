@@ -668,9 +668,9 @@ export function resolveNodeOutputField(
   }
 
   // A failed producer never resolves a field, however JSON-shaped its leftover
-  // output looks (#2713): a loop_group's failure paths carry the last completed
+  // output looks (#2713): a loop's failure paths carry the last completed
   // iteration's real, often-valid-JSON text, which would otherwise be read here
-  // as if the group had succeeded — the same class of bug #2696/#2710 fixed for
+  // as if the loop had succeeded — the same class of bug #2696/#2710 fixed for
   // the `{ from, if_skipped }` binding directive.
   if (nodeOutput.state === 'failed') {
     throw new OutputRefError(nodeId, field, 'producer-failed', { reference });
@@ -739,7 +739,7 @@ function resolveOutputPath(
 
 /**
  * Guard the whole-text `$node.output` form against a failed producer's stale output
- * (#2696/#2710/#2713): a `loop_group`'s failure paths carry the last completed
+ * (#2696/#2710/#2713): a loop's failure paths carry the last completed
  * iteration's real, often-valid-JSON output text, which must never be read as if the
  * producer had succeeded. Mirrors the `state === 'failed'` guard already built into
  * `resolveNodeOutputField` above for the fielded form, so every whole-text reader

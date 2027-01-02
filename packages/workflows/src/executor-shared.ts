@@ -142,7 +142,7 @@ export function forwardedFailure(
 }
 
 /**
- * The typed provider failure an aggregate node (a loop group, a composed fan-out instance, the
+ * The typed provider failure an aggregate node (a loop, a composed fan-out instance, the
  * fan-out itself) reports for its failed descendants, with the provider and credential that
  * reported it; the provider-limit wait reads only the aggregate's. Callers pass the
  * {@link rootFailures} of a scope, or the fan-out's sibling instances. A lone failure is the

@@ -20,8 +20,8 @@ import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../../../eve
 import type { DagNode } from '../../../schemas';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 
-// #2090: loop_group body lifecycle events must carry a namespaced persisted `step_name`
-// (`<groupId>.<nodeId>`, composing across nested groups) plus the current `iteration`, while
+// #2090: loop body lifecycle events must carry a namespaced persisted `step_name`
+// (`<groupId>.<nodeId>`, composing across nested loops) plus the current `iteration`, while
 // the in-process emitter payloads stay raw. Top-level DAG events are unchanged (bare id).
 describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => {
   let testDir: string;
@@ -57,7 +57,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
     await removeTempTree(testDir);
   });
 
-  it('capacity retry audit rows keep the loop-group body path and iteration', async () => {
+  it('capacity retry audit rows keep the loop body path and iteration', async () => {
     const realSetTimeout = globalThis.setTimeout;
     globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
     try {
@@ -88,7 +88,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
               {
                 id: 'fixer',
                 kind: 'loop_group',
-                loop_group: {
+                loop: {
                   until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
                   max_iterations: 2,
                   fresh_context: false,
@@ -119,14 +119,14 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
   });
 
   it.each(['sh', 'bun'] as const)(
-    '%s retry audit rows carry each loop-group body iteration',
+    '%s retry audit rows carry each loop body iteration',
     async runtime => {
       const realSetTimeout = globalThis.setTimeout;
       globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
       let calls = 0;
       const execSpy = spyOnNodeExec().mockImplementation(async (command, _args, options) => {
         if (command === 'git') return { stdout: '', stderr: '' };
-        // The group's until_bash passes once the body printed DONE.
+        // The loop's until_bash passes once the body printed DONE.
         const input = options?.input ?? '';
         if (input.startsWith('until-check')) {
           if (input.includes('DONE')) return { stdout: '', stderr: '' };
@@ -154,7 +154,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
                 {
                   id: 'fixer',
                   kind: 'loop_group',
-                  loop_group: {
+                  loop: {
                     until_bash: 'until-check $work.output',
                     max_iterations: 2,
                     fresh_context: false,
@@ -208,7 +208,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
       {
         id: 'fixer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
@@ -250,7 +250,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
     // The raw (un-namespaced) body id must NEVER appear as a persisted step_name.
     expect(persistedEvents(store).some(e => e.step_name === 'work')).toBe(false);
 
-    // The group node's OWN events keep the bare group id (they are not body events).
+    // The loop node's OWN events keep the bare loop id (they are not body events).
     expect(eventsWith(store, 'node_completed', 'fixer').length).toBeGreaterThanOrEqual(1);
     expect(eventsWith(store, 'loop_iteration_started', 'fixer').length).toBe(2);
 
@@ -261,8 +261,8 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
     expect(eventsWith(store, 'node_completed', 'setup').length).toBe(1);
   });
 
-  it('composes the prefix across nested loop_groups (<outer>.<inner>.<leaf>)', async () => {
-    // Inner group completes in 1 iteration (INNER_DONE); outer completes when review emits
+  it('composes the prefix across nested loops (<outer>.<inner>.<leaf>)', async () => {
+    // Inner loop completes in 1 iteration (INNER_DONE); outer completes when review emits
     // OUTER_DONE. Mirrors the EDGE H harness above.
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -283,7 +283,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
       {
         id: 'outer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'case $review.output in *OUTER_DONE*) true;; *) false;; esac',
           max_iterations: 3,
           fresh_context: false,
@@ -291,7 +291,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
             {
               id: 'inner',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'case $leaf.output in *INNER_DONE*) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: false,
@@ -331,15 +331,15 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
 
     expect(calls).toBe(2);
 
-    // Deepest body node composes both enclosing group ids.
+    // Deepest body node composes both enclosing loop ids.
     expect(eventsWith(store, 'node_completed', 'outer.inner.leaf').length).toBeGreaterThanOrEqual(
       1
     );
-    // The inner group's OWN events are namespaced by the outer group only.
+    // The inner loop's OWN events are namespaced by the outer loop only.
     expect(
       eventsWith(store, 'loop_iteration_started', 'outer.inner').length
     ).toBeGreaterThanOrEqual(1);
-    // The outer body's sibling AI node is namespaced by the outer group.
+    // The outer body's sibling AI node is namespaced by the outer loop.
     expect(eventsWith(store, 'node_completed', 'outer.review').length).toBeGreaterThanOrEqual(1);
     // No un-namespaced leaf/review rows leak.
     expect(persistedEvents(store).some(e => e.step_name === 'leaf')).toBe(false);
@@ -375,7 +375,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
               {
                 id: 'fixer',
                 kind: 'loop_group',
-                loop_group: {
+                loop: {
                   until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
                   max_iterations: 3,
                   fresh_context: false,
@@ -410,8 +410,8 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
   });
 
   it('resume: a namespaced body key in priorCompletedNodes cannot skip a top-level node', async () => {
-    // Simulate a resume where a prior run's loop_group completed: the map holds the group id
-    // AND a namespaced body key. The group must be skipped as a unit (body does NOT re-run),
+    // Simulate a resume where a prior run's loop completed: the map holds the loop id
+    // AND a namespaced body key. The loop must be skipped as a unit (body does NOT re-run),
     // and the un-namespaced body key must NOT be mistaken for the still-pending top-level node.
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -434,7 +434,7 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
       {
         id: 'fixer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'case $work.output in *DONE*) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
@@ -477,12 +477,12 @@ describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => 
       })
     );
 
-    // Only `finalize` executes: the loop_group `fixer` was skipped as a unit (body never
+    // Only `finalize` executes: the loop `fixer` was skipped as a unit (body never
     // re-ran), and the namespaced `fixer.work` key skipped nothing at the top level.
     expect(calls).toBe(1);
-    // The skipped group's pre-populated output flows into the still-running downstream node.
+    // The skipped loop's pre-populated output flows into the still-running downstream node.
     expect(finalizePrompt).toContain('group output from prior run');
-    // The group was skipped via its own id, and finalize genuinely ran.
+    // The loop was skipped via its own id, and finalize genuinely ran.
     expect(eventsWith(store, 'node_skipped_prior_success', 'fixer').length).toBe(1);
     expect(eventsWith(store, 'node_completed', 'finalize').length).toBe(1);
   });

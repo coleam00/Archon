@@ -2,7 +2,7 @@ import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import {
   isComposeFanOutNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from '../schemas';
@@ -53,8 +53,8 @@ export function collectComposedSuspensionPaths(
       }
       if (isWaitNode(candidate)) {
         found.push({ id: candidate.id, reason: 'durable wait' });
-      } else if (isLoopGroupNode(candidate)) {
-        visitNodes(candidate.loop_group.nodes);
+      } else if (isLoopNode(candidate)) {
+        visitNodes(candidate.loop.nodes);
       }
 
       if (isComposeFanOutNode(candidate)) {

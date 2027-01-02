@@ -249,7 +249,7 @@ export function registerStructuredOutputTests() {
       });
     }
 
-    for (const scope of ['retry', 'run', 'loop-group'] as const) {
+    for (const scope of ['retry', 'run', 'loop'] as const) {
       for (const unknownFirst of [true, false]) {
         it(`keeps ${scope} aggregate tokens unknown (unknown first: ${unknownFirst})`, async () => {
           let calls = 0;
@@ -290,7 +290,7 @@ export function registerStructuredOutputTests() {
                     {
                       id: 'work',
                       kind: 'loop_group',
-                      loop_group: {
+                      loop: {
                         until_bash: 'exit 0',
                         max_iterations: 1,
                         fresh_context: false,
@@ -312,7 +312,7 @@ export function registerStructuredOutputTests() {
           expect(usage?.total_cost_usd).toBeCloseTo(0.3);
           expect(usage?.total_tokens_unknown).toBe(true);
           expect(usage?.total_tokens_in).toBeNull();
-          if (scope === 'loop-group') {
+          if (scope === 'loop') {
             const completed = persistedEvents(store).find(
               event => event.event_type === 'node_completed' && event.step_name === 'work'
             );

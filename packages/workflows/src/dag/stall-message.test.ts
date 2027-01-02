@@ -167,7 +167,7 @@ describe('messages to a running agent', () => {
         {
           id: 'group',
           kind: 'loop_group' as const,
-          loop_group: {
+          loop: {
             nodes: [node],
             until_bash: 'true',
             max_iterations: 1,

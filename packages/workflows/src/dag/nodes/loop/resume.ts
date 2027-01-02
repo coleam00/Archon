@@ -1,17 +1,18 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { attemptSpend } from '../../../run-budget';
 import { executeWaitNode } from '../wait/wait';
 import { snapshotBodySessionCursorAncestry } from '../../pause';
 import { readRunStatusAtBoundary } from '../../run-control';
 import { nodeInvocationKey, parseNodeInvocationKey } from '../../../node-record-reader';
 import type { NodeInvocation } from '../../../schemas/node-execution';
-import type { DagNode, LoopGroupNode, NodeOutput, WorkflowWaitContext } from '../../../schemas';
+import type { DagNode, LoopNode, NodeOutput, WorkflowWaitContext } from '../../../schemas';
 import {
   bodySessionCursorsSchema,
   bodySessionCursorAncestrySchema,
   type BodySessionCursorAncestry,
   type SessionCursor,
 } from '../../../schemas';
-import { isWorkflowWaitContext, isLoopGroupNode, isNodeContextSame } from '../../../schemas';
+import { isWorkflowWaitContext, isLoopNode, isNodeContextSame } from '../../../schemas';
 import { isAttentionExpiry } from '../../../schemas/run-wait';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
@@ -22,23 +23,23 @@ import {
 } from '../../resume-lineage';
 import { restoredNodeOutput } from '../../resume-state';
 import {
-  findLoopGroupTerminalSuspendNode,
+  findLoopTerminalSuspendNode,
   ownsTerminalWait,
-  loopGroupIterationOutput,
-  type LoopGroupBodyResult,
-  type LoopGroupProgress,
+  loopIterationOutput,
+  type LoopResult,
+  type LoopProgress,
   type InterruptedIteration,
-  type LoopGroupResume,
-  type LoopGroupRun,
-  type LoopGroupState,
-} from './loop-group-state';
-import { groupUntilBash } from './until-bash';
-import { completeLoopGroup, outputOf, settleRound } from './iteration';
+  type LoopResume,
+  type LoopRun,
+  type LoopState,
+} from './loop-state';
+import { loopUntilBash } from './until-bash';
+import { completeLoop, outputOf, settleRound } from './iteration';
 import { restorePreviousIteration } from './previous-iteration';
 import { ownerCursorsFromRounds } from './sessions';
 
 interface ResumeShape {
-  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: 'loop_group' }> | undefined;
+  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: typeof STORED_LOOP_KIND }> | undefined;
   ownerInvocationKey: string;
   restoredAncestry: BodySessionCursorAncestry | undefined;
   /** A wait recorded for this node id, whatever its owner or shape. */
@@ -47,18 +48,18 @@ interface ResumeShape {
 }
 
 /**
- * Detect loop resume; see {@link LoopGroupResume} for the shapes.
+ * Detect loop resume; see {@link LoopResume} for the shapes.
  * Records the iteration the pause already started in `progress` before any restoration
  * that can reject the persisted pause, so that failure reports it.
  */
-export function readLoopGroupResume(
+export function readLoopResume(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   bodyNodes: readonly DagNode[],
   stepName: string,
-  progress: LoopGroupProgress,
+  progress: LoopProgress,
   interrupted: InterruptedIteration | undefined
-): LoopGroupResume {
+): LoopResume {
   const { ownerInvocationKey, enclosingPauseFrame } = readPausedInvocation(ctx, node, stepName);
   progress.lastStartedIteration = enclosingPauseFrame?.iteration ?? 0;
   const shape = detectResumeShape(ctx, node, ownerInvocationKey);
@@ -66,7 +67,7 @@ export function readLoopGroupResume(
   const resumeIteration = loopOwnedWaitMeta?.iteration ?? 0;
   if (isEscalatedWaitResume) progress.lastStartedIteration = resumeIteration;
   // Leaf rows already own prior spend; only its completeness proof carries into this segment.
-  progress.usage.costPartial = hasIncompleteGroupCost(ctx, ownerInvocationKey);
+  progress.usage.costPartial = hasIncompleteLoopCost(ctx, ownerInvocationKey);
   const { startIteration, restoredIteration, interruptedRound } = startOf(
     { ...shape, resumeIteration, enclosingPauseFrame, interrupted },
     progress
@@ -79,7 +80,7 @@ export function readLoopGroupResume(
   });
   // max_iterations bounds autonomous work. An answer authorizes one fresh iteration even
   // after that bound: resuming an attention wait, which did no work while paused. An expiry
-  // does not: nobody answered, so the group would run a round at every deadline without end.
+  // does not: nobody answered, so the loop would run a round at every deadline without end.
   const answered =
     isEscalatedWaitResume &&
     loopOwnedWaitMeta?.kind === 'attention' &&
@@ -87,7 +88,7 @@ export function readLoopGroupResume(
   // The limit is at least the round the run reached: an answer authorized that round, so a
   // failed or killed round re-runs, and a finished one reports the limit it ran under.
   // Round + 1 still starts above it and needs a fresh answer.
-  const maxIterations = Math.max(node.loop_group.max_iterations, interruptedRound?.iteration ?? 0);
+  const maxIterations = Math.max(node.loop.max_iterations, interruptedRound?.iteration ?? 0);
   return {
     loopOwnedWaitMeta,
     isEscalatedWaitResume,
@@ -101,9 +102,9 @@ export function readLoopGroupResume(
 }
 
 /**
- * The iteration a group starts at, and the iteration it resumes from. Every pause shape
+ * The iteration a loop starts at, and the iteration it resumes from. Every pause shape
  * keeps its own start; a failure or kill outside a pause, and an operator's pause between
- * rounds, continue from the round the group stopped in. A wait of another group, which can
+ * rounds, continue from the round the loop stopped in. A wait of another loop, which can
  * pause the run while this one stops beside it, says nothing about this one.
  */
 function startOf(
@@ -112,11 +113,11 @@ function startOf(
     enclosingPauseFrame: { iteration: number } | undefined;
     interrupted: InterruptedIteration | undefined;
   },
-  progress: LoopGroupProgress
+  progress: LoopProgress
 ): {
   startIteration: number;
   restoredIteration: number;
-  interruptedRound: LoopGroupResume['interruptedRound'];
+  interruptedRound: LoopResume['interruptedRound'];
 } {
   const { isEscalatedWaitResume, resumeIteration, enclosingPauseFrame, interrupted } = shape;
   const paused = { restoredIteration: resumeIteration, interruptedRound: undefined };
@@ -136,31 +137,31 @@ function startOf(
 
 /**
  * Finish the round a kill or failure interrupted after its body finished: re-run its
- * completion check against its restored outputs. Undefined when the group goes on to the
+ * completion check against its restored outputs. Undefined when the loop goes on to the
  * next round. A round whose check already ran (`checked`) is not checked again.
  */
 export async function completeInterruptedRound(
-  run: LoopGroupRun,
+  run: LoopRun,
   roundOutputs: Map<string, NodeOutput>
-): Promise<LoopGroupBodyResult | undefined> {
+): Promise<LoopResult | undefined> {
   const round = run.resume.interruptedRound;
   if (round?.done !== true || round.checked) return undefined;
   const completed = await resumedCompletion(run, roundOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
-  return completeLoopGroup(
+  return completeLoop(
     run,
-    outputOf(loopGroupIterationOutput(run.bodyNodes, roundOutputs)),
+    outputOf(loopIterationOutput(run.bodyNodes, roundOutputs)),
     run.resume.resumeIteration
   );
 }
 
-function hasIncompleteGroupCost(ctx: RunLayersContext, ownerInvocationKey: string): boolean {
+function hasIncompleteLoopCost(ctx: RunLayersContext, ownerInvocationKey: string): boolean {
   const saved = ctx.unfinishedInvocations?.get(ownerInvocationKey);
   return (
     saved !== undefined &&
     saved.runId === ctx.workflowRun.id &&
-    saved.node.kind === 'loop_group' &&
+    saved.node.kind === STORED_LOOP_KIND &&
     nodeInvocationKey(saved.path, saved.invocation.loopPath) === ownerInvocationKey &&
     attemptSpend(saved).kind === 'unavailable'
   );
@@ -179,12 +180,12 @@ function withOwnCursors(
 
 function detectResumeShape(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   ownerInvocationKey: string
 ): ResumeShape {
   const rawWait = ctx.workflowRun.metadata?.wait;
   const loopWaitMeta = isWorkflowWaitContext(rawWait) ? rawWait : undefined;
-  const loopOwnedWaitMeta = loopWaitMeta?.owner === 'loop_group' ? loopWaitMeta : undefined;
+  const loopOwnedWaitMeta = loopWaitMeta?.owner === STORED_LOOP_KIND ? loopWaitMeta : undefined;
   const rawAncestry = loopOwnedWaitMeta?.bodySessionCursorAncestry;
   const restoredAncestry =
     rawAncestry === undefined ? undefined : bodySessionCursorAncestrySchema.parse(rawAncestry);
@@ -206,13 +207,13 @@ function detectResumeShape(
 /** This invocation's identity, and the paused wait's frame for it, if any. */
 function readPausedInvocation(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   stepName: string
 ): {
   ownerInvocationKey: string;
   enclosingPauseFrame: { groupId: string; iteration: number } | undefined;
 } {
-  const ownerInvocationKey = nodeInvocationKey(stepName, ctx.loopGroupPath);
+  const ownerInvocationKey = nodeInvocationKey(stepName, ctx.loopPath);
   return {
     ownerInvocationKey,
     enclosingPauseFrame: enclosingPauseFrameOf(
@@ -227,12 +228,12 @@ function readPausedInvocation(
 
 /**
  * The loop path of a loop-owned wait, from its persisted ancestry. {@link withOwnCursors}
- * adds one key per enclosing group invocation, so the key with the longest loop path is the
- * owner group's, and its loop path is the frames that enclose the owner. Undefined for a wait
+ * adds one key per enclosing loop invocation, so the key with the longest loop path is the
+ * owner loop's, and its loop path is the frames that enclose the owner. Undefined for a wait
  * without ancestry: nothing else persisted names the iterations it paused in.
  */
 function waitPauseLoopPath(rawWait: unknown): NodeInvocation['loopPath'] | undefined {
-  if (!isWorkflowWaitContext(rawWait) || rawWait.owner !== 'loop_group') return undefined;
+  if (!isWorkflowWaitContext(rawWait) || rawWait.owner !== STORED_LOOP_KIND) return undefined;
   if (rawWait.bodySessionCursorAncestry === undefined) return undefined;
   let ownerLoopPath: NodeInvocation['loopPath'] = [];
   for (const key of Object.keys(rawWait.bodySessionCursorAncestry)) {
@@ -242,17 +243,17 @@ function waitPauseLoopPath(rawWait: unknown): NodeInvocation['loopPath'] | undef
   return [...ownerLoopPath, { groupId: rawWait.nodeId, iteration: rawWait.iteration }];
 }
 
-/** The paused wait's loop-path frame for THIS group invocation, when it paused inside it. */
+/** The paused wait's loop-path frame for THIS loop invocation, when it paused inside it. */
 function enclosingPauseFrameOf(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   stepName: string,
   pauseLoopPath: NodeInvocation['loopPath'] | undefined,
   ownerInvocationKey: string
 ): { groupId: string; iteration: number } | undefined {
-  const pauseFrame = pauseLoopPath?.[ctx.loopGroupPath.length];
+  const pauseFrame = pauseLoopPath?.[ctx.loopPath.length];
   return pauseFrame?.groupId === node.id &&
-    nodeInvocationKey(stepName, pauseLoopPath?.slice(0, ctx.loopGroupPath.length) ?? []) ===
+    nodeInvocationKey(stepName, pauseLoopPath?.slice(0, ctx.loopPath.length) ?? []) ===
       ownerInvocationKey
     ? pauseFrame
     : undefined;
@@ -260,15 +261,15 @@ function enclosingPauseFrameOf(
 
 /**
  * Restore the owner sessions of body nodes that resume an enclosing source or declare
- * `context: same`, and the exports of direct nested groups, from the pause this run
- * resumes or an enclosing group's pause frame, or after a failure or kill from the records
+ * `context: same`, and the exports of direct nested loops, from the pause this run
+ * resumes or an enclosing loop's pause frame, or after a failure or kill from the records
  * of the rounds that do not run again. A `same` node with no restored cursor
  * starts its first round. Undefined when nothing in the body resumes or continues a
- * session context; a group whose consumers all resume same-body sources still
+ * session context; a loop whose consumers all resume same-body sources still
  * returns an (empty) map so a nested pause resumes inside the paused iteration.
  */
 function restoreBodySessionCursors(
-  node: LoopGroupNode,
+  node: LoopNode,
   bodyNodes: readonly DagNode[],
   shape: ResumeShape & {
     enclosingPauseFrame: { iteration: number } | undefined;
@@ -279,11 +280,11 @@ function restoreBodySessionCursors(
   if (sourcesResumedWithin(node).size === 0 && !bodyNodes.some(n => isNodeContextSame(n.context)))
     return undefined;
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
-  // Owner cursors, and the exports of direct nested groups, which a pause carries with them.
+  // Owner cursors, and the exports of direct nested loops, which a pause carries with them.
   const ownerIds = new Set([
     ...bodyNodes.filter(n => ownsBodySessionCursor(n, bodyNodeIds)).map(n => n.id),
     ...bodyNodes.flatMap(n =>
-      isLoopGroupNode(n) ? exportableSources(n).map(s => exportedSessionKey(n.id, s)) : []
+      isLoopNode(n) ? exportableSources(n).map(s => exportedSessionKey(n.id, s)) : []
     ),
   ]);
   if (shape.rawLoopWait && !shape.isEscalatedWaitResume) {
@@ -325,15 +326,13 @@ function pausedBodySessionCursors(shape: ResumeShape): unknown {
 }
 
 /**
- * Resume the body's terminal wait this group paused on. Returns the group's result while
+ * Resume the body's terminal wait this loop paused on. Returns the loop's result while
  * the run is paused again; otherwise records the wait's output where the restored
  * iteration's body outputs are read from, and returns undefined.
  */
-export async function resumeTerminalWait(
-  run: LoopGroupRun
-): Promise<LoopGroupBodyResult | undefined> {
+export async function resumeTerminalWait(run: LoopRun): Promise<LoopResult | undefined> {
   const { ctx, node, bodyStepNamePrefix, resume } = run;
-  const terminalNode = findLoopGroupTerminalSuspendNode(run.bodyNodes);
+  const terminalNode = findLoopTerminalSuspendNode(run.bodyNodes);
   if (terminalNode?.kind !== 'wait') {
     throw new Error(`Loop '${node.id}' resumed with wait state but has no terminal wait`);
   }
@@ -344,7 +343,7 @@ export async function resumeTerminalWait(
       nodeOutputs: new Map([...ctx.nodeOutputs, ...(restoreLoopPrevOutputs(run) ?? [])]),
       stepNamePrefix: bodyStepNamePrefix,
       nodeInvocation: undefined,
-      loopGroupPath: [...ctx.loopGroupPath, { groupId: node.id, iteration: resumeIteration }],
+      loopPath: [...ctx.loopPath, { groupId: node.id, iteration: resumeIteration }],
     },
     terminalNode,
     {
@@ -376,7 +375,7 @@ export async function resumeTerminalWait(
 
 /**
  * Restore the body-output snapshot $LOOP_PREV.* reads, for the resumed iteration
- * (#2748). The pause boundary discards the group's local state, but the last
+ * (#2748). The pause boundary discards the loop's local state, but the last
  * iteration's direct body-node outputs already survive as persisted
  * `<groupId>.<bodyId>` node_completed rows — the outer `nodeOutputs` was ALREADY
  * pre-populated from them (the run's resume pre-population in restoreRunState, itself
@@ -384,7 +383,7 @@ export async function resumeTerminalWait(
  * read), keyed by that full step name. Re-key to the bare body id so
  * the loop scope finds them exactly as it would mid-loop.
  */
-export function restoreLoopPrevOutputs(run: LoopGroupRun): Map<string, NodeOutput> | undefined {
+export function restoreLoopPrevOutputs(run: LoopRun): Map<string, NodeOutput> | undefined {
   const { ctx, bodyNodes, bodyStepNamePrefix } = run;
   const restoredLoopPrevOutputs = new Map<string, NodeOutput>();
   const bodyNodesById = new Map(bodyNodes.map(n => [n.id, n]));
@@ -406,7 +405,7 @@ export function restoreLoopPrevOutputs(run: LoopGroupRun): Map<string, NodeOutpu
 /**
  * #2707 step 3: an escalated wait-terminated-body resume might already be "done" — the
  * answer, just reconstructed (the same restoration #2748 built for $LOOP_PREV), may
- * satisfy the group's own until_bash. Advancing blindly to iteration+1 would start a
+ * satisfy the loop's own until_bash. Advancing blindly to iteration+1 would start a
  * whole new iteration (re-running the body's pre-wait work) while ignoring an answer that
  * already meant "stop". Re-run the same completion check the normal per-iteration path
  * runs, fed from the reconstructed data instead of a fresh runLayers call: resume
@@ -417,28 +416,28 @@ export function restoreLoopPrevOutputs(run: LoopGroupRun): Map<string, NodeOutpu
  * iterations proceed into a genuinely fresh one, exactly as for any other resume.
  */
 export async function completeEscalatedResume(
-  run: LoopGroupRun,
+  run: LoopRun,
   currentBodyOutputs: Map<string, NodeOutput> | undefined
-): Promise<LoopGroupBodyResult | undefined> {
+): Promise<LoopResult | undefined> {
   const { resume, bodyNodes } = run;
   if (!resume.isEscalatedWaitResume) return undefined;
   if (currentBodyOutputs === undefined) return undefined;
-  const terminalNode = findLoopGroupTerminalSuspendNode(bodyNodes);
+  const terminalNode = findLoopTerminalSuspendNode(bodyNodes);
   if (terminalNode === undefined || !currentBodyOutputs.has(terminalNode.id)) return undefined;
   const completed = await resumedCompletion(run, currentBodyOutputs);
   if (typeof completed !== 'boolean') return completed;
   if (!completed) return undefined;
-  return completeLoopGroup(
+  return completeLoop(
     run,
-    outputOf(loopGroupIterationOutput(bodyNodes, currentBodyOutputs)),
+    outputOf(loopIterationOutput(bodyNodes, currentBodyOutputs)),
     resume.resumeIteration
   );
 }
 
 async function resumedCompletion(
-  run: LoopGroupRun,
+  run: LoopRun,
   currentBodyOutputs: Map<string, NodeOutput>
-): Promise<boolean | LoopGroupBodyResult> {
+): Promise<boolean | LoopResult> {
   return settleRound(run, run.resume.resumeIteration, async () => {
     const previousBodyOutputs = await restorePreviousIteration(run);
     const completed = await resumedUntilBash(run, currentBodyOutputs, previousBodyOutputs);
@@ -447,12 +446,12 @@ async function resumedCompletion(
 }
 
 function resumedUntilBash(
-  run: LoopGroupRun,
+  run: LoopRun,
   currentBodyOutputs: Map<string, NodeOutput>,
   previousBodyOutputs: Map<string, NodeOutput>
-): Promise<boolean | { failed: LoopGroupBodyResult }> {
+): Promise<boolean | { failed: LoopResult }> {
   const { ctx } = run;
-  return groupUntilBash(run, run.resume.resumeIteration, {
+  return loopUntilBash(run, run.resume.resumeIteration, {
     references: {
       nodeOutputs: new Map([...ctx.nodeOutputs, ...currentBodyOutputs]),
       loopBodyScopes: [
@@ -465,24 +464,22 @@ function resumedUntilBash(
         },
       ],
     },
-    loopPrevOutput: loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
+    loopPrevOutput: loopIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
   });
 }
 
 /**
- * The state the first iteration starts from. A resumed group continues from the
+ * The state the first iteration starts from. A resumed loop continues from the
  * iteration it paused in; that iteration's restored body outputs give until_bash its
  * LOOP_PREV_OUTPUT.
  */
-export function initialLoopGroupState(
-  run: LoopGroupRun,
+export function initialLoopState(
+  run: LoopRun,
   loopPrevOutputs: Map<string, NodeOutput> | undefined
-): LoopGroupState {
+): LoopState {
   const { resume, bodyNodes } = run;
   const prevResult =
-    loopPrevOutputs === undefined
-      ? undefined
-      : loopGroupIterationOutput(bodyNodes, loopPrevOutputs);
+    loopPrevOutputs === undefined ? undefined : loopIterationOutput(bodyNodes, loopPrevOutputs);
   return {
     loopPrevOutputs,
     ...outputOf(prevResult),
@@ -496,7 +493,7 @@ export function initialLoopGroupState(
  * restored WITH the session id (#1992) — a pause that lacks it restores fresh, so an
  * untagged cursor is never threaded into a different provider.
  */
-function resumedSequentialSession(resume: LoopGroupResume): SequentialSessionCursor | undefined {
+function resumedSequentialSession(resume: LoopResume): SequentialSessionCursor | undefined {
   if (resume.interruptedRound !== undefined) return resume.interruptedRound.session;
   const { loopOwnedWaitMeta } = resume;
   const resumedLoopSessionId = loopOwnedWaitMeta?.sessionId;

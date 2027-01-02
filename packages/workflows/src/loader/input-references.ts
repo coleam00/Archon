@@ -9,7 +9,7 @@ import { execInputReferences, lineAt } from '../exec-references';
 import { INPUTS_REF, missingInputMessage, type InputDeclaration } from '../output-ref';
 import {
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   type AuthoredNode,
   type WorkflowDefinition,
 } from '../schemas';
@@ -39,8 +39,7 @@ export function undeclaredInputProblems(workflow: InputContract): NodeLoadProble
     visitNodeTemplateSlots(node, slot => check(slot.path, slot.value, slot.surface), {
       recursive: false,
     });
-    if (isLoopGroupNode(node))
-      for (const child of node.loop_group.nodes) visit(child, `${nodeId}/`);
+    if (isLoopNode(node)) for (const child of node.loop.nodes) visit(child, `${nodeId}/`);
   };
   for (const node of workflow.nodes) visit(node, '');
   return problems;
