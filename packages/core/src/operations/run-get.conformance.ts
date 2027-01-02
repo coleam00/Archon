@@ -130,6 +130,23 @@ export function runGetConformance(host: ConformanceHost): void {
       return item;
     }
 
+    test('a run shows which steps an operator asked to do again, why, and who asked', async () => {
+      const id = await failed();
+      const request = {
+        steps: ['checks'],
+        reason: 'CI was flaky',
+        requested: {
+          at: ago(1),
+          via: 'cli',
+          by: { declared: 'ops' },
+          byProof: 'declared' as const,
+          fromRun: null,
+        },
+      };
+      await host.store.resumeWorkflowRun(id, undefined, undefined, { request, steps: [] });
+      expect((await get(id)).reruns).toEqual([request]);
+    });
+
     test('a failed run names the step it failed at, why, and the steps it never reached', async () => {
       const read = await get(await failed({ metadata: { inputs: { issue: '12' } } }));
       expect(read).toMatchObject({
@@ -524,6 +541,58 @@ export function runGetConformance(host: ConformanceHost): void {
         } as Refusal,
       });
       await host.store.cancelWorkflowRun(idOf(holder));
+    });
+
+    test('tells of each message sent to its steps: who sent it, its text and what became of it', async () => {
+      const id = await running();
+      const message = (messageId: string, text: string) => ({
+        messageId,
+        text,
+        via: 'cli',
+        by: { declared: 'alice' },
+        byProof: 'declared' as const,
+        fromRun: null,
+      });
+      const first = message('m1', 'Skip the slow suite.');
+      const second = message('m2', 'Then stop.');
+      const provider = 'codex';
+      for (const data of [
+        { ...first, state: 'requested' },
+        { ...second, state: 'requested' },
+        { ...first, state: 'delivered', provider },
+        {
+          ...second,
+          state: 'not_delivered',
+          provider,
+          reason: 'provider_refused',
+          error: 'no active turn',
+        },
+        { ...message('m3', 'Are you there?'), state: 'requested' },
+      ])
+        await host.store.persistWorkflowEvent({
+          workflow_run_id: id,
+          event_type: 'operator_message',
+          step_name: 'group.review',
+          data: { ...data, attemptId: 'attempt-1' },
+        });
+      const shown = {
+        node: 'group.review',
+        sentAt: expect.any(String),
+        settledAt: expect.any(String),
+        reason: null,
+        error: null,
+      };
+      expect((await get(id)).operatorMessages).toEqual([
+        { ...first, ...shown, state: 'delivered' },
+        {
+          ...second,
+          ...shown,
+          state: 'not_delivered',
+          reason: 'provider_refused',
+          error: 'no active turn',
+        },
+        { ...message('m3', 'Are you there?'), ...shown, state: 'requested', settledAt: null },
+      ]);
     });
 
     test('names the Archons that ran it and its installed pack from the row alone', async () => {

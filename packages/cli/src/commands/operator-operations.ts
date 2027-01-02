@@ -61,6 +61,7 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
+import { cliDoctorHost, refuseDoctorOnFileStore } from '../utils/doctor-host';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
@@ -535,8 +536,10 @@ export async function cliOperatorDeps(
       bundled: bundledSourcePlugins,
       codebases: host.records.codebases,
       store: host.deps.store,
+      users: host.records.users,
     },
     endTurns: { store: host.deps.store },
+    steering: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
       getConversation: id => host.records.conversations.getConversationById(id),
@@ -574,6 +577,7 @@ export async function cliOperatorDeps(
     operatorTokens,
     oauthGrants,
     ...(await cliInstallDeps()),
+    installHealth: cliDoctorHost,
     // A retry's starts are prepared here, before the operation reads them back.
     ...startRetryDeps(host, bundledSourcePlugins, startedHere(host, 'start_retry')),
     ...handOffRetryDeps(host, startedHere(host, 'trigger_retry_hand_off')),
@@ -614,6 +618,7 @@ export async function cliOperatorOperation(
 ): Promise<CliExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, caller } = context;
+  if (name === 'installHealth') await refuseDoctorOnFileStore();
   const execution =
     name === 'waitSignal'
       ? { forgeTrustedEnv }

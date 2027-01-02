@@ -211,7 +211,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'runResume',
-      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
+      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nWith --rerun: does a finished agent, bash or script step again, and everything that\ndepends on it, when what it recorded is out of date; every other result is kept\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
     ),
     operationEntry(
       'runRestart',
@@ -293,6 +293,10 @@ total counts them, next is not null, and the rest, with the same project or --al
     operationEntry(
       'runEndTurn',
       "Record a request to end a running run's stalled turns, discarding their unfinished work;\nthe run keeps running, and its owner ends a stall still observed at its next check\nWith --item: the item's running run with a stalled turn\n--data-file may add stalls: the ones you saw; refused if they changed since"
+    ),
+    operationEntry(
+      'runSteer',
+      "Send a message to a running step's agent while it works; the step goes on\nThe run's owner hands it over at its next check, and the run's events say whether it was\nRefused when the run or the step is not running, or the step's agent takes no messages\nWith --item: the item's running run; --as records who sends it"
     ),
     operationEntry('attentionAnswer', 'Answer a paused attention wait, or an ask, by its ref'),
     operationEntry(
@@ -396,7 +400,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain; a held\nslot is never taken'
     ),
     operationEntry(
       'itemPriorityWithdraw',

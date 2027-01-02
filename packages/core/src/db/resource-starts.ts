@@ -9,7 +9,7 @@ import {
   compareCodeUnits,
   preparedBindingStart,
 } from '@archon/workflows/resource-start-store';
-import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
+import { queueRankAt, type ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { ENGINE_RESOURCE_PREFIXES } from '@archon/workflows/schemas/resource-name';
 import {
   loadAdmissionConfig,
@@ -63,6 +63,7 @@ import {
   lockResourceSlot,
   lockResourceSlotForAdmission,
   readAdmissionFacts,
+  readQueuedRows,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
@@ -76,10 +77,11 @@ import { PromisedCheckoutError } from '@archon/isolation/types';
 import { promisedBranch } from './promised-checkout';
 import {
   isQueuedAhead,
-  PRIORITY_ITEMS_CTE,
+  queueRankCtes,
   queuedAheadSql,
   queueOrderSql,
   queueRankSql,
+  readStartRank,
 } from './item-priorities';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
@@ -154,7 +156,8 @@ async function admitResourceStartWithQuery(
   // The run limit is read only when nothing else holds the start, as it decides only then:
   // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
   // resource would otherwise pay once each. Unreadable, it is reported only then too.
-  const resource = { slot, launch, hostId: intent.hostId, itemId };
+  const rank = await readStartRank(query, itemId, intent.resource);
+  const resource = { slot, launch, hostId: intent.hostId, itemId, rank };
   const held =
     decideStart({ resource }) ??
     decideStart({
@@ -279,7 +282,7 @@ export async function admitPendingRun(input: {
     // Checked before the hold, so a start cancelled while it waits for the withdrawal stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const topLevel = run.rows[0]?.parent_run_id == null;
-    const itemId = run.rows[0]?.item_id;
+    const itemId = run.rows[0]?.item_id == null ? null : String(run.rows[0].item_id);
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const facts = await readAdmissionFacts(query, config);
     const capacity = handStartCapacity(facts.config, input, recorded.capacity);
@@ -289,14 +292,15 @@ export async function admitPendingRun(input: {
       holds: topLevel
         ? await facts.holds.keeping({
             codebaseId: run.rows[0]?.codebase_id ?? null,
-            itemId: itemId == null ? null : String(itemId),
+            itemId,
           })
         : [],
       resource: {
         slot: await resourceStartOccupancy(query, facts, input.resource, capacity, { sharers }),
         launch,
         hostId: DIRECT_START_HOST_ID,
-        itemId: itemId == null ? null : String(itemId),
+        itemId,
+        rank: await readStartRank(query, itemId, input.resource),
       },
       // A sub-run of a counted tree passes.
       runLimit: await runLimitFact(query, facts.config, id),
@@ -434,7 +438,7 @@ export async function listQueuedResourceStartsForHost(
   hostId: string
 ): Promise<QueuedResourceStartInspection[]> {
   const result = await getDatabase().query<RequestInspectionRow>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      ${requestInspectionSelect}
       WHERE r.host_id = $1 AND r.status = 'queued'
       ORDER BY r.resource_key, ${queueOrderSql('r')}`,
@@ -491,21 +495,14 @@ export async function listResourceSlots({
       const holderIds = (await liveResourceSlotHolders(query, resource, { readOnly: true }))
         .filter(holder => holder.kind === 'run')
         .map(holder => holder.id);
-      const queued = await query<Record<string, unknown>>(
-        `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-         SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
-           FROM remote_agent_resource_start_requests r
-          WHERE r.resource_key = $1 AND r.status = 'queued'
-          ORDER BY ${queueOrderSql('r')}`,
-        [resource]
-      );
       const queue: ResourceSlotInspection['queued'] = [];
-      for (const row of queued.rows) {
+      for (const row of await readQueuedRows(query, resource, { readOnly: true })) {
         if (await keptByHold(cover, row, resource)) continue;
         queue.push({
           requestId: String(row.id),
           hostId: String(row.host_id),
           workflowName: storedWorkflowName(row.launch),
+          rank: queueRankAt(Number(row.queue_rank)),
         });
       }
       inspected.push({
@@ -543,7 +540,8 @@ async function keptByHold(cover: HoldCover, row: unknown, resource: string): Pro
   return holds.length > 0;
 }
 
-export const queuedItemStartsSql = `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+/** The read behind `listQueuedItemStarts`, named so a test can explain it. */
+export const queuedItemStartsSql = (): string => `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
        ${queueRankSql('r')} AS queue_rank,
        (SELECT COUNT(*) FROM remote_agent_resource_start_requests q
@@ -562,7 +560,7 @@ export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemSt
     queue_position: number | string;
     queue_rank: number | string;
     ahead: number | string;
-  }>(queuedItemStartsSql, [itemId]);
+  }>(queuedItemStartsSql(), [itemId]);
   const unreadable = result.rows.length === 0 ? [] : await unreadableQueued();
   return result.rows.map(row => ({
     requestId: row.id,

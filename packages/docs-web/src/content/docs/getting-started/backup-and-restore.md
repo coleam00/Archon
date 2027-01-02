@@ -26,7 +26,7 @@ archon home backup-schedule status                   # last run, why it failed, 
 | Your own `workflows/`, `commands/`, `scripts/` | The wake job and other timers |
 | The GitHub App key, wherever it is | |
 
-- **PostgreSQL:** `home backup` refuses. Use `pg_dump`, and copy these yourself: `config.yaml`, `.env`, `credential-key`, `triggers/`, `events/`, `bindings/`, `workflows/`, `commands/`, `scripts/`, `trigger-host.json`, `web-push-vapid.json`, `store-id` and the GitHub App key.
+- **PostgreSQL:** `home backup` refuses. Use `pg_dump`, note the [time zone](/reference/storage/#move-postgresql-to-another-server) a new server must keep, and copy these yourself: `config.yaml`, `.env`, `credential-key`, `triggers/`, `events/`, `bindings/`, `workflows/`, `commands/`, `scripts/`, `trigger-host.json`, `web-push-vapid.json`, `store-id` and the GitHub App key.
 - **`store: files`:** it refuses too. Stop every Archon process and copy the home.
 - The schedule removes only backups it took of this home. Its job reads only `~/.archon/.env`, so it misses a GitHub App key exported in a shell.
 - `home backup` names what it did not copy, such as a file Archon does not know.

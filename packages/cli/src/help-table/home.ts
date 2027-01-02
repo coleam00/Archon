@@ -29,6 +29,10 @@ export const homeHelp: HelpGroup = {
       'Shrink the SQLite database file, with the server and every waker stopped'
     ),
     operationEntry(
+      'installHealth',
+      'Check the health of the install without the folder you are in, as a remote agent reads it; archon doctor also checks that folder'
+    ),
+    operationEntry(
       'databaseRecreateTables',
       'Recreate the engine tables a PostgreSQL database has lost, empty; their rows come back only from a backup'
     ),

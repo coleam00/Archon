@@ -16,7 +16,10 @@ import type {
 } from '@archon/forge/operations';
 import { dispatchForge, type ForgeDispatchResult } from '@archon/forge/dispatch';
 import { hostForgeDiscovery } from '@archon/forge/host-plugins';
-import { projectCredentialEnv, type ProjectCodebase } from '@archon/adapters/project-forge-access';
+import {
+  projectCredentialEnv,
+  type ProjectCodebase,
+} from '@archon/core/services/project-forge-access';
 import { createProjectForgeReader, type ProjectForgeDeps } from '../services/project-forge';
 import { registerProjectForgeRoute } from './api.project-forge';
 import { projectForgeSchema, type ProjectForge } from './schemas/forge.schemas';

@@ -23,7 +23,7 @@ import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
  * the run started Git Bash or git, and they died at startup with exit 66 and no output (#6735).
  * This process holds the desktop until the wrapper ends. From there, each detached Archon
  * process gets a handle of its own from the one that starts it
- * (`utils/windows-desktop-handoff.ts`), so the desktop lives as long as any of them.
+ * (`windows-desktop-handoff.ts` in paths), so the desktop lives as long as any of them.
  */
 
 /** One desktop for every Archon schedule; CreateDesktopW opens it when it already exists. */

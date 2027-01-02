@@ -164,23 +164,30 @@ describe('run credential preflight', () => {
     expect(deps.selectRunCredential).not.toHaveBeenCalled();
   });
 
-  test.each([
-    { state: 'unusable', source: 'archon', evidence: 'cannot read' },
-    { state: 'not_checked', source: 'archon' },
-  ] satisfies CredentialStatus[])(
-    'stored $state blocks without native fallback and names the provider',
-    async status => {
-      const workflow = makeTestResolvedWorkflow({ name: 'ai' });
-      const { deps, checkCredential } = fixture();
-      deps.selectRunCredential.mockResolvedValue(stored(async () => status));
-      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
-      await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
-        "provider 'claude' (vendor 'anthropic')"
-      );
-      expect(checkCredential).not.toHaveBeenCalled();
-      expect(deps.selectRunCredential).toHaveBeenCalledWith('cb', 'anthropic');
-    }
-  );
+  test('an unusable stored credential blocks without native fallback and names the provider', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture();
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'unusable', source: 'archon', evidence: 'cannot read' }))
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', { codebaseId: 'cb' });
+    await expect(assertRunCredentials(deps, prepared, { cwd: '/p' })).rejects.toThrow(
+      "provider 'claude' (vendor 'anthropic')"
+    );
+    expect(checkCredential).not.toHaveBeenCalled();
+    expect(deps.selectRunCredential).toHaveBeenCalledWith('cb', 'anthropic');
+  });
+
+  test('a stored setup token, whose expiry nobody can see, starts the run', async () => {
+    const workflow = makeTestResolvedWorkflow({ name: 'ai' });
+    const { deps, checkCredential } = fixture();
+    deps.selectRunCredential.mockResolvedValue(
+      stored(async () => ({ state: 'not_checked', source: 'archon' }), 'oauth')
+    );
+    const prepared = await prepareRunAiConfiguration(deps, workflow, '/p');
+    expect((await assertRunCredentials(deps, prepared, { cwd: '/p' })).credentials).toEqual([]);
+    expect(checkCredential).not.toHaveBeenCalled();
+  });
 
   test('a stored check that cannot decide passes as connected, without native fallback', async () => {
     const workflow = makeTestResolvedWorkflow({ name: 'ai' });

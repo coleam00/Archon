@@ -1,6 +1,6 @@
 /**
- * Item priority, on both SQL stores: how an item comes to have it, and the queue order it
- * gives. Called from each backend's conformance test with its harness factory, after
+ * Item priority, on both SQL stores: how an item comes to have it, and the order of the start
+ * queue. Called from each backend's conformance test with its harness factory, after
  * `makeSqlConformanceHarness` has routed the store to that backend's database.
  */
 import { expect, test } from 'bun:test';
@@ -232,6 +232,82 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       await setStatus(reviewer.id, 'completed');
       expect(await drain('review')).toEqual([next.id]);
       expect((await store.getResourceStartRequest(d.id))?.status).toBe('queued');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the queue goes by priority, then items underway on the resource, then new work, each oldest first', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const { launch } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      const fire = (item: string, resource = 'build') =>
+        fireOn(store, launch, { resource, capacity: 1, item });
+      const finish = (id: string) =>
+        db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [id]);
+      const ran = async (item: string, resource?: string) => {
+        const { id, status } = await fire(item, resource);
+        expect(status).toBe('admitted');
+        await store.claimPendingWorkflowRun(id);
+        await finish(id);
+      };
+      const drain = async () =>
+        (await store.drainResourceStarts({ resource: 'build', hostId: 'host' })).map(
+          row => row.requestId
+        );
+
+      for (const item of ['older', 'newer', 'ended']) await ran(item);
+      await ran('elsewhere', 'review');
+      // Admitted here, but it ended before it was claimed.
+      await finish((await fire('unclaimed')).id);
+      await store.recordItemEnd({
+        itemId: await itemId(store, 'ended'),
+        key: 'ended',
+        reason: 'landed',
+        ...byCli,
+      });
+
+      let running = (await fire('holder')).id;
+      const queued = new Map<string, string>();
+      const arrivals = ['first', 'ended', 'elsewhere', 'unclaimed', 'older', 'newer', 'urgent'];
+      for (const item of arrivals) {
+        const start = await fire(item);
+        // Work underway never takes the place the holder has.
+        expect(start.status).toBe('queued');
+        queued.set(item, start.id);
+      }
+      await store.setItemPriority({ projectKey, key: 'urgent' });
+      const order = [
+        ['urgent', 'priority'],
+        ['older', 'underway'],
+        ['newer', 'underway'],
+        ['first', 'new'],
+        ['ended', 'new'],
+        ['elsewhere', 'new'],
+        ['unclaimed', 'new'],
+      ] as const;
+      const [slot] = await store.listResourceSlots({ resources: ['build'] });
+      expect(slot?.queued.map(({ requestId, rank }) => [requestId, rank])).toEqual(
+        order.map(([item, rank]) => [queued.get(item) ?? item, rank])
+      );
+      for (const [place, [item]] of order.entries())
+        expect((await store.listQueuedItemStarts(await itemId(store, item)))[0]?.ahead).toBe(place);
+      for (const [item] of order) {
+        await finish(running);
+        const admitted = await drain();
+        expect(admitted).toEqual([queued.get(item) ?? item]);
+        running = admitted.join();
+      }
+
+      // A free place: a new start on work underway passes the queued new work, other work does not.
+      expect((await fire('second')).status).toBe('queued');
+      await finish(running);
+      expect((await fire('third')).status).toBe('queued');
+      expect((await fire('older')).status).toBe('admitted');
     } finally {
       await harness.close();
     }

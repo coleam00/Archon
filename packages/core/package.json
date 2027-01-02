@@ -12,6 +12,7 @@
     "./providers/process-registration": "./src/providers/process-registration.ts",
     "./types": "./src/types/index.ts",
     "./db/*": "./src/db/*.ts",
+    "./doctor/*": "./src/doctor/*.ts",
     "./operations": "./src/operations/index.ts",
     "./operations/*": "./src/operations/*.ts",
     "./orchestrator/operation-tools": "./src/orchestrator/operation-tools.ts",

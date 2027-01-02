@@ -99,8 +99,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'writer', surface: 'cli', name: 'setUserDefault', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'persistProviderApiKey', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'removeCredential', reason: INSTALL_CONFIG },
-  // `archon doctor` checks a stored AI credential by reading it, which saves a refreshed login.
-  { kind: 'writer', surface: 'cli', name: 'getCredentialStatus', reason: INTERNAL_ENGINE },
   { kind: 'writer', surface: 'cli', name: 'importSetupToken', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'startProviderOAuth', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'cli', name: 'pollProviderOAuth', reason: INSTALL_CONFIG },

@@ -161,8 +161,8 @@ interface DispatchOptions {
    */
   appRefreshInCredentialEnv?: boolean;
   /**
-   * The install's GitHub App, used when the machine has no `gh` login for the host. It reaches
-   * every repository the App serves, so a caller that can be a run never gives it.
+   * The install's GitHub App, used without a `gh` login. It reaches all the App serves: a caller that
+   * can be a run gives it only to `archon forge check`, which returns no content, and outside a run.
    */
   githubApp?: GitHubAppForHost;
   discovery?: PluginDiscovery;

@@ -88,7 +88,7 @@ For anything long, such as a plan, have one node write a file to `$ARTIFACTS_DIR
 
 ## In `bash:`
 
-Two rules, for two kinds of value.
+Node outputs need care with quotes. Everything else is an environment variable.
 
 **Node outputs: assign, then quote.** Archon puts its own quotes around the value, so yours become part of the data.
 
@@ -103,7 +103,11 @@ echo "$check.output.verdict"        # wrong: prints 'ok', with the quotes
 
 **Free text arrives as environment variables:** `$ARGUMENTS`, and in `until_bash` also `$LOOP_PREV_OUTPUT`, the output of the round before. Read them quoted, as `"$ARGUMENTS"`. Archon never puts these texts into the script itself, so a message cannot run as code.
 
-**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value. Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. There `$INPUTS.base-branch` is refused and the workflow does not load. `until_bash` follows the same rules.
+**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value.
+
+**So do Archon's own variables,** such as `$ARTIFACTS_DIR`, `$DOCS_DIR` and `$BASE_BRANCH`. You get the exact value with or without quotes, also for a path with spaces or backslashes.
+
+Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. An input or one of Archon's variables is refused there, and the workflow does not load. Text that a shell runs later reads its own environment, so write braces: `trap 'rm -rf "${NODE_SCRATCH_DIR}"' EXIT`. `until_bash` follows the same rules.
 
 ## In `script:`
 

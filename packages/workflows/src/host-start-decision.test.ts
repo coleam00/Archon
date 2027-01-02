@@ -4,6 +4,7 @@ import { decideHostStarts, drainDecision, runHeldStarts } from './host-start-dec
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
+import { queueRankNumber } from './schemas/resource-slot';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -16,6 +17,7 @@ function start(
     id,
     hostId: 'host',
     itemId,
+    rank: queueRankNumber('new'),
     launch: {
       version: 2,
       run: { id, workflow_name: 'test', codebase_id: 'codebase', user_message: '', metadata: {} },
@@ -41,7 +43,6 @@ const slot = (
   heldCheckouts: new Map(),
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
-  priorityItems: new Set(),
   usageLimits: NO_USAGE_LIMITS,
 });
 

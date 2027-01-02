@@ -337,6 +337,7 @@ export async function executeComposeFanOutNode(
     ctx,
     fanOut,
     fanOutScopeName,
+    body.definition,
     currentItems,
     persistedSnapshots
   );

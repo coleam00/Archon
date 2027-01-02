@@ -130,9 +130,53 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `event` and `wake` | An event arrives that an item waits for | `land-after-checks` |
 | `schedule` | A timer ticks | none |
 | `clock` | A [time of day](/guides/workflow-packs/#start-at-a-time-of-day) comes | none |
-| None of these | Something fires it, or `archon item order` when it has `order` | none |
+| None of these | Something fires it, or `archon item order` when it [has `order`](#take-orders-by-url) | none |
 
 `resource`, `capacity` and `overlap` limit [how many run at once](/guides/starts/#limit-how-many-run-at-once). `sdlc-land` has one slot, so each change is judged against a branch that already holds the one before it.
+
+### Take orders by URL
+
+`archon item order --url <issue-url>` needs a rule with `order`. The bundled pack has none, so add one under `bindings:` in `.pack/pack.yaml` of [your copy](#check-a-pack):
+
+```yaml
+  triage-on-order:
+    workflow: sdlc-triage
+    resource: sdlc-triage
+    capacity: 3
+    overlap: queue
+    item: { field: item }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: issue- }
+      inputs:
+        issue: { event: subject.number }
+    inputs:
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+```
+
+The workflow must declare the input `item`, or every order is refused. Add it under `inputs:` in `triage/sdlc-triage.yaml`:
+
+```yaml
+  item:
+    default: ""
+    description: The key of the ordered item, such as issue-42.
+```
+
+- `order.kind` is what the URL must name: `issue` or `pr`.
+- `order.item` makes the item's key from `subject.number`, `subject.url` or `subject.kind`. `triage-on-label` has the same prefix, so an ordered and a labelled issue are one item.
+- `order.inputs` fills workflow inputs from the same fields. The rule's own `inputs` cannot, because an order has no event.
+- `order.accepts` lists the inputs an operator may add with `--input`, such as `accepts: [answers]`. Without it, none.
+- The rule's own `item` names the input that receives that key, and so puts the run on the item. It takes no prefix, and `order.inputs` and `order.accepts` cannot name that input.
+
+[Register the pack's rules](/guides/triggers/#register-a-packs-rules), then order an issue:
+
+```bash
+archon pack bindings sdlc-reference --repo <host>/<owner>/<name> --apply
+archon item order --url <issue-url>
+```
+
+`--apply` registers every rule of the pack. Keep one rule with `order` per repository: with two, every order is refused.
 
 ### What a rule can pass on
 

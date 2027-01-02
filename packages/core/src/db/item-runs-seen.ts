@@ -1,7 +1,8 @@
 /**
  * The runs a fact about an item saw, and whether work it did not see has started since: one
- * model, read by item ends (`item-ends.ts`) and by refused starts (`refused-starts.ts`). A fact
- * copies the runs on its item and every run below them, each with its execution claim, into
+ * model, read by item ends (`item-ends.ts`), by refused starts (`refused-starts.ts`) and by the
+ * queue order, for what an item's ends saw (`item-underway.ts`). A fact copies the runs on its
+ * item and every run below them, each with its execution claim, into
  * its own snapshot table in the transaction that records it. It holds until work it did not
  * see starts on the item: a step in the item's tree it did not see, or a run resumed since
  * (every resume writes a fresh claim). The rule compares run identities and claims, never
@@ -12,7 +13,7 @@
  */
 import { EXECUTION_CLAIM_METADATA_KEY } from '@archon/workflows/store';
 import { getDatabaseType, getDialect } from './connection';
-import { stepRun } from './item-step';
+import { recordedText, stepRun } from './item-step';
 
 /** A fact's snapshot: its table, and the SQL naming the fact's rows in it (alias `k`). */
 export interface SeenRuns {
@@ -22,7 +23,7 @@ export interface SeenRuns {
 
 /** The execution claim in run `alias`'s metadata, as text. */
 function claim(alias: string): string {
-  return getDialect().jsonText(`${alias}.metadata`, EXECUTION_CLAIM_METADATA_KEY);
+  return recordedText(`${alias}.metadata`, EXECUTION_CLAIM_METADATA_KEY);
 }
 
 /**
@@ -48,19 +49,24 @@ export function runTree(
     )`;
 }
 
+/** SQL true for run `alias` when `seen` did not see it, or it was resumed since. */
+export function notSeen(seen: SeenRuns, alias: string): string {
+  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
+  return `NOT EXISTS (
+        SELECT 1 FROM ${seen.table} k
+        WHERE ${seen.of} AND k.run_id = CAST(${alias}.id AS TEXT)
+          AND k.execution_claim ${same} ${claim(alias)}
+      )`;
+}
+
 /**
  * SQL naming the first run in `tree` (a `runTree`) that `seen` did not see, or that was
  * resumed since it saw it, as `n.id`; a statement selects from it.
  */
 export function unseenRuns(seen: SeenRuns, tree: string): string {
-  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
   return `${tree}
       SELECT CAST(n.id AS TEXT) AS id FROM remote_agent_workflow_runs n JOIN tree t ON t.id = n.id
-      WHERE NOT EXISTS (
-        SELECT 1 FROM ${seen.table} k
-        WHERE ${seen.of} AND k.run_id = CAST(n.id AS TEXT)
-          AND k.execution_claim ${same} ${claim('n')}
-      )`;
+      WHERE ${notSeen(seen, 'n')}`;
 }
 
 /** Each snapshot table's key columns, and the parameters that carry the fact's key. */

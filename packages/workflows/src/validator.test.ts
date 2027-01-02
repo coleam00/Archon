@@ -957,6 +957,27 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
     );
   });
 
+  test.each([
+    [{ with: { version: 1.1 } }, ['error']],
+    [{ with: { version: '1.10' } }, []],
+    [{ with: { version: '$plan.output' } }, []],
+    [{ fan_out: { items: '$plan.output', as: 'version' } }, []],
+  ])('a pack setting of the child, given by %p, is reported as %p', (fields, levels) => {
+    const packed = makeWorkflow('packed', [dagNodeSchema.parse({ id: 'a', bash: 'true' })], '', {
+      inputs: { version: {} },
+      pack: {
+        key: 'kit',
+        source: 'project',
+        workflow: 'packed',
+        // Excludes the text of a reference, which must not be what is checked.
+        settings: { version: { type: 'enum', values: ['1.10'] } },
+      },
+    });
+    const node = dagNodeSchema.parse({ id: 'sub', workflow: 'packed', ...fields });
+    const issues = workflowTargetIssues([makeWorkflow('parent', [node]), packed], []);
+    expect((issues.get('parent') ?? []).map(issue => String(issue.level))).toEqual(levels);
+  });
+
   const loadError = {
     filename: 'fix.yaml',
     workflowName: 'fix',

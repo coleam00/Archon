@@ -59,10 +59,11 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 }
 
 /**
- * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
+ * The limit a plain resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
  * A run budget refuses on every pass, an unknown cost included. A loop that ran out of rounds
- * starts no other one, also inside another loop, whose round runs again up to it.
+ * starts no other one, also inside another loop, whose round runs again up to it,
+ * unless the resume does a step before it again (`planRerun`).
  */
 function usedUpLimit(
   run: WorkflowRun,
