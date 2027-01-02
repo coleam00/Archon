@@ -637,6 +637,32 @@ describe('buildRunLog', () => {
     }
   );
 
+  test.each(['a', 'b', 'group.inner'])(
+    'an event that names step %s shows under that step only, whatever runs beside it',
+    selectedNodeId => {
+      const sentTo = (step: string): RunEvent =>
+        toRunEvent({
+          id: `sent-${step}`,
+          workflow_run_id: 'r1',
+          event_type: 'operator_message',
+          step_index: null,
+          step_name: step,
+          data: { text: `For ${step}` },
+          operator_message: 'Sent',
+          created_at: at(10),
+        });
+      // `b` starts right after `a`, so `b`'s window holds everything sent to either.
+      const log = build([node('a', 0, 'completed', 30_000), node('b', 1, 'completed', 30_000)], {
+        events: [sentTo('a'), sentTo('b'), sentTo('group.inner')],
+        providerEvents: new Map([['group.inner', step('group.inner', [say('Hi.')])]]),
+        selectedNodeId,
+      });
+      expect(log.entries.flatMap(e => (e.kind === 'text' ? [e.event.content] : []))).toEqual([
+        `Sent:\nFor ${selectedNodeId}`,
+      ]);
+    }
+  );
+
   test('a live run that gains entries grows the open turn, then opens the next', () => {
     const implement = node('implement', 0, 'running');
     const load = step('implement', [say('Reading the code.'), call('t1', 'Read'), done('t1')]);

@@ -23,7 +23,7 @@ import {
   TOOL_OUTPUT_MAX_CHARS,
   awaitingTurnSettlement,
   createTurnMessageQueue,
-  TURN_MESSAGE_REFUSED_WARNING_CODE,
+  type TurnMessage,
   type ProviderFailureClass,
 } from '@archon/provider-contract';
 import {
@@ -508,10 +508,11 @@ describe('CodexProvider', () => {
         notifications: [itemStarted(command('exec-1', 'sleep 900'))],
         completion: null,
       });
-      // The stream asks for the next text only once the steer is answered; the agent
+      const delivered = mock();
+      // The stream asks for the next message only once the steer is answered; the agent
       // then finishes the turn it was stuck in.
-      async function* turnMessages(): AsyncGenerator<string> {
-        yield 'engine check-in';
+      async function* turnMessages(): AsyncGenerator<TurnMessage> {
+        yield { text: 'engine check-in', delivered, refused: mock() };
         server.processes[0].send(itemCompleted(command('exec-1', 'sleep 900', { exitCode: 0 })));
         server.processes[0].send(turnCompleted('completed'));
       }
@@ -526,12 +527,12 @@ describe('CodexProvider', () => {
         input: [{ type: 'text', text: 'engine check-in', text_elements: [] }],
       });
       expect(server.processes[0].methods).not.toContain('turn/interrupt');
-      expect(chunks.filter(chunk => chunk.type === 'warning')).toEqual([]);
+      expect(delivered).toHaveBeenCalledTimes(1);
       expect(resultOf(chunks).failure).toBeUndefined();
       expect(chunks.at(-1)).toEqual({ type: 'settled' });
     });
 
-    test('a long run of notifications attaches one reaction to the pending text read', async () => {
+    test('a long run of notifications attaches one reaction to the pending message read', async () => {
       let reactions = 0;
       class CountedPromise<T> extends Promise<T> {
         override then<R1 = T, R2 = never>(
@@ -542,9 +543,9 @@ describe('CodexProvider', () => {
           return super.then(onFulfilled, onRejected);
         }
       }
-      const pendingText: AsyncIterable<string> = {
+      const pendingMessage: AsyncIterable<TurnMessage> = {
         [Symbol.asyncIterator]: () => ({
-          next: () => new CountedPromise<IteratorResult<string>>(() => undefined),
+          next: () => new CountedPromise<IteratorResult<TurnMessage>>(() => undefined),
         }),
       };
       async function* notifications(): AsyncGenerator<ServerNotification> {
@@ -555,14 +556,14 @@ describe('CodexProvider', () => {
       for await (const _ of steered(
         connection,
         { threadId: THREAD_ID, turnId: TURN_ID },
-        pendingText
+        pendingMessage
       ))
         seen += 1;
       expect(seen).toBe(1000);
       expect(reactions).toBe(1);
     });
 
-    test("a refused steer is a warning with Codex's error, and the turn goes on", async () => {
+    test("a refused steer refuses the message with Codex's error, and the turn goes on", async () => {
       const sleep = command('exec-1', 'sleep 900');
       const { provider, server } = providerWith({
         notifications: [itemStarted(sleep)],
@@ -570,24 +571,25 @@ describe('CodexProvider', () => {
         errors: { 'turn/steer': { code: -32600, message: 'no active turn to steer' } },
       });
       const turnMessages = createTurnMessageQueue();
+      let outcome: ReturnType<typeof turnMessages.push>;
       const chunks: MessageChunk[] = [];
       for await (const chunk of provider.sendQuery('p', '/workspace', undefined, {
         turnMessages,
       })) {
         chunks.push(chunk);
-        if (chunk.type === 'tool_call') turnMessages.push('engine check-in');
-        if (chunk.type === 'warning') {
-          server.processes[0].send(itemCompleted(command('exec-1', 'sleep 900', { exitCode: 0 })));
-          server.processes[0].send(turnCompleted('completed'));
-        }
+        if (chunk.type === 'tool_call')
+          outcome = turnMessages.push('engine check-in')?.then(settled => {
+            server.processes[0].send(
+              itemCompleted(command('exec-1', 'sleep 900', { exitCode: 0 }))
+            );
+            server.processes[0].send(turnCompleted('completed'));
+            return settled;
+          });
       }
-      expect(chunks.filter(chunk => chunk.type === 'warning')).toEqual([
-        {
-          type: 'warning',
-          code: TURN_MESSAGE_REFUSED_WARNING_CODE,
-          message: expect.stringContaining('no active turn to steer'),
-        },
-      ]);
+      expect(await outcome).toEqual({
+        outcome: 'refused',
+        error: expect.stringContaining('no active turn to steer'),
+      });
       expect(server.processes[0].methods).not.toContain('turn/interrupt');
       expect(chunks.at(-1)).toEqual({ type: 'settled' });
     });
