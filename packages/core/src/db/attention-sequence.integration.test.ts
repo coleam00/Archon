@@ -261,7 +261,8 @@ test('a wait going overdue wakes the attention feed at its deadline, with no wri
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-2');
   await observed(store);
-  const deadline = Date.now() + 400;
+  // Past the first poll of a store without a wake, which would show as a third read below.
+  const deadline = Date.now() + 1500;
   await openWait(run.id, new Date(deadline));
 
   let reads = 0;
