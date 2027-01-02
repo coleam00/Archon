@@ -63,15 +63,12 @@ function listedContainerLines(containers: EnvironmentList['containers']): string
 }
 
 function environmentsText({ projects, totalEnvironments, containers }: EnvironmentList): string {
-  const projectLines =
-    projects.length === 0
-      ? ['No active worktree environments.']
-      : [
-          ...projects.flatMap(listedProjectLines),
-          totalEnvironments === 0
-            ? 'No active isolation environments.'
-            : `\nTotal: ${String(totalEnvironments)} worktree environment(s)`,
-        ];
+  const projectLines = [
+    ...projects.flatMap(listedProjectLines),
+    totalEnvironments === 0
+      ? '\nNo active worktree environments.'
+      : `\nTotal: ${String(totalEnvironments)} worktree environment(s)`,
+  ];
   return [...projectLines, ...listedContainerLines(containers)].join('\n').replace(/^\n/, '');
 }
 
