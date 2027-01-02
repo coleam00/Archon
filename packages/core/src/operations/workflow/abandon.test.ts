@@ -1786,9 +1786,9 @@ describe('abandon owned worktrees', () => {
         run.completed_at = run.started_at;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
-      expect((await fileStore.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([
-        parent.id,
-      ]);
+      expect(
+        (await fileStore.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([parent.id]);
       expect((await fileStore.getWorkflowRun(child.id))?.parent_run_id).toBeNull();
       const fileOperations = createWorkflowOperations({
         getUserRole: async () => undefined,

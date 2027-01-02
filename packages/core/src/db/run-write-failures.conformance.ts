@@ -73,7 +73,7 @@ export function describeSqlRunWriteFailureConformance(
         'Failed to update workflow run'
       );
       await expect(store.updateWorkflowActivity(id)).rejects.toThrow();
-      await expect(store.deleteOldWorkflowRuns(30)).rejects.toThrow(
+      await expect(store.deleteOldWorkflowRuns(30, { limit: 100 })).rejects.toThrow(
         'Failed to clean up old workflow runs'
       );
     }

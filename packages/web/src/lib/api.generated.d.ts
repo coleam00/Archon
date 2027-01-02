@@ -22410,6 +22410,14 @@ export interface components {
             id: string;
             codebaseId: string | null;
           }[];
+          events:
+            | {
+                removed: number;
+              }
+            | {
+                /** @enum {string} */
+                kept: 'append_only_store';
+              };
           stateRevisions: number;
         }
       | {
@@ -22420,6 +22428,14 @@ export interface components {
             id: string;
             codebaseId: string | null;
           }[];
+          events:
+            | {
+                removed: number;
+              }
+            | {
+                /** @enum {string} */
+                kept: 'append_only_store';
+              };
           files: {
             removedBytes: number;
             removedSourceEntries: number;
@@ -22456,6 +22472,14 @@ export interface components {
               id: string;
               codebaseId: string | null;
             }[];
+            events:
+              | {
+                  removed: number;
+                }
+              | {
+                  /** @enum {string} */
+                  kept: 'append_only_store';
+                };
             files: {
               removedBytes: number;
               removedSourceEntries: number;

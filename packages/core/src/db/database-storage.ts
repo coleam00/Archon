@@ -17,9 +17,11 @@ export interface DatabaseStorage {
   /** The files the database keeps on disk; none for PostgreSQL, which is not in the home. */
   paths: string[];
   bytes: number;
-  /** Every event row, of every type. */
+  /** Every event row, of every type, across live events and the event archive. */
   events: number;
   eventsByOwner: EventRowsByOwner[];
+  /** Archived event rows whose run has no row (left behind by earlier run deletions). */
+  orphanedArchivedEvents?: number;
 }
 
 export async function measureDatabaseStorage(): Promise<DatabaseStorage> {
@@ -27,9 +29,17 @@ export async function measureDatabaseStorage(): Promise<DatabaseStorage> {
     output_root: string | null;
     codebase_id: string | null;
     events: string | number;
+    orphaned_archived: string | number;
   }>(
-    `SELECT r.output_root, r.codebase_id, COUNT(*) AS events
-       FROM remote_agent_workflow_events e
+    `SELECT r.output_root,
+            r.codebase_id,
+            COUNT(*) AS events,
+            SUM(CASE WHEN e.archived = 1 AND r.id IS NULL THEN 1 ELSE 0 END) AS orphaned_archived
+       FROM (
+              SELECT workflow_run_id, 0 AS archived FROM remote_agent_workflow_events
+              UNION ALL
+              SELECT workflow_run_id, 1 AS archived FROM remote_agent_workflow_event_archive
+            ) e
        LEFT JOIN remote_agent_workflow_runs r ON r.id = e.workflow_run_id
       GROUP BY r.output_root, r.codebase_id`
   );
@@ -39,11 +49,21 @@ export async function measureDatabaseStorage(): Promise<DatabaseStorage> {
     events: Number(row.events),
   }));
   const events = eventsByOwner.reduce((sum, owner) => sum + owner.events, 0);
+  const orphanedArchivedEvents = grouped.rows.reduce(
+    (sum, row) => sum + Number(row.orphaned_archived ?? 0),
+    0
+  );
   if (getDatabaseType() === 'postgresql') {
     const size = await pool.query<{ bytes: string | number }>(
       'SELECT pg_database_size(current_database()) AS bytes'
     );
-    return { paths: [], bytes: Number(size.rows[0]?.bytes ?? 0), events, eventsByOwner };
+    return {
+      paths: [],
+      bytes: Number(size.rows[0]?.bytes ?? 0),
+      events,
+      eventsByOwner,
+      orphanedArchivedEvents,
+    };
   }
   // The file `getDatabase` opens, as the home's paths spell it, and the write-ahead log and
   // index SQLite keeps beside it.
@@ -51,5 +71,5 @@ export async function measureDatabaseStorage(): Promise<DatabaseStorage> {
   const paths = [file, `${file}-wal`, `${file}-shm`];
   let bytes = 0;
   for (const path of paths) bytes += await pathBytes(path);
-  return { paths, bytes, events, eventsByOwner };
+  return { paths, bytes, events, eventsByOwner, orphanedArchivedEvents };
 }

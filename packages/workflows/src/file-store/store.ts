@@ -622,9 +622,11 @@ export async function createFileWorkflowStore(
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),
     // Cleanup archives logs without hydrating current-state events.
-    deleteOldWorkflowRuns: days =>
-      write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    deleteOldWorkflowRuns: (days, options) =>
+      write('all', view => view.deleteOldWorkflowRuns(days, options), { events: false }),
     listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
+    countDeletedRunEvents: fileStoreEventRetention,
+    deleteOrphanedArchivedEvents: fileStoreEventRetention,
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),

@@ -52,7 +52,9 @@ import { readAttentionRule, saveAttentionRule } from '../db/attention-rules';
 import * as itemWaitsDb from '../db/item-waits';
 import * as workflowDb from '../db/workflows';
 import {
+  countDeletedRunEvents,
   countRunEventsPastRetention,
+  deleteOrphanedArchivedEvents,
   deleteRunEventsPastRetention,
   listOldWorkflowRuns,
   listRunFilesRetention,
@@ -533,6 +535,8 @@ export function createWorkflowStore(): IWorkflowStore {
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
     listOldWorkflowRuns,
+    countDeletedRunEvents,
+    deleteOrphanedArchivedEvents,
     listRunFilesRetention,
     retireRunFiles,
     countRunEventsPastRetention,

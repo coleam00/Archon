@@ -139,6 +139,8 @@ export type TransactionView = Omit<
   | 'readFailureCarrier'
   | 'withdrawItemWaits'
   | 'recordItemWaitReason'
+  | 'countDeletedRunEvents'
+  | 'deleteOrphanedArchivedEvents'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
 > & {
@@ -564,8 +566,11 @@ export function createTransactionView(
       record(input);
       return { persisted: true };
     },
-    deleteOldWorkflowRuns: async days => {
-      const removed = oldRuns(runs, await heldRuns(), days);
+    deleteOldWorkflowRuns: async (days, options) => {
+      if (!Number.isInteger(options.limit) || options.limit < 1) {
+        throw new Error(`Invalid limit: ${String(options.limit)} (must be a positive integer)`);
+      }
+      const removed = oldRuns(runs, await heldRuns(), days).slice(0, options.limit);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));

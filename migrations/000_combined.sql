@@ -596,7 +596,7 @@ INSERT INTO remote_agent_workflow_event_sequence (id, value)
   ON CONFLICT (id) DO UPDATE
     SET value = GREATEST(remote_agent_workflow_event_sequence.value, EXCLUDED.value);
 
--- Retain removed payloads independently of current-state recovery and run cleanup.
+-- Retain removed payloads independently of current-state recovery; old-run cleanup and event retention purge expired archive copies.
 -- Derive the row shape from its owner; no foreign key may cascade into the feed.
 CREATE TABLE IF NOT EXISTS remote_agent_workflow_event_archive AS
   SELECT * FROM remote_agent_workflow_events WHERE false;

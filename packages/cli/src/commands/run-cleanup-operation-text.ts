@@ -80,11 +80,17 @@ function deletedLines(days: number, runs: readonly unknown[], files: RunFilesRep
   ];
 }
 
+function deletedEventsLine(events: DeleteOldResult['events'], applied: boolean): string {
+  if ('kept' in events) return 'The file store keeps every event: its run logs are append-only.';
+  return `${applied ? 'Removed' : 'Would remove'} ${String(events.removed)} event row(s) of deleted runs (including archived copies).`;
+}
+
 function deleteOldText(result: DeleteOldResult): string {
-  const { days, runs, stateRevisions } = result;
+  const { days, runs, events, stateRevisions } = result;
   if (result.applied)
     return [
       ...deletedLines(days, runs, result.files),
+      deletedEventsLine(events, true),
       `Pruned ${String(stateRevisions)} state revision(s) older than ${String(days)} days.`,
     ].join('\n');
   const listed =
@@ -94,10 +100,12 @@ function deleteOldText(result: DeleteOldResult): string {
           ...runs.map(run => `  ${run.id}`),
           `Would delete ${String(runs.length)} workflow run(s) older than ${String(days)} days, with their files.`,
         ];
+  const eventCount = 'removed' in events ? events.removed : 0;
   return [
     ...listed,
+    deletedEventsLine(events, false),
     `Would prune ${String(stateRevisions)} state revision(s) older than ${String(days)} days.`,
-    ...(runs.length + stateRevisions > 0 ? [NOTHING_REMOVED] : []),
+    ...(runs.length + eventCount + stateRevisions > 0 ? [NOTHING_REMOVED] : []),
   ].join('\n');
 }
 
