@@ -539,6 +539,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
   return {
     codebases: host.records.codebases,
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
+    isolation: host.records.isolation,
     moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
     githubAppAuth: registeredGitHubAppAuth() ?? undefined,
