@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import type {
   HeldStart,
+  ItemsLimitedStart,
   RunHeldStart,
   StartNotPrepared,
   UsageLimitedStart,
@@ -23,6 +24,7 @@ import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from '
 import { readHoldCover, readHoldsNow } from './holds';
 import {
   readDrainableStarts,
+  readItemsLimitedStarts,
   readRunHeldStarts,
   readRunLimitWaiting,
   readUsageLimitedStarts,
@@ -66,6 +68,12 @@ async function listUsageLimitedStarts(itemId?: string): Promise<UsageLimitedStar
   return itemId === undefined ? held : held.filter(start => start.itemId === itemId);
 }
 
+/** The queued starts an items limit holds now, read as `getRunLimit` reads; nothing without one. */
+async function listItemsLimitedStarts(): Promise<ItemsLimitedStart[]> {
+  const config = await loadAdmissionConfig();
+  return config.itemLimits().size === 0 ? [] : readAdmissionReport(readItemsLimitedStarts, config);
+}
+
 /** The queued starts that wait for a run now, read as `getRunLimit` reads. */
 async function listRunHeldStarts(): Promise<RunHeldStart[]> {
   return readAdmissionReport(readRunHeldStarts, await loadAdmissionConfig());
@@ -80,6 +88,7 @@ async function listDrainableStarts(): Promise<string[]> {
 export const admissionReports = {
   getRunLimit,
   listUsageLimitedStarts,
+  listItemsLimitedStarts,
   listRunHeldStarts,
   listDrainableStarts,
 };

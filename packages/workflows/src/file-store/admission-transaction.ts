@@ -590,6 +590,8 @@ export function createAdmissionTransaction(
     // Only preparation records a start's providers, so a hand start is never held for one.
     if (blocker?.holds === 'usage-limit')
       throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
+    if (blocker?.holds === 'items-limit')
+      throw new Error(`Hand start '${id}' met an items limit, which this store never reads`);
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

@@ -252,6 +252,7 @@ describe('trigger durable execution', () => {
         blockedBy: null,
         heldBehind: expect.objectContaining({ runId: first, workflow: 'item-proof' }),
         waitsForRunLimit: false,
+        waitsForItemsLimit: null,
         movesItem: true,
       },
     ]);

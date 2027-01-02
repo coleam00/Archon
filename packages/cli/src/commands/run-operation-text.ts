@@ -36,7 +36,7 @@ import { describeOpenStart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
+import { readQueuedStart } from '@archon/core/workflows/waiting-start-read';
 import { waitingStartLines } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
@@ -193,17 +193,9 @@ async function resumedOverLines(run: RunResumed, store: OperationTextStore): Pro
  * and the command that answers for it now. No run exists yet, so it has no transcript to print.
  */
 async function queuedLines(id: string, store: OperationTextStore): Promise<string[]> {
-  const request = await store.getResourceStartRequest(id);
+  const queued = await readQueuedStart(store, id);
   return [
-    ...(request?.status === 'queued'
-      ? waitingStartLines(
-          await readWaitingStart(store, {
-            kind: 'queued',
-            request,
-            codebaseId: request.launch.run.codebase_id,
-          })
-        )
-      : []),
+    ...(queued === null ? [] : waitingStartLines(queued)),
     `Inspect it: archon workflow get ${id}`,
   ];
 }

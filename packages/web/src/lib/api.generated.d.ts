@@ -7213,7 +7213,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue, and every provider attempt that holds capacity, with its id and owner */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it, its queue and the items in work under its items limit, and every provider attempt that holds capacity, with its id and owner */
     get: {
       parameters: {
         query?: {
@@ -7280,7 +7280,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Set how many runs a resource admits at once, and admit the starts that now fit */
+    /** Set how many runs a resource admits at once, or how many items may be in work on it, and admit the starts that now fit */
     post: {
       parameters: {
         query?: never;
@@ -13710,10 +13710,21 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+      kind:
+        | 'checkout'
+        | 'resource'
+        | 'item'
+        | 'install_hold'
+        | 'hold'
+        | 'run_limit'
+        | 'items_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;
+      itemsLimit?: {
+        limit: number;
+        inWork: number;
+      };
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -21047,6 +21058,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -21628,6 +21649,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           } | null;
           blocker: {
             /** @enum {string} */
@@ -21813,6 +21844,10 @@ export interface components {
             provider: string;
             resetAt: string;
             runId: string;
+          } | null;
+          itemsLimit: {
+            limit: number;
+            inWork: number;
           } | null;
         }
       | {
@@ -23709,7 +23744,18 @@ export interface components {
             workflow: string | null;
             ahead?: number;
             /** @enum {string} */
-            waitsFor?: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+            waitsFor?:
+              | 'checkout'
+              | 'resource'
+              | 'item'
+              | 'install_hold'
+              | 'hold'
+              | 'run_limit'
+              | 'items_limit';
+            itemsLimit?: {
+              limit: number;
+              inWork: number;
+            };
           }
         | {
             id: string;
@@ -24389,6 +24435,16 @@ export interface components {
           /** @enum {string} */
           rank: 'priority' | 'underway' | 'new';
         }[];
+        items: {
+          limit: number;
+          inWork: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+            runId: string;
+          }[];
+        } | null;
       }[];
       attempts: (
         | {
@@ -24432,8 +24488,12 @@ export interface components {
         };
     CapacitySetResult: {
       resource: string;
-      limit: number;
+      limit: number | null;
       previous: number | null;
+      items: {
+        limit: number | null;
+        previous: number | null;
+      } | null;
       drainedHosts: string[];
       refusedStarts: {
         /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -24579,13 +24639,35 @@ export interface components {
           /** @enum {string} */
           rank: 'priority' | 'underway' | 'new';
         }[];
+        items: {
+          limit: number;
+          inWork: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+            runId: string;
+          }[];
+        } | null;
       } | null;
       undrainedHosts: string[];
     };
-    CapacitySetInput: {
-      resource: string;
-      limit: number;
-    };
+    CapacitySetInput:
+      | {
+          resource: string;
+          limit: number;
+          items?: number;
+        }
+      | {
+          resource: string;
+          items: number;
+        }
+      | {
+          resource: string;
+          /** @enum {boolean} */
+          clearItems: true;
+          limit?: number;
+        };
     CapacityReleaseResult: {
       attempt: string;
     };
@@ -27500,6 +27582,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -27737,6 +27829,10 @@ export interface components {
           };
         } | null;
         waitsForRunLimit: boolean;
+        waitsForItemsLimit: {
+          limit: number;
+          inWork: number;
+        } | null;
         movesItem: boolean;
       }[];
       skipped: {
@@ -28638,6 +28734,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -28875,6 +28981,10 @@ export interface components {
           };
         } | null;
         waitsForRunLimit: boolean;
+        waitsForItemsLimit: {
+          limit: number;
+          inWork: number;
+        } | null;
         movesItem: boolean;
       }[];
       skipped: {

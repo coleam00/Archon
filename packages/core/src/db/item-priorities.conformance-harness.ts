@@ -18,7 +18,7 @@ import {
 } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
 
-const projectKey = projectKeyForCodebase(
+export const projectKey = projectKeyForCodebase(
   { name: 'conformance', default_cwd: '/conformance', storage_key: null },
   ''
 );
@@ -26,13 +26,17 @@ const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 
-async function itemId(store: IWorkflowStore, key: string, project = projectKey): Promise<string> {
+export async function itemId(
+  store: IWorkflowStore,
+  key: string,
+  project = projectKey
+): Promise<string> {
   const found = await store.getItemRuns(project, key);
   if (!found) throw new Error(`no item ${key}`);
   return found.item.id;
 }
 
-const partOf = (store: IWorkflowStore, from: string, to: string) =>
+export const partOf = (store: IWorkflowStore, from: string, to: string) =>
   store.recordItemLink({ projectKey, fromKey: from, toKey: to, kind: 'part_of', ...byCli });
 
 type Launch = ReturnType<typeof resourceStartFixtures>['launch'];
@@ -41,7 +45,7 @@ type Launch = ReturnType<typeof resourceStartFixtures>['launch'];
  * A fire on `item`, prepared as a host's drain prepares it: the item comes from the receipt.
  * A keyed delivery already recorded replays and prepares nothing.
  */
-async function fireOn(
+export async function fireOn(
   store: IWorkflowStore,
   launch: Launch,
   start: {
@@ -260,7 +264,16 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
           row => row.requestId
         );
 
-      for (const item of ['older', 'newer', 'ended']) await ran(item);
+      for (const item of ['older', 'newer', 'ended', 'merged']) await ran(item);
+      await store.recordItemMerge({
+        projectKey,
+        key: 'merged',
+        change: 'https://example.com/pull/1',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
       await ran('elsewhere', 'review');
       // Admitted here, but it ended before it was claimed.
       await finish((await fire('unclaimed')).id);
@@ -273,7 +286,16 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
 
       let running = (await fire('holder')).id;
       const queued = new Map<string, string>();
-      const arrivals = ['first', 'ended', 'elsewhere', 'unclaimed', 'older', 'newer', 'urgent'];
+      const arrivals = [
+        'first',
+        'ended',
+        'merged',
+        'elsewhere',
+        'unclaimed',
+        'older',
+        'newer',
+        'urgent',
+      ];
       for (const item of arrivals) {
         const start = await fire(item);
         // Work underway never takes the place the holder has.
@@ -287,6 +309,7 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
         ['newer', 'underway'],
         ['first', 'new'],
         ['ended', 'new'],
+        ['merged', 'new'],
         ['elsewhere', 'new'],
         ['unclaimed', 'new'],
       ] as const;

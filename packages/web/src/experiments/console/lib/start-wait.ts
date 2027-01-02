@@ -27,7 +27,13 @@ const RECORDED_WAIT: Record<RecordedWait['kind'], (run: string | undefined) => s
   install_hold: () => 'Waits for the install hold to be withdrawn',
   hold: () => 'Waits for a hold on its project or item to be withdrawn',
   run_limit: () => 'Waits for a run to end: the run limit is full',
+  items_limit: () => "Waits for its resource's items limit",
 };
+
+type ItemsLimit = NonNullable<RecordedWait['itemsLimit']>;
+
+const numberInWork = ({ limit, inWork }: ItemsLimit): string =>
+  ` (${inWork} of ${limit} items in work)`;
 
 /** Whether this console can word a recorded wait of `kind`; a newer binary may record others. */
 export function knownStartWait(kind: string): kind is RecordedWait['kind'] {
@@ -35,10 +41,10 @@ export function knownStartWait(kind: string): kind is RecordedWait['kind'] {
 }
 
 /** What a pending run recorded it waits for (`Run.startWait`), in words. */
-export function recordedStartWait({ kind, heldBy }: RecordedWait): StartWait {
+export function recordedStartWait({ kind, heldBy, itemsLimit }: RecordedWait): StartWait {
   const run = heldBy === undefined ? undefined : `run ${shortRunId(heldBy)}`;
   return {
-    text: RECORDED_WAIT[kind](run),
+    text: RECORDED_WAIT[kind](run) + (itemsLimit === undefined ? '' : numberInWork(itemsLimit)),
     ...(heldBy === undefined ? {} : { holderRunId: heldBy }),
   };
 }
@@ -100,6 +106,10 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
       text: `Queued behind start ${queued.blockedBy}, whose record does not read; archon start withdraw --start ${queued.blockedBy} removes it`,
     };
   if (queued.heldBehind !== null) return behind(queued.heldBehind);
+  if (queued.waitsForItemsLimit !== null)
+    return {
+      text: `Waits for the items limit of resource '${queued.resource}'${numberInWork(queued.waitsForItemsLimit)}`,
+    };
   if (queued.waitsForRunLimit && read.runLimit !== null)
     return {
       text: `Waits for the run limit (${read.runLimit.live} of ${read.runLimit.limit} runs)`,

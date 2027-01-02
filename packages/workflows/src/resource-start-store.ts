@@ -1,4 +1,3 @@
-import { tellOperator } from '@archon/paths/operator-warning';
 import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
@@ -13,19 +12,17 @@ import type { IStartsWithoutRunStore } from './store/starts-without-run';
 export type * from './store/starts-without-run';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
-import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
+import type { CheckoutHolders, ReusableCheckout } from './checkout-keys';
 export {
   checkoutKeys,
   heldCheckouts,
   type CheckoutHolders,
   type ReusableCheckout,
 } from './checkout-keys';
-import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
-import { AdmissionMetadataError, readAdmissionCheckoutGuard } from './schemas/resource-start';
+import type { ProjectStorageIdentity } from '@archon/paths';
 import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
-import { readStartProviders } from './schemas/prepared-launch';
-import { usageLimitHolder, type UsageLimits } from './provider-usage-limits';
+import type { UsageLimits } from './provider-usage-limits';
 import type { PreparationRetry } from './schemas/preparation-retry';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
@@ -62,7 +59,6 @@ import {
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusedState } from './store';
-import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
 import type { IStartAcceptanceStore } from './schemas/start-acceptance';
 import type { IStartGrantStore } from './schemas/start-grant';
@@ -493,54 +489,11 @@ export interface ResourceSlotOccupancy {
    * reset (`usageLimitHolder`).
    */
   usageLimits: UsageLimits;
-}
-
-/** The run that holds the start's item for its workflow, other than the start's own run. */
-export function queuedItemHolder(
-  held: ReadonlyMap<string, string>,
-  start: Pick<QueuedStart, 'launch' | 'itemId'>
-): string | undefined {
-  return itemHolder(held, {
-    runId: start.launch.run.id,
-    workflow: start.launch.run.workflow_name,
-    itemId: start.itemId,
-  });
-}
-
-/** The queued starts whose checkout guard and providers read; a corrupt one is reported. */
-export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
-  return slot.queue.filter(start => {
-    try {
-      readAdmissionCheckoutGuard(start.launch);
-      readStartProviders(start.launch);
-      return true;
-    } catch (error) {
-      if (!(error instanceof AdmissionMetadataError)) throw error;
-      // Keep the corrupt request inspectable and withdrawable, without letting it
-      // stall valid work. Never infer an admission fact from malformed persisted data.
-      createLogger('resource-start').error(
-        { err: error, requestId: start.id },
-        'resource_start.invalid_queued_admission_metadata'
-      );
-      tellOperator(`Queued start ${start.id} does not start: ${error.message}`);
-      return false;
-    }
-  });
-}
-
-/**
- * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds, or whose credential waits for a usage limit, keeps its place and is passed over
- * until that frees, so FIFO holds per checkout, per item and per limited credential, and the slot goes to
- * the next request that can run.
- */
-export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
-  return validQueuedStarts(slot).filter(
-    start =>
-      checkoutHolder(slot, start.launch) === undefined &&
-      queuedItemHolder(slot.heldItems, start) === undefined &&
-      usageLimitHolder(slot.usageLimits, start.launch) === undefined
-  );
+  /**
+   * The resource's items limit and the items in work there, oldest first, each with its newest
+   * run on the resource. Absent without a limit, and in a store that keeps no items.
+   */
+  itemsInWork?: { limit: number; items: ReadonlyMap<string, string> };
 }
 
 /**
@@ -624,7 +577,8 @@ export interface IResourceStartStore
    * Admit an existing pending run that no binding started onto `resource` now, or return
    * what blocks it. `capacity` is the number this start declares, if any: the start is checked
    * against it, or without one against the slot's recorded number; it is never recorded, and
-   * the install config's number wins over both. A refusal records nothing,
+   * the install config's number wins over both. What blocks it for no run to end is thrown
+   * (`StartHeldError`, `RunLimitError`, `ItemsLimitError`). A refusal records nothing,
    * so the caller waits by trying again and never holds a queue position a dead process
    * could strand. A run that already has an admitted request holds its slot: the result
    * is `null` and nothing changes.

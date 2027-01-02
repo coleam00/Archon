@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { workflowItemSchema } from './workflow-run';
 
 /**
  * Where the limit admission applies to a resource comes from: the install config's
@@ -33,7 +34,9 @@ export function queueRankAt(number: number): QueueRank {
  * the queued starts a drain considers (a start a hold keeps is left out) in the order it admits them.
  * `waiters` gave back their slot and were refused for capacity, first at `since`. They hold no slot,
  * count against the limit like holders, go ahead of queued starts, and are listed in the order they
- * go (`capacityWaiters`). `hostId` names the host whose drain admits a queued start.
+ * go (`capacityWaiters`). `hostId` names the host whose drain admits a queued start. `items` is the
+ * resource's items limit with every item that counts against it, oldest first, and its newest run
+ * there; null without a limit, and in a store that keeps no items.
  */
 export const resourceSlotInspectionSchema = z.object({
   resource: z.string(),
@@ -51,5 +54,11 @@ export const resourceSlotInspectionSchema = z.object({
       rank: queueRankSchema,
     })
   ),
+  items: z
+    .object({
+      limit: z.number().int(),
+      inWork: z.array(workflowItemSchema.extend({ runId: z.string() })),
+    })
+    .nullable(),
 });
 export type ResourceSlotInspection = z.infer<typeof resourceSlotInspectionSchema>;

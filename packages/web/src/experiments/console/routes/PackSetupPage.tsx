@@ -331,9 +331,12 @@ const LIMIT_SOURCE: Record<ResourceSlot['source'], string> = {
  * the set's `undrainedHosts`, whose queued starts wait for that host's own drain.
  */
 export function capacitySetLines(result: CapacitySetResult): string[] {
-  const lines = [
-    `Saved: ${result.resource} runs ${String(result.limit)} at once${result.previous === null ? '' : ` (was ${String(result.previous)})`}.`,
-  ];
+  const lines: string[] = [];
+  // The field here always sets a number of runs; another caller's set may not.
+  if (result.limit !== null)
+    lines.push(
+      `Saved: ${result.resource} runs ${String(result.limit)} at once${result.previous === null ? '' : ` (was ${String(result.previous)})`}.`
+    );
   for (const start of result.refusedStarts) lines.push(`Refused: ${start.lines.join('; ')}`);
   for (const start of result.retryingStarts)
     lines.push(`Not started yet: ${start.lines.join('. ')}`);

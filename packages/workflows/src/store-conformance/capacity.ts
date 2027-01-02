@@ -195,6 +195,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
         source: 'start' as const,
         holders: [holderOf(holder)],
         waiters: [],
+        items: null,
         queued: [queuedOf(first), queuedOf(second)],
       };
       expect(await store.listResourceSlots()).toEqual([full]);
@@ -218,6 +219,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun([holder, first, second].map(holderOf)),
           waiters: [],
+          items: null,
           queued: [],
         },
       ]);
@@ -261,6 +263,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun(holders.map(holderOf)),
           waiters: [],
+          items: null,
           queued: [queuedOf(late)],
         },
       ]);

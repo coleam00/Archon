@@ -292,6 +292,7 @@ const source: ItemReadSource = {
     listResourceSlots: async () => [],
     holdsKeeping: async () => [],
     getRunLimit: async () => null,
+    listItemsLimitedStarts: async () => [],
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listPreparingStarts: async () => [],
@@ -338,6 +339,7 @@ describe('reading an item', () => {
       source: 'start' as const,
       holders: [{ runId: 'holder', workflowName: 'plan' }],
       waiters: [{ runId: 'waiting', workflowName: 'plan', since: '2026-11-01T09:02:00.000Z' }],
+      items: null,
       queued: [],
     };
     const slots = mock(async () => [slot]);

@@ -53,6 +53,7 @@
     "./operator-message": "./src/operator-message.ts",
     "./one-line": "./src/one-line.ts",
     "./run-document": "./src/run-document.ts",
+    "./given-up-attention": "./src/given-up-attention.ts",
     "./run-needs": "./src/run-needs.ts",
     "./run-nodes": "./src/run-nodes.ts",
     "./run-waits": "./src/run-waits.ts",

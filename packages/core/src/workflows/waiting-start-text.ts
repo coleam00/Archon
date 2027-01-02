@@ -8,8 +8,10 @@
  * How a full slot, its holders and their run holds are worded is shared with a paused run that
  * waits for one (`capacity-wait-text` in the CLI).
  */
+import { shellQuote } from '@archon/paths/shell-word';
 import { fullSlotRuns } from '@archon/workflows/capacity-wait';
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import { describeItemsLimit, itemsLimitOpens } from '@archon/workflows/schemas/items-limit';
 import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { HeldUnpreparedStart, QueuedStart, WaitingStartRead } from './waiting-start-read';
@@ -27,12 +29,17 @@ export function fullSlotLines(slot: ResourceSlotInspection | null): string[] {
 }
 
 /**
- * What it queued behind, unless the full slot's holders already name it: a run that holds its
- * checkout or item or fills the run limit, or a start ahead. An ended run is named too: whether
- * it still keeps anything is admission's to decide (`holdsCheckout`), not this text's.
+ * What it queued behind, unless the full slot's holders already name it or the items limit is what
+ * holds it: a run that holds its checkout or item or fills the run limit, or a start
+ * ahead. An ended run is named too: whether it still keeps anything is admission's to decide
+ * (`holdsCheckout`), not this text's.
  */
-function queuedBehindLines({ request, slot }: QueuedStart): string[] {
+function queuedBehindLines({ request, slot, itemsLimit }: QueuedStart): string[] {
   const { blocker, blockerRunStatus } = request;
+  if (itemsLimit !== null)
+    return [
+      `Waiting for ${describeItemsLimit(itemsLimit, request.resource)}. It can start ${itemsLimitOpens(itemsLimit)}; archon capacity list --resource ${shellQuote(request.resource)} names the items.`,
+    ];
   if (blocker === null || fullSlotRuns(slot).includes(blocker.id)) return [];
   if (blocker.kind === 'request') return [`It queued behind queued start ${blocker.id}.`];
   const status = blockerRunStatus === null ? '' : `, which is ${blockerRunStatus}`;
@@ -49,8 +56,9 @@ export const runHoldLines = (runHolds: readonly Hold[]): string[] =>
 const heldByLines = (holds: readonly Hold[]): string[] =>
   holds.map(hold => holdLine('Held by', hold));
 
-function queuedWaitLines(queued: QueuedStart): string[] {
-  const { request, holds, runHolds, usageLimit } = queued;
+/** What was read to keep a queued start, without what happens to it next; empty when nothing was. */
+export function queuedKeptByLines(queued: QueuedStart): string[] {
+  const { holds, runHolds, usageLimit } = queued;
   return [
     ...fullSlotLines(queued.slot),
     ...queuedBehindLines(queued),
@@ -61,7 +69,13 @@ function queuedWaitLines(queued: QueuedStart): string[] {
       : [
           `Held by the usage limit of ${usageLimit.provider}, which resets ${usageLimit.resetAt}. Run ${usageLimit.runId} waits for it too.`,
         ]),
-    `A drain of host ${request.hostId} starts it once nothing keeps it. Something not named here, such as the run limit, can keep it too.`,
+  ];
+}
+
+function queuedWaitLines(queued: QueuedStart): string[] {
+  return [
+    ...queuedKeptByLines(queued),
+    `A drain of host ${queued.request.hostId} starts it once nothing keeps it. Something not named here, such as the run limit, can keep it too.`,
   ];
 }
 
