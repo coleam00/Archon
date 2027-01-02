@@ -16,12 +16,13 @@ export interface GitHubAppCredential {
   source: string;
   /**
    * Run one call for `repo` on a current App token. `call` can run again on another token, but
-   * only after GitHub refused the first as unauthorized. `error` means no token could be had.
+   * only after GitHub refused the first as unauthorized. `error` means no token could be had;
+   * `appNotInstalled` says the reason is that the App is not installed for `repo`.
    */
   withToken(
     repo: RepoRef,
     call: (token: string) => Promise<ForgeResponse>
-  ): Promise<{ response: ForgeResponse } | { error: ForgeError }>;
+  ): Promise<{ response: ForgeResponse } | { error: ForgeError; appNotInstalled?: boolean }>;
 }
 
 /** The install's GitHub App for a repository host, or undefined when none serves it. */
@@ -32,6 +33,22 @@ type ResolvedForgeCredential =
   | ({ kind: 'app' } & GitHubAppCredential)
   | { kind: 'none' }
   | { kind: 'missing' | 'failed'; message: string };
+
+/** Why a dispatch got no credential, as the error it answers with. */
+export function credentialFailure(
+  credential: Extract<ResolvedForgeCredential, { kind: 'missing' | 'failed' }>
+): ForgeError {
+  return {
+    kind: credential.kind === 'failed' ? 'process_failed' : 'no_credential',
+    message: credential.message,
+  };
+}
+
+/** The next step when the forge refuses the check's read with the credential `from` names. */
+export function rejectedCredentialRemedy(from?: string): string {
+  const source = from ? ` from ${from}` : '';
+  return `The forge rejected the credential${source} for the check's pull-request read: give it read access to the repository's pull requests, replace or refresh it, or connect your GitHub identity again when per-user GitHub is on.`;
+}
 
 /** What one call's credential is selected from. */
 interface CredentialSelection {
@@ -141,7 +158,7 @@ export async function callAsApp(
     message: `${app.source}: ${error.message}`,
   });
   const answer = await app.withToken(repo, call);
-  if ('error' in answer) return { error: named(answer.error) };
+  if ('error' in answer) return { ...answer, error: named(answer.error) };
   const { response } = answer;
   return { response: response.ok ? response : { ...response, error: named(response.error) } };
 }

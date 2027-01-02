@@ -38,7 +38,13 @@ export { neededCapabilities } from './needed-capabilities';
 export { FORGE_PLUGIN_TIMEOUT_MS } from './plugin-process';
 export type { LimitWaitEnd } from './repeat';
 import { withTextMasked } from './authored-text';
-import { callAsApp, type GitHubAppForHost, selectCredential } from './credentials';
+import {
+  callAsApp,
+  credentialFailure,
+  rejectedCredentialRemedy,
+  type GitHubAppForHost,
+  selectCredential,
+} from './credentials';
 export type { GitHubAppCredential, GitHubAppForHost } from './credentials';
 import { GH_DOTCOM_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import { matchesForgeOperationResponse, mismatchedResultField, storedBody } from './response-match';
@@ -199,6 +205,8 @@ interface Dispatched extends Pick<ForgeOperationAudit, 'bodyStored' | 'textMaske
   plugin: ForgeDispatchResult['plugin'];
   credentialSource?: string;
   remedy?: string;
+  /** The response is a refusal because the GitHub App is not installed for the repository. */
+  appNotInstalled?: boolean;
 }
 
 type OperationCredential = Awaited<ReturnType<typeof selectCredential>>;
@@ -278,12 +286,15 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   // After the credential is selected, so its own token is one of the secrets masked. An App
   // token is masked from its mint on.
   const { sent, textMasked } = withTextMasked(request);
+  let appNotInstalled: boolean | undefined;
   const run = async (operation: ForgeRequest): Promise<ForgeResponse> => {
     const call = (token?: string) => runOperation(operation, plugin, token, hosts, options);
     if (credential.kind !== 'app' || operation.op === 'resolve')
       return call(credential.kind === 'selected' ? credential.token : undefined);
     const answer = await callAsApp(credential, requestRepo(operation), call);
-    return 'error' in answer ? errorResponse(operation, answer.error) : answer.response;
+    if (!('error' in answer)) return answer.response;
+    appNotInstalled = answer.appNotInstalled;
+    return errorResponse(operation, answer.error);
   };
   // A mutation runs once: a temporary failure can arrive after the forge applied it.
   const outcome = isMutationRequest(request)
@@ -293,6 +304,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
     ...outcome,
     bodyStored: storedBody(sent, outcome.response),
     textMasked,
+    appNotInstalled,
     plugin: identity,
     credentialSource: 'source' in credential ? credential.source : undefined,
     // A plugin that reads its own login answers `no_credential` itself.
@@ -404,15 +416,6 @@ function credentialEnvNames(
     metadata.token_env.length > 0 &&
     metadata.token_env.every(name => GH_DOTCOM_TOKEN_KEYS.some(key => key === name));
   return { names: github ? GH_DOTCOM_TOKEN_KEYS : metadata.token_env, github };
-}
-
-function credentialFailure(
-  credential: Extract<OperationCredential, { kind: 'missing' | 'failed' }>
-): ForgeError {
-  return {
-    kind: credential.kind === 'failed' ? 'process_failed' : 'no_credential',
-    message: credential.message,
-  };
 }
 
 /** The next step for an answer of `no_credential`, for the variables this dispatch read. */
@@ -577,17 +580,14 @@ async function readRepository(
     op: 'pr.view',
     selector: { kind: 'head', repo, headRepo: repo, head: ACCESS_READ_HEAD },
   };
-  const { response, remedy: nextStep, retries = 0 } = await dispatch(read, options);
+  const dispatched = await dispatch(read, options);
+  const { response, remedy: nextStep, retries = 0 } = dispatched;
   const answer = named(read, response, retries);
   if (answer.ok) return passed;
   const { error } = answer;
-  if (error.kind === 'authorization') {
-    const source = passed.credentialSource ? ` from ${passed.credentialSource}` : '';
-    return {
-      ok: false,
-      error,
-      remedy: `The forge rejected the credential${source} for the check's pull-request read: give it read access to the repository's pull requests, replace or refresh it, or connect your GitHub identity again when per-user GitHub is on.`,
-    };
+  // With no installation, the message already says how to install.
+  if (error.kind === 'authorization' && !dispatched.appNotInstalled) {
+    return { ok: false, error, remedy: rejectedCredentialRemedy(passed.credentialSource) };
   }
   if (error.kind === 'not_found') {
     return {
