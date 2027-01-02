@@ -130,7 +130,11 @@ async function inTempRoot<T>(fn: (root: string) => Promise<T>): Promise<T> {
 const completesInRoundThree = { until_bash: 'test "$(cat counter)" = 4' };
 
 /** Drops the node_failed record of each step, leaving it started, as a killed process would. */
-async function dropFailures(storeRoot: string, runId: string, steps: string[]): Promise<void> {
+async function dropFailures(
+  storeRoot: string,
+  runId: string,
+  steps: readonly string[]
+): Promise<void> {
   const log = join(storeRoot, 'runs', runId, 'log.jsonl');
   const lines = (await readFile(log, 'utf8')).trim().split('\n');
   const dropped: string[] = [];
