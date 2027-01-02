@@ -17,7 +17,7 @@
 # unchanged. When a refresh is due but fails, the
 # shim exits 1 without running `gh`: a stale token would only turn the failure
 # into a later 401. The token travels in the environment only, never in argv
-# or output, except for the explicit `gh auth token` credential request.
+# or output.
 
 fail() {
   printf 'gh (archon shim): cannot refresh the GitHub App token: %s\n' "$1" >&2
@@ -65,13 +65,6 @@ token=$(printf 'protocol=%s\nhost=%s\npath=%s\n\n' "$protocol" "$host" \
   "${ARCHON_GITHUB_APP_REPO:-}" | "$helper" get | sed -n 's/^password=//p')
 if [ -z "$token" ]; then
   fail 'credential helper returned no token'
-fi
-
-# Forge operations use this credential request without needing the real CLI.
-if [ "$#" -eq 4 ] && [ "$1" = auth ] && [ "$2" = token ] && \
-  [ "$3" = --hostname ] && [ "$4" = "${host%%:*}" ]; then
-  printf '%s\n' "$token"
-  exit 0
 fi
 
 GH_TOKEN=$token

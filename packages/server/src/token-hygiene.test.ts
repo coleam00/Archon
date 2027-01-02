@@ -42,7 +42,12 @@ import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/core/github-auth/github-client';
 import type { PlatformAdapterContext } from './platform-adapters';
 import { getProjectSourcePath, rootLogger } from '@archon/paths';
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
+  GITHUB_APP_REPO_ENV,
+  GITHUB_APP_URL_ENV,
+} from '@archon/paths/github-token-env';
 import {
   assertTokenAbsent,
   type CapturedOutput,
@@ -656,6 +661,44 @@ const PATHS: TokenPath[] = [
             captured.record(JSON.stringify(result));
             must(result.credentialSource === 'GitHub App archon-hygiene', 'the App to be used');
             must(result.response.ok === (mode === 'ok'), `the read to be ${mode}`);
+          },
+        },
+      ])
+    ),
+  },
+  {
+    name: 'forge call in an App run',
+    branches: Object.fromEntries(
+      (['ok', 'fail'] as const).map(mode => [
+        mode === 'ok' ? 'reads' : 'plugin echoes the fresh token',
+        {
+          forms: ['app'],
+          run: async (token: string, _form: GitHubTokenForm, captured: CapturedOutput) => {
+            setMode('plugin-mode', mode);
+            const source = Bun.serve({
+              hostname: '127.0.0.1',
+              port: 0,
+              fetch: () => Response.json({ token }),
+            });
+            try {
+              const { config, env } = forgeOptions();
+              const result = await dispatchForge(prView(ghe), {
+                config,
+                env: {
+                  ...env,
+                  [GIT_CREDENTIAL_PORT_ENV]: String(source.port),
+                  [GIT_CREDENTIAL_ENV_KEY]: formatGitCredential(newGitCredential('engine')),
+                  [GITHUB_APP_REPO_ENV]: 'acme/widget',
+                  [GITHUB_APP_URL_ENV]: webUrl,
+                },
+                credentialEnv: { GH_TOKEN: 'ghs_from-the-start' },
+              });
+              captured.record(JSON.stringify(result));
+              must(result.credentialSource === "the project's GitHub App", 'the App to be used');
+              must(result.response.ok === (mode === 'ok'), `the read to be ${mode}`);
+            } finally {
+              void source.stop(true);
+            }
           },
         },
       ])
