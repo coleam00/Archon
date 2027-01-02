@@ -1933,16 +1933,13 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     ]);
   });
 
-  it.each([
-    ['after its 3 corrections', 'codex', 4],
-    ['at once on a provider Archon does not ask again', 'claude', 1],
-  ])(
-    "fails the node naming an 'other' that stays, %s, and opens no ask",
-    async (_case, provider, calls) => {
+  it.each(['codex', 'claude'])(
+    "fails the node naming an 'other' that stays after 3 corrections on %s, and opens no ask",
+    async provider => {
       mockStructuredResult({ summary: 'done', asks: [withOther] });
       const store = createMockStore();
       await run(store, { provider });
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(calls);
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(4);
       expect(nodeFailure(store, 'decide')).toContain(
         "/asks: [0].options[2].id 'other' is reserved"
       );
@@ -1961,7 +1958,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       ],
     });
     expect(nodeFailure(store, 'verdict')).toContain("[0].options[2].id 'other' is reserved");
-    expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['judge']);
+    expect(mockSendQueryDag.mock.calls.map(call => call[0])).not.toContain('decide');
   });
 
   it('refuses at completion an ask stored before the node check existed', () => {

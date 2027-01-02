@@ -71,9 +71,13 @@ around.
 
 ## Finding items and runs
 
-Four reads answer different questions, the first three through `operate_read`:
+Five reads answer different questions, the first four through `operate_read`:
 
 - `itemList`: the work in flight on items. A run on no item is not in it.
+- `itemGet`: one item whole, by its `project` and `item` key, or by a `run` on it. It gives the
+  ids of its links and, in `answers`, of its rulings, which `linkWithdraw` and `rulingWithdraw`
+  take. An answered question stands in `answers` too, with its `ref` and the `chosen` option,
+  whoever answered it and wherever.
 - `runList`: the runs, whatever their state and on an item or not, newest first, each with its
   full id. It answers "what is running?": pass as `status` those its reference names for a run
   that has not ended. An operation on a run, such as `runCancel`, takes the `id` it gives. When `next` is not null,

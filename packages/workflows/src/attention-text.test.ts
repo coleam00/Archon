@@ -211,7 +211,7 @@ describe('how a failed run goes on', () => {
       'or end the item, which closes this: archon item end --project acme/web --item pr-7 --reason <why> --as <name>',
       abandonIt,
       'show the run: archon workflow get run-9',
-      'read the item: archon workflow runs --item-of run-9',
+      'read the item: archon item get --run run-9',
     ]);
     for (const [restart, again] of [
       ['record', fromRecord],
@@ -225,7 +225,7 @@ describe('how a failed run goes on', () => {
         `or ${again}`,
         abandonIt,
         'show the run: archon workflow get run-9',
-        'read the item: archon workflow runs --item-of run-9',
+        'read the item: archon item get --run run-9',
       ]);
     for (const [restart, again] of [
       ['binding', fromBinding],

@@ -575,7 +575,7 @@ test('a failed run on no item says so and names no item to read', () => {
   expect(block).toContain('run-failed:run-10  run failed');
   expect(block).toContain('nightly failed: exit 1');
   expect(block).toContain('it ran on no item');
-  expect(block).not.toContain('--item-of');
+  expect(block).not.toContain('archon item get');
   expect(block).toContain('archon workflow resume --run run-10');
 });
 
@@ -595,7 +595,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(block).toContain("deliver ended as 'replan'");
   expect(block).toContain('The plan missed the schema change.');
   // Read through the run, and started by its project, whatever the reader's directory.
-  expect(block).toContain('archon workflow runs --item-of run-9');
+  expect(block).toContain('archon item get --run run-9');
   // Each value one shell word, whatever it holds.
   expect(block).toContain(
     `archon workflow run --workflow <workflow> --project acme/web --item ${release}`
@@ -663,7 +663,7 @@ test('a stopped item names its stage and outcome, and its commands work from any
   expect(unknown).toContain('archon workflow resume --run run-9');
   expect(unknown).toContain('archon workflow abandon --run run-9');
   expect(unknown).not.toContain('restart --run');
-  expect(unknown).not.toContain('--item-of');
+  expect(unknown).not.toContain('archon item get');
 
   // Stopped by a start refused at its limit: it names the limit and starts that workflow.
   const limited = attentionItemLines(
