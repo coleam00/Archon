@@ -33,6 +33,7 @@ const PROCESS_IDS_OFFSET = 8;
 const PROCESS_ID_BYTES = 8;
 const MAX_LISTED_PROCESSES = 4096;
 const TERMINATED_EXIT_CODE = 1;
+const END_POLL_MS = 50;
 
 function openKernel32() {
   // Handles are u64 so `GetCurrentProcess()`'s pseudo handle (all bits set) survives as a
@@ -88,10 +89,10 @@ export class WindowsJob {
     return handle === 0n ? undefined : new WindowsJob(handle);
   }
 
-  /** End every member when the last handle to the job closes. */
-  killOnClose(): void {
+  /** Whether every member ends when the last handle to the job closes. A new job's do not. */
+  killOnClose(enabled = true): void {
     const limits = Buffer.alloc(EXTENDED_LIMIT_INFO_BYTES);
-    limits.writeUInt32LE(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, LIMIT_FLAGS_OFFSET);
+    limits.writeUInt32LE(enabled ? JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE : 0, LIMIT_FLAGS_OFFSET);
     const set = native().SetInformationJobObject(
       this.handle,
       JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
@@ -130,7 +131,7 @@ export class WindowsJob {
     return info;
   }
 
-  activeProcesses(): number {
+  private activeProcesses(): number {
     const info = this.query(JOB_OBJECT_BASIC_ACCOUNTING_INFORMATION, ACCOUNTING_INFO_BYTES);
     return info.readUInt32LE(ACTIVE_PROCESSES_OFFSET);
   }
@@ -144,9 +145,24 @@ export class WindowsJob {
     );
   }
 
-  /** Ask Windows to end every member; whether it accepted. */
-  terminate(): boolean {
-    return native().TerminateJobObject(this.handle, TERMINATED_EXIT_CODE) !== 0;
+  /**
+   * End every member and return once the job holds none. Throws when that cannot be shown
+   * within `timeoutMs`; running out is a failure, never proof that anything died.
+   */
+  async endAll(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    // A member that was mid-spawn adds a member after a terminate, so terminate again
+    // while any remain. A failed call is kept only as evidence; the count is the proof.
+    let refused = '';
+    for (;;) {
+      if (native().TerminateJobObject(this.handle, TERMINATED_EXIT_CODE) === 0)
+        refused = ' (TerminateJobObject failed)';
+      const active = this.activeProcesses();
+      if (active === 0) return;
+      if (Date.now() >= deadline)
+        throw new Error(`${String(active)} processes in the job are still running${refused}`);
+      await new Promise<void>(resolve => setTimeout(resolve, END_POLL_MS));
+    }
   }
 
   close(): void {

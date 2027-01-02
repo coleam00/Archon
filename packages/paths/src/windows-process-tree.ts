@@ -92,25 +92,18 @@ export class WindowsProcessTree {
 
   /**
    * The tree rooted at `rootPid`. A listed root pins itself. A root no longer listed is pinned
-   * only by `spawnedAt`, the FILETIME its owner read before spawning it: the owner vouches
+   * by `spawnedAt`, the FILETIME its owner read before spawning it: the owner vouches
    * that it held the root's PID from then until now, so a process naming that PID as its
    * parent and created since then is the root's child, and one created earlier is not.
-   * `undefined` for a root that is gone with no `spawnedAt`, since then nothing pins it.
    */
   static fromRoot(
     rootPid: number,
     listing: WindowsProcessListing,
-    spawnedAt?: bigint
-  ): WindowsProcessTree | undefined {
+    spawnedAt: bigint
+  ): WindowsProcessTree {
     const root = listing.rows.find(row => row.pid === rootPid);
-    let member: TreeMember;
-    if (root) member = { pid: root.pid, created: root.created, goneBy: undefined };
-    else if (spawnedAt !== undefined)
-      member = { pid: rootPid, created: spawnedAt, goneBy: listing.takenAt };
-    else return undefined;
-    const tree = new WindowsProcessTree(member);
-    tree.observe(listing);
-    return tree;
+    if (!root) return WindowsProcessTree.fromExitedRoot(rootPid, listing, spawnedAt);
+    return new WindowsProcessTree({ pid: root.pid, created: root.created, goneBy: undefined });
   }
 
   /**
@@ -332,38 +325,23 @@ const describeRows = (rows: readonly WindowsProcessRow[]): string =>
  * End the tree rooted at `pid` and return only once a listing shows no member of it.
  * Throws, naming what still runs, when that cannot be shown.
  *
- * `spawnedAt` is the time in milliseconds the owner read just before spawning the root, given
- * only by an owner that has held the root's PID since (it has not yet seen the root exit).
- * Without it, a root already gone resolves unless processes still name it as their parent:
- * they may be its orphans or children of an earlier holder of the PID, so nothing is ended on
- * that guess. With it, the ones created before `spawnedAt` are known not to be the root's.
+ * `spawnedAt` is the time in milliseconds the owner read just before spawning the root. The
+ * owner must have held the root's PID since: it has not yet seen the root exit.
  *
  * Each member is ended once, by `end`, as soon as a listing shows it. Each later listing finds
  * children started meanwhile.
  */
 export async function terminateWindowsTree(
   pid: number,
-  spawnedAt?: number,
+  spawnedAt: number,
   deps: WindowsTreeStopDeps = defaultDeps
 ): Promise<void> {
-  const first = await deps.list();
-  const tree = WindowsProcessTree.fromRoot(
-    pid,
-    first,
-    spawnedAt === undefined ? undefined : toFileTime(spawnedAt)
-  );
-  if (!tree) {
-    const claimants = first.rows.filter(row => row.parentPid === pid);
-    if (claimants.length === 0) return;
-    throw new Error(
-      `Could not confirm process tree ${String(pid)} ended: its root was already gone, and ` +
-        `processes ${describeRows(claimants)} name it as their parent`
-    );
-  }
+  let listing = await deps.list();
+  const tree = WindowsProcessTree.fromRoot(pid, listing, toFileTime(spawnedAt));
   const deadline = deps.now() + CONFIRM_DEADLINE_MS;
   const ended = new Set<number>();
   let failure: string | undefined;
-  let survivors = tree.observe(first);
+  let survivors = tree.observe(listing);
   while (survivors.length > 0 && deps.now() < deadline) {
     for (const member of survivors) {
       if (ended.has(member.pid)) continue;
