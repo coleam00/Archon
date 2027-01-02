@@ -37,7 +37,9 @@ function arrowText({ from, to }: Arrow): string {
   const cause =
     'outcome' in from
       ? `ends ${from.outcome}`
-      : `asks ${from.settled}${from.option === undefined ? '' : ` with ${from.option}`}`;
+      : 'limit' in from
+        ? `uses up limit ${from.limit}`
+        : `asks ${from.settled}${from.option === undefined ? '' : ` with ${from.option}`}`;
   return `${from.stage} ${cause} → ${to}`;
 }
 

@@ -74,6 +74,9 @@ export type RunFailedBinding = OnBindingOf<'runFailed'>;
 /** A trigger file whose binding the settling of a run's asks starts (see `asks-settled`). */
 export type AsksSettledBinding = OnBindingOf<'asksSettled'>;
 
+/** A trigger file whose binding a used-up start limit starts (see `limit-used-up`). */
+export type LimitUsedUpBinding = OnBindingOf<'limitUsedUp'>;
+
 /** A rule the process that watches events starts by itself: what its forms share. */
 interface WatchedBinding extends OnBindingFile {
   /** The whole file, which a fire of it takes. */
@@ -129,6 +132,7 @@ export function mayBindEnd(file: UnreadTriggerFile, workflowName: string): boole
     case 'asksSettled':
       return on.workflowName === undefined || on.workflowName === workflowName;
     case 'runFailed':
+    case 'limitUsedUp':
       return false;
   }
 }
@@ -330,8 +334,11 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
   });
   return {
     exists: true,
-    ...withOwnSources('on', read, ({ kind, trigger }) => ({
-      on: { kind, workflowName: trigger.workflowName },
+    ...withOwnSources('on', read, file => ({
+      on: {
+        kind: file.kind,
+        workflowName: file.kind === 'limitUsedUp' ? file.trigger.limit : file.trigger.workflowName,
+      },
     })),
   };
 }
@@ -481,6 +488,7 @@ export function followsWorkflow(
   file: OnBinding,
   ran: { workflowName: string; pack: string | null | undefined }
 ): boolean {
+  if (file.kind === 'limitUsedUp') return false;
   return file.trigger.workflowName === ran.workflowName && followsPack(file, ran.pack);
 }
 
@@ -491,6 +499,7 @@ export function boundEnd(file: OnBinding): RunEndedTrigger | null {
       return file.trigger;
     case 'runFailed':
     case 'asksSettled':
+    case 'limitUsedUp':
       return null;
   }
 }
@@ -605,6 +614,12 @@ export async function readAsksSettledBindings(
   directory: string
 ): Promise<OnBindingsOf<AsksSettledBinding>> {
   return ofKind(await readOnBindings(directory), 'asksSettled');
+}
+
+export async function readLimitUsedUpBindings(
+  directory: string
+): Promise<OnBindingsOf<LimitUsedUpBinding>> {
+  return ofKind(await readOnBindings(directory), 'limitUsedUp');
 }
 
 /**
@@ -746,12 +761,13 @@ export function onBindingOf(file: string, config: TriggerConfig): OnBinding | un
   if (!on) return undefined;
   const read = { file, sourceInstanceId, binding, ...(pack === undefined ? {} : { pack }) };
   // The schema holds exactly one of these; a kind added to it does not compile until read here.
-  const { runEnded, runFailed, asksSettled, ...others } = on;
+  const { runEnded, runFailed, asksSettled, limitUsedUp, ...others } = on;
   others satisfies Record<string, never>;
   if (runEnded) return { ...read, kind: 'runEnded', trigger: runEnded };
   if (runFailed) return { ...read, kind: 'runFailed', trigger: runFailed };
   if (asksSettled) return { ...read, kind: 'asksSettled', trigger: asksSettled };
+  if (limitUsedUp) return { ...read, kind: 'limitUsedUp', trigger: limitUsedUp };
   throw new TriggerFileError(
-    `Trigger file ${file} is invalid: on has none of runEnded, runFailed or asksSettled`
+    `Trigger file ${file} is invalid: on has none of runEnded, runFailed, asksSettled or limitUsedUp`
   );
 }

@@ -56,7 +56,12 @@ import { type RunPackSettingsView, withRunPackSettings } from './run-pack-settin
 import { type PackRulesDeps, readPackRules, rulePlace } from './pack-rules';
 import { readOnBindings, type OnBinding } from './run-ended';
 import { onBindingCheck } from './on-binding-checks';
-import { followsPack, type OnBindings } from './trigger-files';
+import {
+  followsPack,
+  readRegisteredBindings,
+  type OnBindingFile,
+  type OnBindings,
+} from './trigger-files';
 
 interface GraphDeps extends PackRulesDeps {
   /**
@@ -91,7 +96,9 @@ function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity
  * draws none; `trigger check` lists it.
  */
 function arrowOf(
-  file: OnBinding
+  file: OnBinding,
+  all: readonly OnBindingFile[],
+  packKey: string
 ): (Pick<InstalledArrow, 'from' | 'linked'> & { readsRole: boolean }) | undefined {
   switch (file.kind) {
     case 'runEnded': {
@@ -108,6 +115,18 @@ function arrowOf(
         from: { stage: workflowName, settled, ...(option === undefined ? {} : { option }) },
         linked: null,
         readsRole: false,
+      };
+    }
+    case 'limitUsedUp': {
+      const limit = file.trigger.limit;
+      const limited = all.find(other => other.binding.limit?.name === limit);
+      return {
+        from: {
+          stage: limited?.binding.launch.workflowName ?? limit,
+          limit: limited?.pack?.key === packKey ? limited.pack.binding : limit,
+        },
+        linked: null,
+        readsRole: true,
       };
     }
     case 'runFailed':
@@ -135,9 +154,23 @@ async function installedArrows(
       file => file.loose.on?.workflowName === undefined || touches(file.loose.on.workflowName)
     )
     .map(({ file, reason, fix }) => ({ file, reason, fix }));
+  const hasLimitUsedUp = read.bindings.some(
+    file => file.kind === 'limitUsedUp' && followsPack(file, packKey)
+  );
+  const projectBindings: OnBindingFile[] = [];
+  if (hasLimitUsedUp) {
+    const registered = await readRegisteredBindings(deps.triggersDirectory(), []);
+    const projectByCwd = new Map<string, Promise<string | null>>();
+    for (const candidate of registered.bindings) {
+      const cwd = candidate.binding.launch.cwd;
+      const resolved = projectByCwd.get(cwd) ?? deps.projectKeyOf(cwd);
+      projectByCwd.set(cwd, resolved);
+      if ((await resolved) === project) projectBindings.push(candidate);
+    }
+  }
   const drawn = read.bindings.flatMap(file => {
     if (!followsPack(file, packKey)) return [];
-    const arrow = arrowOf(file);
+    const arrow = arrowOf(file, projectBindings, packKey);
     return arrow === undefined ? [] : [{ file, ...arrow }];
   });
   if (drawn.length === 0) return { arrows: [], unread };

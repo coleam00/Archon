@@ -104,6 +104,7 @@ export async function checkTriggers(
     runEnded: listedOf('runEnded'),
     runFailed: listedOf('runFailed'),
     asksSettled: listedOf('asksSettled'),
+    limitUsedUp: listedOf('limitUsedUp'),
   } satisfies Record<OnKind, unknown>;
   const fire = await checkFireBindings(deps, schedules, new Set(unread.map(({ file }) => file)));
   const unknownKeys = await readUnknownTriggerKeys(triggersPath);
@@ -129,6 +130,7 @@ export async function checkTriggers(
       runEnded: on.runEnded.length,
       runFailed: on.runFailed.length,
       asksSettled: on.asksSettled.length,
+      limitUsedUp: on.limitUsedUp.length,
     } satisfies Record<OnKind, number>,
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:

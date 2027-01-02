@@ -544,6 +544,7 @@ export async function checkoutNow(
   switch (file.kind) {
     case 'runEnded':
     case 'runFailed':
+    case 'limitUsedUp':
       return run ? endedCheckout(run) : { refused: `run '${runId}' no longer exists` };
     case 'asksSettled': {
       const recorded = recordedCheckout(runId, run, file.trigger.workflowName);

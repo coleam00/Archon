@@ -196,6 +196,11 @@ function assertOwnCheckout(file: string, config: TriggerConfig): void {
         'fire_refused',
         `${file} takes its checkout from the run that failed (on.runFailed.checkout), so a fire has none to give it. To start '${workflowName}' on that checkout by hand, run archon workflow run --workflow ${workflowName} --project <project> --adopt <run-id> --item <key>, naming the run that holds the checkout: the failed run, or, when checkout.copy in archon workflow get <failed-run-id> --json is true, the run in checkout.from.${inputsToPass(source, '<failed-run-id>')}`
       );
+    case 'limitUsedUp':
+      throw new FireRefusedError(
+        'fire_refused',
+        `${file} takes its checkout from the run whose start hit the limit (on.limitUsedUp.checkout), so a fire has none to give it.${inputsToPass(source, '<ended-run-id>')}`
+      );
     default:
       source satisfies never;
   }

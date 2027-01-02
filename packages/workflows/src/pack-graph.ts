@@ -125,6 +125,7 @@ const arrowFromSchema = z.union([
     settled: asksSettledTriggerSchema.shape.settled,
     option: asksSettledTriggerSchema.shape.option,
   }),
+  z.object({ stage: z.string(), limit: z.string() }),
 ]);
 export type PackGraphArrowFrom = z.infer<typeof arrowFromSchema>;
 
@@ -542,7 +543,9 @@ const arrowKey = (from: PackGraphArrowFrom, to: string): string =>
   JSON.stringify(
     'outcome' in from
       ? [from.stage, 'outcome', from.outcome, to]
-      : [from.stage, 'settled', from.settled, from.option ?? null, to]
+      : 'limit' in from
+        ? [from.stage, 'limit', from.limit, to]
+        : [from.stage, 'settled', from.settled, from.option ?? null, to]
   );
 
 const installedSource = (
@@ -579,7 +582,12 @@ function declaredArrows(
   const names = input.stages.map(stage => stage.name);
   return Object.entries(input.declared ?? {}).flatMap(([id, binding]): DeclaredArrow[] => {
     const kinded = kindedPackBinding(binding);
-    if (kinded.kind !== 'run_ended' && kinded.kind !== 'asks_settled') return [];
+    if (
+      kinded.kind !== 'run_ended' &&
+      kinded.kind !== 'asks_settled' &&
+      kinded.kind !== 'limit_used_up'
+    )
+      return [];
     const problems: string[] = [];
     // A name that is not a stage keeps its full name in the pack, so a file for it matches.
     const stageName = (declared: string): string => {
@@ -590,6 +598,20 @@ function declaredArrows(
       );
       return qualifiedPackWorkflowName(names, declared);
     };
+    if (kinded.kind === 'limit_used_up') {
+      const limit = kinded.binding.limit_used_up.limit;
+      const limited = input.declared?.[limit];
+      const stage = limited ? stageName(limited.workflow) : limit;
+      const to = stageName(kinded.binding.workflow);
+      return [
+        {
+          binding: { binding: id, problems: [...problems] },
+          from: { stage, limit },
+          to,
+          linked: null,
+        },
+      ];
+    }
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
@@ -785,7 +807,7 @@ export function buildPackGraph(
     pack: input.packKey,
     entries: Object.entries(input.declared ?? {}).flatMap(([binding, declared]) => {
       const { kind } = kindedPackBinding(declared);
-      if (kind === 'run_ended' || kind === 'asks_settled') return [];
+      if (kind === 'run_ended' || kind === 'asks_settled' || kind === 'limit_used_up') return [];
       const names = input.stages.map(stage => stage.name);
       return [
         { binding, kind, stage: packWorkflowName(names, declared.workflow) ?? declared.workflow },

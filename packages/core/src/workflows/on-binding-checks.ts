@@ -51,16 +51,21 @@ export async function onBindingCheck(
   const found = await discoverBindingWorkflows(file, deps);
   if ('refused' in found) return { refusals: [found.refused], startsStep: true, read: false };
   const workflows = found.discovered.workflows.map(({ workflow }) => workflow);
-  const fired = workflows.find(({ name, pack }) =>
-    followsWorkflow(file, { workflowName: name, pack: pack?.key ?? null })
-  );
+  const fired =
+    file.kind === 'limitUsedUp'
+      ? undefined
+      : workflows.find(({ name, pack }) =>
+          followsWorkflow(file, { workflowName: name, pack: pack?.key ?? null })
+        );
   const started = selectStartedWorkflow(binding.launch, found.discovered);
   const ruleFault = (problem: string): BindingRefusal => ({ problem, fix: ruleFix(file) });
   return {
     refusals: [
-      ...(fired
-        ? firedWorkflowProblems(file, fired).map(ruleFault)
-        : [unfollowedRefusal(file, workflows)]),
+      ...(file.kind === 'limitUsedUp'
+        ? []
+        : fired
+          ? firedWorkflowProblems(file, fired).map(ruleFault)
+          : [unfollowedRefusal(file, workflows)]),
       ...checkoutProblems(file, fired, started).map(ruleFault),
       ...startedWorkflowRefusals(file, started, { mapped: Object.keys(trigger.inputs ?? {}) }),
     ],
@@ -77,6 +82,9 @@ function unfollowedRefusal(
   file: OnBinding,
   workflows: readonly ResolvedWorkflow[]
 ): BindingRefusal {
+  if (file.kind === 'limitUsedUp') {
+    throw new Error('limitUsedUp has no fired workflow');
+  }
   const { pack } = file;
   const { workflowName } = file.trigger;
   const named = workflows.find(({ name }) => name === workflowName);
@@ -111,6 +119,8 @@ function firedWorkflowProblems(file: OnBinding, fired: ResolvedWorkflow): string
             ...undeclaredOptionProblems(file.trigger.option, fired),
             ...undeclaredInputReads(file.trigger.inputs, fired.name, declaredInputs),
           ];
+    case 'limitUsedUp':
+      return [];
   }
 }
 
@@ -179,6 +189,8 @@ function firingEvent(file: OnBinding): { event: string; run: string; keys: unkno
         keys: option === undefined ? settlements.map(as => [workflowName, as]) : [],
       };
     }
+    case 'limitUsedUp':
+      return { event: 'limit', run: 'limited', keys: [[file.trigger.limit]] };
   }
 }
 
@@ -205,6 +217,10 @@ function selfStart(file: OnBinding, read: boolean): string | undefined {
         : undefined;
     case 'asksSettled':
       return undefined;
+    case 'limitUsedUp':
+      return file.binding.limit?.name === file.trigger.limit
+        ? `watches its own limit '${file.trigger.limit}', which would restart without end`
+        : undefined;
   }
 }
 
@@ -264,6 +280,44 @@ export async function triggerChecks(
   );
   for (const [index, { file, refusals }] of asks.entries())
     refusals.push(...overlaps[index].map(problem => ({ problem, fix: duplicateFix(file) })));
+  for (const own of checked) {
+    if (own.file.kind !== 'limitUsedUp' || own.project === null) continue;
+    const limit = own.file.trigger.limit;
+    const visited = new Set<OnBinding>([own.file]);
+    const queue = [own];
+    let loops = false;
+    while (queue.length > 0 && !loops) {
+      const cur = queue.shift();
+      if (!cur) continue;
+      const workflow = cur.file.binding.launch.workflowName;
+      const curLimit = cur.file.binding.limit?.name;
+      for (const other of checked) {
+        if (other.project !== own.project) continue;
+        const viaWorkflow =
+          (other.file.kind === 'runEnded' && other.file.trigger.workflowName === workflow) ||
+          (other.file.kind === 'asksSettled' && other.file.trigger.workflowName === workflow);
+        const viaLimit =
+          curLimit !== undefined &&
+          other.file.kind === 'limitUsedUp' &&
+          other.file.trigger.limit === curLimit;
+        if (!viaWorkflow && !viaLimit) continue;
+        if (other.file.binding.limit?.name === limit) {
+          loops = true;
+          break;
+        }
+        if (!visited.has(other.file)) {
+          visited.add(other.file);
+          queue.push(other);
+        }
+      }
+    }
+    if (loops) {
+      own.refusals.push({
+        problem: `rule '${own.file.binding.bindingId}' on limit '${limit}' can reach a rule with that same limit, which would restart without end`,
+        fix: ruleFix(own.file),
+      });
+    }
+  }
   return checked.map(({ refusals }) => refusals);
 }
 

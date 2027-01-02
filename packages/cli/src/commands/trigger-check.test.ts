@@ -276,7 +276,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
     expect(summary(checked)).toEqual({
       directoryExists: false,
-      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0, limitUsedUp: 0 },
     });
     // The field readers of today's output know still names the directory.
     expect((checked as unknown as { directory: string }).directory).toBe(
@@ -387,7 +387,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
     expect(summary(checked)).toEqual({
       directoryExists: true,
-      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0, limitUsedUp: 0 },
     });
     expect(checked.stderr).toContain('(0 of each)');
     expect(checked.stderr).not.toContain('No trigger directory');
@@ -432,7 +432,7 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
     expect(summary(checked)).toEqual({
       directoryExists: true,
-      counts: { runEnded: 1, runFailed: 2, asksSettled: 3 },
+      counts: { runEnded: 1, runFailed: 2, asksSettled: 3, limitUsedUp: 0 },
     });
     const listed = checked as unknown as Record<
       'runEnded' | 'runFailed' | 'asksSettled',
@@ -1228,7 +1228,7 @@ test('reports every kind of `on` rule, alone and beside the others, entry by ent
     },
   };
   const expected: Record<string, unknown> = {
-    counts: { runEnded: 7, runFailed: 7, asksSettled: 8 },
+    counts: { runEnded: 7, runFailed: 7, asksSettled: 8, limitUsedUp: 0 },
   };
   for (const [kind, files] of Object.entries(rules)) {
     const entries: unknown[] = [];

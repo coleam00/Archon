@@ -153,6 +153,7 @@ function handOffEvaluation(
       // Removed since, or about a failure, which a completed run's end is not.
       case undefined:
       case 'runFailed':
+      case 'limitUsedUp':
         return { receipts: [], linked: [] };
     }
   };

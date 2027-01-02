@@ -18,7 +18,9 @@ export function arrowText(arrow: PackGraph['arrows'][number]): string {
   const from =
     'outcome' in arrow.from
       ? `${arrow.from.stage}:${arrow.from.outcome}`
-      : `${arrow.from.stage}:asks(${arrow.from.settled}${arrow.from.option === undefined ? '' : `: ${arrow.from.option}`})`;
+      : 'limit' in arrow.from
+        ? `${arrow.from.stage}:limit(${arrow.from.limit})`
+        : `${arrow.from.stage}:asks(${arrow.from.settled}${arrow.from.option === undefined ? '' : `: ${arrow.from.option}`})`;
   return `  ${from} -> ${arrow.to}${arrow.linked ? linkText(arrow.linked) : ''} [${state}]${note}`;
 }
 
