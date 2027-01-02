@@ -221,7 +221,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     },
     notices: readWorkflowNotices(events),
     reruns: readRerunRequests(events),
-    operatorMessages: shownOperatorMessages(events),
+    operatorMessages: shownOperatorMessages(run, events),
     ignoredKeys: readIgnoredKeys(events),
     archonBuilds: readArchonBuilds(run.metadata).map(build => ({
       ...build,

@@ -21281,7 +21281,7 @@ export interface components {
         node: string;
         sentAt: string;
         /**
-         * @description `requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`
+         * @description `requested` until the run's owner has handled it or the run has ended; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`, which is `run_ended` when the run ended and no handover was recorded
          * @enum {string}
          */
         state: 'requested' | 'delivered' | 'not_delivered';
