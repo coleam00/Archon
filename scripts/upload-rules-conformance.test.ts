@@ -4,7 +4,7 @@
  * this test fails when the two differ.
  */
 import { describe, expect, test } from 'bun:test';
-import * as server from '../packages/server/src/routes/api-message-dispatch';
+import * as server from '../packages/server/src/services/message-files';
 import * as web from '../packages/web/src/experiments/console/primitives/file';
 
 describe('console and server upload rules', () => {

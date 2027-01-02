@@ -382,7 +382,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemPriorityList',
-      'The items of every project that have their own priority, in the order their starts go.\nFinished items are left out'
+      'The items of every project that have their own priority, in the order their starts go;\nstarts that share the place of a work order go oldest first. Finished items are left out'
     ),
     operationEntry(
       'itemPriorityWithdraw',

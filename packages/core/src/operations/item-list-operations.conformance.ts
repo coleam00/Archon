@@ -93,6 +93,7 @@ export function itemListConformance(host: ConformanceHost): void {
       // The entry is short: where the item stands, the run it stands at, and what it waits on.
       expect(unsettled.items.find(entry => entry.item.key === 'list-asking')).toEqual({
         item: expect.objectContaining({ key: 'list-asking' }),
+        priority: null,
         standing: { runId: asking, state: 'waiting', pack: null },
         run: expect.objectContaining({ id: asking, workflow: 'build', status: 'completed' }),
         pullRequest: null,
@@ -122,6 +123,41 @@ export function itemListConformance(host: ConformanceHost): void {
       const every = await list({ state: [...ITEM_STANDING_STATES] });
       expect(every.items).toHaveLength(counted);
       expect(every.totals).toEqual(done.totals);
+    });
+
+    test('each entry says whether the item has priority, its own or through its work order, until it is withdrawn', async () => {
+      const keys = ['list-own', 'list-member', 'list-plain'];
+      for (const key of keys) await completedStep(key);
+      const call = async (name: 'itemPrioritySet' | 'itemPriorityWithdraw', item: string) => {
+        const outcome = await host.call(name, { project: 'conformance', item });
+        if (!outcome.ok) throw new Error(outcome.refusal.message);
+        return outcome.result as { item: { projectKey: string } };
+      };
+      await call('itemPrioritySet', 'list-own');
+      const { projectKey } = (await call('itemPrioritySet', 'list-order')).item;
+      const priorities = async () => {
+        const { items } = await list({ state: [...ITEM_STANDING_STATES] });
+        return keys.map(key => items.find(entry => entry.item.key === key)?.priority);
+      };
+      await host.store.recordItemLink({
+        projectKey,
+        fromKey: 'list-member',
+        toKey: 'list-order',
+        kind: 'part_of',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      });
+      expect(await priorities()).toEqual([
+        { own: true, inheritedFrom: [] },
+        { own: false, inheritedFrom: [expect.objectContaining({ key: 'list-order' })] },
+        null,
+      ]);
+
+      await call('itemPriorityWithdraw', 'list-own');
+      await call('itemPriorityWithdraw', 'list-order');
+      expect(await priorities()).toEqual([null, null, null]);
     });
 
     test('a first start on a new item is listed while a hold keeps it from being prepared', async () => {
@@ -178,7 +214,7 @@ export function itemListConformance(host: ConformanceHost): void {
     });
 
     test('the priority list is read in its order, without finished items, and an item goes before another', async () => {
-      const keys = ['ranked-first', 'ranked-second', 'ranked-ended'];
+      const keys = ['ranked-first', 'ranked-second', 'ranked-order', 'ranked-ended'];
       const set = (item: string, more: Record<string, unknown> = {}) =>
         host.call('itemPrioritySet', { project: 'conformance', item, ...more });
       // The install holds other suites' items too, so a case reads its own keys.
@@ -190,15 +226,17 @@ export function itemListConformance(host: ConformanceHost): void {
       const order = async () => (await read()).map(({ item }) => item.key);
       for (const key of keys) expect((await set(key)).ok).toBe(true);
       expect(await order()).toEqual(keys);
-      const ended = await host.call('itemEnd', {
-        project: 'conformance',
-        item: 'ranked-ended',
-        reason: 'Nothing more.',
-      });
-      expect(ended.ok).toBe(true);
+      // An ended work order with an open part is not finished: the part's starts go by its place.
+      const part = { from: 'ranked-part', to: 'ranked-order', kind: 'part_of' };
+      const linked = await host.call('linkRecord', { project: 'conformance', ...part });
+      expect(linked.ok).toBe(true);
+      for (const item of ['ranked-order', 'ranked-ended']) {
+        const end = { project: 'conformance', item, reason: 'Nothing more.' };
+        expect((await host.call('itemEnd', end)).ok).toBe(true);
+      }
       const before = { before: 'ranked-first', beforeProject: 'conformance' };
       expect((await set('ranked-second', before)).ok).toBe(true);
-      expect(await order()).toEqual(['ranked-second', 'ranked-first']);
+      expect(await order()).toEqual(['ranked-second', 'ranked-first', 'ranked-order']);
       expect((await read())[0]).toEqual({
         item: expect.objectContaining({ key: 'ranked-second' }),
         project: { id: host.codebaseId, name: 'conformance' },

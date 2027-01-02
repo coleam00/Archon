@@ -121,6 +121,7 @@ export type TransactionView = Omit<
   | 'recordItemTitle'
   | 'getItemPriority'
   | 'listPriorityItems'
+  | 'listItemPriorities'
   | 'setItemPriority'
   | 'withdrawItemPriority'
   | 'listItemLinks'

@@ -199,9 +199,8 @@ export function itemStanding(facts: {
 /**
  * Whether the item `read` shows is in work: something was started on it and nothing says it is
  * finished, so an order would start it a second time. An item that holds only facts (a title,
- * a priority, a landing, a link) was never started. One that rests is still in work until an end
- * holds, or, as a work order, until its parts are done. A run that does not read counts as a
- * start: what it did is unknown.
+ * a priority, a landing, a link) was never started. A run that does not read counts as a start:
+ * what it did is unknown.
  */
 export function itemInWork(
   read: Pick<
@@ -214,9 +213,19 @@ export function itemInWork(
     read.queued.some(start => start.movesItem) ||
     read.held.length + read.preparing.length + read.questions.length > 0 ||
     read.degraded.some(report => report.reason === 'run_unreadable');
-  if (!started || read.standing.state === 'done') return false;
-  if (UNSETTLED_STANDING_STATES.some(state => state === read.standing.state)) return true;
-  return read.workOrder === null ? read.ended === null : read.workOrder.state !== 'done';
+  return started && !itemFinished(read);
+}
+
+/**
+ * Whether nothing more will happen on the item: it is done, or it rests and an end holds on it. A
+ * work order that rests goes on in its parts, so it is finished once they are done, ended or not.
+ */
+export function itemFinished(
+  read: Pick<WindowItem, 'workOrder' | 'ended'> & { standing: Pick<ItemStanding, 'state'> }
+): boolean {
+  const { state } = read.standing;
+  if (state !== 'resting') return state === 'done';
+  return read.workOrder === null ? read.ended !== null : read.workOrder.state === 'done';
 }
 
 /**

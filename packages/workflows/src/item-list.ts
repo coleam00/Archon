@@ -1,9 +1,10 @@
 /**
  * The list of a project's items by where they stand now (the `itemList` operation, `archon
  * item list`): every item of the project, run or not, placed by `placeItem` (so by
- * `itemStanding`) and kept by its state. Each entry is short: the item, its standing, the run it
- * stands at and what it waits on. One item's whole history is the item read's (`item-read.ts`),
- * and the items with a run in a window are the window read's (`item-window.ts`).
+ * `itemStanding`) and kept by its state. Each entry is short: the item, its priority, its
+ * standing, the run it stands at and what it waits on. One item's whole history is the item read's
+ * (`item-read.ts`), and the items with a run in a window are the window read's
+ * (`item-window.ts`).
  *
  * Beside it, the priority list (the `itemPriorityList` operation, `archon item priority-list`):
  * the items of every project that have their own priority, in the order of the list.
@@ -13,12 +14,13 @@ import { attentionQueueItemVariants, type AttentionQueueItem } from './attention
 import { attentionItemBrief } from './attention-brief';
 import { waitsOn } from './item-depends-on';
 import { itemOpenWaitSchema, readInstallFacts, type ItemReadSource } from './item-read';
-import { itemStandingSchema, type ItemStanding } from './item-standing';
+import { itemFinished, itemStandingSchema, type ItemStanding } from './item-standing';
 import { everyItem, itemStateTotalsSchema, placed, placeItems } from './item-window';
 import { runFields, runFieldsSchema } from './run-fields';
 import { eventWaitRef } from './run-queue-items';
 import { attentionDegradedSchema } from './schemas/attention-degraded';
 import { holdSchema } from './schemas/hold';
+import { itemPrioritySchema } from './schemas/item-priority';
 import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { operatorPause } from './schemas/operator-pause';
@@ -30,6 +32,7 @@ import { readStartWait, startWaitSchema } from './schemas/start-wait';
 import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 import { itemsLimitOf } from './store/drain-reports';
+import { readWorkOrder } from './work-order';
 
 const attentionKinds = Object.keys(attentionQueueItemVariants) as AttentionQueueItem['kind'][];
 
@@ -85,6 +88,8 @@ export type ItemWaitsOn = z.infer<typeof itemWaitsOnSchema>;
 export const itemListEntrySchema = z
   .object({
     item: workflowItemSchema,
+    /** Its own or through the items it is `part_of`; null when it has none. */
+    priority: itemPrioritySchema.nullable(),
     standing: itemStandingSchema,
     /**
      * The run `standing.runId` names: its live step, else its last. The stage it is at is
@@ -223,7 +228,7 @@ export function itemWaitsOn(
 }
 
 export interface ItemListSource extends ItemReadSource {
-  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems'>;
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems' | 'listItemPriorities'>;
 }
 
 /** Every item of the project, run or not, standing in one of `states`, unpaged. */
@@ -237,13 +242,16 @@ export async function readItemList(
     source.store.listProjectItems({ projectKey, ...page })
   );
   const { kept, totals } = await placeItems(source, candidates, { states }, install);
-  const pullRequests = await source.store.listItemPullRequests(
-    kept.map(place => place.facts.item.id)
-  );
+  const itemIds = kept.map(place => place.facts.item.id);
+  const [pullRequests, priorities] = await Promise.all([
+    source.store.listItemPullRequests(itemIds),
+    source.store.listItemPriorities(itemIds),
+  ]);
   return {
     states: [...states],
     items: kept.map(place => ({
       item: place.facts.item,
+      priority: priorities.get(place.facts.item.id) ?? null,
       standing: place.standing,
       run: place.run === undefined ? null : runFields(place.run),
       pullRequest: pullRequests.get(place.facts.item.id) ?? null,
@@ -274,17 +282,18 @@ export interface PriorityListSource extends ItemReadSource {
 }
 
 /**
- * The priority list without its finished items: those `done`, and those at rest because they were
- * ended. Each keeps its place, so one that is opened again is back where it stood.
+ * The priority list without its finished items (`itemFinished`). Each keeps its place, so one that
+ * is opened again is back where it stood.
  */
 export async function readPriorityList(source: PriorityListSource): Promise<PriorityList> {
   const install = await readInstallFacts(source);
   const items: PriorityList['items'] = [];
   for (const listed of await source.store.listPriorityItems()) {
     const { standing, facts } = await placed(source, listed, install);
-    if (standing.state === 'done' || (standing.state === 'resting' && facts.ended !== null))
-      continue;
-    const { item } = facts;
+    const { item, ended } = facts;
+    const links = await source.store.listItemLinks(item.id);
+    const { workOrder } = await readWorkOrder(source.store, item, links);
+    if (itemFinished({ standing, ended, workOrder })) continue;
     items.push({ item, project: await source.store.getProjectByKey(item.projectKey), standing });
   }
   return { items };

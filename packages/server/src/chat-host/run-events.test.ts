@@ -87,6 +87,7 @@ test.each([false, true])(
         onInbound() {},
         onRunAction() {},
         attentionNotice: async () => ({}),
+        readFile: async () => ({ status: 'unavailable', message: 'no files' }),
         runEvent: async event => {
           events.push(event);
         },

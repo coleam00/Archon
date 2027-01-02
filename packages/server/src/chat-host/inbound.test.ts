@@ -1,9 +1,9 @@
 import { beforeEach, afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { RunTriggers } from './run-triggers';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
@@ -20,6 +20,7 @@ import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metada
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import * as messageFiles from '../services/message-files';
 import { descriptor } from './fixtures/descriptor';
 import { ChatPluginPlatform } from './platform';
 
@@ -55,15 +56,21 @@ const refuseForCapacity = (): void => {
 
 let inbound: Parameters<ConnectedChat['onInbound']>[0];
 let action: Parameters<ConnectedChat['onRunAction']>[0];
+const readChatFile = mock<ConnectedChat['readFile']>(async () => ({
+  status: 'unavailable',
+  message: 'Share the file with the bot.',
+}));
+const sent = mock<ConnectedChat['send']>(async () => {});
 const connection: ConnectedChat = {
   descriptor,
   closed: Promise.resolve(),
   start: async () => {},
   close: async () => {},
-  send: async () => {},
+  send: sent,
   resultFooter: async () => {},
   runEvent: async () => {},
   attentionNotice: async () => ({}),
+  readFile: readChatFile,
   onInbound: handler => {
     inbound = handler;
   },
@@ -94,6 +101,8 @@ beforeEach(async () => {
   process.env.FIXTURE_ALLOWED_USERS = 'starter, other, admin';
   resetDatabase();
   handleMessage.mockClear();
+  readChatFile.mockClear();
+  sent.mockClear();
   continueRun.mockClear();
   userId = (await findOrCreateUserByPlatformIdentity(descriptor.id, 'starter')).id;
   conversationId = crypto.randomUUID();
@@ -136,6 +145,10 @@ afterEach(async () => {
   }
   await removeTempTree(root);
 });
+/** Waits for what a turn does after the host accepted its message. */
+async function until(done: () => Promise<boolean>): Promise<void> {
+  while (!(await done())) await Bun.sleep(1);
+}
 const pauseRef = (runId: string): string => `${runId}:pause-1`;
 const answer = (
   ref: string,
@@ -554,14 +567,68 @@ test('a refused cancel carries an abandon hint exactly when the engine names aba
   }
 });
 
+const withFile = (platformUserId = 'starter') =>
+  inbound({
+    conversationId: 'thread-1',
+    text: 'use the file',
+    files: [{ id: 'F1' }],
+    sender: { platformUserId },
+  });
+
+test('the files of a message are on disk for its turn and gone after it', async () => {
+  readChatFile.mockResolvedValueOnce({
+    status: 'read',
+    name: '../spec.txt',
+    mimeType: 'text/plain',
+    data: Buffer.from('the spec').toString('base64'),
+  });
+  const order: string[] = [];
+  const read: { path: string; content: string }[] = [];
+  handleMessage.mockImplementationOnce(async (...args) => {
+    const { attachedFiles = [] } = args[3] as HandleMessageContext;
+    for (const { path } of attachedFiles)
+      read.push({ path, content: await readFile(path, 'utf8') });
+    order.push('turn ended');
+  });
+  const { removeUploadedFiles } = messageFiles;
+  const removal = spyOn(messageFiles, 'removeUploadedFiles').mockImplementation(async files => {
+    order.push('removal began');
+    await removeUploadedFiles(files);
+    order.push('removed');
+  });
+  try {
+    expect(await withFile()).toEqual({ status: 'accepted' });
+    await until(async () => order.includes('removed') && order.includes('turn ended'));
+  } finally {
+    removal.mockRestore();
+  }
+  expect(order).toEqual(['turn ended', 'removal began', 'removed']);
+  const uploads = join(root, 'artifacts', 'uploads');
+  expect(read).toEqual([{ path: expect.any(String), content: 'the spec' }]);
+  expect(dirname(read[0]?.path ?? '')).toBe(uploads);
+  expect(await readdir(uploads)).toEqual([]);
+});
+
+test('a message whose file cannot be had says why and never reaches the assistant', async () => {
+  await withFile();
+  await until(async () => sent.mock.calls.length > 0);
+  expect(sent.mock.calls.map(([params]) => params)).toEqual([
+    { conversationId: 'thread-1', text: 'Share the file with the bot.', metadata: undefined },
+  ]);
+  expect(handleMessage).not.toHaveBeenCalled();
+});
+
+test('no file is read for a sender who is not on the allowlist', async () => {
+  expect(await withFile('blocked')).toEqual({ status: 'rejected', reason: 'not_allowed' });
+  expect(readChatFile).not.toHaveBeenCalled();
+});
+
 test('message failures send an error reply despite the lock swallowing handler failures', async () => {
-  const sent = mock(async (_params: unknown) => {});
-  const replying = { ...connection, send: sent };
   registerChatInbound(
     connection,
     descriptor,
     readChatAllowlist(descriptor),
-    new ChatPluginPlatform(descriptor, { request: operation => operation(replying) }, {}),
+    platform,
     new ConversationLockManager(),
     unusedOperatorDeps,
     new RunTriggers()

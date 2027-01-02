@@ -1,6 +1,6 @@
 /**
  * Chat attachment limits and client-side filtering. The server is the authoritative
- * upload validator (`api-message-dispatch.ts`); the console may not import it, so these
+ * upload validator (`message-files.ts`); the console may not import it, so these
  * rules restate it and `scripts/upload-rules-conformance.test.ts` fails if they differ.
  */
 

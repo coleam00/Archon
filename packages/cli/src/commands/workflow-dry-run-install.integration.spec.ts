@@ -85,7 +85,6 @@ test('code in a dry run or a fixture cannot change the install, and can read it'
     return JSON.parse(run.stdout);
   };
   const install = async () => ({
-    priorities: await json('item', 'priority-list'),
     projects: await json('project', 'list'),
     holds: await json('hold', 'list'),
     items: await json('item', 'list', '--project', 'p', '--state', 'resting'),

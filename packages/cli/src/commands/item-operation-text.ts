@@ -2,9 +2,9 @@
  * How `item order`, `item title-set`, `item priority-set`, `item priority-list`,
  * `item priority-withdraw`, `item get` and `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
  *
- * `item list` prints the states read, each listed item as its state, key and title over the run
- * it stands at, its pull request and what it waits on, then how many items of the project stand
- * in each state.
+ * `item list` prints the states read, each listed item as its state, key and title over its
+ * priority, the run it stands at, its pull request and what it waits on, then how many items of
+ * the project stand in each state.
  */
 import type { itemGetOperationEntries } from '@archon/core/operations/item-get-operation';
 import type { itemListOperationEntries } from '@archon/core/operations/item-list-operations';
@@ -89,10 +89,11 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
 const itemText = ({ key, title }: ItemListEntry['item']): string =>
   title == null ? key : `${key}: ${title}`;
 
-/** An item in the list: its state first, then its run, its pull request and what it waits on. */
+/** An item in the list: its state, then its priority, run, pull request and what it waits on. */
 function entryLines(entry: ItemListEntry): string[] {
-  const { item, standing, run, pullRequest, waitsOn, degraded } = entry;
+  const { item, priority, standing, run, pullRequest, waitsOn, degraded } = entry;
   const lines = [`${standing.state.padEnd(7)}  ${itemText(item)}`];
+  if (priority !== null) lines.push(`  priority (${prioritySourceText(priority)})`);
   if (run !== null) {
     const outcome = run.outcome === null ? '' : ` (${run.outcome})`;
     const at = run.completedAt ?? run.startedAt;

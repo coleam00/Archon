@@ -240,7 +240,7 @@ export const itemDeclarations = declareOperations({
     http: {
       method: 'get',
       summary:
-        'List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; finished items are left out',
+        'List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; starts that share the place of a work order go oldest first, and finished items are left out',
       failure: 'Failed to read the priority list',
     },
   },

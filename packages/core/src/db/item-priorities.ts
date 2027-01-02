@@ -1,8 +1,8 @@
 /**
  * Item priority (`remote_agent_item_priorities`): a row means the item has its own priority,
  * and every item `part_of` it through active links, at any depth, has it too. The rows are one
- * list for the install, as projects share its resources (`LIST_ORDER`); an item stands at the
- * earliest place among its own and those of the items it is `part_of`. This module owns these rules.
+ * list for the install, as projects share its resources; an item stands at the earliest place among
+ * its own and those of the items it is `part_of` (`priorityPlaceCtes`). This module owns these rules.
  *
  * It also owns the order of the start queue: starts on an item with priority in the order of the
  * list, then starts on an item already underway on the resource (`underwayOn`), then the rest;
@@ -24,6 +24,7 @@ import { getDatabase, getDatabaseType, pool } from './connection';
 import { underwayOn } from './item-underway';
 import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
 import type { TransactionQuery } from './resource-slots';
+import { sqlInList } from './sql-in-list';
 
 /**
  * `name(item_id, source_id)`: each item `seed` selects (one `item_id` column), paired with
@@ -42,8 +43,8 @@ export function partOfClosureCte(name: string, seed: string): string {
 }
 
 /**
- * The order of the priority list, over `remote_agent_item_priorities p` and `remote_agent_items i`:
- * by place, then the rows without one, the oldest item first.
+ * The order of the rows by their own place, over `remote_agent_item_priorities p` and
+ * `remote_agent_items i`: by place, then the rows without one, the oldest item first.
  */
 const LIST_ORDER = `CASE WHEN p.place IS NULL THEN 1 ELSE 0 END, p.place, i.created_at, i.id`;
 const LIST_ROWS = 'remote_agent_item_priorities p JOIN remote_agent_items i ON i.id = p.item_id';
@@ -61,18 +62,27 @@ const QUEUED_PAIRS = `SELECT DISTINCT queued.item_id, queued.resource_key
     FROM ${QUEUED_REQUESTS} AND queued.item_id IS NOT NULL`;
 
 /**
- * What `queueRankSql` reads, for a `WITH RECURSIVE` clause. `prio(item_id, source_id)`: every item
- * with priority and each item whose own row gives it. `listed(item_id, position)`: each own row's
- * position in the list, from 1. `ranked(item_id, resource_key, queue_rank)`: the rank of each pair
- * `pairs` selects, materialized because a statement reads it several times per request.
+ * The place every item with priority takes, for a `WITH RECURSIVE` clause: the one order the list
+ * shows and the queue goes by. `prio(item_id, source_id)`: every item with priority and each item
+ * whose own row gives it. `listed(item_id, position)`: each own row's position among the rows, from
+ * 1. `placed(item_id, position)`: the earliest of those an item has.
  */
-export function queueRankCtes(pairs = QUEUED_PAIRS): string {
+function priorityPlaceCtes(): string {
   return `${partOfClosureCte('prio', 'SELECT item_id FROM remote_agent_item_priorities')},
   listed(item_id, position) AS (
   SELECT p.item_id, ROW_NUMBER() OVER (ORDER BY ${LIST_ORDER}) FROM ${LIST_ROWS}),
   placed(item_id, position) AS (
   SELECT prio.item_id, MIN(listed.position) FROM prio
-    JOIN listed ON listed.item_id = prio.source_id GROUP BY prio.item_id),
+    JOIN listed ON listed.item_id = prio.source_id GROUP BY prio.item_id)`;
+}
+
+/**
+ * What `queueRankSql` reads, for a `WITH RECURSIVE` clause: `priorityPlaceCtes`, and
+ * `ranked(item_id, resource_key, queue_rank)`, the rank of each pair `pairs` selects, materialized
+ * because a statement reads it several times per request.
+ */
+export function queueRankCtes(pairs = QUEUED_PAIRS): string {
+  return `${priorityPlaceCtes()},
   ranked(item_id, resource_key, queue_rank) AS MATERIALIZED (
   SELECT q.item_id, q.resource_key, COALESCE(placed.position,
          CASE WHEN ${underwayOn('q.item_id', 'q.resource_key')}
@@ -150,43 +160,58 @@ export function isQueuedAhead(a: QueuePlace, b: QueuePlace): boolean {
 }
 
 /**
- * `up(item_id)`: the item `$1` and every item it is `part_of` through active links, at any depth.
- * `partOfClosureCte`'s pairs of one item, walked from the item up, so the read costs its
- * ancestors. For a `WITH RECURSIVE` clause.
+/**
+ * `up(item_id, source_id)`: `partOfClosureCte`'s pairs of the items `idList` (the placeholders of
+ * an `IN`) names, walked from those items up, so the read costs their ancestors. For a
+ * `WITH RECURSIVE` clause.
  */
-function partOfUpCte(): string {
+function partOfUpCte(idList: string): string {
   // Without statistics SQLite seeks the from side by `idx_item_links_from_item_id`, which
   // holds ended links too.
   const active = getDatabaseType() === 'sqlite' ? ' INDEXED BY idx_item_links_active' : '';
-  return `up(item_id) AS (
-       SELECT id FROM remote_agent_items WHERE id = $1
+  return `up(item_id, source_id) AS (
+       SELECT id, id FROM remote_agent_items WHERE id IN (${idList})
        UNION
-       SELECT l.to_item_id FROM remote_agent_item_links l${active}
-         JOIN up u ON l.from_item_id = u.item_id
+       SELECT u.item_id, l.to_item_id FROM remote_agent_item_links l${active}
+         JOIN up u ON l.from_item_id = u.source_id
         WHERE l.kind = 'part_of' AND l.ended_at IS NULL)`;
 }
 
 /**
- * The read behind `getItemPriority`, named so a test can explain it: the `prio` pairs of
- * one item. Its sources are the item and the items it is `part_of` through active links, at
- * any depth, that have a priority row.
+ * The read behind every priority of named items, exported so a test can explain it: the `prio`
+ * pairs of the items `idList` names, `for_item_id` with each item whose own row gives it priority.
  */
-export function itemPrioritySql(): string {
-  return `WITH RECURSIVE ${partOfUpCte()}
-     SELECT DISTINCT ${ITEM_COLUMNS} FROM up
-       JOIN remote_agent_item_priorities p ON p.item_id = up.item_id
+export function itemPrioritiesSql(idList: string): string {
+  return `WITH RECURSIVE ${partOfUpCte(idList)}
+     SELECT up.item_id AS for_item_id, ${ITEM_COLUMNS} FROM up
+       JOIN remote_agent_item_priorities p ON p.item_id = up.source_id
        JOIN remote_agent_items i ON i.id = p.item_id
       ORDER BY i.key, i.id`;
 }
 
+/** The priority of each of `itemIds` that has one, by item id, in one query. */
+async function readPriorities(
+  query: TransactionQuery,
+  itemIds: readonly string[]
+): Promise<ReadonlyMap<string, ItemPriority>> {
+  const priorities = new Map<string, ItemPriority>();
+  if (itemIds.length === 0) return priorities;
+  const params: unknown[] = [];
+  const { rows } = await query<ItemRow & { for_item_id: string }>(
+    itemPrioritiesSql(sqlInList(params, itemIds)),
+    params
+  );
+  for (const row of rows) {
+    const priority = priorities.get(row.for_item_id) ?? { own: false, inheritedFrom: [] };
+    if (row.id === row.for_item_id) priority.own = true;
+    else priority.inheritedFrom.push(itemOf(row));
+    priorities.set(row.for_item_id, priority);
+  }
+  return priorities;
+}
+
 async function readPriority(query: TransactionQuery, itemId: string): Promise<ItemPriority | null> {
-  const rows = await query<ItemRow>(itemPrioritySql(), [itemId]);
-  if (rows.rows.length === 0) return null;
-  const sources = rows.rows.map(itemOf);
-  return {
-    own: sources.some(source => source.id === itemId),
-    inheritedFrom: sources.filter(source => source.id !== itemId),
-  };
+  return (await readPriorities(query, [itemId])).get(itemId) ?? null;
 }
 
 async function findItemId(
@@ -204,10 +229,23 @@ export function getItemPriority(itemId: string): Promise<ItemPriority | null> {
   return readPriority(pool.query, itemId);
 }
 
-/** Every item with its own priority, in the order of the list. */
+export function listItemPriorities(
+  itemIds: readonly string[]
+): Promise<ReadonlyMap<string, ItemPriority>> {
+  return readPriorities(pool.query, itemIds);
+}
+
+/**
+ * Every item with its own priority, in the order its starts go: by the place it takes (`placed`),
+ * and by its own place among an order and the parts that take the order's.
+ */
 export async function listPriorityItems(): Promise<WorkflowItem[]> {
   const result = await pool.query<ItemRow>(
-    `SELECT ${ITEM_COLUMNS} FROM ${LIST_ROWS} ORDER BY ${LIST_ORDER}`
+    `WITH RECURSIVE ${priorityPlaceCtes()}
+     SELECT ${ITEM_COLUMNS} FROM listed
+       JOIN placed ON placed.item_id = listed.item_id
+       JOIN remote_agent_items i ON i.id = listed.item_id
+      ORDER BY placed.position, listed.position`
   );
   return result.rows.map(itemOf);
 }
@@ -261,14 +299,14 @@ async function placeItemBefore(
   if (beforeId === null)
     throw new ItemPriorityRefusedError('unknown_item', `No item '${before.key}' to go before`);
   const sources = (
-    await query<{ item_id: string; place: number | null }>(
-      `WITH RECURSIVE ${partOfUpCte()}
-       SELECT up.item_id, p.place FROM up
-         LEFT JOIN remote_agent_item_priorities p ON p.item_id = up.item_id`,
+    await query<{ source_id: string; place: number | null }>(
+      `WITH RECURSIVE ${partOfUpCte('$1')}
+       SELECT up.source_id, p.place FROM up
+         LEFT JOIN remote_agent_item_priorities p ON p.item_id = up.source_id`,
       [beforeId]
     )
   ).rows;
-  if (sources.some(source => source.item_id === itemId))
+  if (sources.some(source => source.source_id === itemId))
     throw new ItemPriorityRefusedError(
       'shares_place',
       `Item '${before.key}' takes the place of the item to put before it`

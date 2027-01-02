@@ -6799,7 +6799,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; finished items are left out */
+    /** List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; starts that share the place of a work order go oldest first, and finished items are left out */
     get: {
       parameters: {
         query?: never;
@@ -25054,6 +25054,15 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */

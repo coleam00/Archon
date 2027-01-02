@@ -2,10 +2,10 @@
  * Listing a project's items by where they stand now (`archon item list`): the implementation
  * of its declaration in `./operator-declarations`; the operator table holds it. Every item of
  * the project, run or not, is placed by the one standing rule (`readItemList`, through
- * `placeItem`), and each is a short entry: its standing, its run and what it waits on. Without
- * `state` it keeps the items not settled (`UNSETTLED_STANDING_STATES`): in flight, or waiting
- * on a decision. `archon workflow items` stays the windowed history read: the items with a run
- * started in a window, each whole.
+ * `placeItem`), and each is a short entry: its priority, its standing, its run and what it waits
+ * on. Without `state` it keeps the items not settled (`UNSETTLED_STANDING_STATES`): in
+ * flight, or waiting on a decision. `archon workflow items` stays the windowed history read: the
+ * items with a run started in a window, each whole.
  *
  * The priority list (`archon item priority-list`) reads the items of every project that have their
  * own priority, in the order their starts go, without the finished ones (`readPriorityList`).
