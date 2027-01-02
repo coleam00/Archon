@@ -7,6 +7,7 @@ uncommitted files of the project's checkout on top. Before, they showed the chec
 - A workflow committed only on your branch no longer shows as startable. The list names it
   apart: "only on your branch; a start does not see it". In `archon workflow list --json` and
   `GET /api/workflows` it is in `notStartable`, no longer in `workflows`.
+  One that does not load is there too, with its load error, no longer in `errors`.
 - A workflow that differs between the two shows in the base branch's version.
 - Chat in a project no longer offers the workflows that come with Archon when the project sets
   `defaults.loadDefaultWorkflows: false`.

@@ -1,6 +1,7 @@
 import { createLogger } from '@archon/paths';
 import { exitedUnclassified } from './errors';
 import { execFileAsync } from './exec';
+import { recordFetch } from './fetch-time';
 import { GIT_FETCH_TIMEOUT_MS } from './git-timeouts';
 import type { RepoPath, WorktreePath } from './types';
 import type { RepoWithRunner } from './worktree-command';
@@ -29,6 +30,9 @@ function getLog(): ReturnType<typeof createLogger> {
  *   missing ref, and are reported after the last attempt.
  *
  * A classified failure, such as a timeout or a path that holds no repository, is thrown at once.
+ *
+ * A fetch that succeeds is recorded here, so every caller's counts for `lastFetchedAt`. One run
+ * through a caller's own runner is not: that is `archon update`, in the checkout Archon runs from.
  *
  * It does not use `waitOutGitLocks`, whose budget counts the step's own time: a fetch that ran
  * for a second before it met the entry would get no repeat.
@@ -60,11 +64,13 @@ export async function fetchWithRetry(
   for (let attempt = 1; ; attempt++) {
     try {
       await git(['fetch', ...fetchArgs], timeout);
-      return;
     } catch (error) {
       if (attempt === 3 || !exitedUnclassified(error, [1, 128])) throw error;
       getLog().warn({ err: error, repoPath: path, attempt }, 'git.fetch_retry');
       await new Promise(resolve => setTimeout(resolve, 250 * attempt));
+      continue;
     }
+    if (typeof repo === 'string') await recordFetch(repo, fetchArgs);
+    return;
   }
 }

@@ -126,6 +126,45 @@ describe('readProjectWorkflows', () => {
     ]);
   });
 
+  test('a file that does not load and no start sees is named with its error, and hides no workflow of the base', async () => {
+    const broken = (name: string): string =>
+      workflow(name, 'broken', '').replace('id: run\n', 'id: run\n    depends_on: [absent]\n');
+    // Not YAML, so its error has only the file's name. The base has this file.
+    write(upstream, file('named-otherwise'), workflow('startable', 'base'));
+    commitAll(upstream);
+    git(upstream, 'push', '-q', 'origin', 'HEAD:dev');
+    git(checkout, 'fetch', '-q');
+    write(checkout, file('named-otherwise'), 'name: [');
+    write(checkout, file('demo'), broken('demo'));
+    write(checkout, file('mistake'), broken('mistake'));
+    commitAll(checkout);
+    const worktree = join(dirname(checkout), 'worktree');
+    git(checkout, 'worktree', 'add', '-q', '-b', 'side', worktree, 'origin/dev');
+    write(worktree, file('aside'), broken('aside'));
+
+    const listed = await read(worktree);
+    expect(copies(listed)).toMatchObject({ demo: 'base', startable: 'base' });
+    expect(listed.errors).toEqual([]);
+    const unloadable = {
+      reason: 'branch_only' as const,
+      message: expect.stringContaining('absent'),
+    };
+    expect(listed.notStartable).toEqual([
+      { name: 'only', reason: 'branch_only', message: expect.any(String) },
+      { name: 'mistake', ...unloadable },
+      { name: 'aside', ...unloadable },
+    ]);
+  });
+
+  test('a bundled workflow the base switched off is on no branch, so it is not named', async () => {
+    write(checkout, '.archon/config.yaml', 'docs: {path: docs}\n');
+    commitAll(checkout);
+
+    const listed = await read();
+    expect(listed.workflows.filter(({ source }) => source === 'bundled')).toEqual([]);
+    expect(listed.notStartable.map(({ name }) => name)).toEqual(['only']);
+  });
+
   test('files that do not go together are said, with only what starts anyway listed', async () => {
     landLater();
     git(checkout, 'fetch', '-q', 'origin');

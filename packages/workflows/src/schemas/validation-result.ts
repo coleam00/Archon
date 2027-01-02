@@ -71,7 +71,7 @@ export type ListedDefinitions = z.infer<typeof listedDefinitionsSchema>;
 /** A workflow a list found that a start of the project does not run, and why. */
 export const notStartableWorkflowSchema = z.object({
   name: z.string(),
-  /** `branch_only`: no start sees it. `refused`: a start reads the name and refuses it. */
+  /** `branch_only`: a file of the project that no start sees. `refused`: a start reads the name and refuses it. */
   reason: z.enum(['branch_only', 'refused']),
   message: z.string(),
 });

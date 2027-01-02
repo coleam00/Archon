@@ -15,7 +15,6 @@ import { setTimeout as sleep } from 'timers/promises';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { fetchWithRetry } from './fetch';
-import { recordFetch } from './fetch-time';
 import { GIT_CLONE_TIMEOUT_MS } from './git-timeouts';
 import { LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
 import { PREVIOUS_REMOTE } from './remote-urls';
@@ -39,7 +38,7 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Fetch `branch` into its remote-tracking ref and record when (`lastFetchedAt`), and probe the remote when the fetch fails: one
+ * Fetch `branch` into its remote-tracking ref, and probe the remote when the fetch fails: one
  * that does not have the branch throws the typed `ConfiguredBaseBranchNotFoundError`, and one
  * that cannot be read a `RemoteUnreadableError` with the fetch's own message and kind. Any
  * other failure propagates as it is.
@@ -58,7 +57,6 @@ export async function fetchBranch(
       [remote, `+refs/heads/${branch}:refs/remotes/${remote}/${branch}`],
       options
     );
-    await recordFetch(repoPath, remote, branch);
   } catch (error) {
     const inspection = await inspectRemoteBranch(
       { kind: 'local', repoPath, remote, env: options.env },

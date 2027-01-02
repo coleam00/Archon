@@ -3,7 +3,14 @@ import { expect, test } from 'bun:test';
 import { mkdtemp, realpath, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileAsync, fetchBranch, lastFetchedAt, toBranchName, toRepoPath } from './index';
+import {
+  execFileAsync,
+  fetchBranch,
+  lastFetchedAt,
+  syncRepository,
+  toBranchName,
+  toRepoPath,
+} from './index';
 
 const trackTempRoot = trackTempRoots();
 const main = toBranchName('main');
@@ -54,7 +61,13 @@ test('the time of a fetch that moved nothing is kept for every checkout, and a f
   const fetched = await lastFetchedAt(clone, 'origin', main);
   expect(fetched?.getTime()).toBeGreaterThanOrEqual(before);
 
+  // A fetch of the whole remote counts for each of its branches.
+  const beforeSync = Date.now();
+  expect(await syncRepository(clone, main)).toMatchObject({ ok: true });
+  const synced = await lastFetchedAt(clone, 'origin', main);
+  expect(synced?.getTime()).toBeGreaterThanOrEqual(beforeSync);
+
   await rename(upstream, `${upstream}-gone`);
   await expect(fetchBranch(clone, 'origin', main)).rejects.toThrow();
-  expect(await lastFetchedAt(clone, 'origin', main)).toEqual(fetched);
+  expect(await lastFetchedAt(clone, 'origin', main)).toEqual(synced);
 });
