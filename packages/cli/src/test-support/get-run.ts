@@ -3,7 +3,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { runGetOperationEntries } from '@archon/core/operations/run-get-operation';
 import { runReader } from '@archon/core/workflows/run-read';
 import { runOperationCommand } from '../commands/operator-operations';
-import { keptRunReader, runGetHost, writeRunEvents } from '../commands/workflow-get';
+import { keptRunReader, runGetHost, runGetText, writeRunEvents } from '../commands/workflow-get';
 import { CommandRefused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -37,12 +37,12 @@ export async function getRun(
     const { input, ...part } = runGetHost(host, cwd ?? process.cwd(), reads);
     return await runOperationCommand(
       runGetOperationEntries,
+      { runGet: runGetText(host, reads) },
       { runReads: reads, store: host.deps.store },
       'runGet',
       { run, verbose, throughput },
       json,
       process.env,
-      {},
       { runGet: cwd === undefined ? part : { ...part, input } },
       cwd
     );

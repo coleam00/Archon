@@ -301,6 +301,7 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -696,11 +697,21 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
-    drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+    drainQueuedStarts: async () => ({
+      hostIds: [],
+      refusedStarts: [],
+      retryingStarts: [],
+      failures: [],
+    }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+      drainQueuedStarts: async () => ({
+        hostIds: [],
+        refusedStarts: [],
+        retryingStarts: [],
+        failures: [],
+      }),
       triggerHostId: 'test-host',
       drainedHostIds: ['test-host'],
       wakes,

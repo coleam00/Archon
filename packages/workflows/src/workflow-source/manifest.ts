@@ -16,7 +16,7 @@ import {
   type WorkflowSourceAnchor,
 } from './roots';
 
-const MANIFEST_FILE = 'manifest.json';
+export const MANIFEST_FILE = 'manifest.json';
 
 /**
  * What a capture records about itself.

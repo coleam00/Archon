@@ -58,6 +58,30 @@ export async function confirmProcessGroupsGone(
   if (running.length > 0) throw new Error(`Process groups still running: ${running.join(', ')}`);
 }
 
+/**
+ * Why a plugin that Archon started to check was refused. It never holds text from the plugin,
+ * which can contain credentials or user messages.
+ */
+export type PluginCheckFailure =
+  | { kind: 'did_not_start' | 'ended_early' | 'timed_out' | 'invalid_answer' }
+  | { kind: 'not_stopped'; pid: number };
+
+/** The failure in Archon's own words, to follow the plugin's name. */
+export function describePluginCheckFailure(failure: PluginCheckFailure): string {
+  switch (failure.kind) {
+    case 'did_not_start':
+      return 'did not start';
+    case 'ended_early':
+      return 'ended before it answered';
+    case 'timed_out':
+      return 'did not answer in time';
+    case 'invalid_answer':
+      return 'gave an answer that is not valid';
+    case 'not_stopped':
+      return `could not be stopped: process ${failure.pid} may still be running. Stop that process`;
+  }
+}
+
 export function validateCommand(command: string): string | undefined {
   if (!isAbsolute(command)) return 'plugin command must be an absolute executable path';
   const extension = extname(command).toLowerCase();

@@ -1,14 +1,11 @@
 import { INPUTS_SCOPE } from '../reference-scopes';
 import type { AgentNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { isAgentNode, isLoopGroupNode, isLoopNode } from '../schemas';
+import { isAgentNode, isLoopGroupNode } from '../schemas';
 import {
-  attachCompiledLoopCommand,
   attachComposedBindings,
   isIncludeCommandReadError,
-  readCompiledLoopCommand,
   resolveIncludeOutputAliases,
   setIncludeOutputAliases,
-  type CompiledLoopCommand,
   type IncludeCommandContent,
 } from '../compiled-command';
 import { IncludeExpansionError } from './expansion-error';
@@ -28,9 +25,7 @@ interface BlockCommandScope {
  * Compile an included workflow's named AI command bodies into the flat DAG. Composition
  * must prove the child's lexical boundary before parent nodes share one output map, so
  * every canonical ref in a resolved body must name a node in the command node's current or
- * enclosing workflow scope. Ordinary command nodes become prompt nodes. Loop commands keep
- * their authored identity plus the compiled prompt or error, as engine metadata on the step, so
- * cold resume can reach a persisted prompt snapshot even after source deletion. The ordinary
+ * enclosing workflow scope. Command nodes become prompt nodes. The ordinary
  * namespacing and `$INPUTS` passes transform compiled bodies without a second grammar.
  * Named script files are deliberately outside this function: their source is opaque. An
  * included block can bind inputs in the YAML `script:` selector, but the flattened include
@@ -55,14 +50,6 @@ export function materializeBlockCommandPrompts(
   };
   if (isAgentNode(node) && node.source.kind === 'command') {
     return materializeCommandAgent(node, node.source, scope);
-  }
-
-  if (isLoopNode(node) && node.loop.command !== undefined) {
-    if (readCompiledLoopCommand(node) !== undefined) return node;
-    const materialized: DagNode = { ...node };
-    attachCompiledLoopCommand(materialized, compileBlockCommand(node, node.loop.command, scope));
-    setIncludeOutputAliases(materialized, undefined);
-    return materialized;
   }
 
   if (isLoopGroupNode(node)) {
@@ -123,7 +110,7 @@ function compileBlockCommand(
   node: DagNode,
   commandName: string,
   scope: BlockCommandScope
-): CompiledLoopCommand {
+): { prompt: string; error?: never } | { prompt?: never; error: string } {
   const { includeNode, child, nodePath } = scope;
   const content = scope.commandContents.get(commandName);
   if (isIncludeCommandReadError(content)) {

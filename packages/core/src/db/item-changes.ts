@@ -2,9 +2,9 @@
  * An item's change (`remote_agent_item_changes`): the forge's identity of the change
  * proposed for the item, such as a pull request URL, one row per item. Recording again
  * replaces the row, so a new pull request on the item takes the old one's place. The engine
- * never parses it; a run's end, and a pass for an item another one waits for, hand it to the
- * forge to read the change's merge. With the item's recorded merge it is also the item's pull
- * request, which the reads of runs and items show (`listItemPullRequests`).
+ * never parses it; a run's end, and a host's pass (`duePullRequests` says for which items), hand
+ * it to the forge to read the change's merge. With the item's recorded merge it is also the
+ * item's pull request, which the reads of runs and items show (`listItemPullRequests`).
  */
 import {
   itemChangeSchema,

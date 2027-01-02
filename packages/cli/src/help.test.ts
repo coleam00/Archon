@@ -6,7 +6,6 @@ import { parseArgs } from 'node:util';
 import { cliForgeJsonSchemas } from '@archon/forge';
 import { forgeRequestSchema } from '@archon/forge/operations';
 import { convertOutputSchema } from '@archon/workflows/output-types/schema-to-ts';
-import { z } from 'zod';
 import {
   formatSpecLine,
   helpEntries,
@@ -17,7 +16,7 @@ import {
   usageFor,
 } from './help';
 import { callerRefusals, commandFacts, commandRefusals } from './help-table/command-refusals';
-import { operationFacts, resultOutline } from './help-table/operation-facts';
+import { operationFacts } from './help-table/operation-facts';
 import { forgeRequestHelp } from './help-table/forge-request';
 import { kebab } from '@archon/core/operations/operation-names';
 import { cliArgOptions, SHARED_FLAGS } from './args';
@@ -28,11 +27,12 @@ import {
   PERMISSION_PHRASES,
 } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
+import { resultOutline } from '@archon/core/operations/result-outline';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { itemOpenMessage, type OpenItem } from '@archon/core/operations/item-open-refusal';
 import {
   ACCEPTED_FLAGS,
-  COMMAND_FLAGS,
+  COMMANDS,
   hasOwnDocument,
   declaredCommand,
   declaredPaths,
@@ -250,7 +250,7 @@ describe('help shows only flags the command accepts', () => {
         // A synopsis names its command; a scoped spec is relative to its entry. The flags one
         // spec shows go in one argv, so they select the mode as dispatch would. `--json` has
         // its own test below: a synopsis may offer it in place of another flag.
-        const relativeTo = flag.spec.startsWith(`${entry.command} `) ? [] : base;
+        const relativeTo = flag.spec.split(/[ ,]/, 1)[0] === entry.command ? [] : base;
         for (const positionals of invocationsOf(flag.spec, relativeTo).filter(namesNoGroup))
           expect(
             refusal(
@@ -357,7 +357,7 @@ describe('help shows only flags the command accepts', () => {
   it('the usage of a wrong use is a line of its --help, with every flag its command declares', () => {
     // `isolation cleanup` prints the usage of the two operations it chooses between.
     const without = [...UNADVERTISED_PATHS, 'isolation cleanup'];
-    for (const [path, flags] of Object.entries(COMMAND_FLAGS)) {
+    for (const [path, { flags }] of Object.entries(COMMANDS)) {
       const words = path.split(' ');
       if (without.includes(path) || hasOwnDocument(words[0])) continue;
       const usage = usageFor(words);
@@ -907,49 +907,6 @@ describe('what the help of an operator command says from the operator table', ()
 
   it('writes no permission by hand', () => {
     for (const { description } of helpEntries) expect(description).not.toContain('Admin only');
-  });
-
-  it('outlines a result by its fields and the names one level down', () => {
-    const outline = (schema: z.ZodType): Record<string, string> =>
-      Object.fromEntries(resultOutline(schema).map(({ field, holds }) => [field, holds]));
-    expect(
-      outline(
-        z.object({
-          id: z.string(),
-          note: z.string().nullable().optional(),
-          state: z.enum(['on', 'off']),
-          byKey: z.record(z.string(), z.number()),
-          any: z.unknown(),
-          rows: z.array(z.object({ a: z.object({ deep: z.string() }), b: z.string().optional() })),
-        })
-      )
-    ).toEqual({
-      id: 'string',
-      'note?': 'string | null',
-      state: '"on" | "off"',
-      byKey: 'map',
-      any: 'any JSON value',
-      rows: 'list of { a, b? }',
-    });
-    // Only some variants have `path` and, one level down, `size`.
-    expect(
-      outline(
-        z.discriminatedUnion('done', [
-          z.object({ done: z.literal(false), item: z.object({ id: z.string() }) }),
-          z.object({
-            done: z.literal(true),
-            path: z.string(),
-            item: z.object({ id: z.string(), size: z.number() }),
-          }),
-        ])
-      )
-    ).toEqual({ done: 'false | true', item: '{ id, ... }', 'path?': 'string' });
-    expect(
-      outline(z.intersection(z.object({ a: z.string() }), z.object({ b: z.number().optional() })))
-    ).toEqual({ a: 'string', 'b?': 'number' });
-    expect(() =>
-      outline(z.object({ odd: z.record(z.string(), z.string()).and(z.string()) }))
-    ).toThrow('intersects');
   });
 });
 

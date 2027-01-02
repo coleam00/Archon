@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
@@ -38,13 +39,29 @@ import { getLog } from './log';
  */
 export type ParsedField<T> = { readonly value: T | undefined } | { readonly error: string };
 
+/** Why a field was dropped: the schema's own words, or what it held and, where known, what it takes. */
+type DropReason =
+  | { readonly error: string; readonly name: string }
+  | { readonly value: unknown; readonly valid?: readonly string[]; readonly expected?: string };
+
+function dropReasonText(reason: DropReason): string {
+  if ('error' in reason) return reason.error;
+  const takes = reason.valid === undefined ? reason.expected : `one of ${reason.valid.join(', ')}`;
+  return `${JSON.stringify(reason.value)} is not ${takes ?? 'valid'}`;
+}
+
+/** Report a field the workflow runs without, because what it holds is not valid. */
+function warnDropped(filename: string, field: string, event: string, reason: DropReason): void {
+  getLog().warn({ filename, ...reason }, event);
+  tellOperator(`${filename}: '${field}': ${dropReasonText(reason)}. The workflow runs without it.`);
+}
+
 /**
  * Parse an optional, schema-validated workflow field with warn-and-drop
  * semantics: a present-but-invalid value is logged and dropped (returns
  * undefined) rather than rejecting the whole workflow, so a typo in one field
  * doesn't abort the discovery pass. Mirrors the policy used for `tags` /
- * `interactive`. `extra` merges into the warning payload (e.g. the list of
- * valid enum options).
+ * `interactive`. `valid` lists what the field takes, for the warning.
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
@@ -54,13 +71,14 @@ export function parseOptionalField<S extends z.ZodType>(
   raw: unknown,
   schema: S,
   filename: string,
+  field: string,
   event: string,
-  extra?: Record<string, unknown>
+  valid?: readonly string[]
 ): z.output<S> | undefined {
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
   if (raw !== undefined) {
-    getLog().warn({ filename, value: raw, ...extra }, event);
+    warnDropped(filename, field, event, { value: raw, ...(valid && { valid }) });
   }
   return undefined;
 }
@@ -72,14 +90,16 @@ export function parseWorktreePolicy(
 ): z.infer<typeof workflowWorktreePolicySchema> | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    getLog().warn({ filename, value: raw }, 'invalid_worktree_block_ignored');
+    warnDropped(filename, 'worktree', 'invalid_worktree_block_ignored', { value: raw });
     return undefined;
   }
   const shape = workflowWorktreePolicySchema.shape;
   const catchInvalidField = <S extends z.ZodType>(key: string, field: S): z.ZodType<z.output<S>> =>
     field.catch(ctx => {
       if (ctx.input !== undefined) {
-        getLog().warn({ filename, value: ctx.input }, `invalid_worktree_${key}_value_ignored`);
+        warnDropped(filename, `worktree.${key}`, `invalid_worktree_${key}_value_ignored`, {
+          value: ctx.input,
+        });
       }
       return field.parse(undefined);
     });
@@ -105,7 +125,7 @@ export function parseContainerPolicy(
 ): z.infer<typeof workflowContainerPolicySchema> | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    getLog().warn({ filename, value: raw }, 'invalid_container_block_ignored');
+    warnDropped(filename, 'container', 'invalid_container_block_ignored', { value: raw });
     return undefined;
   }
   const rawContainer = raw as Record<string, unknown>;
@@ -113,12 +133,14 @@ export function parseContainerPolicy(
     rawContainer.enabled,
     workflowContainerPolicySchema.shape.enabled,
     filename,
+    'container.enabled',
     'invalid_container_enabled_value_ignored'
   );
   const writeBack = parseOptionalField(
     rawContainer.write_back,
     workflowContainerPolicySchema.shape.write_back,
     filename,
+    'container.write_back',
     'invalid_container_write_back_value_ignored'
   );
   const policy: z.infer<typeof workflowContainerPolicySchema> = {};
@@ -168,7 +190,9 @@ export function parseDeprecation(raw: unknown): ParsedField<WorkflowDeprecation>
 export function parseMutatesCheckout(raw: unknown, filename: string): boolean | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw === 'boolean') return raw;
-  getLog().warn({ filename, value: raw }, 'invalid_mutates_checkout_value_ignored');
+  warnDropped(filename, 'mutates_checkout', 'invalid_mutates_checkout_value_ignored', {
+    value: raw,
+  });
   return undefined;
 }
 
@@ -197,7 +221,7 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
     ];
   }
   if (raw !== undefined) {
-    getLog().warn({ filename, value: raw }, 'invalid_tags_block_ignored');
+    warnDropped(filename, 'tags', 'invalid_tags_block_ignored', { value: raw });
   }
   return undefined;
 }
@@ -213,7 +237,7 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 export function parseRequires(raw: unknown, filename: string): WorkflowRequirement[] | undefined {
   if (!Array.isArray(raw)) {
     if (raw !== undefined) {
-      getLog().warn({ filename, value: raw }, 'invalid_workflow_requires_block_ignored');
+      warnDropped(filename, 'requires', 'invalid_workflow_requires_block_ignored', { value: raw });
     }
     return undefined;
   }
@@ -221,7 +245,10 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
   for (const entry of raw) {
     const parsed = workflowRequirementSchema.safeParse(entry);
     if (parsed.success) valid.push(parsed.data);
-    else getLog().warn({ filename, value: entry }, 'invalid_workflow_requires_entry_ignored');
+    else
+      warnDropped(filename, 'requires', 'invalid_workflow_requires_entry_ignored', {
+        value: entry,
+      });
   }
   const deduped = [...new Set(valid)];
   return deduped.length > 0 ? deduped : undefined;
@@ -261,7 +288,7 @@ export function parseInputs(
         error:
           "'inputs:' must be a mapping of input names to their declarations, such as 'inputs: { areas: { required: true } }'",
       };
-    getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
+    warnDropped(filename, 'inputs', 'invalid_workflow_inputs_block_ignored', { value: raw });
     return { value: undefined };
   }
   const authored = checkedSettingDefaults(raw as Record<string, unknown>, packSettings);
@@ -312,7 +339,10 @@ function validInputSpecs(
     if ('error' in read) {
       if (admittedRun !== true || !read.admittedRunDrops) return read.error;
       // The run was admitted without this input: a refusal now would strand it.
-      getLog().warn({ filename, name, error: read.error }, 'invalid_workflow_input_ignored');
+      warnDropped(filename, `inputs.${name}`, 'invalid_workflow_input_ignored', {
+        name,
+        error: read.error,
+      });
       continue;
     }
     const other = read.spec.from === undefined ? undefined : messageInput(valid);
@@ -571,8 +601,9 @@ export function parseWorkflowEffort(raw: unknown, filename: string): EffortLevel
     raw,
     effortLevelSchema,
     filename,
+    'effort',
     'invalid_workflow_effort_value_ignored',
-    { valid: effortLevelSchema.options }
+    effortLevelSchema.options
   );
 }
 
@@ -603,10 +634,10 @@ export function parseFallbackModel(raw: unknown, filename: string): string | und
   const fallbackModelTrimmed = typeof raw === 'string' ? raw.trim() : '';
   const fallbackModel = fallbackModelTrimmed.length > 0 ? fallbackModelTrimmed : undefined;
   if (raw !== undefined && fallbackModel === undefined) {
-    getLog().warn(
-      { filename, value: raw, expected: 'non-empty string' },
-      'invalid_workflow_fallback_model_value_ignored'
-    );
+    warnDropped(filename, 'fallbackModel', 'invalid_workflow_fallback_model_value_ignored', {
+      value: raw,
+      expected: 'a non-empty string',
+    });
   }
   return fallbackModel;
 }
@@ -628,6 +659,6 @@ export function parseBetas(raw: unknown, filename: string): string[] | undefined
     : [];
   const betasResult = betasSchema.safeParse(cleaned);
   if (betasResult.success) return betasResult.data;
-  getLog().warn({ filename, value: raw }, 'invalid_workflow_betas_value_ignored');
+  warnDropped(filename, 'betas', 'invalid_workflow_betas_value_ignored', { value: raw });
   return undefined;
 }

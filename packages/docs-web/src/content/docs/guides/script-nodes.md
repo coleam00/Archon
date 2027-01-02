@@ -9,7 +9,7 @@ sidebar:
   order: 13
 ---
 
-A `script:` node runs TypeScript, JavaScript or Python with no AI. Use one for work with a right answer: reading data, checking a rule, calling an API. What it prints on stdout is its output, and a non-zero exit fails the node. For a few shell commands, use a `bash:` node.
+A `script:` node runs TypeScript, JavaScript or Python with no AI. Use one for work with a right answer: reading data, checking a rule, calling an API. What it prints on stdout is its output, and a non-zero exit or an uncaught error fails the node. For a few shell commands, use a `bash:` node.
 
 ## A script with an input and a result
 

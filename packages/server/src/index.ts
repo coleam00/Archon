@@ -156,7 +156,7 @@ export async function exitAfterTelemetryFlush(code: number): Promise<never> {
 }
 
 /** The launch options `archon serve` passes, plus options only in-process callers set. */
-export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion'> {
+export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion' | 'logLevel'> {
   /** Run in standalone web-only mode (no platform adapters or chat plugins). */
   skipPlatformAdapters?: boolean;
 }
@@ -561,7 +561,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
-  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  /** Ask the forge about the pull requests due a read; the next drain starts what merged. */
   readPullRequests: () => void;
   /** Starts the clock and attention rules. */
   rules: RuleStarts;

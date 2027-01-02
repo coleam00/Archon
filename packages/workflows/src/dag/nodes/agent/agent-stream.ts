@@ -12,7 +12,7 @@ import type {
   TokenUsage,
 } from '@archon/provider-contract';
 import { sessionPreview } from '@archon/provider-contract';
-import type { AgentNode, LoopNode } from '../../../schemas';
+import type { AgentNode } from '../../../schemas';
 import {
   createProviderEventHandler,
   type AttemptEventSequence,
@@ -42,19 +42,14 @@ import {
   isProviderEvent,
 } from '../../ai-turn';
 
-/**
- * What every stream pass of one attempt reads. An agent node and a `loop:` iteration run
- * their provider turns through the same passes; `loopIteration` marks the latter.
- */
+/** What every stream pass of one attempt reads. */
 export interface AgentPassContext {
   ctx: RunLayersContext;
-  node: AgentNode | LoopNode;
-  /** Set when the turn is one iteration of a `loop:` node; failures and logs name it. */
-  loopIteration?: number;
+  node: AgentNode;
   stepName: string;
   provider: string;
   capabilities: ProviderCapabilities;
-  /** The MCP servers the node itself configured. A loop node takes no `mcp:`, so none. */
+  /** The MCP servers the node itself configured. */
   configuredMcpServers: ReadonlySet<string>;
   aiClient: IAgentProvider;
   /** What `sendQuery` receives: the node options (output_format and the budget cap are read here) plus the attempt's env, MCP file, abort signal and fork mode. */
@@ -62,28 +57,19 @@ export interface AgentPassContext {
   /** Every pass of the attempt (a structured-output reask is a second pass) numbers its provider events from one sequence. */
   attemptEvents: AttemptEventSequence;
   nodeContext: SendMessageContext;
-  /**
-   * How the turn's text reaches the conversation: as it streams, or buffered for the caller
-   * to send once. `silent` sends nothing: a loop iteration on a batch platform, whose
-   * iterations are not node replies.
-   */
-  streamingMode: 'stream' | 'batch' | 'silent';
+  /** How the turn's text reaches the conversation: as it streams, or buffered to send once. */
+  streamingMode: 'stream' | 'batch';
   abortController: AbortController;
   idleTimeoutMs: number;
   /** When this turn last read the run status, for throttling. */
   statusCheckAt: number;
-  /**
-   * When run activity was last written, for throttling. A loop shares one across all its
-   * turns, so short iterations do not each write the run row.
-   */
+  /** When run activity was last written, for throttling. */
   activity: { at: number };
   nodeStartTime: number;
   /** An earlier attempt of this step missed its output format; a failure for the same reason says so. */
   earlierMiss: boolean | undefined;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
-  /** Tells the conversation that a stale session was replaced by a fresh one. */
-  onStaleResume?: () => Promise<void>;
   /** The attempt's messages to a stalled session; each pass opens its own channel. */
   stallMessenger: ReturnType<typeof createStallMessenger>;
   /** Records the attempt's waits for a provider slot (`slotWaitRecorder`). */
@@ -127,25 +113,14 @@ export interface AgentAttemptState {
   stopStatus: string | undefined;
 }
 
-/** How failures name the turn: the node, or the loop iteration. */
+/** How failures name the turn. */
 export function turnSubject(pc: AgentPassContext): string {
-  return pc.loopIteration === undefined
-    ? `Node '${pc.node.id}'`
-    : `Loop '${pc.node.id}' iteration ${String(pc.loopIteration)}`;
+  return `Node '${pc.node.id}'`;
 }
 
-/** The turn's log context: the node id, and the iteration for a loop turn. */
-export function turnLog(pc: AgentPassContext): { nodeId: string; iteration?: number } {
-  return pc.loopIteration === undefined
-    ? { nodeId: pc.node.id }
-    : { nodeId: pc.node.id, iteration: pc.loopIteration };
-}
-
-/** The id a turn's watchdog resets are recorded under. */
-function watchdogId(pc: AgentPassContext): string {
-  return pc.loopIteration === undefined
-    ? pc.node.id
-    : `${pc.node.id}-iteration-${String(pc.loopIteration)}`;
+/** The turn's log context. */
+export function turnLog(pc: AgentPassContext): { nodeId: string } {
+  return { nodeId: pc.node.id };
 }
 
 export function createAttemptState(): AgentAttemptState {
@@ -198,7 +173,6 @@ function passChunks(
   if (!pc.staleResumeRetry) return send(pass.resumeSessionId);
   return withStaleResumeRetry(send, pass.resumeSessionId, {
     logContext: { workflowRunId: pc.ctx.workflowRun.id, ...turnLog(pc) },
-    ...(pc.onStaleResume ? { onRetry: pc.onStaleResume } : {}),
   });
 }
 
@@ -221,7 +195,7 @@ export async function runStreamPass(
   const watchdogResets = createWatchdogResetRecorder(
     pc.ctx.logDir,
     pc.ctx.workflowRun.id,
-    watchdogId(pc)
+    pc.node.id
   );
   try {
     for await (const msg of withIdleTimeout(

@@ -1,104 +1,17 @@
-import { describeUnmetCompletion } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
-import type { LoopGroupNode, LoopNode } from '../schemas';
-import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
+import type { LoopGroupNode } from '../schemas';
 import type { WorkflowRunStatus } from '../schemas/run-status';
 import { getLog } from './log';
 import type { RunLayersContext } from './run-context';
 import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from './run-control';
 
-/** The words each loop kind uses in operator notices and log event names. */
-const LOOP_KIND_WORDS = {
-  loop: { label: 'Loop node', log: 'loop_node' },
-  loop_group: { label: 'Loop-group node', log: 'loop_group_node' },
-} as const satisfies Record<(LoopNode | LoopGroupNode)['kind'], { label: string; log: string }>;
-
-/** The control fields both loop kinds share; `until_field` exists on `loop` alone. */
-function loopControl(
-  node: LoopNode | LoopGroupNode
-): LoopNode['loop'] | LoopGroupNode['loop_group'] {
-  return node.kind === 'loop' ? node.loop : node.loop_group;
-}
+const UNMET = "without a passing 'until_bash' check";
 
 function msgContext(
   ctx: Pick<RunLayersContext, 'workflowRun'>,
-  node: LoopNode | LoopGroupNode
+  node: LoopGroupNode
 ): { workflowId: string; nodeName: string } {
   return { workflowId: ctx.workflowRun.id, nodeName: node.id };
-}
-
-type LoopCompletionResults = {
-  until_bash: { completed: boolean };
-  until_field: { field: string; completed: boolean };
-};
-
-export type LoopCompletionCheck = {
-  [Channel in LoopCompletionChannel]: { channel: Channel } & LoopCompletionResults[Channel];
-}[LoopCompletionChannel];
-
-/** What one iteration offers the completion channels to read. */
-export interface CompletionProbe<F> {
-  /** The iteration's structured payload, read by `until_field`. */
-  payload?: unknown;
-  /** Runs the `until_bash` script; a failure ends the node with the caller's record. */
-  runUntilBash: (script: string) => Promise<boolean | { failed: F }>;
-}
-
-export type CompletionResult<F> =
-  { kind: 'checked'; checks: LoopCompletionCheck[] } | { kind: 'failed'; failure: F };
-
-/**
- * The schema's completion channels in evaluation order. The field check runs first so a
- * completed field suppresses `until_bash`, a potentially side-effecting subprocess.
- */
-const EVALUATION_ORDER = [
-  ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field === 'until_field'),
-  ...LOOP_COMPLETION_CHANNELS.filter(({ field }) => field !== 'until_field'),
-];
-
-/**
- * Evaluate every declared completion channel for one iteration. A skipped `until_bash`
- * reports not completed. An undeclared channel is not evaluated. `until_field` is
- * declared on `loop` alone.
- */
-export async function checkLoopCompletion<F>(
-  control: Partial<Record<LoopCompletionChannel, string>>,
-  probe: CompletionProbe<F>
-): Promise<CompletionResult<F>> {
-  const checks: LoopCompletionCheck[] = [];
-  for (const { field: channel } of EVALUATION_ORDER) {
-    const declared = control[channel];
-    if (declared === undefined) continue;
-    switch (channel) {
-      case 'until_field': {
-        const { payload } = probe;
-        checks.push({
-          channel,
-          field: declared,
-          completed:
-            payload !== null &&
-            typeof payload === 'object' &&
-            (payload as Record<string, unknown>)[declared] === true,
-        });
-        break;
-      }
-      case 'until_bash': {
-        let completed = false;
-        if (!checks.some(check => check.completed)) {
-          const bash = await probe.runUntilBash(declared);
-          if (typeof bash !== 'boolean') return { kind: 'failed', failure: bash.failed };
-          completed = bash;
-        }
-        checks.push({ channel, completed });
-        break;
-      }
-      default: {
-        const unhandled: never = channel;
-        return unhandled;
-      }
-    }
-  }
-  return { kind: 'checked', checks };
 }
 
 /** How a loop that ran out of iterations unmet ends; the caller records it. */
@@ -111,32 +24,30 @@ export type ExhaustionVerdict =
  * `on_exhausted: complete`, and otherwise fails.
  */
 export function exhaustionVerdict(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   { startIteration, iterationLimit }: { startIteration: number; iterationLimit: number }
 ): ExhaustionVerdict {
-  const control = loopControl(node);
   // A resume past the cap runs nothing.
   const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (control.on_exhausted === 'complete')
+  if (node.loop_group.on_exhausted === 'complete')
     return { kind: 'complete', iterations, exhaustedAt: iterationLimit };
-  const message = `${LOOP_KIND_WORDS[node.kind].label} '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(control)}`;
+  const message = `Loop node '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${UNMET}. Resuming the run starts no further round; raise 'max_iterations' and start a new run to go on`;
   return { kind: 'fail', iterations, maxIterations: iterationLimit, message };
 }
 
 /** A run's {@link exhaustionVerdict}: logged, and a failure is told to the operator. */
 export async function exhaustLoop(
   ctx: Pick<RunLayersContext, 'platform' | 'conversationId' | 'workflowRun'>,
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   limits: { startIteration: number; iterationLimit: number }
 ): Promise<ExhaustionVerdict> {
   const verdict = exhaustionVerdict(node, limits);
-  const { log } = LOOP_KIND_WORDS[node.kind];
   const fields = { nodeId: node.id, maxIterations: limits.iterationLimit };
   if (verdict.kind === 'complete') {
-    getLog().info(fields, `${log}.max_iterations_reached_completed`);
+    getLog().info(fields, 'loop_group_node.max_iterations_reached_completed');
     return verdict;
   }
-  getLog().warn(fields, `${log}.max_iterations_reached`);
+  getLog().warn(fields, 'loop_group_node.max_iterations_reached');
   await safeSendMessage(ctx.platform, ctx.conversationId, verdict.message, msgContext(ctx, node));
   return verdict;
 }
@@ -145,15 +56,10 @@ export async function exhaustLoop(
  * The operator notice for a completed loop. `exhaustedAt` is the iteration limit when the
  * loop ran out under `on_exhausted: complete`.
  */
-export function loopCompletedNotice(
-  node: LoopNode | LoopGroupNode,
-  i: number,
-  exhaustedAt?: number
-): string {
-  const { label } = LOOP_KIND_WORDS[node.kind];
+export function loopCompletedNotice(node: LoopGroupNode, i: number, exhaustedAt?: number): string {
   return exhaustedAt === undefined
-    ? `${label} '${node.id}' completed after ${String(i)} iteration${i > 1 ? 's' : ''}`
-    : `${label} '${node.id}' reached max iterations (${String(exhaustedAt)}) ${describeUnmetCompletion(loopControl(node))} and completed with its last output`;
+    ? `Loop node '${node.id}' completed after ${String(i)} iteration${i > 1 ? 's' : ''}`
+    : `Loop node '${node.id}' reached max iterations (${String(exhaustedAt)}) ${UNMET} and completed with its last output`;
 }
 
 /**
@@ -166,21 +72,20 @@ export function loopCompletedNotice(
  */
 export async function stopStatusBetweenIterations(
   ctx: Pick<RunLayersContext, 'deps' | 'platform' | 'conversationId' | 'workflowRun'>,
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   i: number
 ): Promise<WorkflowRunStatus | 'deleted' | undefined> {
-  const { label, log } = LOOP_KIND_WORDS[node.kind];
   const runStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (shouldContinueStreamingForStatus(runStatus)) return undefined;
   const effectiveStatus = runStatus ?? 'deleted';
   getLog().info(
     { workflowRunId: ctx.workflowRun.id, nodeId: node.id, iteration: i, status: effectiveStatus },
-    `${log}.stop_detected`
+    'loop_group_node.stop_detected'
   );
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `${label} '${node.id}' stopped at iteration ${String(i)} (${effectiveStatus})`,
+    `Loop node '${node.id}' stopped at iteration ${String(i)} (${effectiveStatus})`,
     msgContext(ctx, node)
   );
   return effectiveStatus;

@@ -10,6 +10,7 @@
  */
 import { fullSlotRuns } from '@archon/workflows/capacity-wait';
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { HeldUnpreparedStart, QueuedStart, WaitingStartRead } from './waiting-start-read';
 
@@ -65,13 +66,14 @@ function queuedWaitLines(queued: QueuedStart): string[] {
 }
 
 function unpreparedWaitLines({ hostId, start, holds }: HeldUnpreparedStart): string[] {
-  const { preparing, problem } = start;
+  const { preparing, problem, retry } = start;
+  const drain = `a drain of ${hostId === null ? 'its host' : `host ${hostId}`}`;
   return [
     ...(problem === null ? [] : [`Its last preparation failed: ${problem}`]),
     ...heldByLines(holds),
     preparing
       ? 'A process is preparing it now.'
-      : `A drain of ${hostId === null ? 'its host' : `host ${hostId}`} prepares it once no hold keeps it.`,
+      : `It is ${retry === null ? 'prepared' : `${preparationRetryText(retry)},`} by ${drain}, once no hold keeps it.`,
   ];
 }
 

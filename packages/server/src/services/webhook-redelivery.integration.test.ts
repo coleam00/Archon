@@ -473,15 +473,17 @@ describe('a redelivery of a delivery not refused while mapped stays a replay', (
 
 describe('a Standard Webhooks message refused while its event was mapped', () => {
   /** The rule `react` maps input `name` from `pointer`; each of `others` is one more rule. */
-  async function standard(pointer: string, ...others: Record<string, JsonValue>[]) {
+  const standard = (pointer: string, ...others: Record<string, JsonValue>[]) =>
+    standardRules({ inputMapping: { name: pointer } }, ...others);
+
+  /** The receive host for a source with `rules`, each the fields that set it apart. */
+  async function standardRules(...rules: Record<string, JsonValue>[]) {
     await writeEventFiles([
       {
         sourceInstanceId: 'standard',
         module: 'archon:standard-webhooks',
         config: { version: 1, signingSecretEnv: 'REDELIVERY_STANDARD' },
-        bindings: [{ inputMapping: { name: pointer } }, ...others].map(fields => ({
-          binding: binding(fields),
-        })),
+        bindings: rules.map(fields => ({ binding: binding(fields) })),
       },
     ]);
     return receiveHost();
@@ -769,6 +771,45 @@ describe('a Standard Webhooks message refused while its event was mapped', () =>
     });
     expect(await entries()).toEqual([]);
     expect(await kept()).toEqual([]);
+  });
+
+  test('a message without the item field, and one whose value makes no key, start nothing and are in attention', async () => {
+    const host = await standardRules({
+      inputMapping: { name: '/data/name' },
+      item: { field: 'name', prefix: 'mail-' },
+    });
+    await host.receive('standard', message('absent', { note: 'one' }));
+    await host.receive('standard', message('unusable', { name: 'ada b' }));
+    const faults = (await entries()).map(({ start }) => start.fault);
+    expect(faults).toHaveLength(2);
+    expect(faults).toEqual(
+      expect.arrayContaining([
+        { kind: 'input', input: 'name', field: '/data/name', problem: 'missing' },
+        { kind: 'item', field: 'name', problem: 'unusable' },
+      ])
+    );
+    expect(await startedWith()).toEqual([]);
+  });
+
+  test('messages that name an item but lack another field are one entry, and start on their item once the rule is fixed', async () => {
+    const rule = (text: string) =>
+      standardRules({
+        inputMapping: { name: '/data/name', text },
+        item: { field: 'name', prefix: 'mail-' },
+      });
+    const broken = await rule('/data/service');
+    await broken.receive('standard', message('a', { name: 'ada', note: 'one' }));
+    await broken.receive('standard', message('b', { name: 'ada', note: 'two' }));
+    expect(await entries()).toMatchObject([{ messages: { count: 2 } }]);
+
+    await rule('/data/note');
+    expect(await retrySameFault(await newest())).toMatchObject({
+      result: { started: [{}, {}], notStarted: [] },
+    });
+    const { rows } = await getDatabase().query<{ item_key: string | null }>(
+      "SELECT item_key FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'pending'"
+    );
+    expect(rows.map(row => row.item_key)).toEqual(['mail-ada', 'mail-ada']);
   });
 
   test('a message starts once, whether it is resent after the command, before it, or while it runs', async () => {

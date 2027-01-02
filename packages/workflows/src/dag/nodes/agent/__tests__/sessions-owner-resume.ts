@@ -228,7 +228,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     });
     const outer = makeTestResolvedNode({
       id: 'outer',
-      loop_group: {
+      loop: {
         max_iterations: 2,
         fresh_context: true,
         until_bash: 'test $local.output.round = 2',
@@ -245,7 +245,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
           {
             id: 'inner',
             depends_on: ['local'],
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'test $review.output.done = true',
               nodes: [

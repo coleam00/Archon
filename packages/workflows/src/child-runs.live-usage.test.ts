@@ -108,9 +108,9 @@ it('counts each round, branch, failed try and child once, and ends on the number
     root: `nodes:
   - id: rounds
     loop:
-      prompt: work
       until_bash: test -n "$LOOP_PREV_OUTPUT"
       max_iterations: 3
+      nodes: [{ id: step, prompt: work }]
   - id: flaky
     prompt: FLAKY
     retry: { max_attempts: 1, delay_ms: 1000 }
@@ -124,9 +124,9 @@ it('counts each round, branch, failed try and child once, and ends on the number
     depends_on: [each]
 `,
   });
-  // Two rounds (a plain loop records its rounds when it ends), two tries, two branches of two
+  // Two rounds, two tries, two branches of two
   // calls, and a grandchild's two calls.
-  expect(seen.map(cents)).toEqual([0, 0, 2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(seen.map(cents)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
   for (const report of seen) expect(report.coverage.usd.state).not.toBe('complete');
   expect(last?.coverage.usd.gaps).toContainEqual({ reason: 'run_not_ended' });
   expect(cents(after)).toBe(10);

@@ -289,14 +289,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
   test('substitutes inputs across every other supported inline node surface', () => {
     const block = wf('parameterized', [
       { id: 'shell', bash: 'echo $INPUTS.value' },
-      {
-        id: 'loop',
-        loop: {
-          prompt: 'Do $INPUTS.value',
-          max_iterations: 1,
-          until_bash: 'test $INPUTS.value = done',
-        },
-      },
       { id: 'cancel', cancel: 'Stop: $INPUTS.value' },
       {
         id: 'subrun',
@@ -306,7 +298,7 @@ describe('expandWorkflowIncludes — with input mapping', () => {
       },
       {
         id: 'group',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
           nodes: [{ id: 'body', bash: 'echo $INPUTS.value' }],
@@ -320,15 +312,11 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toHaveLength(0);
     const expanded = workflows.get('parent')!;
-    const loop = nodeById(expanded, 'review__loop');
     const group = nodeById(expanded, 'review__group');
     // Shell slots keep the reference, which the executor renders as an env read.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
       script: 'echo $INPUTS.value',
       runtime: 'sh',
-    });
-    expect(loop).toMatchObject({
-      loop: { prompt: 'Do done', until_bash: 'test $INPUTS.value = done' },
     });
     expect(nodeById(expanded, 'review__cancel')).toMatchObject({ reason: 'Stop: done' });
     expect(nodeById(expanded, 'review__subrun')).toMatchObject({
@@ -625,18 +613,18 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'shell',
         loop: {
-          prompt: 'go',
           max_iterations: 1,
           until_bash: 'test -n "${INPUTS_TONE}"',
+          nodes: [{ id: 'step', prompt: 'go' }],
         },
       },
       read: 'shell',
     },
     {
-      surface: 'loop_group until_bash',
+      surface: 'loop until_bash',
       node: {
         id: 'shell',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'test -n "$INPUTS_TONE"',
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -645,10 +633,10 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       read: 'shell',
     },
     {
-      surface: 'loop_group body',
+      surface: 'loop body',
       node: {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'shell', bash: 'echo "$INPUTS_TONE"' }],
@@ -906,7 +894,7 @@ describe('expandWorkflowIncludes — a with: value for a setting of the block', 
     const middles = [
       wf('middle', [inner]),
       wf('middle', [
-        { id: 'loop', loop_group: { max_iterations: 1, until_bash: 'true', nodes: [inner] } },
+        { id: 'loop', loop: { max_iterations: 1, until_bash: 'true', nodes: [inner] } },
       ]),
     ];
     const parent = (choice: string) =>
@@ -1025,7 +1013,7 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
   };
   const loopOn = (command: string) => ({
     id: 'repeat',
-    loop: { command, until_bash: 'true', max_iterations: 1 },
+    loop: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'step', command }] },
   });
   const fanOutOf = (bound: Record<string, string>) => ({
     id: 'fan',

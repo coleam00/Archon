@@ -111,6 +111,18 @@ export function toolInputSchema(operation: AnyOperation): JsonSchema {
 }
 
 /**
+ * The JSON Schema of what `operation` answers when it did what was asked: the fields beside
+ * `"ok": true` in the reply, a union kept as one. `reused: 'ref'` writes a part that repeats once,
+ * under `$defs`; inlined, a result of several variants is several times as long.
+ */
+export function operationResultSchema(operation: AnyOperation): JsonSchema {
+  const { $schema: _dialect, ...schema } = z.toJSONSchema(operation.result, {
+    reused: 'ref',
+  }) as JsonSchema;
+  return schema;
+}
+
+/**
  * What a tool says `operation` does, who may use it, and how it replies. `summary` replaces the
  * entry's own for a tool that does less than the entry, such as a feed tool that never waits.
  */

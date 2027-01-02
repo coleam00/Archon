@@ -14,6 +14,7 @@
  * another credential: a refusal names the vendor, the missing credential and the operation
  * that sets a default.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import { PROJECT_KEY_COLUMNS, type ProjectKeyRow } from '../db/codebase-project-key';
@@ -144,6 +145,9 @@ export async function readCredentialChoices(
       getLog().warn(
         { err: error, codebaseId: String(row.id) },
         'credential.project_key_unreadable'
+      );
+      tellOperator(
+        `Project ${String(row.id)} has no readable key, so its own credential defaults do not apply: ${(error as Error).message}`
       );
     }
     projectKeys.set(String(row.id), key);

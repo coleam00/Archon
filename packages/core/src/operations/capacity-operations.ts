@@ -32,6 +32,7 @@ import { operatorDeclarations } from './operator-declarations';
 import {
   queuedStartDrainFailureSchema,
   queuedStartRefusedSchema,
+  queuedStartRetryingSchema,
   undrainedHosts,
   type QueuedStartDrainDeps,
 } from './queued-start-drain';
@@ -173,9 +174,9 @@ export const setCapacityInputSchema = z.strictObject({
 
 /**
  * A set's result: the number now in the install config and the one it replaced (null when
- * none was set), the hosts the set drained, the starts that drain refused, the drains that
- * failed, and the slot read after the drain. A failed host is in `failures`, never in `drainedHosts`. A start still in
- * `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
+ * none was set), the hosts the set drained, the starts that drain refused, those it put back to be
+ * prepared again, the drains that failed, and the slot read after the drain. A failed host is in
+ * `failures`, never in `drainedHosts`. A start still in `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
  * neither list, for that host's own drain: `undrainedHosts` lists those hosts. `slot` is null
  * for a resource no start has used yet, and `undrainedHosts` is then empty.
  */
@@ -185,6 +186,7 @@ export const setCapacityResultSchema = z.object({
   previous: z.number().int().nullable(),
   drainedHosts: z.array(z.string()),
   refusedStarts: z.array(queuedStartRefusedSchema),
+  retryingStarts: z.array(queuedStartRetryingSchema),
   failures: z.array(queuedStartDrainFailureSchema),
   slot: resourceSlotInspectionSchema.nullable(),
   undrainedHosts: z.array(z.string()),
@@ -213,6 +215,7 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
         previous,
         drainedHosts: drained.hostIds,
         refusedStarts: drained.refusedStarts,
+        retryingStarts: drained.retryingStarts,
         failures: drained.failures,
         slot: slot ?? null,
         undrainedHosts: undrainedHosts(slot?.queued.map(start => start.hostId) ?? [], drained),

@@ -135,7 +135,7 @@ Use a setting for a value that must be exact. An opinion, such as how strict a r
 
 A rule says "when X happens, start workflow Y on item Z". A pack declares its rules as `bindings:` in `pack.yaml`. Declaring them **starts nothing**: an operator registers them for one repository.
 
-This is one rule of each kind, for a pack with the workflows `review-change` and `fix-change`:
+This is one rule of each kind, for a pack with the workflows `review-change`, `fix-change`, `sweep-changes` and `report-changes`:
 
 ```yaml
 bindings:
@@ -189,6 +189,12 @@ bindings:
     overlap: skip
     schedule: { interval_seconds: 604800 }
 
+  morning-report:                  # a time of day
+    workflow: report-changes
+    resource: report
+    overlap: queue
+    clock: { at: "08:00", days: weekdays, input: scheduled_for }
+
   review-by-hand:                  # only when a script or an operator fires it
     workflow: review-change
     resource: review
@@ -204,7 +210,45 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
+[Triggers](/guides/triggers/) explains timers, times of day, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
+
+### Start at a time of day
+
+**A pack with `clock:` needs Archon 0.22 or later.** An older Archon refuses the whole pack, so none of its workflows load. Say so in `archon-plugin.json`, which is checked at install: `"compatibility": { "archon": ">=0.22.0" }`.
+
+`at` and `days` are required:
+
+```yaml
+clock: { at: "08:00", days: weekdays }
+clock: { at: ["07:00", "13:30"], days: daily }
+clock: { at: "07:00", days: [monday] }
+clock: { at: "18:00", days: { month_day: last } }   # or 1 to 28
+```
+
+The pack names no time zone: the install adds it, and its operator can [change the time](#set-the-time-of-a-rule). `input` is optional. It names the input that receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
+
+**Days off are the workflow's to decide.** Let its first node look the day up, and the others depend on the answer. On a holiday the run completes and asks nobody anything:
+
+```yaml
+# report-changes.yaml
+inputs:
+  scheduled_for: { required: true }
+nodes:
+  - id: day
+    bash: |
+      if grep -qx "${INPUTS_SCHEDULED_FOR%%T*}" "$PACK_DIR/.shared/holidays.txt"
+      then echo '{"off":true}'; else echo '{"off":false}'; fi
+    output_format:
+      type: object
+      properties: { off: { type: boolean } }
+      required: [off]
+  - id: report
+    depends_on: [day]
+    when: $day.output.off == 'false'
+    prompt: Report what changed since the last working day before $INPUTS.scheduled_for.
+```
+
+`holidays.txt` holds one date per line, such as `2026-12-25`.
 
 ### Register them
 
@@ -214,11 +258,26 @@ archon pack bindings review-kit --repo github.com/acme/app --run-as <user-id> --
 archon pack bindings review-kit --repo github.com/acme/app --apply --schedule
 ```
 
-The second command prints the plan and changes nothing. The third registers the rules, and `--schedule` also installs the timers. For an installed pack, write `acme.review-kit`. [Register a pack's rules](/guides/triggers/#register-a-packs-rules) says what must run before they start work, and what a later `--apply` keeps.
+The second command prints the plan and changes nothing. The third registers the rules, and `--schedule` also installs the timers. It prints the next time of each rule with a `clock`. For an installed pack, write `acme.review-kit`. [Register a pack's rules](/guides/triggers/#register-a-packs-rules) says what must run before they start work, and what a later `--apply` keeps.
 
 - **Validation does not catch every wrong rule, and neither does the dry run.** The dry run skips the checks of rules that follow a run or an answer, so a wrong outcome passes it. `--apply` checks every rule before it writes anything.
 - To check every rule and register nothing, leave `--apply` out. The command then only writes the files. Do this after each change to the rules.
-- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here.
+- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here. It also says which provider and model each `@alias` runs on for the rules that start its stage, and what set it: a run config, your own settings, the project, the install or a default tier.
+
+### Set the time of a rule
+
+A pack declares the time and the days of a `clock:` rule, and your install adds the time zone: this machine's, often UTC in a container, or the one you pass to `pack bindings` as `--time-zone`. Each `--apply` prints the next time, the zone and the binding id of every such rule. Change one with:
+
+```bash
+archon trigger set <binding-id> --at 07:30
+archon trigger set <binding-id> --at 07:00,13:30 --days monday,thursday --time-zone Europe/Stockholm
+```
+
+- `--days` takes `daily`, `weekdays`, names of weekdays, or a day of the month: `1` to `28` or `last`.
+- **Your choice stays at every later `--apply`**, while the rest of the rule follows the pack. It also stays when you remove the rule and add it again from its copy in the `--out` folder. Both files keep it under `settings`, beside `clock`.
+- It works on a rule you wrote too. There, `trigger add` replaces the whole file, so set the time again.
+- `--apply` registers a rule that the pack moved from a timer to a time of day, also when you never installed that timer. It removes the old timer, and in the other direction the old rule. If you edited the rule's file by hand, a move in either direction refuses the apply, which prints the steps to take.
+- **The time starts nothing by itself.** `archon serve` or the wake job must run: see [who starts the work](/guides/starts/#who-starts-the-work).
 
 ## What the pack needs from the forge
 

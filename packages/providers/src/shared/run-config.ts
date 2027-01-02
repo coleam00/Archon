@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { normalizedConfigString, withConfigError } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
@@ -65,6 +66,9 @@ export function parseConfigLenient<T extends z.ZodType>(
   const data = pruneToSchema(schema, structuredClone(raw), dropped);
   if (dropped.length > 0) {
     getLog().warn({ provider, fields: dropped }, 'provider.config_invalid_fields_dropped');
+    tellOperator(
+      `The config of provider ${provider} holds fields that are not valid, which are ignored: ${dropped.join(', ')}`
+    );
   }
   return data;
 }

@@ -327,7 +327,7 @@ describe('GET /api/workflows', () => {
         { id: 'child', workflow: 'other', depends_on: ['gate'] },
         {
           id: 'rounds',
-          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+          loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
         },
         {
           id: 'fan',

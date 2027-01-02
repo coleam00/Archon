@@ -315,8 +315,9 @@ function parseWorkflowFields(
     raw.webSearchMode,
     webSearchModeSchema,
     filename,
+    'webSearchMode',
     'invalid_web_search_mode',
-    { valid: webSearchModeSchema.options }
+    webSearchModeSchema.options
   );
 
   const worktree = parseWorktreePolicy(raw.worktree, filename);
@@ -340,6 +341,7 @@ function parseWorkflowFields(
     raw.sandbox,
     sandboxSettingsSchema,
     filename,
+    'sandbox',
     'invalid_workflow_sandbox_value_ignored'
   );
 

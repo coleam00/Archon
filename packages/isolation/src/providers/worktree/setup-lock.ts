@@ -17,6 +17,7 @@ import {
   readIndexHiding,
   readWorktreeLock,
   readWorktreeRegistration,
+  removeWorktreeCommand,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
@@ -103,7 +104,10 @@ export async function addLockedWorktree(
 
 /**
  * The refusal to report when a failed add met a path that is registered while nothing is
- * there. Git makes that refusal itself; this only names it.
+ * there. Git makes that refusal itself; this names it and the way out. Nothing is cleared
+ * here, because the directory may be on a disk that is not mounted. A locked entry gets no
+ * command: another start may be creating the worktree, and the lock cannot say whether its
+ * holder is still alive.
  */
 async function registeredPathFailure(
   repoPath: string,
@@ -111,20 +115,28 @@ async function registeredPathFailure(
   setupLockReason: string,
   addError: WorktreeAddError
 ): Promise<IsolationFailure | undefined> {
+  let lockReason: string | null;
   try {
     if (await pathExists(worktreePath)) return undefined;
     const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
     // This attempt's own lock means its add got as far as registering, then failed.
     if (registration === null || registration.lockReason === setupLockReason) return undefined;
+    lockReason = registration.lockReason;
   } catch (err) {
     getLog().warn({ repoPath, worktreePath, err }, 'worktree.registration_inspection_failed');
     return undefined;
   }
-  return new IsolationFailure(
-    'worktree_registered',
-    `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`,
-    addError
-  );
+  const missing = `The worktree directory ${worktreePath} is missing, but Git still lists the worktree`;
+  // An empty reason is a lock taken without one, so only null means unlocked.
+  const message =
+    lockReason === null
+      ? `${missing}. If it is on a disk that is not mounted, mount the disk and retry. Only if the ` +
+        'directory is gone for good, clear this one entry, which keeps the branch and its commits, ' +
+        `then retry: \`${removeWorktreeCommand(toRepoPath(repoPath), toWorktreePath(worktreePath))}\``
+      : `${missing}, and the entry is locked (${lockReason || 'no reason given'}). Another start or ` +
+        'a removal may still be using it, or someone locked it to protect a directory on a disk ' +
+        'that is not always mounted. Find out who holds the lock before you change the entry.';
+  return new IsolationFailure('worktree_registered', message, addError);
 }
 
 export function asAddError(error: unknown): WorktreeAddError {

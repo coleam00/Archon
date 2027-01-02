@@ -6,7 +6,7 @@
 import { createHash } from 'node:crypto';
 import { isRecord } from '@archon/paths/record';
 
-/** An event binding's file, which has `settings` beside the binding, or a trigger file. */
+/** An event binding's file or a trigger file. An event or clock rule has `settings` too. */
 export type GeneratedFileKind = 'event' | 'trigger';
 
 /** A value as JSON with every object's keys sorted, so key order never reads as a change. */
@@ -20,12 +20,14 @@ export function sortedJson(value: unknown): string | undefined {
 
 /**
  * What the pack generates in a file: of an event file its `binding`, never `settings`, the
- * source or a key a newer Archon added; of any other file all of it but `pack`.
+ * source or a key a newer Archon added; of any other file all of it but `pack` and a clock rule's
+ * `settings`. Installs store the digest of this part, so it must stay the same for a file that has
+ * neither: one that changed would read as edited by hand, and no apply would update it again.
  */
 export function generatedPart(document: unknown, kind: GeneratedFileKind): unknown {
   if (!isRecord(document)) return undefined;
   if (kind === 'event') return document.binding;
-  const { pack: _pack, ...part } = document;
+  const { pack: _pack, settings: _settings, ...part } = document;
   return part;
 }
 

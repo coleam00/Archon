@@ -63,14 +63,18 @@ export function describeProviderSlotWait(step: string, data: ProviderSlotWaitEve
 
 /**
  * What readers use of a `loop_iteration_started`, `_completed` or `_failed` row's data.
- * Started has `maxIterations`, completed has `duration`, failed has `duration` and `error`.
+ * Started has `maxIterations`, completed has `duration_ms`, failed has `duration_ms` and
+ * `error`. An older row names the time `duration`; readers get `duration_ms` from either.
  */
-export const loopIterationEventDataSchema = z.object({
-  iteration: z.number().int().positive(),
-  maxIterations: z.number().int().positive().optional(),
-  duration: z.number().optional(),
-  error: z.string().optional(),
-});
+export const loopIterationEventDataSchema = z
+  .object({
+    iteration: z.number().int().positive(),
+    maxIterations: z.number().int().positive().optional(),
+    duration_ms: z.number().optional(),
+    duration: z.number().optional(),
+    error: z.string().optional(),
+  })
+  .transform(({ duration, duration_ms = duration, ...data }) => ({ ...data, duration_ms }));
 
 /**
  * `stall_message` data. `sent: true` is a message the engine handed the stalled session

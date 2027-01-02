@@ -188,8 +188,7 @@ export function structuredOutputPass(
 }
 
 /**
- * How an attempt asks for the session it resumes, for an agent node and a loop iteration
- * alike. A resume forks the session, so the attempt never changes the session it started
+ * How an attempt asks for the session it resumes. A resume forks the session, so the attempt never changes the session it started
  * from: a retry resumes that session exactly as the first attempt did, without the failed
  * attempt's work or correction. An owner continuation (`context: same` in its own earlier
  * round) is the exception: it continues its session in place by contract, so a retry there
@@ -215,7 +214,7 @@ export function cutOffClause(): string {
 /**
  * Why a turn that produced output is not finished: its provider never sent `settled`.
  * A cut-off says what ended the stream; otherwise the stream simply ended.
- * The caller names the node or iteration in front of it.
+ * The caller names the node in front of it.
  */
 export function unsettledTurnError(
   cutOff: TurnCutOff | undefined,
