@@ -1,4 +1,7 @@
-/** What checking a project's workflows finds: the shape the CLI prints and the operation returns. */
+/**
+ * What checking a project's workflows finds, and what listing them read: the shapes the CLI
+ * prints and the API returns.
+ */
 import { z } from 'zod';
 import { definitionFilesSchema } from './run-definitions';
 
@@ -42,6 +45,37 @@ export const checkedVersionSchema = z.object({
   problem: z.string().optional(),
 });
 export type CheckedVersion = z.infer<typeof checkedVersionSchema>;
+
+/**
+ * Which version of a project's files a list of its workflows read: what a start reads, with the
+ * base branch as last fetched. `checkedVersionSchema` is the other reading, a checkout as it is.
+ */
+export const listedDefinitionsSchema = z.object({
+  /** The project's registered checkout, whose uncommitted files a start lays on the base. */
+  checkout: z.string(),
+  /** The base branch, such as `origin/dev`. Null when it cannot be told; `problem` says why. */
+  base: z.string().nullable(),
+  /** Null when the repository has no remote: the base is then a local branch, never fetched. */
+  remote: z.string().nullable(),
+  /** The base's commit. Null, as `uncommitted` is, when a start cannot read its files. */
+  commit: z.string().nullable(),
+  /** The uncommitted files of `checkout` that a start lays on the base. */
+  uncommitted: definitionFilesSchema.nullable(),
+  /** When the base was last fetched into this repository. Null when that is not known. */
+  fetchedAt: z.iso.datetime().nullable(),
+  /** Why a start cannot read the project's files, with the fix. */
+  problem: z.string().optional(),
+});
+export type ListedDefinitions = z.infer<typeof listedDefinitionsSchema>;
+
+/** A workflow a list found that a start of the project does not run, and why. */
+export const notStartableWorkflowSchema = z.object({
+  name: z.string(),
+  /** `branch_only`: a file of the project that no start sees. `refused`: a start reads the name and refuses it. */
+  reason: z.enum(['branch_only', 'refused']),
+  message: z.string(),
+});
+export type NotStartableWorkflow = z.infer<typeof notStartableWorkflowSchema>;
 
 /** What one check of a project's workflows found. */
 export const workflowCheckReportSchema = z.object({

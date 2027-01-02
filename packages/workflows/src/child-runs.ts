@@ -38,7 +38,6 @@ import { findWorkflowLoadError } from './schemas/workflow';
 import { SUBRUN_METADATA_KEYS } from './schemas';
 import { checksSettings, startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
-import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import { resolveCallerInputs } from './workflow-inputs';
 import {
@@ -763,22 +762,10 @@ async function executeChildRun(
   } catch (err) {
     if (isWorkflowExecutionInterruption(err)) throw err;
 
-    // Ordinary setup/read-back failures fail the child's node. Lifecycle interruptions
-    // escape: compensation cannot establish a terminal outcome.
-    //
-    // Wedge guard: a throw in executeWorkflow's early setup (config load, token
-    // resolution) fires before the child is claimed and before the executor's own
-    // failure handling, stranding the pre-created child at 'pending', a non-terminal
-    // row that holds its checkout. Fail it here with its own reason, so a resumed parent
-    // re-drives a failed child as it would any other. A child that left 'pending' was
-    // claimed, and the executor that claimed it already failed it with its own error;
-    // otherwise it settled (a read-back failure can follow a pause). Either way
-    // `pendingOnly` leaves it alone.
+    // An ordinary setup or read-back failure fails the child's node. The child's own row is
+    // settled already: `executeWorkflow` ends a child whose start threw (`recordStartFailure`),
+    // and a read-back failure says nothing about how the child ended.
     const reason = maskFailureText((err as Error).message);
-    await requireTerminalStatusWrite(
-      deps.store.failWorkflowRun(start.runId, reason, { pendingOnly: true }),
-      { workflowRunId: start.runId, site: 'executor.child_setup_failed' }
-    );
     return failedOutcome(`Sub-run '${childWorkflowName}' errored: ${reason}`, start.runId);
   }
 }

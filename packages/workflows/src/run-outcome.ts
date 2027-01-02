@@ -20,11 +20,12 @@ import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { ExecuteWorkflowOptions } from './executor';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
 import { isOperatorPaused, isTerminalRunStatus, pendingWorkflowWaitDeadline } from './schemas';
+import { storedProblem } from './schemas/binding-refusal';
 import { readCancelledByNode } from './schemas/run-terminal-reason';
 import { deadlineWaitCursor } from './store';
 import { TerminalStatusWriteError, requireTerminalStatusWrite } from './terminal-status-write';
 import { WorkflowExecutionHandoffError } from './engine-port';
-import { PackSettingsError } from './pack-settings';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import type { HeldClaim } from './run-admission';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -49,11 +50,12 @@ export interface RunExitState {
 type DagResult = Awaited<ReturnType<typeof executeDagWorkflow>>;
 
 /**
- * Record a start that threw before its run began executing. The process that claimed the
- * run owns its failure, so a throw after the claim fails it; the decision reads the claim
- * this process recorded, not the row read before the claim. A run it never claimed stays
- * pending for whoever handed it over, except one its project's pack settings refuse. An
- * interruption or handoff leaves the run owned, so neither fails it.
+ * Record a start that threw before its run began executing. A throw after the claim fails the
+ * run this process claimed; the decision reads the claim it recorded, not the row read before
+ * the claim. A run that threw before its claim never began, so the process it was handed to
+ * ends it too, and no start is left pending that nobody will run. `pendingOnly` leaves a run
+ * that another process claimed alone. An interruption or handoff leaves the run owned, so
+ * neither fails it.
  */
 export async function recordStartFailure(
   deps: WorkflowDeps,
@@ -61,25 +63,25 @@ export async function recordStartFailure(
   held: HeldClaim | undefined,
   handedOver: WorkflowRun | undefined
 ): Promise<void> {
+  if (isWorkflowExecutionInterruption(error) || error instanceof WorkflowExecutionHandoffError)
+    return;
+  const message = error instanceof Error ? error.message : String(error);
   if (held) {
-    if (isWorkflowExecutionInterruption(error) || error instanceof WorkflowExecutionHandoffError)
-      return;
-    const message = error instanceof Error ? error.message : String(error);
     await requireTerminalStatusWrite(
       deps.store.failWorkflowRun(held.runId, message, { expectedExecutionClaim: held.claim }),
       { workflowRunId: held.runId, site: 'workflow.setup_failed', failure: error }
     );
     return;
   }
-  // A pending row handed over for a fresh dispatch that its project's pack settings
-  // refuse can never start: nothing claimed it, and no retry would read the file any
-  // differently. Fail it here, so no launching surface leaves it pending.
-  if (handedOver?.status === 'pending' && error instanceof PackSettingsError) {
-    await requireTerminalStatusWrite(
-      deps.store.failWorkflowRun(handedOver.id, error.message, { exitReason: 'launch_failed' }),
-      { workflowRunId: handedOver.id, site: 'workflow.pack_settings_refused', failure: error }
-    );
-  }
+  if (handedOver?.status !== 'pending') return;
+  await requireTerminalStatusWrite(
+    deps.store.failWorkflowRun(handedOver.id, storedProblem(message), {
+      pendingOnly: true,
+      exitReason: 'launch_failed',
+      preflightRefusal: error instanceof RunPreflightRefusedError,
+    }),
+    { workflowRunId: handedOver.id, site: 'workflow.launch_failed', failure: error }
+  );
 }
 
 /**

@@ -2,6 +2,7 @@
 import {
   configWith,
   containerBackend,
+  containerStart,
   dagCall,
   logged,
   makeDeps,
@@ -103,29 +104,29 @@ describe('refusals before any side effect', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
-  // The guard keys on "is this a fresh dispatch", not on who wrote the row: a row
-  // pre-created by admission before its executor starts (#2872) is still a fresh dispatch.
-  it('refuses a container durable wait on a pre-created fresh row before running it', async () => {
-    const store = makeStore();
-    await expect(
-      startWorkflow({
-        store,
-        cwd: '/tmp/ops',
-        workflow: parsedWorkflow({
-          name: 'container-wait',
-          description: 'unsupported durable wait in container isolation',
-          nodes: [{ id: 'delay', wait: { duration_ms: 1000 } }],
-        }),
-        options: {
-          preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }),
-          execContext: { kind: 'container', containerId: 'cid' },
-          container: { envId: 'env', writeBack: 'approve', backend: containerBackend() },
-        },
-      })
-    ).rejects.toThrow('durable wait, which is not supported in container isolation');
-    expect(store.createWorkflowRun).not.toHaveBeenCalled();
-    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-  });
+  it.each(['pending', 'resumed'] as const)(
+    'refuses a %s container run with a wait',
+    async phase => {
+      const store = makeStore();
+      const start = containerStart();
+      await expect(
+        startWorkflow({
+          store,
+          cwd: '/tmp/ops',
+          workflow: parsedWorkflow({
+            name: 'container-wait',
+            description: 'unsupported durable wait in container isolation',
+            nodes: [{ id: 'delay', wait: { duration_ms: 1000 } }],
+          }),
+          options:
+            phase === 'pending'
+              ? start
+              : { ...start, ...resumeOf(makeRun({ metadata: start.preCreatedRun.metadata })) },
+        })
+      ).rejects.toThrow("Workflow 'container-wait' has a `wait:` node");
+      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe('container resume guard', () => {
@@ -187,13 +188,28 @@ describe('container resume guard', () => {
               { expectedExecutionClaim: null }
             );
           } else {
-            expect(store.failWorkflowRun).not.toHaveBeenCalled();
+            expect(store.failWorkflowRun).toHaveBeenCalledWith(
+              run.id,
+              'Container backend requires a container execution context',
+              { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal: false }
+            );
           }
           expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
         }
       );
     }
   );
+
+  it('refuses a fresh container run whose row does not record its container', async () => {
+    const store = makeStore();
+    await expect(
+      startWorkflow({
+        store,
+        options: { ...containerStart(), preCreatedRun: makeRun({ status: 'pending' }) },
+      })
+    ).rejects.toThrow('Execution context does not match the recorded run isolation');
+    expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
+  });
 
   it.each([
     { isolation: 'container', isolation_env_id: 'different-env' },

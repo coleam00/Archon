@@ -1,6 +1,7 @@
 import type { JsonValue } from './output-ref';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import { itemInputKey, unsuppliedItemInputs } from './run-result';
-import type { ResolvedWorkflow } from './schemas';
+import { isLoopNode, isWaitNode, type DagNode, type ResolvedWorkflow } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /**
@@ -87,4 +88,25 @@ function resultInputWithoutItem(
   return {
     text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it on an item (on the CLI: \`--item <key>\`), or supply '${input}'`,
   };
+}
+
+/** A workflow that cannot run in a container. */
+class ContainerStartRefusedError extends RunPreflightRefusedError {}
+
+/**
+ * Refuse a container start of a workflow with a `wait:` node, in a loop body too: a server
+ * that continues the run at its wait cannot reach the container. Preparation calls this
+ * before a run or a container exists; the engine calls it for every container dispatch.
+ */
+export function assertContainerStartable(workflow: ResolvedWorkflow): void {
+  if (!containsWait(workflow.nodes)) return;
+  throw new ContainerStartRefusedError(
+    `Workflow '${workflow.name}' has a \`wait:\` node, which is not supported in a container. Run it without the container, or remove the wait.`
+  );
+}
+
+function containsWait(nodes: readonly DagNode[]): boolean {
+  return nodes.some(
+    node => isWaitNode(node) || (isLoopNode(node) && containsWait(node.loop.nodes))
+  );
 }

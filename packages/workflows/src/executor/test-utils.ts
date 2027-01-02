@@ -105,6 +105,8 @@ export const mockChooseRemote = mock(
   async (): Promise<RemoteChoice> => ({ kind: 'remote', name: 'origin' })
 );
 mock.module('@archon/git', () => ({
+  cachedDefaultBranch: mock(async () => undefined),
+  lastFetchedAt: mock(async () => null),
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeWorktreeCommand: mock(() => 'git worktree remove'),
@@ -373,6 +375,21 @@ export const repoCodebase = {
   storage_key: null,
   kind: 'repo' as const,
 };
+
+/** A start in container `envId`, whose pending run records it as its caller must. */
+export function containerStart(
+  envId = 'env-x',
+  backend = containerBackend()
+): Required<Pick<ExecuteWorkflowOptions, 'preCreatedRun' | 'execContext' | 'container'>> {
+  return {
+    preCreatedRun: makeRun({
+      status: 'pending',
+      metadata: { isolation: 'container', isolation_env_id: envId },
+    }),
+    execContext: { kind: 'container', containerId: 'cid' },
+    container: { envId, writeBack: 'approve', backend },
+  };
+}
 
 export function containerBackend(): NonNullable<ExecuteWorkflowOptions['container']>['backend'] {
   return {

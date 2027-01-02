@@ -610,6 +610,12 @@ export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>
   /** The scope the error came from, which discovery sets. In-process only: the API omits it. */
   readonly source?: WorkflowSource;
   /**
+   * The workflow file the error is about, as an absolute path: `filename` is often only its last
+   * part, which two files can share. Absent when `filename` names a folder or another file of a
+   * pack, which it does in full. In-process only: the API omits it.
+   */
+  readonly path?: string;
+  /**
    * The per-node problems `error` reports, when the failing check knows its node: node
    * schema validation, an undeclared input and an empty command file. Other load errors name no node.
    */

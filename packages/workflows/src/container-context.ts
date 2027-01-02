@@ -156,8 +156,8 @@ export interface ContainerWriteBackBackend {
  * Container run context threaded from the caller (CLI/orchestrator) into the
  * engine. Present only for folder-project container runs; absent for host runs.
  * `envId` is the prepared `isolation_environments` row the write-back methods act
- * on; the executor also stamps it into the run metadata so a later resume (a
- * separate process) can rediscover the container.
+ * on. The caller records it on the run before handing the container over, so a later
+ * resume (a separate process) can rediscover the container.
  */
 export interface ContainerRunContext {
   envId: string;

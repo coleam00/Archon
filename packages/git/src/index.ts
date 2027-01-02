@@ -53,6 +53,7 @@ export { commitOf, isAncestor } from './commits';
 
 // Branch operations
 export {
+  cachedDefaultBranch,
   getDefaultBranch,
   landingBranchRef,
   getUniqueCommitCount,
@@ -81,6 +82,7 @@ export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } f
 export type { GitHubHost } from './github-host';
 
 export { fetchWithRetry } from './fetch';
+export { lastFetchedAt } from './fetch-time';
 
 // Repository operations
 export {

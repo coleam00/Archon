@@ -3,6 +3,10 @@
  * their closed kind.
  */
 import { z } from '@hono/zod-openapi';
+import {
+  listedDefinitionsSchema,
+  notStartableWorkflowSchema,
+} from '@archon/workflows/schemas/validation-result';
 import { workflowNodeKindSchema } from '@archon/workflows/node-type-name';
 import { workflowDefinitionObjectSchema } from '@archon/workflows/schemas/workflow';
 import { workflowLoadErrorSchema, workflowSourceSchema } from './workflow.schemas';
@@ -55,5 +59,9 @@ export const workflowListResponseSchema = z
      */
     recommended: z.array(z.string()),
     errors: z.array(workflowLoadErrorSchema).optional(),
+    /** The workflows found in the project that a start of it does not run, each with why. */
+    notStartable: z.array(notStartableWorkflowSchema),
+    /** Which files the list read. Absent for a folder project, which is read as it is. */
+    definitions: listedDefinitionsSchema.optional(),
   })
   .openapi('WorkflowListResponse');

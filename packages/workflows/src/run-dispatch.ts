@@ -18,12 +18,10 @@ import {
   runPackSettings,
   runProjectConfigRoot,
 } from './workflow-source/load';
-import type { DagNode, ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource } from './schemas';
+import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource } from './schemas';
 import {
   CONTINUATION_MODES,
   continuationInheritsEstate,
-  isLoopNode,
-  isWaitNode,
   readContinuationMode,
   readRunDispatchMetadata,
   readSubrunMetadata,
@@ -35,6 +33,7 @@ import { resolveRunStartInputs, type MisnamedPackSettings } from './pack-setting
 import { includeOnlyRefusal } from './workflow-inputs';
 import { givenInputNames } from './schemas/given-inputs';
 import { isContainerRun, type WorkflowRunOrigin } from './schemas/workflow-run';
+import { assertContainerStartable } from './start-refusal';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { executionClaim } from './store';
 
@@ -99,7 +98,7 @@ export async function resolveRunDispatch(
   const execution = resolveRunExecutionMode(
     opts.execContext,
     opts.container,
-    isContinuation ? preCreatedRun.metadata : undefined
+    preCreatedRun?.metadata
   );
 
   const executionUserId = preCreatedRun ? (preCreatedRun.user_id ?? undefined) : origin?.userId;
@@ -258,20 +257,7 @@ function refuseInvalidDispatch(
     throw new Error('Cannot supply a run config when resuming an existing workflow run.');
   }
 
-  const containsWait = (nodes: readonly DagNode[]): boolean =>
-    nodes.some(node => {
-      if (isWaitNode(node)) return true;
-      return isLoopNode(node) && containsWait(node.loop.nodes);
-    });
-  // Fresh dispatch only — a resume of a run that already committed to this shape has
-  // nothing left to refuse. `isContinuation`, not `preCreatedRun === undefined`: a row
-  // pre-created by a launching process (#2872) is still a fresh dispatch and must meet
-  // the same refusal.
-  if (!isContinuation && opts.execContext?.kind === 'container' && containsWait(workflow.nodes)) {
-    throw new Error(
-      `Workflow '${workflow.name}' contains a durable wait, which is not supported in container isolation because server continuation cannot rewire the container. Run it without container isolation.`
-    );
-  }
+  if (opts.execContext?.kind === 'container') assertContainerStartable(workflow);
 
   if (preCreatedRun !== undefined) {
     const foreignPriorNodeSession = priorNodeSessions?.find(

@@ -144,10 +144,11 @@ async function finishDiscovery(
   const { allErrors } = context;
   const verifiedFiles = context.capture?.verifiedFiles;
   const installed = await labellingErrors(context, 'installed', () => discoverInstalled(context));
-  for (const [filename, { workflow, source }] of workflowsByFile) {
+  for (const [filename, { workflow, source, filePath }] of workflowsByFile) {
     if (installed.reservedNames.has(workflow.name.toLowerCase())) {
       allErrors.push({
         filename: workflow.name,
+        path: filePath,
         error: `The ${source} workflow named '${workflow.name}' is not loaded: that name belongs to an installed plugin. Rename it.`,
         errorType: 'validation_error',
         source,
@@ -156,11 +157,11 @@ async function finishDiscovery(
     }
   }
   // Read before expansion, which drops a file it refuses from the map.
-  const sourceByFile = new Map([...workflowsByFile].map(([file, { source }]) => [file, source]));
-  const legacy = await expandScope(context, workflowsByFile);
-  allErrors.push(
-    ...legacy.errors.map(error => ({ ...error, source: sourceByFile.get(error.filename) }))
+  const placeByFile = new Map(
+    [...workflowsByFile].map(([file, { source, filePath }]) => [file, { source, path: filePath }])
   );
+  const legacy = await expandScope(context, workflowsByFile);
+  allErrors.push(...legacy.errors.map(error => ({ ...error, ...placeByFile.get(error.filename) })));
   await assertCapturedFilesPresent(verifiedFiles);
   const workflows = [...legacy.workflows, ...installed.workflows];
   if (context.roots.kind === 'captured') {

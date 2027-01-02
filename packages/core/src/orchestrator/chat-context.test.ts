@@ -22,7 +22,6 @@ import {
   mockLoadConfig,
   mockLoadRepoConfig,
   mockLogger,
-  mockResolveWorkflowSourceRoot,
   mockSendQuery,
   mockSyncWorkspace,
   mockUpdateConversation,
@@ -329,7 +328,7 @@ describe('discoverAllWorkflows — remote sync', () => {
     expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
       expect.anything(),
       expect.any(Array),
-      expect.any(Array),
+      expect.anything(),
       expect.any(String),
       expect.objectContaining({ projectChoice: 'Use --project.' })
     );
@@ -357,7 +356,7 @@ describe('discoverAllWorkflows — remote sync', () => {
       expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
-        expect.any(Array),
+        expect.anything(),
         'cli',
         { member: false, mayAdmin: true }
       );
@@ -390,7 +389,7 @@ describe('discoverAllWorkflows — remote sync', () => {
       expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
         expect.objectContaining({ codebase_id: 'codebase-1' }),
         [codebase],
-        expect.any(Array),
+        expect.anything(),
         'tools',
         { member: false, mayAdmin: true }
       );
@@ -402,9 +401,9 @@ describe('discoverAllWorkflows — remote sync', () => {
   });
 });
 
-// ─── discoverAllWorkflows — merge with WorkflowWithSource ────────────────────
+// ─── discoverAllWorkflows — whose workflows are offered ───────────────────────
 
-describe('discoverAllWorkflows — merge repo workflows over global', () => {
+describe('discoverAllWorkflows — whose workflows are offered', () => {
   beforeEach(() => {
     mockSyncWorkspace.mockClear();
     mockGetOrCreateConversation.mockReset();
@@ -421,32 +420,22 @@ describe('discoverAllWorkflows — merge repo workflows over global', () => {
     );
   });
 
-  test('repo-specific workflows override global workflows by name without changing their order', async () => {
-    const conversation = makeConversation({ codebase_id: 'codebase-1' });
-    mockGetCodebase.mockResolvedValueOnce(makeCodebaseForSync());
-    const globalOnly = makeTestWorkflowWithSource({ name: 'global-only' });
-    const globalAssist = makeTestWorkflowWithSource({
-      name: 'assist',
-      description: 'Global assist',
-    });
-    const repoAssist = makeTestWorkflowWithSource(
-      { name: 'assist', description: 'Repo assist' },
-      'project'
-    );
-    const repoOnly = makeTestWorkflowWithSource({ name: 'repo-only' }, 'project');
-    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-      workflows: [globalAssist, globalOnly],
+  test('a project offers only what its own read lists, and a chat without one what the install has', async () => {
+    const bundled = makeTestWorkflowWithSource({ name: 'bundled-one' }, 'bundled');
+    const home = makeTestWorkflowWithSource({ name: 'home-one' }, 'global');
+    const demo = makeTestWorkflowWithSource({ name: 'demo' }, 'project');
+    const project = makeCodebaseForSync();
+    // The project switched the bundled workflows off; the install's own folder did not.
+    mockDiscoverWorkflowsWithConfig.mockImplementation(async cwd => ({
+      workflows: cwd === project.default_cwd ? [demo] : [bundled, home],
       errors: [],
-    });
-    mockDiscoverWorkflowsWithConfig.mockResolvedValueOnce({
-      workflows: [repoAssist, repoOnly],
-      errors: [],
-    });
+    }));
+    mockGetCodebase.mockResolvedValueOnce(project);
 
-    const result = await discoverAllWorkflows(conversation);
-
-    expect(result.workflows).toEqual([repoAssist, globalOnly, repoOnly]);
-    expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledTimes(2);
+    const scoped = await discoverAllWorkflows(makeConversation({ codebase_id: project.id }));
+    expect(scoped.workflows).toEqual([demo]);
+    const unscoped = await discoverAllWorkflows(makeConversation({ codebase_id: null }));
+    expect(unscoped.workflows).toEqual([bundled, home]);
   });
 
   test('a repository config that fails to load fails the turn instead of listing no repo workflows', async () => {
@@ -660,35 +649,6 @@ describe('workflow source and prompt context', () => {
     mockLoadConfig.mockReset();
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockSendQuery.mockClear();
-  });
-
-  test('workflows are read from the source checkout under its settings, not from the worktree', async () => {
-    const worktree = '/worktrees/feature';
-    const source = '/repos/source';
-    mockGetOrCreateConversation.mockResolvedValue(
-      makeConversation({ codebase_id: 'codebase-1', cwd: worktree })
-    );
-    mockGetCodebase.mockResolvedValue(makeCodebase());
-    mockResolveWorkflowSourceRoot.mockResolvedValue(source);
-    mockLoadConfig.mockImplementation(async cwd =>
-      makeConfig({ commands: cwd === source ? { folder: 'source-commands' } : {} })
-    );
-
-    await handleMessage(makePlatform(), 'conv-1', 'help', {
-      operatorDeps: unusedOperatorDeps,
-      actor: operator,
-    });
-
-    expect(mockResolveWorkflowSourceRoot).toHaveBeenCalledWith(worktree);
-    const repositoryRoots = mockDiscoverWorkflowsWithConfig.mock.calls
-      .filter(([cwd]) => cwd === worktree)
-      .map(([, , roots]) => roots);
-    expect(repositoryRoots).toEqual([
-      expect.objectContaining({
-        project: source,
-        config: expect.objectContaining({ command_folder: 'source-commands' }),
-      }),
-    ]);
   });
 
   test('a failed workflow discovery does not stop the turn', async () => {

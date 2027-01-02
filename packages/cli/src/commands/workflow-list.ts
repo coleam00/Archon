@@ -1,6 +1,9 @@
 import { getPluginsPath } from '@archon/paths';
 import { scanReceipts } from '@archon/plugin-manifest/store';
+import { formatAge } from '@archon/paths/duration';
 import { loadConfig } from '@archon/core/config/config-loader';
+import type { DefinitionsProject } from '@archon/core/workflows/definition-source';
+import type { ProjectWorkflows } from '@archon/core/workflows/project-workflows';
 import {
   formatFixtureReport,
   ignoredFixtureLines,
@@ -13,6 +16,10 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import { messageInput } from '@archon/workflows/workflow-inputs';
 import type {
+  ListedDefinitions,
+  NotStartableWorkflow,
+} from '@archon/workflows/schemas/validation-result';
+import type {
   WorkflowLoadError,
   WorkflowLoadResult,
   WorkflowWithSource,
@@ -22,6 +29,7 @@ import { writeJsonLine, writeStderr, writeStdout } from '../utils/stdout';
 import { resolveDryRunEnvironment } from './workflow-dry-run';
 import type { PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
+import { uncommittedFilesText } from './workflow-validate-text';
 
 /**
  * Load workflows from the DISCOVERY root with standardized error handling.
@@ -137,6 +145,8 @@ export interface WorkflowListOptions {
   json?: boolean;
   name?: string;
   full?: boolean;
+  /** The registered project `cwd` is in: its list is what a start of it can run. */
+  project?: DefinitionsProject;
 }
 
 /**
@@ -250,9 +260,18 @@ async function writeFixtureFailure(
   }
 }
 
+/** A project's list, or what a folder in no registered project holds as it is. */
+type Listed = Pick<ProjectWorkflows, 'workflows' | 'errors'> &
+  Partial<Pick<ProjectWorkflows, 'notStartable' | 'definitions'>>;
+
+async function readListed(cwd: string, project: DefinitionsProject | undefined): Promise<Listed> {
+  if (project === undefined) return await loadWorkflows(cwd);
+  const { readProjectWorkflows } = await import('@archon/core/workflows/project-workflows');
+  return await readProjectWorkflows(project, loadConfig, cwd);
+}
+
 function selectWorkflowEntries(
-  workflowEntries: readonly WorkflowWithSource[],
-  errors: readonly WorkflowLoadError[],
+  { workflows: workflowEntries, errors, notStartable = [] }: Listed,
   name: string | undefined
 ): readonly WorkflowWithSource[] {
   if (name !== undefined) {
@@ -261,6 +280,12 @@ function selectWorkflowEntries(
       workflowEntries.map(entry => entry.workflow)
     );
     if (workflow === undefined) {
+      const beside = { beside: { errors: workflowLoadErrorsJson(errors) } };
+      const withheld = notStartable.find(entry => entry.name === name);
+      if (withheld !== undefined) {
+        const message = `Workflow '${name}' cannot be started: ${withheld.message}`;
+        throw refused('workflow list', { code: 'unknown_workflow', message }, beside);
+      }
       const suggestedWorkflows = suggestWorkflowNames(
         name,
         workflowEntries.map(entry => entry.workflow)
@@ -268,7 +293,7 @@ function selectWorkflowEntries(
         .map(candidate => `  - ${candidate}`)
         .join('\n');
       const message = `Workflow '${name}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`;
-      throw refused('workflow list', { code: 'unknown_workflow', message }, { beside: { errors } });
+      throw refused('workflow list', { code: 'unknown_workflow', message }, beside);
     }
     return workflowEntries.filter(entry => entry.workflow.name === workflow.name);
   }
@@ -323,16 +348,53 @@ function printWorkflowEntry(
   console.log('');
 }
 
+/** Which files a project's list read, in the words of a check (`Checked: commit ...`). */
+function definitionsText(definitions: ListedDefinitions): string {
+  const { base, remote, commit, fetchedAt, uncommitted, checkout, problem } = definitions;
+  const fetched =
+    fetchedAt === null
+      ? 'last fetched at an unknown time'
+      : `last fetched ${fetchedAt} (${formatAge(fetchedAt)} ago)`;
+  const read = [
+    `Base branch ${base ?? ''}${commit === null ? '' : ` at ${commit.slice(0, 12)}`}`,
+    remote === null ? 'no remote' : fetched,
+    ...(uncommitted === null ? [] : [`${uncommittedFilesText(uncommitted)} of ${checkout} on top`]),
+  ].join(', ');
+  return [
+    ...(base === null ? [] : [read]),
+    ...(problem === undefined ? [] : [`A start cannot read the project's files. ${problem}`]),
+  ].join('\n');
+}
+
+/** The workflows a start cannot run, by the reason they share. */
+function printNotStartable(
+  notStartable: readonly NotStartableWorkflow[],
+  problem: string | undefined
+): void {
+  if (notStartable.length === 0) return;
+  console.log('\nA start cannot run:\n');
+  const reasons = new Map<string, string[]>();
+  for (const { name, message } of notStartable)
+    reasons.set(message, [...(reasons.get(message) ?? []), name]);
+  for (const [message, names] of reasons) {
+    const reason = message === problem ? "it cannot read the project's files, as above" : message;
+    console.log(`  ${names.join(', ')}\n    ${reason}`);
+  }
+  console.log('');
+}
+
 /**
- * List available workflows in the current directory
+ * List the workflows a start of `project` can run and name those it cannot, or without one the
+ * workflows `cwd` holds.
  */
 export async function workflowListCommand(
   cwd: string,
   options: WorkflowListOptions = {}
 ): Promise<void> {
   if (options.json) await reportUnavailablePlugins();
-  const { workflows: workflowEntries, errors } = await loadWorkflows(cwd);
-  const listedEntries = selectWorkflowEntries(workflowEntries, errors, options.name);
+  const listed = await readListed(cwd, options.project);
+  const { errors, notStartable, definitions } = listed;
+  const listedEntries = selectWorkflowEntries(listed, options.name);
 
   if (options.json) {
     const output = {
@@ -342,14 +404,20 @@ export async function workflowListCommand(
       // per-node form to collapse onto.
       workflows: listedEntries.map(entry => workflowJsonEntry(entry, options.full === true)),
       errors: workflowLoadErrorsJson(errors),
+      // Undefined, so left out, outside a project.
+      notStartable,
+      definitions,
     };
     await writeJsonLine(output);
     return;
   }
 
-  console.log(`Discovering workflows in: ${cwd}`);
+  if (options.project === undefined || definitions === undefined)
+    console.log(`Discovering workflows in: ${cwd}`);
+  else console.log(`Project ${options.project.name}\n${definitionsText(definitions)}`);
 
-  if (listedEntries.length === 0 && errors.length === 0) {
+  const withheld = options.name === undefined ? (notStartable ?? []) : [];
+  if (listedEntries.length === 0 && errors.length === 0 && withheld.length === 0) {
     console.log('\nNo workflows found.');
     console.log('Workflows should be in .archon/workflows/ directory.');
     return;
@@ -360,6 +428,8 @@ export async function workflowListCommand(
 
     for (const entry of listedEntries) printWorkflowEntry(entry, options.full === true);
   }
+
+  printNotStartable(withheld, definitions?.problem);
 
   if (errors.length > 0) {
     console.log(`\n${errors.length} workflow(s) failed to load:\n`);

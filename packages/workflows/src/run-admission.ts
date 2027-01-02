@@ -1,7 +1,6 @@
 import { onePath } from './checkout-keys';
 import { resolveCheckoutPath } from './checkout-path';
 import { observesItemMetadata } from './schemas/item-role';
-import { CONTAINER_ISOLATION_MARKER, ISOLATION_ENV_ID_METADATA_KEY } from './schemas/run-metadata';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
 import {
   checkoutUse,
@@ -633,7 +632,6 @@ function runStartMetadata(
   };
 }
 
-// Container stamps let a later process rediscover the environment through backend.resumeEnv.
 function freshInvocationMetadata(
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch,
@@ -641,7 +639,6 @@ function freshInvocationMetadata(
 ) {
   const { prepared } = dispatch;
   const { modelBindingsMetadata, runConfigMetadata } = prepared;
-  const containerCtx = opts.container;
   return {
     ...(Object.hasOwn(existingMetadata, RUN_AI_CONFIGURATION_METADATA_KEY)
       ? {}
@@ -649,10 +646,6 @@ function freshInvocationMetadata(
     [RUN_MODEL_BINDINGS_METADATA_KEY]: modelBindingsMetadata,
     ...runStartMetadata(dispatch, existingMetadata),
     ...(runConfigMetadata ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: runConfigMetadata } : {}),
-    ...(opts.execContext?.kind === 'container'
-      ? { [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value }
-      : {}),
-    ...(containerCtx ? { [ISOLATION_ENV_ID_METADATA_KEY]: containerCtx.envId } : {}),
     ...(opts.ownedWorktree ? { owned_worktree: opts.ownedWorktree } : {}),
   };
 }

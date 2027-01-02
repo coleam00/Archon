@@ -1759,11 +1759,11 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List available workflows */
+    /** List the workflows a start of a project can run, and name those it cannot */
     get: {
       parameters: {
         query: {
-          /** @description A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
+          /** @description A path inside a registered project. The route answers for that project. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD. */
           cwd: string;
         };
         header?: never;
@@ -12916,6 +12916,28 @@ export interface components {
       workflows: components['schemas']['WorkflowListEntry'][];
       recommended: string[];
       errors?: components['schemas']['WorkflowLoadError'][];
+      notStartable: {
+        name: string;
+        /** @enum {string} */
+        reason: 'branch_only' | 'refused';
+        message: string;
+      }[];
+      definitions?: {
+        checkout: string;
+        base: string | null;
+        remote: string | null;
+        commit: string | null;
+        uncommitted:
+          | {
+              path: string;
+              /** @enum {string} */
+              change: 'modified' | 'added' | 'deleted' | 'ignored';
+            }[]
+          | null;
+        /** Format: date-time */
+        fetchedAt: string | null;
+        problem?: string;
+      };
     };
     WorkflowListEntry: {
       workflow: components['schemas']['WorkflowListDefinition'];

@@ -664,7 +664,7 @@ async function dispatchGatedCommand(
     case 'setup':
       return await routes.runSetup(ctx);
     case 'workflow': {
-      // `list` reads definitions only, so it builds no workflow host.
+      // `list` prepares no workflow route: it asks the host only which project it lists.
       if (subcommand === 'list') return await workflowRoutes.runWorkflowList(ctx);
       if (subcommand === 'dry-run') {
         const { runWorkflowDryRun } = await import('./routes/workflow-run');

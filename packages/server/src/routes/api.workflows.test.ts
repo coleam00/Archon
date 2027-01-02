@@ -63,15 +63,10 @@ const mockParseWorkflow = mock<typeof import('@archon/workflows/loader')['parseW
   }
 );
 
-const mockLoadRepoConfig = mock(
-  async (_repoPath: string) => ({}) as { recommendedWorkflows?: string[] }
-);
-
 mock.module('@archon/core', () => ({
   handleMessage: mock(async () => {}),
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),
-  loadRepoConfig: mockLoadRepoConfig,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
@@ -169,8 +164,21 @@ function codebaseAt(dir: string): Codebase {
   };
 }
 
+function git(dir: string, ...args: string[]): void {
+  const config = ['user.name=t', 'user.email=t@t', 'commit.gpgsign=false'];
+  const flags = config.flatMap(value => ['-c', value]);
+  execFileSync('git', ['-C', dir, ...flags, ...args], { stdio: 'ignore' });
+}
+
+/** A repository without a remote, whose own branch is the base a start reads. */
+function gitRepo(dir: string): void {
+  git(dir, 'init', '-q');
+  git(dir, 'commit', '-q', '--allow-empty', '-m', 'init');
+}
+
 /** An empty registered project: the cwd of a request that should find no project workflow. */
 const defaultProject = realpathSync(mkdtempSync(join(tmpdir(), 'archon-wf-api-default-')));
+gitRepo(defaultProject);
 const inDefault = `?cwd=${encodeURIComponent(defaultProject)}`;
 afterAll(() => removeTempTree(defaultProject));
 
@@ -229,7 +237,7 @@ function sendJson(method: string, body: unknown): RequestInit {
   };
 }
 
-/** Writes `files` (paths relative to a temp root) and registers that root while `act` runs. */
+/** Registers a repository with `files` uncommitted in it while `act` runs. */
 async function withProject(
   files: Record<string, string>,
   act: (dir: string, app: OpenAPIHono) => Promise<void>
@@ -241,6 +249,7 @@ async function withProject(
       await mkdir(dirname(join(dir, path)), { recursive: true });
       await writeFile(join(dir, path), content);
     }
+    gitRepo(dir);
     await withRegistered([dir], () => act(dir, makeApp()));
   } finally {
     await removeTempTree(dir);
@@ -369,15 +378,15 @@ describe('GET /api/workflows', () => {
     ]);
   });
 
-  test('returns recommended filtered to discovered names in declared order, or [] when none are declared', async () => {
-    const app = makeApp();
-    mockLoadRepoConfig.mockResolvedValueOnce({});
-    const none = (await (await app.request(`/api/workflows${inDefault}`)).json()) as {
-      recommended: string[];
+  test('returns recommended filtered to listed names in declared order, or [] when none are declared', async () => {
+    const recommended = async (app: OpenAPIHono, query: string): Promise<string[]> => {
+      const response = await app.request(`/api/workflows${query}`);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { recommended: string[] }).recommended;
     };
-    expect(none.recommended).toEqual([]);
+    expect(await recommended(makeApp(), inDefault)).toEqual([]);
 
-    // recommendedWorkflows references two discovered workflows (in a non-discovery order)
+    // recommendedWorkflows references two listed workflows (in a non-discovery order)
     // plus one stale name that must be filtered out.
     mockDiscoverWorkflows.mockResolvedValueOnce({
       workflows: [
@@ -387,15 +396,12 @@ describe('GET /api/workflows', () => {
       ],
       errors: [],
     });
-    mockLoadRepoConfig.mockResolvedValueOnce({
-      recommendedWorkflows: ['fix', 'stale-name', 'plan'],
-    });
-    const response = await app.request(`/api/workflows${inDefault}`);
-    expect(response.status).toBe(200);
-    expect(((await response.json()) as { recommended: string[] }).recommended).toEqual([
-      'fix',
-      'plan',
-    ]);
+    await withProject(
+      { '.archon/config.yaml': 'recommendedWorkflows: [fix, stale-name, plan]\n' },
+      async (dir, app) => {
+        expect(await recommended(app, `?cwd=${encodeURIComponent(dir)}`)).toEqual(['fix', 'plan']);
+      }
+    );
   });
 
   // #2213 — discovery records the keys the engine dropped; the console reads
@@ -448,24 +454,6 @@ test('no route reads, saves or deletes a workflow by name, served or published',
   expect(doc.paths['/api/workflows']).toBeDefined();
   expect(doc.paths['/api/workflows/{name}']).toBeUndefined();
 });
-
-function gitRepo(dir: string): void {
-  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { stdio: 'ignore' });
-  git('init', '-q');
-  git(
-    '-c',
-    'user.name=t',
-    '-c',
-    'user.email=t@t',
-    '-c',
-    'commit.gpgsign=false',
-    'commit',
-    '-q',
-    '--allow-empty',
-    '-m',
-    'init'
-  );
-}
 
 const X_WORKFLOW = 'name: x\ndescription: d\nnodes:\n  - id: a\n    bash: "true"\n';
 
@@ -578,9 +566,29 @@ describe('cwd resolution', () => {
     await withProject(
       { 'sub/.keep': '', '.archon/workflows/x.yaml': X_WORKFLOW },
       async (dir, app) => {
-        gitRepo(dir);
         const sub = encodeURIComponent(join(dir, 'sub'));
         expect(await listed(app, sub)).toContainEqual({ name: 'x', source: 'project' });
+      }
+    );
+  });
+
+  test('a workflow committed only on the branch of the checkout is named apart, not listed', async () => {
+    await withProject(
+      { '.archon/config.yaml': 'worktree: {baseBranch: base}\n' },
+      async (dir, app) => {
+        git(dir, 'branch', 'base');
+        await mkdir(join(dir, '.archon/workflows'));
+        await writeFile(join(dir, '.archon/workflows/x.yaml'), X_WORKFLOW);
+        git(dir, 'add', '.archon/workflows');
+        git(dir, 'commit', '-q', '-m', 'x');
+
+        const response = await app.request(`/api/workflows?cwd=${encodeURIComponent(dir)}`);
+        const list = workflowListResponseSchema.parse(await response.json());
+        expect(list.workflows.map(entry => entry.workflow.name)).not.toContain('x');
+        expect(list.notStartable).toEqual([
+          { name: 'x', reason: 'branch_only', message: expect.any(String) },
+        ]);
+        expect(list.definitions).toMatchObject({ base: 'base', remote: null, fetchedAt: null });
       }
     );
   });
@@ -590,8 +598,7 @@ describe('cwd resolution', () => {
     try {
       // The workflow is not committed, so only the project root holds it.
       await withProject({ '.archon/workflows/x.yaml': X_WORKFLOW }, async (dir, app) => {
-        gitRepo(dir);
-        execFileSync('git', ['-C', dir, 'worktree', 'add', '-q', worktree], { stdio: 'ignore' });
+        git(dir, 'worktree', 'add', '-q', worktree);
         const cwd = encodeURIComponent(worktree);
         expect(await listed(app, cwd)).toContainEqual({ name: 'x', source: 'project' });
       });
@@ -617,6 +624,7 @@ describe('cwd resolution', () => {
     async () => {
       // /var is a symlink to /private/var on macOS; the project is stored by its real path.
       const dir = await mkdtemp('/private/var/tmp/archon-wf-api-alias-');
+      gitRepo(dir);
       try {
         await withRegistered([dir], async () => {
           const app = makeApp();

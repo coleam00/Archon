@@ -58,12 +58,13 @@ Nodes that do not depend on each other run in parallel, [layer by layer](/guides
 
 | Command | Reads |
 |---|---|
-| `archon workflow run` | The project's base branch, fetched now, with the uncommitted files of the registered checkout on top. Commits that exist only on your local branch do not count. |
+| `archon workflow run` | The project's base branch, fetched now, with the uncommitted files of the registered checkout on top. Commits only on your local branch do not count. |
 | `archon workflow dry-run` | The same, for the directory you run it in |
+| `archon workflow list`, console, chat | The same as `run`, with the base as last fetched |
 | `archon validate workflows`, `archon workflow test` | The directory you run it in, as it is |
 | `archon workflow try --source <dir>` | That directory, as it is |
 
-A run that works in place, such as one in a folder project or with `worktree.enabled: false`, reads the checkout as it is. Every run copies its workflow files when it starts, so later edits do not change it, also not when you resume it.
+A run in place (a folder project, or `worktree.enabled: false`) reads the checkout as it is. A run copies its files when it starts, so later edits change neither it nor its resume.
 
 ## Workflow fields
 

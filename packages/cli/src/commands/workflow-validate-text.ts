@@ -60,13 +60,18 @@ export function unknownWorkflowText({
   ].join('\n');
 }
 
+/** How many definition files are uncommitted, as every command that reads them says it. */
+export function uncommittedFilesText(files: readonly unknown[]): string {
+  return `${String(files.length)} uncommitted definition file${files.length === 1 ? '' : 's'}`;
+}
+
 /** Which files were checked, when they are in git: the commit, and the uncommitted files on it. */
 function checkedLines({ commit, uncommitted, problem }: WorkflowCheckReport['checked']): string[] {
   if (commit === null) return problem === undefined ? [] : [`Checked: ${problem}`];
   const files =
     uncommitted === null
       ? (problem ?? 'its uncommitted files could not be read')
-      : `${String(uncommitted.length)} uncommitted definition file${uncommitted.length === 1 ? '' : 's'}`;
+      : uncommittedFilesText(uncommitted);
   return [`Checked: commit ${commit.slice(0, 12)}, ${files}`];
 }
 

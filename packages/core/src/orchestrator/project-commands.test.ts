@@ -605,7 +605,7 @@ describe('chat adapter project selection and capability transport', () => {
         expect(buildOrchestratorSystemAppend).toHaveBeenLastCalledWith(
           expect.objectContaining({ codebase_id: project.id }),
           [project],
-          expect.any(Array),
+          expect.anything(),
           nativeTools ? 'tools' : 'cli',
           { member: false, mayAdmin: true }
         );
