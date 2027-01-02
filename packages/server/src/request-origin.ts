@@ -22,8 +22,8 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { cors } from 'hono/cors';
 import { publicUrl } from '@archon/paths/public-url';
-import { isOAuthProviderPath } from './auth/mcp-oauth';
-import { bearerOf, isMcpPath } from './routes/api-request-auth';
+import { isMcpLoginFreePath } from './auth/mcp-login-free-paths';
+import { bearerOf } from './routes/api-request-auth';
 import { apiError } from './routes/api-route-kit';
 import { getLog } from './server-log';
 
@@ -116,13 +116,7 @@ function refusalOf(c: Context, allowed: readonly string[]): Refused | undefined 
  * use whatever name they were given.
  */
 function isOpenPath(path: string): boolean {
-  return (
-    isMcpPath(path) ||
-    isOAuthProviderPath(path) ||
-    path.startsWith('/.well-known/oauth-') ||
-    path.startsWith('/webhooks/') ||
-    path === '/api/health'
-  );
+  return isMcpLoginFreePath(path) || path.startsWith('/webhooks/') || path === '/api/health';
 }
 
 /** Put the check, and CORS for the origins it allows, in front of every route added after it. */

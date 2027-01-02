@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseEnv } from 'node:util';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { MCP_LOGIN_FREE_PATHS } from '../packages/server/src/auth/mcp-login-free-paths';
 
 const trackTempRoot = trackTempRoots();
 
@@ -22,19 +23,6 @@ if (process.env.CI && process.platform === 'linux') {
     expect(composeAvailable).toBe(true);
   });
 }
-
-/**
- * The paths Archon authenticates itself, so Caddy's logins must let them through: /mcp, and the
- * OAuth discovery documents and provider endpoints (packages/server/src/auth/mcp-oauth.ts,
- * `forMcpOAuth`). The public handle and the Basic Auth exemption must both list exactly these.
- */
-const ARCHON_GUARDED = [
-  '/mcp',
-  '/mcp/*',
-  '/.well-known/oauth-protected-resource/mcp',
-  '/.well-known/oauth-authorization-server/api/auth',
-  '/api/auth/oauth2/*',
-];
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -131,12 +119,13 @@ test.skipIf(!caddyBinary || !composeAvailable)(
         // with its own Bearer challenge and discovery documents, past either login.
         expect(adapted).toContainEqual(
           expect.objectContaining({
-            match: [{ not: [{ path: ['/webhooks/*', '/api/health', ...ARCHON_GUARDED] }] }],
+            match: [{ not: [{ path: ['/webhooks/*', '/api/health', ...MCP_LOGIN_FREE_PATHS] }] }],
             handle: authentication,
           })
         );
         const mcp = adapted.find(
-          value => JSON.stringify(value.match) === JSON.stringify([{ path: ARCHON_GUARDED }])
+          value =>
+            JSON.stringify(value.match) === JSON.stringify([{ path: [...MCP_LOGIN_FREE_PATHS] }])
         );
         expect(mcp, source.pathname).toBeDefined();
         const mcpHandlers = objects(mcp?.handle);
@@ -203,3 +192,27 @@ test.skipIf(!composeAvailable)(
     expect(refused.stderr).toContain('AUTH_PASSWORD_HASH was removed');
   }
 );
+
+test("Caddyfile.example and the public-address guide let through exactly the server's login-free MCP paths", () => {
+  const caddyfile = readFileSync(new URL('../Caddyfile.example', import.meta.url), 'utf8');
+  const pathsAfter = (matcher: string): string[] => {
+    const line = caddyfile.split('\n').find(l => l.trim().startsWith(matcher));
+    return line === undefined ? [] : line.trim().slice(matcher.length).trim().split(/\s+/);
+  };
+  const guide = readFileSync(
+    new URL('../packages/docs-web/src/content/docs/deployment/public-url.md', import.meta.url),
+    'utf8'
+  );
+  const row = guide.split('\n').find(l => l.startsWith('| `/mcp`'));
+  const cell = row?.split('|')[1] ?? '';
+  // One comparison, so a path added in the server alone names every copy that lacks it.
+  expect({
+    'Caddyfile.example @mcp': pathsAfter('@mcp path'),
+    'Caddyfile.example @protected': pathsAfter('@protected not path'),
+    'deployment/public-url.md': [...cell.matchAll(/`([^`]+)`/g)].map(match => match[1]),
+  }).toEqual({
+    'Caddyfile.example @mcp': [...MCP_LOGIN_FREE_PATHS],
+    'Caddyfile.example @protected': ['/webhooks/*', '/api/health', ...MCP_LOGIN_FREE_PATHS],
+    'deployment/public-url.md': [...MCP_LOGIN_FREE_PATHS],
+  });
+});
