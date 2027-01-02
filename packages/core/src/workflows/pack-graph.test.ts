@@ -1,12 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { providerRegistry } from '@archon/providers';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { readPackGraph } from './pack-graph';
 
+registerBuiltinProviders();
 const track = trackTempRoots();
 
 const stage = (name: string) => `name: ${name}
@@ -29,6 +32,7 @@ function trigger(
     from?: string;
     to?: string;
     discoveryCwd?: string;
+    configSource?: string;
     inputs?: unknown;
     linked?: unknown;
   } = {}
@@ -49,6 +53,7 @@ function trigger(
         inputs: {},
         isolation: { kind: 'default' },
         ...(fields.discoveryCwd === undefined ? {} : { discoveryCwd: fields.discoveryCwd }),
+        ...(fields.configSource === undefined ? {} : { configSource: fields.configSource }),
       },
     },
     on: {
@@ -89,6 +94,8 @@ async function fixture(packIn: 'project' | 'source') {
     projectOf: async () => null,
     githubDeps: () => ({ store: { getCodebase: async () => null } }),
     triggersDirectory: () => triggers,
+    eventsDirectory: () => join(root, 'events'),
+    providers: providerRegistry,
     projectKeyOf: async (cwd: string) => (cwd === project ? 'acme/widgets' : 'acme/other'),
   };
   return { root, project, source, pack, write, deps };
@@ -336,5 +343,87 @@ describe('readPackGraph', () => {
         declared: { binding: 'next', problems: [expect.stringContaining("'chain-b'")] },
       },
     ]);
+  });
+
+  test('each rule that starts a stage says which model its roles run on, and what set it, as the files are now', async () => {
+    const { root, project, pack, write, deps } = await fixture('project');
+    await writeFile(
+      join(pack, 'chain-b', 'chain-b.yaml'),
+      "name: chain-b\ndescription: b\nnodes:\n  - id: work\n    prompt: Do it.\n    model: ['@builder', large]\n"
+    );
+    const runConfig = async (name: string, model: string) => {
+      const path = join(root, `${name}.yaml`);
+      await writeFile(path, `aliases:\n  '@builder': { provider: claude, model: ${model} }\n`);
+      return path;
+    };
+    const one = await runConfig('one', 'model-one');
+    const two = await runConfig('two', 'model-two');
+    await write('one', trigger('one', project, { configSource: one }));
+    const { on: _, ...fired } = trigger('two', project, { configSource: two });
+    await write('two', fired);
+    await write('elsewhere', trigger('elsewhere', root, { configSource: one }));
+    const events = join(root, 'events');
+    for (const kind of ['sources', 'bindings'])
+      await mkdir(join(events, kind), { recursive: true });
+    const event = (name: string, binding: unknown) =>
+      writeFile(
+        join(events, 'bindings', `${name}.json`),
+        JSON.stringify({ version: 1, sourceInstanceId: 'hooks', binding })
+      );
+    await writeFile(
+      join(events, 'sources', 'hooks.json'),
+      JSON.stringify({ version: 1, sourceInstanceId: 'hooks', module: 'x', config: {} })
+    );
+    await event('labelled', { ...trigger('labelled', project).binding, selector: {} });
+    await event('other-shape', { bindingId: 'other-shape', starts: 'chain-b' });
+
+    const read = async () => {
+      const { rules } = await readPackGraph(project, 'chain', deps);
+      return Object.fromEntries(
+        rules.map(({ rule, configSource, roles, problems }) => [
+          rule,
+          problems.length > 0 ? 'refused' : [configSource, ...roles.map(role => role.resolution)],
+        ])
+      );
+    };
+    const byRun = (model: string) => ({
+      provider: 'claude',
+      model,
+      uses: '@builder',
+      setBy: 'run' as const,
+    });
+    const labelled = [
+      null,
+      { provider: 'claude', model: 'opus', uses: 'large', setBy: 'built-in' as const },
+    ];
+
+    expect(await read()).toEqual({
+      one: [one, byRun('model-one')],
+      two: [two, byRun('model-two')],
+      labelled,
+    });
+
+    await runConfig('one', 'model-three');
+    await rm(two);
+    expect(await read()).toEqual({
+      one: [one, byRun('model-three')],
+      two: 'refused',
+      labelled,
+    });
+  });
+
+  test('two files that share a source start nothing, so neither is a rule', async () => {
+    const { project, write, deps } = await fixture('project');
+    const { on, ...file } = trigger('same', project);
+    const clock = { at: '09:00', days: 'daily', timeZone: 'UTC' };
+    await write('ended-one', { ...file, on });
+    await write('ended-two', { ...file, on });
+    await write('clock-one', { ...file, clock });
+    await write('clock-two', { ...file, clock });
+    await write('alone', trigger('alone', project));
+
+    const { rules } = await readPackGraph(project, 'chain', deps);
+
+    expect(rules.map(({ rule }) => rule)).toEqual(['alone']);
   });
 });

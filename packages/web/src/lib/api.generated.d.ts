@@ -10334,7 +10334,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A pack's stages, outcomes and run-ended arrows, each active or declared */
+    /** A pack's stages, outcomes and run-ended arrows, and the model each role runs on for each registered rule */
     get: {
       parameters: {
         query: {
@@ -31286,8 +31286,8 @@ export interface components {
         workflow: string;
         entry: boolean;
         roles: {
-          role: string;
-          fallback: string;
+          names: string[];
+          fallback: string | null;
         }[];
         inFlow: boolean;
         returns: string | null;
@@ -31538,6 +31538,30 @@ export interface components {
             installed: unknown;
           }
       )[];
+      rules: {
+        rule: string;
+        file: string;
+        starts: string;
+        configSource: string | null;
+        runAsUserId: string;
+        roles: {
+          names: string[];
+          fallback: string | null;
+          resolution:
+            | {
+                provider: string;
+                model: string;
+                uses: string;
+                /** @enum {string|null} */
+                setBy: 'built-in' | 'install' | 'project' | 'user' | 'run' | null;
+              }
+            | {
+                problem: string;
+              };
+        }[];
+        problems: string[];
+      }[];
+      timerRulesRead: boolean;
       fanOutBlocks: {
         workflow: string;
         nodes: {

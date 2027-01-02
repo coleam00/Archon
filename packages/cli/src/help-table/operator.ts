@@ -406,9 +406,9 @@ export const operatorHelp: HelpGroup = {
       subcommand: 'graph',
       spec: 'pack graph <pack> [--json]',
       description:
-        "Show a pack's stages, their outcomes and the run-ended and asks-settled arrows between them,\neach active in this install or declared and inactive",
+        "Show a pack's stages, their outcomes and the run-ended and asks-settled arrows between them,\neach active in this install or declared and inactive, and which model each role of a stage runs\non for the registered rules that start it, with where that was set",
       prints:
-        'the stages, groups, arrows and what did not load;\nwith --json, the same as one JSON document',
+        'the stages, groups, arrows, role models and what did not load;\nwith --json, the same as one JSON document',
       scopedFlags: [
         {
           spec: '--workflow-source <dir>',
