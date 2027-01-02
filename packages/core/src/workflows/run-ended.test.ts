@@ -18,7 +18,6 @@ import {
   launchProjectKey,
   readOnBindings,
   readStartFiles,
-  readTriggerFileHosts,
   rebuiltStart,
   startRevision,
   triggerRevision,
@@ -26,7 +25,7 @@ import {
 } from './run-ended';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 import { runEndedStops } from './run-ended-stops';
-import { readUnknownTriggerKeys } from './trigger-files';
+import { readUnknownTriggerKeys, readTriggerFileHosts } from './trigger-files';
 
 const track = trackTempRoots();
 

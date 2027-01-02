@@ -7,7 +7,13 @@
  * calls it.
  */
 import { randomUUID } from 'node:crypto';
-import { remoteHost, remoteWithoutCredentials, sameRepo, type RepoRef } from '@archon/forge';
+import {
+  remoteHost,
+  remoteWithoutCredentials,
+  sameRepo,
+  sshRemotePort,
+  type RepoRef,
+} from '@archon/forge';
 import {
   repoCredentialSource,
   unsupportedOpRemedy,
@@ -22,7 +28,6 @@ import {
   type ForgePrRecord,
 } from '@archon/forge/operations';
 import { GITHUB_COM_HOST } from '@archon/git';
-import { parseGitRemote } from '@archon/paths/git-remote';
 import {
   readPullRequestState,
   viewPullRequestOfHead,
@@ -168,15 +173,13 @@ function unservedGithub(
 ): Failed | undefined {
   const github = githubHostOfRemote(remote, env);
   if (github === undefined) return undefined;
-  const host = remoteHost(remote) ?? github;
+  const ssh = sshRemotePort(remote);
+  const host = ssh?.isDefault ? ssh.host : (remoteHost(remote) ?? github);
   const plugin = discovery.plugins.find(({ metadata }) => metadata.forge === 'github');
-  const parsed = parseGitRemote(remote);
-  // An SSH port is not the port the forge answers on, and github.com has one address, so a
+  // Another SSH port is not the port the forge answers on, and github.com has one address, so a
   // mapped host would not reach the API.
   const unmappable =
-    github === GITHUB_COM_HOST.host
-      ? host !== github
-      : parsed.kind === 'git' && parsed.remote.form === 'ssh' && parsed.remote.port !== undefined;
+    github === GITHUB_COM_HOST.host ? host !== github : ssh !== undefined && !ssh.isDefault;
   let remedy: string;
   if (!plugin) remedy = `Install the GitHub plugin: \`archon plugin add ${GITHUB_FORGE_PLUGIN}\``;
   else if (unmappable)

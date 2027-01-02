@@ -412,7 +412,8 @@ test.each([
 test.each([
   ['git@ghe.test:acme/app.git', 'Map ghe.test to the plugin pulls under `forge.hosts`'],
   ['ssh://git@ghe.test:2222/acme/app.git', 'an SSH remote on it without a port'],
-  ['ssh://git@github.com:22/acme/app.git', 'Use an HTTPS remote on github.com'],
+  ['ssh://git@github.com:22/acme/app.git', 'Map github.com to the plugin pulls'],
+  ['ssh://git@github.com:2222/acme/app.git', 'Use an HTTPS remote on github.com'],
   ['https://www.github.com/acme/app.git', 'Use an HTTPS remote on github.com'],
 ])(
   'a GitHub remote the installed plugin does not claim says what to change: %s',
@@ -426,6 +427,17 @@ test.each([
 test('a plain Git server has no forge, with or without the GitHub plugin', async () => {
   for (const served of [undefined, plugin])
     expect(await unclaimed('git@git.test:acme/app.git', served)).toEqual({ state: 'no_forge' });
+});
+
+test('a remote with an SSH port on a host a plugin serves is a failure, so Git alone does not decide', async () => {
+  const served = access(
+    { plugin: null, response: refused('forge_error') },
+    { dispatch: request => dispatchForge(request, { discovery, env: {} }) }
+  );
+  const remote = 'ssh://git@forge.test:2222/acme/app.git';
+  expect(await served.openBranch()({ ...topic, remote })).toMatchObject({
+    failure: { kind: 'no_plugin_for_host' },
+  });
 });
 
 test('a remote that holds a token reaches the plugin without it', async () => {
