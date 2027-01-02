@@ -96,16 +96,22 @@ export function toApiMessage(row: MessageRow): ApiMessage {
 
 /**
  * An event with what the console cannot work out, because it cannot import the engine: what its
- * cost measures, and an operator's message in words.
+ * cost measures, and an operator's message in words. `leftByRunEnd` is the run's
+ * `messagesLeftByRunEnd`.
  */
-export function toApiWorkflowEvent(event: WorkflowEventRow): ApiWorkflowEvent {
+export function toApiWorkflowEvent(
+  event: WorkflowEventRow,
+  leftByRunEnd: ReadonlySet<string>
+): ApiWorkflowEvent {
   if (typeof event.data.cost_usd === 'number')
     return { ...event, cost_scope: nodeCostScope(event.data) };
   if (event.event_type !== 'operator_message' || event.step_name === null) return event;
   const { data } = operatorMessageEventDataSchema.safeParse(event.data);
-  return data === undefined
-    ? event
-    : { ...event, operator_message: describeOperatorMessage(event.step_name, data) };
+  if (data === undefined) return event;
+  const standing = leftByRunEnd.has(data.messageId)
+    ? { ...data, state: 'run_ended' as const }
+    : data;
+  return { ...event, operator_message: describeOperatorMessage(event.step_name, standing) };
 }
 
 function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {

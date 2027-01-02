@@ -578,6 +578,40 @@ export function runGetConformance(host: ConformanceHost): void {
       ]);
     });
 
+    test('a message the run ended without handing over was not delivered; one handed over stays delivered', async () => {
+      const id = await running();
+      const message = (messageId: string) => ({
+        messageId,
+        attemptId: 'attempt-1',
+        text: 'Skip the slow suite.',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      });
+      for (const data of [
+        { ...message('m1'), state: 'requested' },
+        { ...message('m1'), state: 'delivered', provider: 'codex' },
+        { ...message('m2'), state: 'requested' },
+      ])
+        await host.store.persistWorkflowEvent({
+          workflow_run_id: id,
+          event_type: 'operator_message',
+          step_name: 'review',
+          data,
+        });
+      await host.store.cancelWorkflowRun(id);
+      expect((await get(id)).operatorMessages).toMatchObject([
+        { messageId: 'm1', state: 'delivered', reason: null },
+        {
+          messageId: 'm2',
+          state: 'not_delivered',
+          reason: 'run_ended',
+          settledAt: expect.any(String),
+        },
+      ]);
+    });
+
     test('names the Archons that ran it and its installed pack from the row alone', async () => {
       const id = await running();
       const start = { version: '0.1.0', at: ago(2), on: 'start' };

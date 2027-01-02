@@ -193,12 +193,18 @@ export type UndeliveredOperatorMessage = Extract<
   { state: 'not_delivered' }
 >;
 
-/** One line naming what an `operator_message` record says, without the message's text. */
-export function describeOperatorMessage(step: string, data: OperatorMessageEventData): string {
-  const where =
-    data.state !== 'requested' && data.iteration !== undefined
-      ? `${step} iteration ${String(data.iteration)}`
-      : step;
+/**
+ * An `operator_message` record as it is told. `run_ended` is what a read makes of a request
+ * without an outcome in a run that has ended (`messagesLeftByRunEnd`); no row holds it.
+ */
+export type OperatorMessageStanding =
+  OperatorMessageEventData | (OperatorMessage & { state: 'run_ended' });
+
+/** One line naming what became of an operator's message, without the message's text. */
+export function describeOperatorMessage(step: string, data: OperatorMessageStanding): string {
+  const iteration =
+    data.state === 'delivered' || data.state === 'not_delivered' ? data.iteration : undefined;
+  const where = iteration === undefined ? step : `${step} iteration ${String(iteration)}`;
   const from =
     data.fromRun === null ? '' : ` from node ${data.fromRun.nodePath} of run ${data.fromRun.runId}`;
   const message = `[${where}] message from ${claimHolderText(data.by, data.byProof)} via ${data.via}${from}`;
@@ -209,6 +215,8 @@ export function describeOperatorMessage(step: string, data: OperatorMessageEvent
       return `${message}, handed to the agent`;
     case 'not_delivered':
       return `${message}, not handed over: ${undeliveredText(data)}`;
+    case 'run_ended':
+      return `${message}, not handed over: the run ended and no handover was recorded`;
   }
 }
 

@@ -214,7 +214,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
       ...checkoutHandoffs(run),
     },
     notices: readWorkflowNotices(events),
-    operatorMessages: shownOperatorMessages(events),
+    operatorMessages: shownOperatorMessages(run, events),
     ignoredKeys: readIgnoredKeys(events),
     archonBuilds: readArchonBuilds(run.metadata).map(build => ({
       ...build,

@@ -1323,6 +1323,43 @@ describe('GET /api/workflows/runs/:runId', () => {
       expect(body.events[0]?.operator_message).toContain(part);
   });
 
+  test('serves a message that an ended run left without an outcome as not handed over', async () => {
+    const message = (messageId: string) => ({
+      messageId,
+      attemptId: 'a1',
+      text: 'Skip the slow suite.',
+      via: 'cli' as const,
+      by: null,
+      byProof: null,
+      fromRun: null,
+    });
+    const handedOver = { ...message('m1'), state: 'requested' } as const;
+    const delivered = { ...message('m1'), state: 'delivered', provider: 'codex' } as const;
+    const waiting = { ...message('m2'), state: 'requested' } as const;
+    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
+    mockListWorkflowEvents.mockImplementationOnce(async () =>
+      [handedOver, delivered, waiting].map((data, index) => ({
+        id: `event-${index}`,
+        workflow_run_id: MOCK_FAILED_RUN.id,
+        event_type: 'operator_message',
+        step_index: null,
+        step_name: 'review',
+        data,
+        created_at: NOW_DATE.toISOString(),
+      }))
+    );
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${MOCK_FAILED_RUN.id}`);
+    const body = (await response.json()) as { events: { operator_message?: string }[] };
+    const left = describeOperatorMessage('review', { ...waiting, state: 'run_ended' });
+    expect(left).not.toBe(describeOperatorMessage('review', waiting));
+    expect(body.events.map(event => event.operator_message)).toEqual([
+      describeOperatorMessage('review', handedOver),
+      describeOperatorMessage('review', delivered),
+      left,
+    ]);
+  });
+
   test('does not disguise an event query failure as an absent terminal record', async () => {
     mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
     mockListWorkflowEvents.mockRejectedValueOnce(new Error('storage unavailable'));
