@@ -158,7 +158,7 @@ A run that pauses at a question, a time or an event gives its slot back and keep
 
 `overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that nothing holds but a provider's usage limit or the [items limit](/reference/capacity/#limit-the-items-in-work) is kept under both.
 
-Queued starts on an item with priority go first, in the order of a list you can [read and change](/reference/capacity/#which-start-goes-next): `archon item priority-set --project <project> --item <key> [--before <key>]`. None takes a slot from a running run.
+Queued starts on an item with priority go first, in the order of a list you can [read and change](/reference/capacity/#which-start-goes-next). None takes a slot from a running run.
 
 To limit all runs of the install, see [capacity](/reference/capacity/).
 
@@ -200,7 +200,7 @@ archon item priority-set --project my-app --item issue-41 --before issue-42
 archon hold set --project my-app --item issue-42 --until-item issue-41
 ```
 
-Leave out `--before` when `issue-42` has no priority. The first command also makes `issue-41` known to Archon, which the hold needs.
+Leave out `--before` when `issue-42` has no priority. The first command also makes `issue-41` known to Archon.
 
 - A stage can set it in a `bash:` node and end. Its next start waits, then goes on in the same checkout.
 - Archon must know the awaited item. If it does not, give it a title or priority first.

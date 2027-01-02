@@ -6,10 +6,10 @@
  *
  * It also owns the order of the start queue: starts on an item with priority in the order of the
  * list, then starts on an item already underway on the resource (`underwayOn`), then the rest;
- * starts of equal rank go oldest first. Every query that orders or compares start requests ranks them through `queueRankSql`, and
- * admission compares the ranks it gives, so the drain, a new start's place and every report of
- * what is ahead agree. `queue_position` on the requests is never rewritten, so an older binary
- * sharing the database still admits in its own order.
+ * starts of equal rank go oldest first. Every query that orders or compares start requests ranks
+ * them through `queueRankSql`, and admission compares the ranks it gives, so the drain, a new
+ * start's place and every report of what is ahead agree. `queue_position` on the requests is never
+ * rewritten, so an older binary sharing the database still admits in its own order.
  */
 import type {
   ItemPriority,
