@@ -19,20 +19,20 @@ import {
   buildStallNoticeBlocks,
   parseNoticeAction,
 } from './blocks';
-import { SlackAdapter, splitConversationId, type SlackMessageRef } from './adapter';
-import { resolutionNote } from './workflow-bridge';
+import {
+  SlackAdapter,
+  controlOrigin,
+  splitConversationId,
+  type ControlOrigin,
+  type SlackMessageRef,
+} from './adapter';
+import { refusalText, resolutionNote } from './workflow-bridge';
 import { logFailure } from './log';
 
 const UNUSABLE_CONTROL =
   ':warning: This control could not be read. Answer in the Archon web console.';
 
 type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
-
-/** Where a notice control was used: the notice message, when Slack names it, and who acted. */
-interface Origin {
-  user: string;
-  notice?: SlackMessageRef;
-}
 
 /**
  * Renders attention notices on configured routes and sends their answers to the host.
@@ -122,22 +122,20 @@ export class SlackAttentionNotices {
   ): Promise<void> {
     // A menu change only updates Slack's state; Submit reads the selection.
     if (action.action_id === NOTICE_PICK || action.type !== 'button') return;
-    const notice =
-      body.channel && body.message ? { channel: body.channel.id, ts: body.message.ts } : undefined;
-    const origin: Origin = { user: body.user.id, notice };
+    const origin = controlOrigin(body);
     if (action.action_id === NOTICE_COMPOSE) {
       if (!parseNoticeAction(action.value, origin.user)) {
-        await this.ephemeral(origin, UNUSABLE_CONTROL);
+        await this.adapter.tellMember(origin, UNUSABLE_CONTROL);
         return;
       }
       try {
         await this.adapter.getApp().client.views.open({
           trigger_id: body.trigger_id,
-          view: buildComposeView(JSON.stringify({ value: action.value, notice })),
+          view: buildComposeView(JSON.stringify({ value: action.value, notice: origin.message })),
         });
       } catch (error) {
         logFailure('attention.compose_open_failed', error);
-        await this.ephemeral(
+        await this.adapter.tellMember(
           origin,
           ':warning: Could not open the answer form. Answer in the Archon web console.'
         );
@@ -146,7 +144,7 @@ export class SlackAttentionNotices {
     }
     const runAction = parseNoticeAction(action.value, origin.user);
     if (!runAction) {
-      await this.ephemeral(origin, UNUSABLE_CONTROL);
+      await this.adapter.tellMember(origin, UNUSABLE_CONTROL);
       return;
     }
     if (action.action_id === NOTICE_SUBMIT && runAction.action === 'answer') {
@@ -162,37 +160,32 @@ export class SlackAttentionNotices {
     values: ViewSubmitAction['view']['state']['values']
   ): Promise<void> {
     const { value, notice } = parseComposeMetadata(metadata);
+    const origin: ControlOrigin = { user, message: notice };
     const runAction = parseNoticeAction(value, user);
     const text = values[NOTICE_COMPOSE]?.[NOTICE_COMPOSE]?.value ?? '';
     if (runAction?.action !== 'answer') {
-      await this.ephemeral({ user, notice }, UNUSABLE_CONTROL);
+      await this.adapter.tellMember(origin, UNUSABLE_CONTROL);
       return;
     }
     runAction.text = text;
-    await this.dispatch(runAction, { user, notice });
+    await this.dispatch(runAction, origin);
   }
 
-  private async dispatch(action: ChatRunAction, origin: Origin): Promise<void> {
+  private async dispatch(action: ChatRunAction, origin: ControlOrigin): Promise<void> {
     try {
       const response = await this.ctx.runAction(action);
       switch (response.status) {
         case 'rejected':
           return;
         case 'forbidden':
-          await this.ephemeral(origin, response.message);
-          return;
         case 'refused':
-          await this.reply(
-            origin,
-            `:warning: ${response.message}` +
-              (response.abandonHint ? `\n${response.abandonHint}` : '')
-          );
+          await this.adapter.tellMember(origin, refusalText(response));
           return;
         case 'done': {
-          if (!origin.notice) return;
+          if (!origin.message) return;
           const note = resolutionNote(response.result);
           await this.settle(
-            origin.notice,
+            origin.message,
             action.action === 'answer' ? undefined : action.runId,
             `${settledVerb(action, response.result)} by <@${origin.user}>${note ? ` (${note})` : ''}`
           );
@@ -226,38 +219,27 @@ export class SlackAttentionNotices {
     }
   }
 
-  private async reply(origin: Origin, text: string): Promise<void> {
-    if (!origin.notice) {
-      await this.ephemeral(origin, text);
+  private async reply(origin: ControlOrigin, text: string): Promise<void> {
+    if (!origin.message) {
+      await this.adapter.tellMember(origin, text);
       return;
     }
     try {
       await this.adapter.getApp().client.chat.postMessage({
-        channel: origin.notice.channel,
-        thread_ts: origin.notice.ts,
+        channel: origin.message.channel,
+        thread_ts: origin.message.ts,
         text,
       });
     } catch (error) {
       logFailure('attention.reply_failed', error);
     }
   }
-
-  private async ephemeral(origin: Origin, text: string): Promise<void> {
-    if (!origin.notice) {
-      logFailure('attention.no_target', new Error('Slack rendering unavailable'));
-      return;
-    }
-    try {
-      await this.adapter
-        .getApp()
-        .client.chat.postEphemeral({ channel: origin.notice.channel, user: origin.user, text });
-    } catch (error) {
-      logFailure('attention.ephemeral_failed', error);
-    }
-  }
 }
 
-function parseComposeMetadata(metadata: string): { value?: string; notice?: SlackMessageRef } {
+function parseComposeMetadata(metadata: string): {
+  value?: string;
+  notice?: ControlOrigin['message'];
+} {
   try {
     const raw: unknown = JSON.parse(metadata);
     if (typeof raw !== 'object' || raw === null) return {};
@@ -270,7 +252,14 @@ function parseComposeMetadata(metadata: string): { value?: string; notice?: Slac
       typeof raw.notice.channel === 'string' &&
       'ts' in raw.notice &&
       typeof raw.notice.ts === 'string'
-        ? { channel: raw.notice.channel, ts: raw.notice.ts }
+        ? {
+            channel: raw.notice.channel,
+            ts: raw.notice.ts,
+            threadTs:
+              'threadTs' in raw.notice && typeof raw.notice.threadTs === 'string'
+                ? raw.notice.threadTs
+                : undefined,
+          }
         : undefined;
     return { value, notice };
   } catch {

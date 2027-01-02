@@ -71,7 +71,8 @@ function button(label: string): types.Button {
 async function click(
   control: types.Button,
   state?: BlockAction['state'],
-  user = 'U1'
+  user = 'U1',
+  message: { ts: string; thread_ts?: string } = { ts: 'msg-1' }
 ): Promise<void> {
   const handler = slack.actions.find(entry => entry.pattern.test(control.action_id ?? ''));
   if (!handler) throw new Error('missing action handler');
@@ -80,7 +81,7 @@ async function click(
     body: {
       user: { id: user },
       channel: { id: 'C9' },
-      message: { ts: 'msg-1' },
+      message,
       trigger_id: 'trigger',
       state,
     } as BlockAction,
@@ -179,15 +180,23 @@ test('Other opens the answer form and sends its text with the choice', async () 
   });
 });
 
-test('an empty Other reaches the host, whose refusal is shown and leaves the notice open', async () => {
+test('an empty Other in a thread reaches the host, whose refusal only the member sees there', async () => {
   await notify({ ...wait('select', [{ id: 'eu' }]), other: { id: 'other', label: 'Other' } });
-  await click(button('Other'));
+  await click(button('Other'), undefined, 'U1', { ts: 'msg-1', thread_ts: '100.1' });
   // Slack blocks an empty submit of an input that is not optional.
   expect(slack.opened.at(-1)?.view.blocks).toMatchObject([{ type: 'input', optional: true }]);
   runAction.mockResolvedValueOnce({ status: 'refused', message: 'the host says why' });
   await submit('');
   expect(sent()).toMatchObject({ choose: ['other'], text: '' });
-  expect(JSON.stringify(slack.posts.at(-1))).toContain('the host says why');
+  expect(slack.ephemerals).toEqual([
+    expect.objectContaining({
+      channel: 'C9',
+      user: 'U1',
+      thread_ts: '100.1',
+      text: expect.stringContaining('the host says why'),
+    }),
+  ]);
+  expect(slack.posts).toHaveLength(1);
   expect(slack.updates).toEqual([]);
 });
 
@@ -237,18 +246,23 @@ test('an answer to a notice the plugin no longer remembers still settles it', as
   expect(slack.posts).toEqual([]);
 });
 
-const outcomes: [string, ChatRunActionResponse, 'ephemerals' | 'posts'][] = [
-  ['forbidden', { status: 'forbidden', message: 'Only the starter may act' }, 'ephemerals'],
-  ['refused', { status: 'refused', message: 'That pause is no longer open' }, 'posts'],
-];
-for (const [status, response, surface] of outcomes) {
-  test(`a ${status} answer is shown to the member and leaves the notice open`, async () => {
+for (const response of [
+  { status: 'forbidden', message: 'Only the starter may act' },
+  { status: 'refused', message: 'That pause is no longer open' },
+] satisfies ChatRunActionResponse[]) {
+  test(`a ${response.status} answer is shown only to the member and leaves the notice open`, async () => {
     await notify(wait('select', [{ id: 'eu' }]));
     runAction.mockResolvedValueOnce(response);
     await click(button('eu'), undefined, 'U2');
-    expect(JSON.stringify(slack[surface].at(-1))).toContain(
-      'message' in response ? response.message : ''
-    );
+    expect(slack.ephemerals).toEqual([
+      expect.objectContaining({
+        channel: 'C9',
+        user: 'U2',
+        thread_ts: undefined,
+        text: expect.stringContaining(response.message),
+      }),
+    ]);
+    expect(slack.posts).toHaveLength(1);
     expect(slack.updates).toEqual([]);
   });
 }

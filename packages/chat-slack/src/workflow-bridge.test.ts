@@ -44,12 +44,14 @@ async function started(runId = 'run', triggerMessageId = '1'): Promise<void> {
 async function click(action_id: string, value?: string): Promise<void> {
   const handler = slack.actions.find(action => action.pattern.test(action_id));
   if (!handler) throw new Error('missing action');
+  // The progress message is a reply in the thread of the message that started the run.
+  const message: { ts: string; thread_ts?: string } = { ts: 'msg-2', thread_ts: '1' };
   await handler.handler({
     ack: async () => {},
     body: {
       user: { id: 'U1' },
       channel: { id: 'C1' },
-      message: { ts: 'msg-2' },
+      message,
     } as BlockButtonAction,
     action: { type: 'button', action_id, value } as ButtonAction,
   });
@@ -209,19 +211,34 @@ for (const response of [
       await click(action);
       expect(runAction).toHaveBeenCalledTimes(1);
       expect(slack.updates).toHaveLength(0);
+      expect(slack.posts).toHaveLength(1);
       if (response.status === 'rejected') {
         expect(slack.ephemerals).toHaveLength(0);
-        expect(slack.posts).toHaveLength(1);
+        return;
       }
-      if (response.status === 'forbidden')
-        expect(slack.ephemerals[0]).toMatchObject({
+      expect(slack.ephemerals).toEqual([
+        expect.objectContaining({
+          channel: 'C1',
+          user: 'U1',
+          thread_ts: '1',
           text: expect.stringContaining(response.message),
-        });
+        }),
+      ]);
       if (response.status === 'refused')
-        expect(JSON.stringify(slack.posts)).toContain(response.abandonHint);
+        expect(JSON.stringify(slack.ephemerals)).toContain(response.abandonHint);
     });
   }
 }
+test('a refused cancel stays out of the thread when Slack cannot show it privately', async () => {
+  await started();
+  runAction.mockResolvedValue({ status: 'refused', message: 'No owner answered' });
+  const shown = spyOn(slack.client.chat, 'postEphemeral').mockRejectedValueOnce(
+    new Error('user_not_in_channel')
+  );
+  await click('cancel:run');
+  expect(shown).toHaveBeenCalledTimes(1);
+  expect(slack.posts).toHaveLength(1);
+});
 test('cancel renders stopped-owner cleanup and cascade facts', async () => {
   await started();
   runAction.mockResolvedValue({

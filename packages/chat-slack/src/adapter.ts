@@ -1,4 +1,4 @@
-import { App, LogLevel, type SlashCommand } from '@slack/bolt';
+import { App, LogLevel, type BlockAction, type SlashCommand } from '@slack/bolt';
 import {
   ChatStartError,
   type ChatContext,
@@ -49,6 +49,23 @@ export interface SlackMessageEvent extends SlackMessageRef {
   text: string;
   thread_ts?: string;
   files?: readonly { id: string }[];
+}
+
+/** Who used a control, and the message that carries it, when Slack names it. */
+export interface ControlOrigin {
+  user: string;
+  /** `threadTs` is the parent of the thread the message is a reply in; absent at top level. */
+  message?: SlackMessageRef & { threadTs?: string };
+}
+
+export function controlOrigin(body: BlockAction): ControlOrigin {
+  const user = body.user.id;
+  if (!body.channel || !body.message) return { user };
+  const { ts } = body.message;
+  const parent: unknown = body.message.thread_ts;
+  // Slack gives a top-level message that has replies its own `ts` as `thread_ts`.
+  const threadTs = typeof parent === 'string' && parent !== ts ? parent : undefined;
+  return { user, message: { channel: body.channel.id, ts, threadTs } };
 }
 
 export function splitConversationId(id: string): [string, string | undefined] {
@@ -290,6 +307,26 @@ export class SlackAdapter {
         if (!isBlockRejection(err)) throw err;
         await this.getApp().client.chat.postMessage({ channel, thread_ts: threadTs, text: body });
       }
+    }
+  }
+
+  /** Shows `text` only to the member who used a control, where they used it. Never throws. */
+  async tellMember({ user, message }: ControlOrigin, text: string): Promise<void> {
+    if (!message) {
+      logFailure('control.no_target', new Error('Slack rendering unavailable'));
+      return;
+    }
+    try {
+      await this.getApp().client.chat.postEphemeral({
+        channel: message.channel,
+        user,
+        text,
+        // Slack shows an ephemeral message in a thread only when that thread already exists, so
+        // a top-level message names none, and a reply names its parent, never itself.
+        thread_ts: message.threadTs,
+      });
+    } catch (err) {
+      logFailure('control.private_reply_failed', err);
     }
   }
 
