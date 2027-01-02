@@ -27,6 +27,7 @@ import {
 } from './schemas/installed-pack-record';
 import { SUBRUN_METADATA_KEYS } from './schemas/run-metadata';
 import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
+import { readRerunRequests, runRerunSchema } from './schemas/run-rerun';
 import {
   checkoutHandoffSchema,
   readAsksCheckout,
@@ -129,6 +130,11 @@ export const runDocumentSchema = runSummarySchema
     }),
     /** What its nodes and the engine told whoever watches, oldest first. */
     notices: z.array(workflowNoticeDataSchema.extend({ at: z.string() })),
+    reruns: z
+      .array(runRerunSchema)
+      .describe(
+        'Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked'
+      ),
     /** The messages operators sent its steps (`runSteer`), and what became of each, oldest first. */
     operatorMessages: z.array(shownOperatorMessageSchema),
     /** The keys of the workflow file that Archon does not know and ignored. */
@@ -214,6 +220,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
       ...checkoutHandoffs(run),
     },
     notices: readWorkflowNotices(events),
+    reruns: readRerunRequests(events),
     operatorMessages: shownOperatorMessages(run, events),
     ignoredKeys: readIgnoredKeys(events),
     archonBuilds: readArchonBuilds(run.metadata).map(build => ({

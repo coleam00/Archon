@@ -62,13 +62,19 @@ Restart `archon serve`, then check:
 archon doctor        # the key and the id fit together
 ```
 
-This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. `archon forge` in your own shell does not test the App: it uses your `gh` login. For comments, continue with [how to use the bot](/adapters/github/).
+This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. To test that now, in your own shell:
+
+```bash
+archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"operations":["pr.view"]}'
+```
+
+The answer names the App as `credentialSource`, or says that it is not installed there. With a `gh` login for the host, the check tests that login instead. For comments, continue with [how to use the bot](/adapters/github/).
 
 If you had webhooks per repository from a token setup, you can remove them. While both exist, the bot still answers once.
 
 ## What works without a `gh` login
 
-Runs always use the App, and so does a chat with a project. Outside them, event sources, waits for checks and reviews, the item tracker and the console's reads use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed.
+Runs always use the App, and so does a chat with a project. Outside them, event sources, waits for checks and reviews, the item tracker, the console's reads and `archon forge check` use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed. Every other `archon forge` operation in your own shell still needs a login.
 
 - **A `gh` login wins, even an expired one.** Archon does not switch to the App: each read fails, often with only `HTTP 401`. To use the App, log out with `gh auth logout` as the user Archon runs as.
 - **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the App here too.** Delete both lines from the env file. An older `.env.example` had them.

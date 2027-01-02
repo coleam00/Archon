@@ -59,11 +59,26 @@ const cancelBodies: unknown[] = [];
 let storedMessages: object[] = [];
 /** The message and file parts of each send the page made. */
 const sends: { message: unknown; files: unknown[] }[] = [];
+/** The project the server has recorded for every conversation. */
+let recordedProject: string | null;
 /** How the server answers a send. */
 let answerSend: () => Promise<Response>;
 
+/** A conversation as the server returns it. */
+const conversation = (id: string, codebase_id: string | null): object => ({
+  id: `db-${id}`,
+  platform_conversation_id: id,
+  title: id,
+  last_activity_at: null,
+  codebase_id,
+});
+/** The id in the address of a read of one conversation. */
+const conversationRead = (pathname: string): string | undefined =>
+  /^\/api\/conversations\/([^/]+)$/.exec(pathname)?.[1];
+
 beforeEach(() => {
   storedMessages = [];
+  recordedProject = 'project-1';
   answerSend = async () => Response.json({ accepted: true, status: 'started', turnId: 'turn-2' });
   requests.length = 0;
   cancelBodies.length = 0;
@@ -77,7 +92,9 @@ beforeEach(() => {
     lastSyncedAt: null,
     kind: 'folder',
   });
-  set(K.conversations('project-1'), [{ id: CONV, title: 'Chat', lastActivityAt: null }]);
+  set(K.conversations('project-1'), [
+    { id: CONV, title: 'Chat', lastActivityAt: null, projectId: 'project-1' },
+  ]);
   // A reply that has started: the trailing message is the agent's, so only the
   // server's lock says the turn is still running.
   set(
@@ -111,6 +128,13 @@ beforeEach(() => {
         return answerSend();
       }
       if (url.includes(`/api/conversations/${CONV}/messages`)) return Response.json(storedMessages);
+      const { pathname, searchParams } = new URL(url, 'http://localhost');
+      const read = conversationRead(pathname);
+      if (read !== undefined) return Response.json(conversation(read, recordedProject));
+      if (pathname === '/api/conversations') {
+        const listed = searchParams.get('codebaseId') === recordedProject;
+        return Response.json(listed ? [conversation(CONV, recordedProject)] : []);
+      }
       return Response.json([]);
     },
     { preconnect: originalFetch.preconnect }
@@ -125,8 +149,9 @@ afterEach(async () => {
   router.dispose();
   container.remove();
   invalidate(K.project('project-1'));
-  invalidate(K.conversations('project-1'));
+  invalidate('conversations');
   invalidate(K.messages(CONV));
+  localStorage.clear();
   globalThis.fetch = originalFetch;
 });
 
@@ -182,8 +207,10 @@ async function send(text: string): Promise<void> {
   await clickSend();
 }
 
+const picker = (): HTMLSelectElement | null => container.querySelector('select');
+
 async function pickChat(id: string): Promise<void> {
-  const select = container.querySelector('select');
+  const select = picker();
   if (select === null) throw new Error('Missing picker');
   await act(async () => {
     select.value = id;
@@ -191,11 +218,14 @@ async function pickChat(id: string): Promise<void> {
   });
 }
 
-async function openChat(): Promise<void> {
+const routes = ['/console/chat', '/console/p/:projectId/chat'].map(path => ({
+  path,
+  element: <ChatPage />,
+}));
+
+async function openChat(address = '/console/p/project-1/chat'): Promise<void> {
   jest.useFakeTimers();
-  router = createMemoryRouter([{ path: '/console/p/:projectId/chat', element: <ChatPage /> }], {
-    initialEntries: ['/console/p/project-1/chat'],
-  });
+  router = createMemoryRouter(routes, { initialEntries: [address] });
   root = createRoot(container);
   await act(async () => root?.render(<RouterProvider router={router} />));
   expect(FakeEventSource.last?.url).toContain(`/api/stream/${CONV}`);
@@ -303,7 +333,12 @@ test('a failed message comes back above what was typed during the send', async (
 });
 
 test('a send that fails after a switch comes back in its own chat only', async () => {
-  const chats = [CONV, 'web-2-def'].map(id => ({ id, title: id, lastActivityAt: null }));
+  const chats = [CONV, 'web-2-def'].map(id => ({
+    id,
+    title: id,
+    lastActivityAt: null,
+    projectId: 'project-1',
+  }));
   set(K.conversations('project-1'), chats);
   await openChat();
   const answer = Promise.withResolvers<Response>();
@@ -397,23 +432,20 @@ test('with no word from the server, a trailing operator message means a reply is
 });
 
 test('the chat of no project is there again after a reload, and not in a project', async () => {
-  const conversation = (id: string): object => ({
-    id: `db-${id}`,
-    platform_conversation_id: id,
-    title: id,
-    last_activity_at: null,
-  });
   // Newest first: another tab's chat is newer than the one this browser writes in.
-  const listed = [conversation('web-other-tab')];
+  const listed = [conversation('web-other-tab', null)];
   const created: unknown[] = [];
   const lists: URLSearchParams[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost');
+      const read = conversationRead(url.pathname);
+      if (read !== undefined)
+        return Response.json(conversation(read, read === CONV ? 'project-1' : null));
       if (url.pathname !== '/api/conversations') return Response.json([]);
       if (init?.method === 'POST') {
         created.push(JSON.parse(String(init.body)));
-        listed.push(conversation('web-mine'));
+        listed.push(conversation('web-mine', null));
         return Response.json({ conversationId: 'web-mine', id: 'db-web-mine', turnId: 'turn-1' });
       }
       lists.push(url.searchParams);
@@ -421,11 +453,6 @@ test('the chat of no project is there again after a reload, and not in a project
     },
     { preconnect: originalFetch.preconnect }
   );
-  const picker = (): HTMLSelectElement | null => container.querySelector('select');
-  const routes = ['/console/chat', '/console/p/:projectId/chat'].map(path => ({
-    path,
-    element: <ChatPage />,
-  }));
   const load = async (): Promise<void> => {
     invalidate(K.conversations(ALL_SCOPE));
     router = createMemoryRouter(routes, { initialEntries: ['/console/chat'] });
@@ -448,3 +475,44 @@ test('the chat of no project is there again after a reload, and not in a project
   await act(async () => router.navigate('/console/p/project-1/chat'));
   expect(picker()?.value).toBe(CONV);
 });
+
+const ADDRESS = {
+  none: '/console/chat',
+  'project-1': '/console/p/project-1/chat',
+  'project-2': '/console/p/project-2/chat',
+};
+type Place = keyof typeof ADDRESS;
+const projectAt = (place: Place): string | null => (place === 'none' ? null : place);
+
+test.each<[Place, Place]>([
+  ['none', 'project-1'],
+  ['project-1', 'project-2'],
+  ['project-1', 'none'],
+  ['project-1', 'project-1'],
+])(
+  'when the turn ends, the page of a chat of %s whose project is now %s shows it there',
+  async (from, to) => {
+    const listed = (id: string, place: Place): object[] => [
+      { id, title: id, lastActivityAt: null, projectId: projectAt(place) },
+    ];
+    // The list kept for the place the chat moves to was read before the move.
+    set(K.conversations(projectAt(to) ?? ALL_SCOPE), listed('web-other', to));
+    set(K.conversations(projectAt(from) ?? ALL_SCOPE), listed(CONV, from));
+    recordedProject = projectAt(from);
+    await openChat(ADDRESS[from]);
+
+    await send('/some-command');
+    await type('And then');
+    recordedProject = projectAt(to);
+    await act(async () => FakeEventSource.last?.emit({ type: 'conversation_lock', locked: false }));
+    expect(router.state.location.pathname).toBe(ADDRESS[to]);
+    expect(picker()?.value).toBe(CONV);
+    expect(composer().value).toBe('And then');
+
+    if (from === to) return;
+    // Only the move keeps the page: going back by hand starts over, without the chat.
+    await act(async () => router.navigate(ADDRESS[from]));
+    expect(picker()).toBeNull();
+    expect(composer().value).toBe('');
+  }
+);

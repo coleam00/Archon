@@ -12,7 +12,6 @@
  */
 import {
   connectGithubForUser,
-  getCredentialStatus,
   persistProviderApiKey,
   pollOAuth,
   removeCredential,
@@ -41,9 +40,6 @@ export const cliWriters = {
   persistProviderApiKey: (...args: Parameters<typeof persistProviderApiKey>) =>
     persistProviderApiKey(...args),
   removeCredential: (...args: Parameters<typeof removeCredential>) => removeCredential(...args),
-  /** Checks a stored credential by reading it; an expired OAuth login is refreshed and saved. */
-  getCredentialStatus: (...args: Parameters<typeof getCredentialStatus>) =>
-    getCredentialStatus(...args),
   /** `archon ai login anthropic --token`: a setup token the vendor accepts, stored by name. */
   importSetupToken: (...args: Parameters<typeof persistAnthropicSetupToken>) =>
     persistAnthropicSetupToken(...args),

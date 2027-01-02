@@ -6,6 +6,7 @@
 import { archonBuild, type ArchonBuild } from '@archon/git/archon-build';
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
+import type { RerunPlan } from '@archon/workflows/rerun';
 import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
@@ -309,7 +310,8 @@ async function casResumeRun(
   prior: PriorRunRow,
   build: ArchonBuild,
   from: ResumeClaimCursor | 'fan_out_cancel' | undefined,
-  workingPath: string | null = null
+  workingPath: string | null = null,
+  rerun?: RerunPlan
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
   const { metadataPatch, events } = resumeTransition(
@@ -318,7 +320,8 @@ async function casResumeRun(
       status: prior.status,
       metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
     },
-    build
+    build,
+    rerun
   );
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
@@ -418,7 +421,8 @@ async function resumeHolds(query: TransactionQuery, prior: PriorRunRow): Promise
 export async function resumeWorkflowRun(
   id: string,
   cursor?: ResumeClaimCursor,
-  use: CheckoutUse = {}
+  use: CheckoutUse = {},
+  rerun?: RerunPlan
 ): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
   // Before the transaction, which a first read of git would hold open.
@@ -448,7 +452,7 @@ export async function resumeWorkflowRun(
       if (refused) return { refused };
       const decided = await admitResume(query, id, prior, cursor, use);
       if (!('checkout' in decided)) return decided;
-      const admitted = await casResumeRun(query, id, prior, build, cursor, use.workingPath);
+      const admitted = await casResumeRun(query, id, prior, build, cursor, use.workingPath, rerun);
       return admitted ? { admitted: { ...admitted, ...decided.checkout } } : { rowCount: 0 };
     });
   } catch (error) {

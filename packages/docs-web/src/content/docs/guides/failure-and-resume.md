@@ -120,9 +120,9 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 `archon workflow resume --run <run-id>` continues a failed run, always because you say so. It uses the workflow files, inputs and base branch the run started with. To run changed workflow files, start a new run. With `--adopt <run-id>` it continues in the failed run's checkout, so the files are there, but every node runs again.
 
-- Nodes that completed are skipped, and their output is used again. One whose input changed runs again.
+- Nodes that completed are skipped, and their output is used again. One whose input changed runs again, and so does one you [name](#run-a-completed-node-again).
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
-- A `loop` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a loop that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop).
+- A `loop` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a loop that ran out of them [fails again](/guides/loop-nodes/#resume-a-failed-loop), unless you [run a node before it again](#run-a-completed-node-again).
 - Files that nodes changed in the worktree are still there.
 - A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move`, which [reconnects its worktrees](/reference/troubleshooting/#the-checkout-was-moved-or-deleted). If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.
@@ -132,7 +132,19 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 ### Run a completed node again
 
-`always_run: true` runs a node again on each resume. Use it when exit code 0 says nothing about what the node wrote:
+A completed node can hold an answer that is out of date: it recorded that the checks were red, and they have passed since. Name it when you resume:
+
+```bash
+archon workflow resume --run <run-id> --rerun <node-id> --reason "the flaky test passed"
+```
+
+The node runs again with everything that depends on it, and every other result is kept. Repeat `--rerun` for more nodes. `--reason` is optional. `archon workflow get <run-id>` and the run's page in the console show what was asked, by whom and why. The request is recorded before anything runs, so a later resume keeps to it if this one stops early.
+
+- You can name agent, `bash` and `script` nodes. A wait, a loop, a node inside a loop, a `workflow:` node and a `fan_out` are refused, and so is a node with a `workflow:` node or a `fan_out` after it: a resume would keep the sub-runs and items it has.
+- A loop after the node starts again at round one. A wait after it asks again, also when it was answered.
+- It works while the run waits for an answer. The question of a wait that does not depend on the node stays open.
+
+`always_run: true` decides it before the run. It runs a node again on each resume. Use it when exit code 0 says nothing about what the node wrote:
 
 ```yaml
 nodes:

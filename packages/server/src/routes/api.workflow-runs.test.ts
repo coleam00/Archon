@@ -1,3 +1,4 @@
+import { describeRerunRequest, type RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import {
   mockGetWorkflowRun,
   mockGetWorkflowRunsByIds,
@@ -1287,6 +1288,36 @@ describe('GET /api/workflows/runs/:runId', () => {
     const body = (await response.json()) as { events: { cost_scope?: NodeCostScope }[] };
     expect(body.events.map(event => event.cost_scope)).toEqual(rows.map(row => row.scope));
     expect(body.events.at(-1)).not.toHaveProperty('cost_scope');
+  });
+
+  test('serves a request to do steps again in the words of the engine', async () => {
+    const data: RerunRequest = {
+      steps: ['checks', 'lint'],
+      reason: 'CI was flaky',
+      requested: {
+        at: NOW_DATE.toISOString(),
+        via: 'cli',
+        by: { declared: 'ops' },
+        byProof: 'declared',
+        fromRun: null,
+      },
+    };
+    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
+    mockListWorkflowEvents.mockImplementationOnce(async () => [
+      {
+        id: 'event-1',
+        workflow_run_id: MOCK_FAILED_RUN.id,
+        event_type: 'workflow_rerun_requested',
+        step_index: null,
+        step_name: null,
+        data,
+        created_at: NOW_DATE.toISOString(),
+      },
+    ]);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${MOCK_FAILED_RUN.id}`);
+    const body = (await response.json()) as { events: { rerun_text?: string }[] };
+    expect(body.events[0]?.rerun_text).toBe(describeRerunRequest(data));
   });
 
   test("serves an operator's message in the engine's words, with the sender and the outcome", async () => {

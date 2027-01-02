@@ -56,6 +56,7 @@
     "./shell-word": "./src/shell-word.ts",
     "./github-token-env": "./src/github-token-env.ts",
     "./env-path": "./src/env-path.ts",
+    "./env-setting-error": "./src/env-setting-error.ts",
     "./home-identity": "./src/home-identity.ts",
     "./home-backup": "./src/home-backup.ts",
     "./install-kind": "./src/install-kind.ts",

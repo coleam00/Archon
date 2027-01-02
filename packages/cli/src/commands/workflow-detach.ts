@@ -14,6 +14,7 @@ import {
   DETACHED_RESUME_RECEIPT_FD,
   waitForDetachedResumeReceipt,
 } from '../utils/detached-resume-receipt';
+import { rerunRequestSchema, type RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
 
@@ -46,20 +47,28 @@ function detachedStartupExitError(
  * The argv of a resumed run's detached owner: `program` (`archonCliInvocation`) resuming
  * `runId` from `cwd`. Of this process's own Bun flags (`execArgv`) only the escape broker's
  * config is kept, which disables project startup hooks and names no path in the project. A
- * caller's config path belongs to the directory the caller started in.
+ * caller's config path belongs to the directory the caller started in. `rerun` is handed over
+ * as it was asked, so the child records who asked and when; `readRerunArg` reads it there.
  */
 export function buildDetachedRunCmd(
   [executable, ...entry]: readonly [string, ...string[]],
   execArgv: readonly string[],
   cwd: string,
-  runId: string
+  runId: string,
+  rerun?: RerunRequest
 ): [string, ...string[]] {
   return [
     executable,
     ...execArgv.filter(arg => arg === RUN_JOB_ESCAPE_BUN_CONFIG_ARG),
     ...entry,
     ...['workflow', 'run', '--cwd', cwd, '--internal-resume-run', runId],
+    ...(rerun === undefined ? [] : ['--internal-resume-rerun', JSON.stringify(rerun)]),
   ];
+}
+
+/** The rerun request in a detached owner's argv, as `buildDetachedRunCmd` wrote it. */
+export function readRerunArg(value: unknown): RerunRequest | undefined {
+  return typeof value === 'string' ? rerunRequestSchema.parse(JSON.parse(value)) : undefined;
 }
 
 function closeDetachedRunLog(logFd: number | undefined): void {
@@ -138,8 +147,8 @@ async function confirmDetachedResume(
  * resume works from any directory.
  */
 export function cliContinueRun(cwd: string): RunOperationDeps['continueRun'] {
-  return async run => {
-    const cmd = buildDetachedRunCmd(archonCliInvocation(), process.execArgv, cwd, run.id);
+  return async (run, _actor, rerun) => {
+    const cmd = buildDetachedRunCmd(archonCliInvocation(), process.execArgv, cwd, run.id, rerun);
     return spawnDetachedOwner(
       cmd,
       cwd,

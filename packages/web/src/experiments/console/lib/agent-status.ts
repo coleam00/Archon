@@ -129,7 +129,7 @@ export function providerOptionHint(
  * What the console says about the result of an agent's own credential check. It claims
  * only what the provider answered: `usable` can come from a login or from a credential the
  * agent reads from its own configuration, and `not_checked` means the provider could not
- * assess the credential this way (for example a cloud backend), not that a step is missing.
+ * assess the credential this way (a Claude login, a cloud backend), not that a step is missing.
  */
 export function nativeCheckVerdict(status: CredentialStatus): string {
   switch (status.state) {
@@ -142,7 +142,7 @@ export function nativeCheckVerdict(status: CredentialStatus): string {
     case 'check_failed':
       return `could not be checked: ${status.evidence}`;
     case 'not_checked':
-      return 'the agent could not check this credential on its own';
+      return `not checked: ${status.evidence ?? 'the agent could not check this credential on its own'}`;
   }
 }
 

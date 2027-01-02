@@ -258,19 +258,23 @@ async function armAttention(
 /** True when the wait completes on this pass instead of pausing. */
 function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean {
   if (context.kind !== 'attention') return workflowWaitDue(context, pass.now.getTime());
-  // An answered attention wait completes with its answer. A bare `resume` completes only a
-  // message-form wait, with empty text; any other form pauses again until it is answered.
+  // An answered attention wait completes with its answer. A `resume` without one completes only a
+  // message-form wait, with empty text, unless it named steps to do again (`staysOpen`); any other
+  // form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&
-    (context.answer !== undefined || attentionForm(context) === 'message')
+    (context.answer !== undefined ||
+      (attentionForm(context) === 'message' && context.staysOpen !== true))
   );
 }
 
 /** Persist the wait and pause the run; an attention wait also notifies the conversation. */
 async function pauseWait(
   pass: WaitPass,
-  context: WorkflowNodeWaitContext
+  held: WorkflowNodeWaitContext
 ): Promise<NodeExecutionResult> {
+  // `staysOpen` was for the resume that got here; the next one decides for itself.
+  const context = held.kind === 'attention' ? { ...held, staysOpen: undefined } : held;
   const { ctx, node, persisted, execution } = pass;
   const { workflowRun, deps, platform, stepNamePrefix, logDir } = ctx;
   return runOrStagePause(

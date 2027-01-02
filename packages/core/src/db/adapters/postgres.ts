@@ -26,7 +26,7 @@ import {
   postgresTables,
 } from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
-import { onDroppedConnection } from '../postgres-pool';
+import { onDroppedConnection, readZonelessInSessionZone } from '../postgres-pool';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
@@ -253,6 +253,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       max: 10,
       idleTimeoutMillis: 0,
       connectionTimeoutMillis: 10000,
+      onConnect: readZonelessInSessionZone,
       ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     });
 
