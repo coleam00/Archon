@@ -157,7 +157,7 @@ export {
   type ProviderDescriptor,
   type ProviderRegistry,
   assertProviderRegistrationAllowed,
-  hasValidProviderCapabilities,
+  providerCapabilityProblem,
   requireProvider,
   parseProviderRunModel,
 } from './registration';

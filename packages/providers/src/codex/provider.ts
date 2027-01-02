@@ -706,7 +706,7 @@ function finalTurnRequestOf(
   return {
     ...request,
     tools: buildCodexNativeTools([]),
-    forkSession: false,
+    fork: undefined,
     // The empty title scope: no plugin, app or MCP server, which the thread check enforces.
     nodePlugins: [],
     threadParams: {
@@ -758,7 +758,7 @@ function turnRequestOf(
     login: inputs.login,
     cwd,
     resumeSessionId: inputs.resumeThreadId,
-    forkSession: requestOptions?.forkSession === true,
+    fork: requestOptions?.forkSession ? { atTurnId: requestOptions.forkAtTurnId } : undefined,
     authoritativeCredential: Object.values(CODEX_CREDENTIAL_ENV).some(
       key => requestOptions?.userCredentialEnvKeys?.includes(key) && requestOptions.env?.[key]
     ),

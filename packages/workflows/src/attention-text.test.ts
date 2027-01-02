@@ -648,7 +648,7 @@ describe('messages a rule refused for the same fault', () => {
 });
 
 describe('what clears a refused start on its item', () => {
-  type Made = { timer?: true; standsAlone?: true; laterRun?: string; workflow?: string };
+  type Made = { timer?: true; standsAlone?: true; withdrawable?: true; workflow?: string };
   const base = {
     project: null,
     priority: false,
@@ -696,7 +696,7 @@ describe('what clears a refused start on its item', () => {
     expect(lines).toContain('this start stays until it is retried');
     expect(lines).not.toContain('this start clears when');
     expect(lines).not.toContain('archon start withdraw');
-    expect(linesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+    expect(linesFor({ standsAlone: true, withdrawable: true })).toContain(
       'archon start withdraw --start s-1'
     );
   });
@@ -706,7 +706,7 @@ describe('what clears a refused start on its item', () => {
     expect(lines).toContain('this start stays until it is retried');
     expect(lines).toContain('which closes this stop');
     expect(lines).toContain('archon workflow run --workflow <workflow>');
-    expect(stopLinesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+    expect(stopLinesFor({ standsAlone: true, withdrawable: true })).toContain(
       'archon start withdraw --start s-1'
     );
     // Another refused start a step does clear is still offered.

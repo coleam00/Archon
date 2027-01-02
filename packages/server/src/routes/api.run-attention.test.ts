@@ -1105,7 +1105,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       restartOf: null,
       timer: false,
       standsAlone: false,
-      laterRun: null,
+      withdrawable: false,
       retryable: true,
     },
   ]);
@@ -1151,7 +1151,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       restartOf: null,
       timer: false,
       standsAlone: false,
-      laterRun: null,
+      withdrawable: false,
       retryable: true,
     },
   ]);

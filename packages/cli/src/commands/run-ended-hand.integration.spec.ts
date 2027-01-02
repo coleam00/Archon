@@ -182,6 +182,7 @@ bindings:
           source: string;
           holders: unknown[];
           waiters: unknown[];
+          items: unknown;
           queued: unknown[];
         }[];
       };
@@ -227,6 +228,7 @@ bindings:
         source: 'start',
         holders: [],
         waiters: [],
+        items: null,
         queued: [],
       },
     ]);

@@ -48,16 +48,11 @@ import {
 import { handOffRetryDeps } from '@archon/core/operations/hand-off-retry';
 import { startRetryDeps } from '@archon/core/operations/start-retry';
 import { runRestartDeps } from '@archon/core/operations/run-restart-operation';
-import {
-  runStartDeps,
-  type RunStarted,
-  type RunStartRefusal,
-} from '@archon/core/operations/run-start-operation';
+import { runStartDeps } from '@archon/core/operations/run-start-operation';
 import { runReader } from '@archon/core/workflows/run-read';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registeredGitHubAppAuth } from '@archon/core/github-auth/process-app';
-import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -79,7 +74,8 @@ import {
   ATTENTION_OPERATION_TEXT,
 } from './attention-operation-text';
 import { EVENT_WAIT_OPERATION_TEXT } from './event-wait-text';
-import { START_OPERATION_TEXT, withdrawnText } from './start-operation-text';
+import { refuseQueuedStart } from './no-queue-refusal';
+import { START_OPERATION_TEXT } from './start-operation-text';
 import { TRIGGER_OPERATION_TEXT } from './trigger-operation-text';
 import type { WaitingStartStoreRead } from '@archon/core/workflows/waiting-start-read';
 import { RUN_OPERATION_TEXT } from './run-operation-text';
@@ -459,31 +455,6 @@ function cliHosts(
           'workflow limit-waits',
           'or name another project with --project.'
         ),
-    },
-  };
-}
-
-/**
- * A start `--no-queue` refuses because it queued: its request withdrawn and its captured source
- * released, as `refused`. One admitted before the withdrawal reached it stands as admitted.
- */
-async function refuseQueuedStart(
-  host: WorkflowHost,
-  start: RunStarted
-): Promise<{ ok: true; result: RunStarted } | { ok: false; refusal: RunStartRefusal }> {
-  const requestId = start.runId ?? '';
-  const withdrawn = await withdrawQueuedStart(host.deps.store, requestId);
-  if (withdrawn === null || 'status' in withdrawn)
-    return { ok: true, result: { ...start, status: 'admitted' } };
-  const reason = 'its slot is full, and --no-queue refuses to queue it';
-  return {
-    ok: false,
-    refusal: {
-      code: 'refused',
-      message: `The start of workflow '${start.workflowName}' was refused: ${reason}. ${withdrawnText(withdrawn)}`,
-      startId: start.startId,
-      receiptId: start.receiptId,
-      reason,
     },
   };
 }

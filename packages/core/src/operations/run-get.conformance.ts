@@ -451,6 +451,7 @@ export function runGetConformance(host: ConformanceHost): void {
         blocker: { kind: 'run', id: holder, runStatus: 'pending' },
         holds: [],
         usageLimit: null,
+        itemsLimit: null,
       });
       await host.store.cancelWorkflowRun(holder);
       await host.deps.drainQueuedStarts();
@@ -592,6 +593,40 @@ export function runGetConformance(host: ConformanceHost): void {
           error: 'no active turn',
         },
         { ...message('m3', 'Are you there?'), ...shown, state: 'requested', settledAt: null },
+      ]);
+    });
+
+    test('a message the run ended without handing over was not delivered; one handed over stays delivered', async () => {
+      const id = await running();
+      const message = (messageId: string) => ({
+        messageId,
+        attemptId: 'attempt-1',
+        text: 'Skip the slow suite.',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      });
+      for (const data of [
+        { ...message('m1'), state: 'requested' },
+        { ...message('m1'), state: 'delivered', provider: 'codex' },
+        { ...message('m2'), state: 'requested' },
+      ])
+        await host.store.persistWorkflowEvent({
+          workflow_run_id: id,
+          event_type: 'operator_message',
+          step_name: 'review',
+          data,
+        });
+      await host.store.cancelWorkflowRun(id);
+      expect((await get(id)).operatorMessages).toMatchObject([
+        { messageId: 'm1', state: 'delivered', reason: null },
+        {
+          messageId: 'm2',
+          state: 'not_delivered',
+          reason: 'run_ended',
+          settledAt: expect.any(String),
+        },
       ]);
     });
 

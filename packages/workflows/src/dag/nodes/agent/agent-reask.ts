@@ -16,6 +16,7 @@ import {
   structuredOutputPass,
   unsettledTurnError,
   NodeFailure,
+  type TurnSession,
 } from '../../ai-turn';
 import {
   runStreamPass,
@@ -73,17 +74,11 @@ export async function runAgentTurn(
   pc: AgentPassContext,
   state: AgentAttemptState,
   prompt: string,
-  session: { resumeSessionId: string | undefined; forksNamedSource: boolean }
+  session: TurnSession
 ): Promise<TurnVerdict> {
   let structured: TurnVerdict | undefined;
   try {
-    structured = await runUntilStructuredOutputValid(
-      pc,
-      state,
-      prompt,
-      session.resumeSessionId,
-      session.forksNamedSource
-    );
+    structured = await runUntilStructuredOutputValid(pc, state, prompt, session);
   } catch (error) {
     structured = thrownTurn(pc, state, error as Error);
   }
@@ -196,7 +191,7 @@ function emptyOutputFailure(
  * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi)
  * re-runs the original prompt plus the errors in a throwaway session; 'same-session'
  * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
- * A named `context: resume` never continues a rejected pass: every pass forks the node's fixed
+ * A named `context: resume` never continues a rejected pass: every reask forks the node's fixed
  * starting point with the original prompt plus the errors, so the session a later resumer
  * continues holds no rejected answer (#6470). Other providers and nodes without output_format
  * run exactly once.
@@ -209,9 +204,9 @@ async function runUntilStructuredOutputValid(
   pc: AgentPassContext,
   state: AgentAttemptState,
   finalPrompt: string,
-  resumeSessionId: string | undefined,
-  forksNamedSource: boolean
+  session: TurnSession
 ): Promise<TurnVerdict | undefined> {
+  const { namedSource } = session;
   const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
   const total: AttemptUsage = { costUsd: undefined, tokens: undefined, numTurns: undefined };
   let reaskAttempt = 0;
@@ -222,12 +217,7 @@ async function runUntilStructuredOutputValid(
         pc,
         state,
         reaskPrompt,
-        structuredOutputPass(
-          reaskAttempt,
-          resumeSessionId,
-          forksNamedSource,
-          correctionThreadId(pc, state, forksNamedSource)
-        )
+        structuredOutputPass(reaskAttempt, session, correctionThreadId(pc, state, namedSource))
       );
     } finally {
       foldPassUsage(pc.node.id, state, total);
@@ -240,11 +230,11 @@ async function runUntilStructuredOutputValid(
       return { kind: 'accepted', structured: { payload: gate.payload, text: gate.text } };
     }
     if (gate.kind === 'failed') return gate;
-    if (reaskAttempt >= maxReasks || !canReask(pc, state, forksNamedSource)) {
+    if (reaskAttempt >= maxReasks || !canReask(pc, state, namedSource)) {
       return { kind: 'failed', failure: structuredOutputFailure(pc, state, gate) };
     }
     reaskAttempt++;
-    reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, forksNamedSource);
+    reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, namedSource);
     await emitReask(pc, reaskAttempt, maxReasks);
   }
 }
@@ -267,21 +257,17 @@ function gateJudgesPass(pc: AgentPassContext, state: AgentAttemptState): boolean
  * Whether a miss may be asked again. Not after an idle timeout or an abort: those are genuine
  * failures, not validation misses, and they fall through to a cause-specific failure.
  */
-function canReask(
-  pc: AgentPassContext,
-  state: AgentAttemptState,
-  forksNamedSource: boolean
-): boolean {
+function canReask(pc: AgentPassContext, state: AgentAttemptState, namedSource: boolean): boolean {
   return (
     !state.cutOff &&
     !pc.abortController.signal.aborted &&
-    hasSessionToCorrect(pc, state, forksNamedSource)
+    hasSessionToCorrect(pc, state, namedSource)
   );
 }
 
-/** A correction continues the rejected pass's thread: same-session providers, outside a named fork. */
-function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean): boolean {
-  return !forksNamedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
+/** A correction continues the rejected pass's thread: same-session providers, outside a named resume. */
+function continuesRejectedThread(pc: AgentPassContext, namedSource: boolean): boolean {
+  return !namedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
 }
 
 /**
@@ -291,18 +277,18 @@ function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean
 function correctionThreadId(
   pc: AgentPassContext,
   state: AgentAttemptState,
-  forksNamedSource: boolean
+  namedSource: boolean
 ): string | undefined {
-  return continuesRejectedThread(pc, forksNamedSource) ? state.sessionId : undefined;
+  return continuesRejectedThread(pc, namedSource) ? state.sessionId : undefined;
 }
 
 /** A same-session correction needs a session to continue; without one, the miss fails the node. */
 function hasSessionToCorrect(
   pc: AgentPassContext,
   state: AgentAttemptState,
-  forksNamedSource: boolean
+  namedSource: boolean
 ): boolean {
-  return !continuesRejectedThread(pc, forksNamedSource) || state.sessionId !== undefined;
+  return !continuesRejectedThread(pc, namedSource) || state.sessionId !== undefined;
 }
 
 /** Same-session: only the errors, since the thread already holds the task and its work. */
@@ -310,9 +296,9 @@ function correctionPrompt(
   pc: AgentPassContext,
   finalPrompt: string,
   errors: string[],
-  forksNamedSource: boolean
+  namedSource: boolean
 ): string {
-  return continuesRejectedThread(pc, forksNamedSource)
+  return continuesRejectedThread(pc, namedSource)
     ? structuredOutputCorrectionBlock(errors)
     : buildReaskPrompt(finalPrompt, errors);
 }

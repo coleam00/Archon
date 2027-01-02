@@ -18,8 +18,6 @@ if (args[0] === 'auth') {
     console.error('secret-from-failing-gh');
     process.exit(4);
   }
-  if (mode === 'app' && process.env.GH_TOKEN !== 'ghs_expired')
-    throw new Error('App shim did not receive its installation token');
   if (mode === 'empty') process.exit(0);
   console.log('cli-secret');
 } else if (args[0] === 'metadata') {

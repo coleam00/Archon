@@ -2339,6 +2339,7 @@ describe('workflow get', () => {
           limit: 1,
           holders: [{ runId: 'holder', workflowName: 'plan' }],
           waiters: [],
+          items: null,
         },
         ahead: null,
       });

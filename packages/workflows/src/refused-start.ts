@@ -20,7 +20,7 @@ export function refusedStartFields({
   restartOf,
   timer,
   standsAlone,
-  laterRun,
+  withdrawable,
   retryable,
 }: Omit<RefusedStart, 'refusedAt' | 'messages' | 'codebase' | 'item'>): RefusedStartFields {
   return {
@@ -37,7 +37,7 @@ export function refusedStartFields({
     ...(restartOf === null ? {} : { restartOf }),
     ...(timer ? { timer } : {}),
     ...(standsAlone ? { standsAlone } : {}),
-    ...(laterRun === null ? {} : { laterRun }),
+    ...(withdrawable ? { withdrawable } : {}),
     retryable,
   };
 }

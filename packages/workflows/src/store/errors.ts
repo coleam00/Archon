@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeHolds, type Hold } from '../schemas/hold';
+import { describeItemsLimit, type ItemsLimit } from '../schemas/items-limit';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
@@ -164,6 +165,21 @@ export class RunLimitError extends Error {
   constructor(public readonly runLimit: RunLimit) {
     super(`The run limit is full (${describeRunLimit(runLimit)}).`);
     this.name = 'RunLimitError';
+  }
+}
+
+/**
+ * As many items as `resource` allows are in work there (`concurrency.items.<resource>`), and the
+ * run would begin one more, so it is not admitted now. Thrown by `admitPendingRun`; nothing was
+ * written. A hand start that gets it waits and asks again. A claim or a resume never meets it.
+ */
+export class ItemsLimitError extends Error {
+  constructor(
+    public readonly itemsLimit: ItemsLimit,
+    public readonly resource: string
+  ) {
+    super(`The start waits for ${describeItemsLimit(itemsLimit, resource)}.`);
+    this.name = 'ItemsLimitError';
   }
 }
 

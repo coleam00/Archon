@@ -23,6 +23,7 @@ import { describeItemLandingConformance } from './item-landings.conformance-harn
 import { describeItemRunConfigConformance } from './item-run-configs.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeItemsInWorkConformance } from './items-in-work.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
 import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
@@ -612,6 +613,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeItemRunConfigConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
+  describeItemsInWorkConformance(makeHarness);
   describeHoldConformance(makeHarness);
   describeAwaitedPullRequestConformance(makeHarness);
   describeLinkedStartConformance(makeHarness);

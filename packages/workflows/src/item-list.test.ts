@@ -61,6 +61,8 @@ function placed(
 
 const node = { owner: 'node', nodeId: 'wait', pauseId: 'p1', waitingSince: AT };
 
+const NO_LIMITS = { runLimit: null, itemsLimited: [] };
+
 test.each<[string, WorkflowRun, ItemWaitsOn]>([
   [
     'a paused run at a timer',
@@ -96,7 +98,7 @@ test.each<[string, WorkflowRun, ItemWaitsOn]>([
     { on: 'start', state: 'admitted', id: 'run-1', workflow: 'build', waitsFor: 'checkout' },
   ],
 ])('%s says what it waits on though attention lists nothing', (_name, at, expected) => {
-  expect(itemWaitsOn(placed('waiting', at), [])).toEqual([expected]);
+  expect(itemWaitsOn(placed('waiting', at), NO_LIMITS)).toEqual([expected]);
 });
 
 test('a queued start names the run limit and the hold that keep it', () => {
@@ -120,7 +122,10 @@ test('a queued start names the run limit and the hold that keep it', () => {
     until: null,
   };
   expect(
-    itemWaitsOn(placed('queued', undefined, { queued: [queued], holds: [hold] }), ['start-1'])
+    itemWaitsOn(placed('queued', undefined, { queued: [queued], holds: [hold] }), {
+      runLimit: { limit: 1, live: 1, waiting: ['start-1'] },
+      itemsLimited: [],
+    })
   ).toEqual([
     {
       on: 'start',
@@ -133,13 +138,13 @@ test('a queued start names the run limit and the hold that keep it', () => {
     { on: 'hold', id: 'install', target: { scope: 'install' }, until: null },
   ]);
   // With no start waiting, the hold keeps nothing on the item.
-  expect(itemWaitsOn(placed('running', run('running'), { holds: [hold] }), [])).toEqual([]);
+  expect(itemWaitsOn(placed('running', run('running'), { holds: [hold] }), NO_LIMITS)).toEqual([]);
 });
 
 test('an open dependency is what a waiting item waits on, and nothing a running one does', () => {
   const dependsOn = [{ item: base, state: 'open' as const }];
-  expect(itemWaitsOn(placed('waiting', run('completed'), { dependsOn }), [])).toEqual([
+  expect(itemWaitsOn(placed('waiting', run('completed'), { dependsOn }), NO_LIMITS)).toEqual([
     { on: 'item', item: base },
   ]);
-  expect(itemWaitsOn(placed('running', run('running'), { dependsOn }), [])).toEqual([]);
+  expect(itemWaitsOn(placed('running', run('running'), { dependsOn }), NO_LIMITS)).toEqual([]);
 });

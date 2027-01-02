@@ -1,7 +1,8 @@
 /**
  * The concurrency numbers in `~/.archon/config.yaml`: provider caps
- * (`provider-concurrency.ts`), resource capacities (`concurrency.resources.<resource>`) and
- * the install's run limit (`concurrency.runs`).
+ * (`provider-concurrency.ts`), resource capacities (`concurrency.resources.<resource>`), how many
+ * items may be in work on a resource (`concurrency.items.<resource>`) and the install's run limit
+ * (`concurrency.runs`).
  *
  * Read fresh at every provider attempt and every admission, so changing a number takes effect
  * for the next admission without a restart. An admission reads the file before it takes the
@@ -56,6 +57,8 @@ export interface AdmissionConfig {
   runLimit(): number | undefined;
   /** Resource capacities keyed by resource name. They win over any capacity a start declares. */
   resourceCapacities(): ReadonlyMap<string, number>;
+  /** How many items may be in work at the same time, keyed by resource name. */
+  itemLimits(): ReadonlyMap<string, number>;
   /** The file as it was read (`fileStamp`), for `checkedAdmissionConfig`. */
   readonly stamp: string | undefined;
 }
@@ -72,6 +75,7 @@ export async function loadAdmissionConfig(): Promise<AdmissionConfig> {
     runLimit: () => concurrency('Run admissions')?.runs,
     resourceCapacities: () =>
       new Map(Object.entries(concurrency('Resource admissions')?.resources ?? {})),
+    itemLimits: () => new Map(Object.entries(concurrency('Resource admissions')?.items ?? {})),
     stamp,
   };
 }
@@ -102,6 +106,11 @@ function fileStamp(path: string): string | undefined {
 /** `AdmissionConfig.resourceCapacities`, read now. */
 export async function loadResourceCapacities(): Promise<ReadonlyMap<string, number>> {
   return (await loadAdmissionConfig()).resourceCapacities();
+}
+
+/** `AdmissionConfig.itemLimits`, read now. */
+export async function loadItemLimits(): Promise<ReadonlyMap<string, number>> {
+  return (await loadAdmissionConfig()).itemLimits();
 }
 
 /** `AdmissionConfig.runLimit`, read now. */

@@ -6,7 +6,7 @@
  * probe: a process an ended run left moves it once it has stayed and when it is gone, a start's
  * preparer moves it once when it dies, and so does a host this install stops draining.
  */
-import { afterAll, expect, setSystemTime, test } from 'bun:test';
+import { afterAll, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
@@ -16,6 +16,7 @@ import { processTableSupported, readOwnProcesses } from '@archon/paths/process-t
 import { removeTempTree } from '@archon/paths/test-utils';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import type { ProbedKind } from '../db/attention-wakes';
 
 const home = await mkdtemp(join(tmpdir(), 'attention-observer-'));
 process.env.ARCHON_HOME = home;
@@ -25,7 +26,8 @@ const { closeDatabase, getDatabase } = await import('../db/connection');
 const { ATTENTION_SEQUENCE_READ_SQL } = await import('../db/adapters/attention-sequence-sql');
 const { attentionQueueSource } = await import('../operations/attention-queue');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
-const { holdAttentionObserver, observeHostAttention } = await import('./attention-observer');
+const { holdAttentionObserver, observationDigest, observeHostAttention, readProbedKinds } =
+  await import('./attention-observer');
 const { LEFTOVER_STAYS_MS, leftoverProcessesPath, searchLeftovers } = await import(
   './leftover-processes'
 );
@@ -175,6 +177,19 @@ async function listed(store: ReturnType<typeof createWorkflowStore>, kind: strin
   return (await listAttentionQueue(source)).filter(item => 'kind' in item && item.kind === kind);
 }
 
+/** Each kind that changed from one observation to the next, for a failure to name. */
+function changedKinds(observations: Record<ProbedKind, unknown>[]): string {
+  const changes = observations.slice(1).flatMap((after, index) =>
+    (Object.keys(after) as ProbedKind[]).flatMap(kind => {
+      const [was, is] = [observations[index]?.[kind], after[kind]].map(v => JSON.stringify(v));
+      return was === is ? [] : [`observation ${String(index + 2)}: ${kind} ${was} -> ${is}`];
+    })
+  );
+  return changes.length > 0
+    ? changes.join('\n')
+    : `none of ${String(observations.length)} observations differed; after the first record, only a write to a counted table moves the sequence`;
+}
+
 /**
  * Hold the observer with its real probe, and run `happen`, which makes no database write: the
  * sequence moves once for the host's first record and once for what happened, and stays over
@@ -186,11 +201,28 @@ async function movesOnceWhen(
   happen: () => Promise<unknown>
 ): Promise<void> {
   const before = await sequence();
-  const stop = holdAttentionObserver({ store, hostId: async () => hostId, cadenceMs: CADENCE_MS });
+  const observations: Record<ProbedKind, unknown>[] = [];
+  const stop = holdAttentionObserver({
+    store,
+    hostId: async () => hostId,
+    observe: async () => {
+      const observation = await readProbedKinds(store);
+      observations.push(observation);
+      return observationDigest(observation);
+    },
+    cadenceMs: CADENCE_MS,
+  });
   const settlesAt = async (value: number): Promise<void> => {
-    await within(WITHIN_REAL_PROBE_MS, async () => (await sequence()) === value);
+    await within(WITHIN_REAL_PROBE_MS, async () => (await sequence()) === value).catch(
+      (cause: unknown) => {
+        throw new Error(`sequence not at ${String(value)}: ${changedKinds(observations)}`, {
+          cause,
+        });
+      }
+    );
     await Bun.sleep(CADENCE_MS * 6);
-    expect(await sequence()).toBe(value);
+    const settled = await sequence();
+    expect(settled, changedKinds(observations)).toBe(value);
   };
   try {
     await settlesAt(before + 1);
@@ -235,10 +267,13 @@ test("a start's preparer moves the sequence once when it dies, and never while i
   });
   const identity = { receiptId, bindingId: 'build', ownerId: crypto.randomUUID() };
   expect(await store.claimStartBindingPreparation(identity)).toBe(true);
-  const preparer = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    stdio: 'ignore',
-  });
-  const exited = once(preparer, 'exit');
+  // No process ever has this pid. The pid of a real one that ended can be given to another
+  // process, and the observer then sees the preparer alive again, here or in a later test.
+  const preparerPid = 2147483646;
+  const kill = process.kill.bind(process);
+  const alive = spyOn(process, 'kill').mockImplementation((pid, signal) =>
+    pid === preparerPid && signal === 0 ? true : kill(pid, signal)
+  );
   /** An age in the observation would differ a minute later, and wake every waiter again. */
   const sameAMinuteLater = async (): Promise<void> => {
     const now = Date.now();
@@ -248,18 +283,17 @@ test("a start's preparer moves the sequence once when it dies, and never while i
   try {
     await getDatabase().query(
       'UPDATE remote_agent_start_receipt_bindings SET preparation_process = $2 WHERE receipt_id = $1',
-      [receiptId, JSON.stringify({ host: hostname(), pid: preparer.pid, instance: 'x' })]
+      [receiptId, JSON.stringify({ host: hostname(), pid: preparerPid, instance: 'x' })]
     );
     await movesOnceWhen(store, 'host-preparing', async () => {
       expect(await listed(store, 'preparation_lost')).toEqual([]);
       await sameAMinuteLater();
-      preparer.kill('SIGKILL');
-      await exited;
+      alive.mockRestore();
     });
     expect(await listed(store, 'preparation_lost')).toMatchObject([{ start: { receiptId } }]);
     await sameAMinuteLater();
   } finally {
-    preparer.kill('SIGKILL');
+    alive.mockRestore();
   }
 });
 

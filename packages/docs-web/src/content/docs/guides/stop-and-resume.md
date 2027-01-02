@@ -48,8 +48,8 @@ archon workflow steer --run <run-id> --node <step> --message "Skip the slow suit
 The command records the message, and the process that runs the run hands it over within about ten seconds. The run's page in the console and `archon workflow logs <run-id> --format text` then show who sent it, its text and what became of it. So does `archon workflow get <run-id> --json`, under `operatorMessages`; over HTTP, in chat and on MCP that read is `runGet`. The outcomes:
 
 - **Handed to the agent** means that its session has the text. It does not say that the agent has read it or follows it. An agent in the middle of a tool call sees it after that call.
-- **Not handed over** comes with the reason: the step ended first, the turn ended before the provider confirmed it, or the provider refused it.
-- A message that stays **recorded for delivery** on the run's page (`requested` in the run read) was not handled. The log shows a message only once it has an outcome. Check that [the process of the run is not gone](#the-process-of-a-run-is-gone).
+- **Not handed over** comes with the reason: the step ended first, the turn ended before the provider confirmed it, the provider refused it, or the run ended and no handover was recorded (`run_ended` in the run read). The log shows nothing for a message that the run's end left like this; the run's page and the run read do.
+- A message that stays **recorded for delivery** on the run's page (`requested` in the run read) while the run has not ended was not handled. The log shows a message only once it has an outcome. Check that [the process of the run is not gone](#the-process-of-a-run-is-gone).
 
 ## The run failed
 

@@ -90,6 +90,7 @@ test('a queued start says what keeps it, most specific first', () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    waitsForItemsLimit: null,
     movesItem: true,
     ...extra,
   });
@@ -129,6 +130,7 @@ test("an observer's queued start is not what the item waits for", () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    waitsForItemsLimit: null,
     ...extra,
   });
   const observer = start({ requestId: 'obs', movesItem: false, blockedBy: 'q0' });
