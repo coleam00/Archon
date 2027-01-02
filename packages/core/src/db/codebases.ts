@@ -39,13 +39,16 @@ import {
 import { installRemoteAliases } from '../services/remote-aliases';
 import { projectLocationMove } from '../services/project-locations';
 import {
+  dropsSshPort,
   followInCheckout,
   planProjectFollow,
   projectNameHolder,
   type ProjectFollow,
   ProjectFollowRefusedError,
   ProjectRemoteHeldError,
+  remoteWithoutSshPort,
 } from '../services/project-follow';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { PREVIOUS_REMOTE, releasePreviousRemote } from '@archon/git/remote-urls';
 
 function validateCodebase<T extends Pick<Codebase, 'name' | 'default_cwd'>>(row: T): T {
@@ -289,6 +292,15 @@ export async function updateCodebase(
   }
 }
 
+/** What a move changed besides the path. */
+export interface MovedCodebase {
+  /**
+   * The recorded remote before and after, without credentials. Present only when the checkout's
+   * had lost its SSH port.
+   */
+  remote?: { from: string; to: string };
+}
+
 /**
  * Move a project to another checkout path, keeping its ID, kind and history: the one write of
  * `default_cwd` for an operator's move (`projectMove`). It reads the raw row, so it also re-roots
@@ -297,38 +309,82 @@ export async function updateCodebase(
  * gets one no other project holds, so the repair never makes two projects share storage.
  * Refused, with nothing written, when the replacement would still move its worktrees. Where the
  * path lands and who holds it is the caller's decision (`decideLocalProject`).
+ *
+ * It also records the remote of the checkout at `defaultCwd` when that is the recorded one
+ * without its SSH port (`dropsSshPort`), also when the path stays; refused, with nothing written,
+ * when another project holds that remote. Any other difference between the two is left as it is.
  */
-export async function moveCodebase(id: string, defaultCwd: string): Promise<void> {
-  const result = await pool.query<Codebase>('SELECT * FROM remote_agent_codebases WHERE id = $1', [
-    id,
-  ]);
-  const read = result.rows[0];
+export async function moveCodebase(id: string, defaultCwd: string): Promise<MovedCodebase> {
+  const registered = (await pool.query<Codebase>('SELECT * FROM remote_agent_codebases')).rows;
+  const read = registered.find(row => row.id === id);
   if (!read) throw new CodebaseNotFoundError(id);
   assertAbsoluteDefaultCwd(defaultCwd, read.name);
-  // It runs git and reads config, so it stays outside the transaction: SQLite holds its write
-  // lock from BEGIN.
-  const moved = await projectLocationMove(
-    { ...read, storage_key: storageKeyToRecord(read) },
-    defaultCwd
-  );
-  if (moved) throw new CodebaseStorageIdentityChangeError(read.name, defaultCwd, moved);
-  const from = await registrationTransaction(async (query, rows) => {
+  // These run git, read config and can start plugins, so they stay outside the transaction:
+  // SQLite holds its write lock from BEGIN.
+  if (read.default_cwd !== defaultCwd) {
+    const moved = await projectLocationMove(
+      { ...read, storage_key: storageKeyToRecord(read) },
+      defaultCwd
+    );
+    if (moved) throw new CodebaseStorageIdentityChangeError(read.name, defaultCwd, moved);
+  }
+  const portless = await portlessRemote(read, defaultCwd, registered);
+  const { from, remote } = await registrationTransaction(async (query, rows) => {
     const current = rows.find(row => row.id === id);
     if (!current) throw new CodebaseNotFoundError(id);
+    const others = rows.filter(row => row.id !== id);
+    const recorded = current.repository_url;
+    // A rename may have changed the recorded remote since the read.
+    const remote =
+      portless && recorded !== null && dropsSshPort(recorded, portless.url)
+        ? { from: recorded, to: portless.url }
+        : null;
+    if (remote) await portless?.assertFree(others);
+    const change = { from: current.default_cwd, remote };
+    if (current.default_cwd === defaultCwd && !remote) return change;
     const storageKey =
       storageKeyToRecord(current) ??
-      freeStorageKey(
-        { ...current, default_cwd: defaultCwd },
-        rows.filter(row => row.id !== id)
-      );
+      freeStorageKey({ ...current, default_cwd: defaultCwd }, others);
     // COALESCE: an older binary's move takes no lock, so it may record an identity after the read.
     await query(
-      `UPDATE remote_agent_codebases SET default_cwd = $1, storage_key = COALESCE(storage_key, $2), updated_at = ${getDialect().now()} WHERE id = $3`,
-      [defaultCwd, storageKey, id]
+      `UPDATE remote_agent_codebases SET default_cwd = $1, repository_url = $2, storage_key = COALESCE(storage_key, $3), updated_at = ${getDialect().now()} WHERE id = $4`,
+      [defaultCwd, remote?.to ?? recorded, storageKey, id]
     );
-    return current.default_cwd;
+    return change;
   });
-  getLog().info({ codebaseId: id, from, to: defaultCwd }, 'db.codebase_moved');
+  if (from !== defaultCwd || remote)
+    getLog().info(
+      { codebaseId: id, from, to: defaultCwd, remoteRecorded: remote !== null },
+      'db.codebase_moved'
+    );
+  if (!remote) return {};
+  return {
+    remote: { from: maskRemoteCredentials(remote.from), to: maskRemoteCredentials(remote.to) },
+  };
+}
+
+/**
+ * The checkout's remote when it is the recorded one without its SSH port, with the check that no
+ * other project holds it. The identities it compares are read here, before the transaction, as
+ * `insertCodebase` explains.
+ */
+async function portlessRemote(
+  project: Codebase,
+  cwd: string,
+  registered: readonly Codebase[]
+): Promise<{ url: string; assertFree: (others: readonly Codebase[]) => Promise<void> } | null> {
+  const url = await remoteWithoutSshPort(project, cwd);
+  if (url === null) return null;
+  const remoteAliases = await installRemoteAliases(url);
+  const known = await readRemoteIdentities(registered, remoteAliases);
+  return {
+    url,
+    assertFree: async others => {
+      const holder = await findRemoteOwner(others, url, remoteAliases, cwd, known);
+      if (holder)
+        throw new ProjectRemoteHeldError(project.name, maskRemoteCredentials(url), holder.name);
+    },
+  };
 }
 
 /** The storage identity registration would give `project` beside `others`. Its name is unchanged. */

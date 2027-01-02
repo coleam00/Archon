@@ -483,6 +483,48 @@ export function projectConformance(host: ConformanceHost): void {
       });
     });
 
+    test('a move to its own path records a remote that lost its SSH port, and no other change of remote', async () => {
+      const { createCodebase, getCodebase } = await import('../db/codebases');
+      const { default_cwd: path, id: unused } = await registered('repo');
+      await call('projectRemove', { project: unused, force: true });
+      const remoteIs = (url: string, verb = 'set-url') =>
+        execFileSync('git', ['-C', path, 'remote', verb, 'origin', url]);
+      const [from, to] = [
+        'ssh://git@git.example:2222/acme/ported.git',
+        'ssh://git@git.example/acme/ported.git',
+      ];
+      remoteIs(from, 'add');
+      const project = await createCodebase({
+        name: 'acme/ported',
+        default_cwd: path,
+        kind: 'repo',
+        repository_url: from,
+      });
+      const move = () => call('projectMove', { project: project.id, path });
+      const unmoved = {
+        project: { id: project.id, name: project.name, path: realpathSync(path) },
+        previousPath: path,
+        moved: false,
+      };
+      remoteIs('ssh://git@git.example/acme/other.git');
+      expect(await move()).toEqual({ ok: true, result: unmoved });
+      expect((await getCodebase(project.id))?.repository_url).toBe(from);
+
+      remoteIs(to);
+      const holder = await createCodebase({
+        name: 'acme/holder',
+        default_cwd: await mkdtemp(join(host.home, 'holder-')),
+        kind: 'repo',
+        repository_url: 'git@git.example:acme/ported.git',
+      });
+      expect(await move()).toEqual(refused('remote_held'));
+      expect((await getCodebase(project.id))?.repository_url).toBe(from);
+
+      await call('projectRemove', { project: holder.id, force: true });
+      expect(await move()).toEqual({ ok: true, result: { ...unmoved, remote: { from, to } } });
+      expect((await getCodebase(project.id))?.repository_url).toBe(to);
+    });
+
     test('a move to a missing path, a held checkout, no repository or other worktrees is refused', async () => {
       const [project, other] = [await registered('repo'), await registered('repo')];
       const move = (path: string) => call('projectMove', { project: project.id, path });

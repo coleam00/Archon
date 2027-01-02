@@ -25,6 +25,7 @@ import {
   CodebaseNameTakenError,
   CodebaseNotFoundError,
   CodebaseStorageIdentityChangeError,
+  type MovedCodebase,
   type RenamedCodebase,
 } from '../db/codebases';
 import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
@@ -68,7 +69,7 @@ export interface ProjectOperationDeps {
     /** `renameCodebase`, or a refusal to run it where the store cannot (the file store). */
     renameProject: (id: string, name: string, repository?: string) => Promise<RenamedCodebase>;
     /** `moveCodebase`, or a refusal to run it where the store cannot (the file store). */
-    moveProject: (id: string, path: string) => Promise<void>;
+    moveProject: (id: string, path: string) => Promise<MovedCodebase>;
     /** The worktrees Archon records for a project: a move reconnects them to its new checkout. */
     isolation: Pick<IWorkflowHostStore['isolation'], 'listByCodebase'>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
@@ -181,7 +182,8 @@ export const projectRefusals = refusalSet({
     },
     remote_held: {
       kind: 'conflict',
-      meaning: 'Another project already holds the repository given, so nothing was changed.',
+      meaning:
+        "Another project already holds the repository given, or the one the checkout's remote names, so nothing was changed.",
     },
     follow_refused: {
       kind: 'invalid',
@@ -231,6 +233,15 @@ function registrationRefusal(error: unknown) {
     return refuse({ code: 'registration_refused', message: error.message });
   if (error instanceof ProjectKindDetectionError)
     return refuse({ code: 'kind_detection_failed', message: error.message });
+  return undefined;
+}
+
+/** What `moveCodebase` refuses to write, as the operator reads it. */
+function moveRefusal(error: unknown) {
+  if (error instanceof CodebaseStorageIdentityChangeError)
+    return refuse({ code: 'storage_would_move', message: error.message });
+  if (error instanceof ProjectRemoteHeldError)
+    return refuse({ code: 'remote_held', message: error.message });
   return undefined;
 }
 
@@ -597,6 +608,11 @@ export const moveProjectResultSchema = z.object({
   previousPath: z.string(),
   /** False when it already was registered at the path. Its worktrees are reconnected either way. */
   moved: z.boolean(),
+  /**
+   * The recorded remote before and after, without credentials. Present only when it changed: the
+   * checkout's remote was the recorded one without its SSH port.
+   */
+  remote: z.object({ from: z.string(), to: z.string() }).optional(),
   /** The worktrees whose repository was gone, and that now belong to this checkout. */
   reconnectedWorktrees: z.array(z.string()).optional(),
   /** The worktrees that do not belong to this checkout and were left as they are, with what to do. */
@@ -607,7 +623,8 @@ export const moveProjectResultSchema = z.object({
  * Move a project to another checkout path, keeping its kind. Where the path lands, and which
  * project already holds it, is registration's decision (`decideLocalProject`), so a move never
  * puts a second project on a checkout; the write (`moveCodebase`) keeps its storage and refuses
- * a move of its worktrees. It also repairs a row an older version stored with a relative path.
+ * a move of its worktrees. It also repairs a row an older version stored with a relative path,
+ * and, also when the path stays, records a checkout's remote that lost its SSH port.
  *
  * Git keeps the checkout's path in each linked worktree, so the move ends by reconnecting those
  * whose repository is gone (`reconnectProjectWorktrees`), also when the project already is at the
@@ -624,6 +641,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
       'project_ambiguous',
       'path_missing',
       'path_held',
+      'remote_held',
       'not_a_repository',
       'registration_refused',
       'kind_detection_failed',
@@ -659,25 +677,23 @@ const projectMove = operation(operatorDeclarations.projectMove, {
         });
       // The decision was made for the project's own kind, so the destination keeps it.
       const path = decision.kind === 'held' ? decision.path : decision.target.path;
-      const moved = path !== project.default_cwd;
       const worktrees =
         project.kind === 'folder'
           ? []
           : await projectWorktreePaths(projects.isolation, project.id, toRepoPath(path));
-      if (moved) await projects.moveProject(project.id, path);
+      const recorded = await projects.moveProject(project.id, path);
       return {
         ok: true,
         result: {
           project: { id: project.id, name: project.name, path },
           previousPath: project.default_cwd,
-          moved,
+          moved: path !== project.default_cwd,
+          ...recorded,
           ...(await reconnectProjectWorktrees(worktrees, { id: project.id, default_cwd: path })),
         },
       };
     } catch (error) {
-      if (error instanceof CodebaseStorageIdentityChangeError)
-        return refuse({ code: 'storage_would_move', message: error.message });
-      const refused = registrationRefusal(error);
+      const refused = moveRefusal(error) ?? registrationRefusal(error);
       if (refused) return refused;
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)
