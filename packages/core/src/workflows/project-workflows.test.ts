@@ -164,6 +164,8 @@ describe('readProjectWorkflows', () => {
     // A copy of `demo` that keeps its name, and a file that shares its own with one of the base.
     write(checkout, file('demo2'), workflow('demo', 'copy'));
     write(checkout, file('other/twin'), 'name: twin2\ndescription: d\nnodes: 3\n');
+    // Both names are those of the base's `sub/twin.yaml`, as after moving it.
+    write(checkout, file('twin'), 'name: twin\ndescription: d\nnodes: 3\n');
     commitAll(checkout);
 
     const listed = await read();
@@ -172,8 +174,11 @@ describe('readProjectWorkflows', () => {
     expect(listed.notStartable).toEqual([
       { name: 'only', reason: 'branch_only', message: expect.any(String) },
       { name: 'twin2', reason: 'branch_only', message: expect.stringContaining('nodes') },
+      { name: 'twin.yaml', reason: 'branch_only', message: expect.stringContaining('nodes') },
       { name: 'demo2', reason: 'branch_only', message: expect.stringContaining("'demo'") },
     ]);
+    const startable = Object.keys(copies(listed));
+    expect(listed.notStartable.filter(({ name }) => startable.includes(name))).toEqual([]);
   });
 
   test('a bundled workflow the base switched off is on no branch, so it is not named', async () => {

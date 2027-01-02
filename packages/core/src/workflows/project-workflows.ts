@@ -260,7 +260,8 @@ async function unseenIn({ root, discovered }: ProjectRead): Promise<[name: strin
  * The project files that do not load in `reads` and that no start reads, each with its load
  * error. Of a file a start reads too, the start's own copy counts. An entry has the name its file
  * declares, or that of the file when something else has the declared one (`names`, or another
- * entry), as after copying a workflow and not renaming it.
+ * entry), as after copying a workflow and not renaming it. The file's extension stays on when
+ * something has the name without it too, so an entry never has the name of another workflow.
  */
 function unloadable(
   reads: readonly ProjectRead[],
@@ -277,13 +278,18 @@ function unloadable(
   }
   for (const place of startReads.files) broken.delete(place);
   const declared = [...broken.values()].map(({ error }) => workflowLoadErrorName(error));
+  const used = new Set([...names, ...declared]);
   return [...broken].map(([place, { read, error }]) => {
-    const name = workflowLoadErrorName(error);
-    const taken = names.has(name) || declared.filter(other => other === name).length > 1;
+    let name = workflowLoadErrorName(error);
+    if (names.has(name) || declared.filter(other => other === name).length > 1) {
+      const stem = place.replace(/\.ya?ml$/, '');
+      name = used.has(stem) ? place : stem;
+      used.add(name);
+    }
     // A file outside the workflow folder is one of the pack that the checkout itself is.
     const { reason, message } = read.files.includes(place) ? BRANCH_ONLY : ofPackFolder(read.root);
     return {
-      name: taken ? place.replace(/\.ya?ml$/, '') : name,
+      name,
       reason,
       message: `${message}. It does not load either: ${error.error}`,
     };
