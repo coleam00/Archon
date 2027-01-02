@@ -4474,6 +4474,7 @@ export interface paths {
         /**
          * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
          *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `under_repair`: Another run already does the item's failed work again, or a start waits to, so nothing was started. repairs names each, with the failed run it is for.
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.
@@ -18665,6 +18666,47 @@ export interface components {
             workflow: string;
             status: string;
             startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'under_repair';
+          message: string;
+          repairs: {
+            runId: string;
+            repair:
+              | {
+                  /** @enum {string} */
+                  by: 'run';
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'start';
+                  start: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'restart';
+                  of: string;
+                  restart: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'admitted' | 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand?: string;
+                  };
+                };
           }[];
         }
       | {
