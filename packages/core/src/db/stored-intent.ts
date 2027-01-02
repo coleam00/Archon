@@ -3,6 +3,7 @@
  * this binary does not declare is dropped with one warning, while every declared field is
  * still checked.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { z } from 'zod';
 import {
@@ -78,6 +79,9 @@ function logDropped(dropped: readonly string[]): void {
     createLogger('db.resource_starts').warn(
       { keys },
       'db.resource_start_intent_unknown_keys_stripped'
+    );
+    tellOperator(
+      `A stored start holds fields this version does not know, which are ignored: ${keys.join(', ')}. A newer Archon wrote it.`
     );
   }
 }

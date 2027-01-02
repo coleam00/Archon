@@ -8,6 +8,7 @@
  * every read: where the item stands (`standing`), so each reader places the item the same
  * way, and a work order's, from its members (`work-order.ts`).
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import {
@@ -106,12 +107,6 @@ import { readItemUsage, type RunUsageReadStore } from './run-usage-read';
 // Parts of the item read's shape, owned where they are built.
 export type { ItemAnswer } from './item-answers';
 export type { ItemHeldBehind } from './item-held-behind';
-
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('workflow.item-read');
-  return cachedLog;
-}
 
 export const windowItemRunSchema = runFieldsSchema.extend({
   /** Whether this run observes its item rather than acting as one of its steps. */
@@ -397,7 +392,11 @@ function readResult(
     };
   } catch (error) {
     // One unreadable record must not fail the whole item read.
-    getLog().warn({ err: error, workflowRunId: run.id }, 'item_read.terminal_record_unreadable');
+    createLogger('workflow.item-read').warn(
+      { err: error, workflowRunId: run.id },
+      'item_read.terminal_record_unreadable'
+    );
+    tellOperator(`How run ${run.id} ended could not be read: ${(error as Error).message}`);
     return { hasResult: false, resultCommit: null };
   }
 }

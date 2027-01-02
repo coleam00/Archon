@@ -30,6 +30,8 @@ import type {
   ItemSkippedStart,
 } from '@archon/workflows/item-read';
 import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
+import { drainCommand } from '@archon/workflows/trigger-commands';
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
@@ -268,12 +270,18 @@ function queuedLines(
 /** A start not yet prepared: kept by the install hold, or waiting for its host's drain. */
 function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: boolean): string[] {
   const head = `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
-  if (held) return [`${head}, waits for the holds above`];
+  const failed =
+    start.problem === null ? [] : [`            Its last preparation failed: ${start.problem}`];
+  if (held) return [`${head}, waits for the holds above`, ...failed];
   if (start.hostId === null)
     return [`${head}, names no host; ${inspectStartCommand(start)} shows it`];
+  const prepared = start.retry === null ? 'prepared' : preparationRetryText(start.retry);
   return [
-    `${head}, waits to be prepared on host ${start.hostId}`,
-    `            ${admittedByText(start.hostId, served)}`,
+    `${head}, waits to be ${prepared} on host ${start.hostId}`,
+    ...failed,
+    start.retry === null
+      ? `            ${admittedByText(start.hostId, served)}`
+      : `            A drain of the host does that; by hand, from then on: ${drainCommand(start.hostId)}`,
   ];
 }
 

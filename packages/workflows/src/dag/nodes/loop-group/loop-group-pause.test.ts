@@ -36,7 +36,7 @@ import type { AttentionAnswer } from '../../../schemas/run-wait';
 function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {
   const node = makeTestResolvedNode({
     id: 'grp',
-    loop_group: {
+    loop: {
       max_iterations: 2,
       until_bash: 'false',
       nodes: [{ id: 'work', prompt: 'Work.' }],
@@ -83,7 +83,7 @@ function approvalTerminatedLoopGroupWorkflow(): WorkflowDefinition {
     nodes: [
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           // NOT '[ "$check.output.decision" = "approve" ]' — substituteNodeOutputRefs
           // already shell-quotes the substituted value (e.g. 'approve'), so wrapping
           // the ref in ITS OWN double quotes compares the literal string 'approve'
@@ -111,7 +111,7 @@ function waitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
     nodes: [
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           until_bash: '[ $delay.output.status = "satisfied" ]',
           max_iterations: 2,
           nodes: [{ id: 'delay', wait: { duration_ms: 60_000 } }],
@@ -132,7 +132,7 @@ function attentionTerminatedLoopGroupWorkflow(
     nodes: [
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           until_bash: 'test $probe.output.state = "concluded"',
           max_iterations: maxIterations,
           nodes: [
@@ -175,7 +175,7 @@ function includedProbeWaitTerminatedLoopGroupWorkflow(
     nodes: [
       {
         id: 'await-checks',
-        loop_group: {
+        loop: {
           until_bash: `printf ran > ${JSON.stringify(markerPath)}; test ${stateRef} != "pending"`,
           max_iterations: 3,
           nodes: [
@@ -212,7 +212,7 @@ function eventWaitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
     nodes: [
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           until_bash: '[ $await.output.status = "satisfied" ]',
           max_iterations: 2,
           nodes: [
@@ -688,7 +688,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
     });
   });
 
-  it('#4164: resumed loop_group.until_bash receives named inputs', async () => {
+  it('#4164: resumed loop.until_bash receives named inputs', async () => {
     mockSendQueryDag.mockClear();
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'should not run' };
@@ -808,7 +808,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         dagNodeSchema.parse({
           id: 'grp',
           depends_on: ['outer'],
-          loop_group: {
+          loop: {
             // Combines an outer-scope ref with the wait's own answer — the
             // outer ref only resolves if resumedScope includes outerNodeOutputs.
             until_bash: '[ $outer.output = "ok" ] && [ $check.output.decision = "approve" ]',
@@ -878,7 +878,7 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
       nodes: [
         dagNodeSchema.parse({
           id: 'grp',
-          loop_group: { until_bash: untilBash, max_iterations: 1, nodes },
+          loop: { until_bash: untilBash, max_iterations: 1, nodes },
         }),
       ],
     };

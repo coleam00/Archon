@@ -19,10 +19,8 @@ import {
   type IncludeDirective,
   includeDirectiveSchema,
 } from './include-node';
-import { loopAiAuthoringSchema, type LoopNode } from './loop-node';
 import { nodeBindingsSchema } from './node-bindings';
 import type { NodeMcp, NodeSkill } from './provider-options';
-import { loopRetryConfigSchema } from './retry';
 import { type WaitNode, waitOutputFormat } from './wait-node';
 import { type WorkflowNode, workflowNodeSchema } from './workflow-node';
 
@@ -148,7 +146,7 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       ...definedFields(data, ['retry']),
       kind: 'exec',
       ...resolveBashExecAuthoring(bashExecAuthoringSchema.parse(data)),
-      // Kept for the same reason as on a `loop:` node: since #2453 an exec node with a
+      // Kept on purpose: since #2453 an exec node with a
       // declared schema certifies its OWN stdout — strict JSON, the shared ajv gate,
       // then canonical text plus the logical value — so the schema must survive the
       // transform to reach `certifyExecOutput`. It is a base field, not exec authoring,
@@ -233,25 +231,17 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
       // (executeFanOutWorkflowNode), where the child's `mutates_checkout` is knowable.
       ...definedFields(data, ['isolation', 'fan_out']),
     }) as WorkflowNode,
-  // Provider fields ride along so group-level model/provider survive parsing — the
-  // executor forwards them to body AI nodes unless overridden per-node. The REMAINING
-  // provider fields are the ones LOOP_GROUP_NODE_AI_FIELDS declares unsupported: the
-  // loader warns about and ignores them at runtime.
-  loop_group: data =>
+  // The one place the authored word `loop` becomes the engine's kind `loop_group`; see
+  // `loopGroupNodeSchema` for why the kind keeps that name. Provider fields ride along so
+  // loop-level model/provider survive parsing: the executor forwards them to body AI nodes
+  // unless overridden per-node. The rest are the ones LOOP_GROUP_NODE_AI_FIELDS declares
+  // unsupported: the loader warns about them and the run ignores them.
+  loop: data =>
     ({
       ...executableFields(data),
       ...providerFields(data),
       kind: 'loop_group',
-      loop_group: selectedField(data.loop_group, 'loop_group'),
+      loop_group: selectedField(data.loop, 'loop'),
       ...definedFields(data, ['timeout']),
     }) as AuthoredLoopGroupNode,
-  loop: data =>
-    ({
-      ...executableFields(data),
-      ...loopAiAuthoringSchema.parse(data),
-      ...(data.retry !== undefined ? { retry: loopRetryConfigSchema.parse(data.retry) } : {}),
-      kind: 'loop',
-      loop: selectedField(data.loop, 'loop'),
-      ...definedFields(data, ['timeout']),
-    }) satisfies LoopNode,
 };

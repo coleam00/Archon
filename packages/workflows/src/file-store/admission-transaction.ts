@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { skippedFireNotice } from '../skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '../workflow-notice';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
@@ -386,6 +387,9 @@ export function createAdmissionTransaction(
         ? 'foreign_request_invalid_using_working_path'
         : 'foreign_request_invalid_checkout_unknown'
     );
+    tellOperator(
+      `The start request of run ${run.id} cannot be read, so new starts may wait for it to end.`
+    );
     return { kind: 'foreign' as const, run, unknown: !run.working_path };
   }
 
@@ -401,6 +405,9 @@ export function createAdmissionTransaction(
           cause: error,
         });
         log.error({ requestId: id, err: queueError }, 'queued_request_invalid_drain_prefix_only');
+        tellOperator(
+          `${queueError.message}; the starts queued after it wait until it is withdrawn.`
+        );
         return { queue, queueError };
       }
     }

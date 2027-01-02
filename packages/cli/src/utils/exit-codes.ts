@@ -144,6 +144,7 @@ export const COMMAND_EXITS = {
   'trigger fire': { refused: REFUSAL_EXIT },
   'trigger remove': { refused: REFUSAL_EXIT },
   'trigger schedule': { refused: REFUSAL_EXIT },
+  'trigger set': { refused: REFUSAL_EXIT },
   'validate workflows': { refused: REFUSAL_EXIT },
   'workflow artifacts': { refused: REFUSAL_EXIT },
   'workflow attention': {

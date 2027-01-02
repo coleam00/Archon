@@ -3,6 +3,7 @@
  * file config, then the user's stored AI preferences, then the run's config layer. Run,
  * dry run, chat, validation and doctor all build it here.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import {
   ALIAS_NAME_RULE,
@@ -109,13 +110,45 @@ export async function readUserAiPrefs<Prefs extends UserAiPrefsLayer>(
     const refusal =
       error instanceof UserAiPrefsError ? error : new UserAiPrefsError('unreadable', error);
     log.warn({ err: refusal.cause }, 'workflow.user_ai_prefs_unusable');
+    tellOperator(
+      `Your stored AI settings could not be used: ${
+        refusal.cause instanceof Error ? refusal.cause.message : String(refusal.cause)
+      }`
+    );
     return refusal;
   }
 }
 
+/** The merged file config's part of a profile (`WorkflowConfig`). */
+interface FileModelConfig {
+  assistant?: string;
+  tiers?: RawTiersConfig;
+  aliases?: RawAliasesConfig;
+  projectBindings?: readonly string[];
+}
+
+/** The merged file config's bindings as the two layers they came from. */
+function fileLayers({ tiers, aliases, projectBindings = [] }: FileModelConfig) {
+  const split = <Bindings extends RawTiersConfig | RawAliasesConfig>(
+    bindings: Bindings | undefined,
+    ofProject: boolean
+  ): Bindings =>
+    Object.fromEntries(
+      Object.entries(bindings ?? {}).filter(
+        ([name]) => projectBindings.includes(name) === ofProject
+      )
+    ) as Bindings;
+  return {
+    globalTiers: split(tiers, false),
+    repoTiers: split(tiers, true),
+    globalAliases: split(aliases, false),
+    repoAliases: split(aliases, true),
+  };
+}
+
 export function buildBaseAiProfile(
   userPrefs: UserAiPrefsLayer | UserAiPrefsError,
-  config: { assistant?: string; tiers?: RawTiersConfig; aliases?: RawAliasesConfig },
+  config: FileModelConfig,
   runLayer?: Pick<WorkflowRunConfigLayer, 'assistant' | 'tiers' | 'aliases'>
 ): ResolvedAiProfile {
   const runBindings = { runTiers: runLayer?.tiers, runAliases: runLayer?.aliases };
@@ -123,7 +156,7 @@ export function buildBaseAiProfile(
     // Only what the run layer binds is known: the user could have replaced every name below it.
     return {
       ...(runLayer?.assistant !== undefined ? { defaultProvider: runLayer.assistant } : {}),
-      aliases: buildAiProfile(undefined, runBindings).aliases,
+      ...buildAiProfile(undefined, runBindings),
       userPrefsError: userPrefs,
     };
   }
@@ -134,8 +167,7 @@ export function buildBaseAiProfile(
       ? undefined
       : (runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant),
     {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
+      ...fileLayers(config),
       userTiers: userPrefs.tiers,
       userAliases: userPrefs.aliases,
       ...runBindings,

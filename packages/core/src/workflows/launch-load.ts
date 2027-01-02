@@ -4,6 +4,7 @@
  * and a drain on a replaced engine asks here first (`launchableHere`), so a start this process
  * would fail to load is never admitted by it.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { engineChangedSinceLoad } from '@archon/paths/engine-fingerprint';
 import type { QueuedResourceStartInspection } from '@archon/workflows/resource-start-store';
@@ -74,6 +75,7 @@ async function loadsHere(
   } catch (error) {
     loaded = false;
     log.warn({ err: error as Error, requestId: run.id }, 'resource_start.queued_launch_not_loaded');
+    tellOperator(`Queued start ${run.id} cannot load its workflow: ${(error as Error).message}`);
   }
   loads.set(key, loaded);
   return loaded;

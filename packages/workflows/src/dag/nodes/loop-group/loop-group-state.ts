@@ -1,3 +1,5 @@
+import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
+import { NodeEventWriteError } from '../../../node-event-write';
 import type { ReadExecutionEvent } from '../../../node-record-reader';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
 import type { FailureSource } from '../../../executor-shared';
@@ -17,6 +19,7 @@ import {
 } from '../../../schemas';
 import type { ModelAliasPreset, TierName } from '../../../model-validation';
 import { getLog } from '../../log';
+import { RunSourceUnreadableError } from '../../node-source';
 import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 
 export type LoopGroupBodyResult = NodeExecutionResult &
@@ -131,8 +134,7 @@ export interface LoopGroupState {
   lastOutput: string;
   /**
    * The terminal sink's structured payload for the same iteration (#2637) — tracked
-   * beside the text so the group's completed NodeOutput carries the logical value
-   * (sibling `loop:` has done this since #2563; the group used to discard it).
+   * beside the text so the group's completed NodeOutput carries the logical value.
    */
   lastStructuredOutput: unknown;
   /**
@@ -163,6 +165,15 @@ export function loopGroupIterationOutput(
   return loopGroupOutputNodes(bodyNodes)
     .map(n => outputs.get(n.id))
     .find(o => o?.state === 'completed' && o.output.trim().length > 0);
+}
+
+/** Interruptions that leave the loop's lifecycle, and its round's, to run recovery. */
+export function leftToRecovery(error: unknown): boolean {
+  return (
+    isWorkflowExecutionInterruption(error) ||
+    error instanceof NodeEventWriteError ||
+    error instanceof RunSourceUnreadableError
+  );
 }
 
 export function logGroupIterationEventError(nodeId: string, err: Error, iteration: number): void {

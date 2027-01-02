@@ -69,6 +69,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
       limit: 2,
       previous: 1,
       drainedHosts: [],
+      retryingStarts: [],
       refusedStarts: [
         {
           startId: 'start-1',
@@ -119,6 +120,7 @@ test('a set whose failures name no host tells a drain that could not run from an
       previous: 1,
       drainedHosts: [],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [{ notRun: true, error: 'the settings conflict.' }, { error: 'bad.json: no.' }],
       slot: null,
       undrainedHosts: [],

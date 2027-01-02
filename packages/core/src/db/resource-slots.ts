@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { liveRunCondition } from './workflow-run-reads';
 import {
@@ -570,6 +571,7 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
     return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
   } catch {
     getLog().warn({ runId }, 'db.usage_limit_failure_data_unreadable');
+    tellOperator(`The usage limit run ${runId} met cannot be read.`);
     return {};
   }
 }
@@ -683,6 +685,9 @@ export async function resourceStartOccupancy(
       if (row.launch === null) {
         if (holdsElsewhere(row, resource) && !row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_missing_checkout_unknown');
+          tellOperator(
+            `Run ${run.id} holds a checkout that is not recorded, so new starts may wait for it to end.`
+          );
           unknownForeignCheckoutHolder ??= run.id;
         }
         return run;
@@ -694,9 +699,15 @@ export async function resourceStartOccupancy(
         // aliases when a foreign launch is corrupt. Never guess without that path.
         if (row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_invalid_using_working_path');
+          tellOperator(
+            `The launch of run ${run.id} cannot be read; its working path is taken as the checkout it holds.`
+          );
           return run;
         }
         getLog().error({ runId: run.id }, 'db.foreign_launch_invalid_checkout_unknown');
+        tellOperator(
+          `Run ${run.id} holds a checkout that cannot be read, so new starts may wait for it to end.`
+        );
         unknownForeignCheckoutHolder ??= run.id;
         return run;
       }
@@ -721,6 +732,7 @@ export async function resourceStartOccupancy(
         { requestId: row.id, err: queueError },
         'db.queued_request_invalid_drain_prefix_only'
       );
+      tellOperator(`${queueError.message}; the starts queued after it wait until it is withdrawn.`);
       break;
     }
   }

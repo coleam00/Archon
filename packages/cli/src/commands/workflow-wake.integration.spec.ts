@@ -123,7 +123,7 @@ async function wake(
 ): Promise<{ exitCode: number; doc: Record<string, unknown> }> {
   const { exitCode, docs, stderr } = await command(
     f,
-    host => workflowContinuationCommand(host, [], { json: true }),
+    host => workflowContinuationCommand(host, { json: true }),
     env
   );
   expect(docs, stderr).toHaveLength(1);
@@ -379,8 +379,8 @@ describe('cold CLI continuation host', () => {
     // proof (core/src/db/workflows.resume-cas.integration.test.ts).
     const { docs, stderr } = await command(f, async host => {
       const codes = await Promise.all([
-        workflowContinuationCommand(host, [], { json: true }),
-        workflowContinuationCommand(host, [], { json: true }),
+        workflowContinuationCommand(host, { json: true }),
+        workflowContinuationCommand(host, { json: true }),
       ]);
       expect(codes).toEqual([0, 0]);
       return 0;

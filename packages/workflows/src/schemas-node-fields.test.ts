@@ -1,7 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
 import {
-  isLoopNode,
   WAIT_NODE_IGNORED_FIELDS,
   WORKFLOW_NODE_IGNORED_FIELDS,
   BASH_NODE_AI_FIELDS,
@@ -264,19 +263,6 @@ describe('dagNodeSchema — per-node Pi posture (pi:)', () => {
     });
   });
 
-  test('preserves a pi: block on a loop node (the plannotator leak seam, #2073)', () => {
-    const result = dagNodeSchema.parse({
-      id: 'implement',
-      loop: { prompt: 'do work', until_bash: 'true', max_iterations: 5 },
-      pi: { interactive: false, extensionFlags: { plan: false } },
-    });
-    expect(isLoopNode(result as DagNode)).toBe(true);
-    expect((result as DagNode & { pi?: unknown }).pi).toEqual({
-      interactive: false,
-      extensionFlags: { plan: false },
-    });
-  });
-
   test('drops pi: from a bash node in the transform', () => {
     const result = dagNodeSchema.parse({
       id: 'sh',
@@ -307,13 +293,15 @@ describe('dagNodeSchema — output_format survival by node type', () => {
 
   test('a loop node KEEPS output_format (#2563 — it runs its own sendQuery)', () => {
     expect(
-      parsedNode({ loop: { until_bash: 'true', max_iterations: 3, prompt: 'go' } }).output_format
+      parsedNode({
+        loop: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'step', prompt: 'go' }] },
+      }).output_format
     ).toEqual(outputFormat);
   });
 
   test('a loop_group node KEEPS output_format (aiOnly is spread)', () => {
     const node = parsedNode({
-      loop_group: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'body', prompt: 'x' }] },
+      loop: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'body', prompt: 'x' }] },
     });
     expect(node.output_format).toEqual(outputFormat);
   });

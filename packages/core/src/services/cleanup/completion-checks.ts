@@ -1,6 +1,7 @@
 /**
  * What stops an operator from completing a named branch: the checks `isolationComplete` runs
- * before it removes the branch's worktree and local branch. They are stricter than the sweeps'
+ * before it removes the branch's worktree and local branch. Whether the work has landed is the
+ * sweeps' own judgment (`judgeBranchForRemoval`). The rest is stricter than the sweeps'
  * `checkRemoval` on purpose: an explicit completion refuses anything it cannot prove safe, and
  * the operator overrides every blocker at once with `force`.
  *
@@ -8,9 +9,7 @@
  */
 import {
   execFileAsync,
-  getDefaultBranch,
   getUniqueCommitCount,
-  isPatchEquivalent,
   readRemovalWork,
   removalWorkReason,
   toBranchName,
@@ -21,12 +20,18 @@ import {
 import type { RemoteChoice } from '@archon/git';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { z } from 'zod';
-import { loadRepoConfig } from '../../config/config-loader';
 import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { branchPullRequestReads } from '../branch-pull-requests';
+import { explainWorktreeLink } from '../worktree-link';
+import { landedByContent, landingBases, readLocalTips, type GitLanding } from './git-landing';
 import { getLog } from './log';
-import { readBranchPrEvidence, readLocalTips } from './merge-verdict';
-import { readCleanupRemote } from './run-lock';
+import {
+  judgeBranchForRemoval,
+  readSettingsBase,
+  type MergeVerdict,
+  type UnlandedWork,
+} from './merge-verdict';
+import { readCleanupRemote, sweepRemoteTips } from './run-lock';
 
 export const completionBlockerSchema = z.object({
   reason: z.enum([
@@ -41,9 +46,8 @@ export const completionBlockerSchema = z.object({
     'remote_unverified',
     'open_pull_request',
     'pull_request_unverified',
-    /** No remote branch, and its content is not on the remote base branch. */
-    'remote_branch_missing',
-    'remote_branch_unverified',
+    /** Whether the work has landed could not be checked, such as when the remote cannot be read. */
+    'landing_unverified',
     'unpushed_commits',
     'unique_commits',
     /** The unique or unpushed commits could not be counted. */
@@ -60,6 +64,15 @@ export type CompletionEnvironment = IsolationEnvironmentRow & { codebase_default
 export interface CompletionCheck {
   blockers: CompletionBlocker[];
   notes: string[];
+}
+
+/** Why a read of the environment's worktree failed, with the fix when its link is broken. */
+async function worktreeReadFailure(env: CompletionEnvironment, error: unknown): Promise<string> {
+  const explained = await explainWorktreeLink(error, toWorktreePath(env.working_path), {
+    id: env.codebase_id,
+    default_cwd: env.codebase_default_cwd,
+  });
+  return explained instanceof Error ? explained.message : String(explained);
 }
 
 async function checkCompletionWorktree(
@@ -82,7 +95,7 @@ async function checkCompletionWorktree(
     );
     check.blockers.push({
       reason: 'uncommitted_unverified',
-      message: 'could not verify uncommitted changes (worktree path may be missing)',
+      message: `could not verify uncommitted changes (${await worktreeReadFailure(env, error)})`,
     });
   }
 }
@@ -104,142 +117,72 @@ async function checkCompletionLiveRun(
   }
 }
 
-async function checkCompletionPullRequests(
+/** The landing judgment the sweeps use; undefined, and a blocker, when it cannot be made. */
+async function judgeCompletion(
   env: CompletionEnvironment,
   remote: string,
   check: CompletionCheck
-): Promise<void> {
-  const branch = env.branch_name;
+): Promise<MergeVerdict | undefined> {
   try {
-    const repoPath = toRepoPath(env.codebase_default_cwd);
-    const branchName = toBranchName(branch);
-    const worktreePath = toWorktreePath(env.working_path);
-    const evidence = await readBranchPrEvidence(
-      {
-        repoPath,
-        branchName,
-        remote,
-        worktreePath,
-        codebaseId: env.codebase_id,
-        readBranchPullRequests: branchPullRequestReads(),
-      },
-      await readLocalTips(repoPath, branchName, worktreePath)
-    );
-    // NO_OPEN's `commits` is not a blocker here: the unique-commit and unpushed
-    // checks already refuse local-only work.
-    if (evidence.state === 'OPEN') {
+    const verdict = await judgeBranchForRemoval({
+      env,
+      repoPath: toRepoPath(env.codebase_default_cwd),
+      remote,
+      readBranchPullRequests: branchPullRequestReads(),
+      remoteTips: sweepRemoteTips(),
+    });
+    if (verdict.kind === 'kept' && verdict.cause === 'open_pr')
       check.blockers.push({
         reason: 'open_pull_request',
-        message: `open PR on ${remote} for ${branch} or containing its commits`,
+        message: `open PR on ${remote} for ${env.branch_name} or containing its commits`,
       });
-    } else if (evidence.state === 'UNAVAILABLE') {
+    if (verdict.kind === 'kept' && verdict.cause === 'pr_unverified')
       check.blockers.push({
         reason: 'pull_request_unverified',
-        message: `could not check for open PRs on ${remote} (${evidence.reason}) — refusing to delete unverified`,
+        message: `could not check for open PRs on ${remote}: ${verdict.reason}`,
       });
-    }
+    return verdict;
   } catch (error) {
-    const err = error as Error;
-    getLog().warn({ err, branch }, 'isolation.complete_pr_check_failed');
-    check.blockers.push({
-      reason: 'pull_request_unverified',
-      message: `could not check for open PRs on ${remote} (${err.message}) — refusing to delete unverified`,
-    });
+    landingUnverified(env, error as Error, check);
+    return undefined;
   }
 }
 
-async function checkMissingRemoteBranch(
-  env: CompletionEnvironment,
-  remote: string,
-  check: CompletionCheck
-): Promise<void> {
-  const branch = env.branch_name;
-  try {
-    const repoPath = toRepoPath(env.codebase_default_cwd);
-    const worktreePath = toWorktreePath(env.working_path);
-    const configuredBase = (await loadRepoConfig(env.codebase_default_cwd)).worktree?.baseBranch;
-    const baseBranch = configuredBase
-      ? toBranchName(configuredBase)
-      : await getDefaultBranch(repoPath, remote);
-    const remoteBaseRef = `${remote}/${baseBranch}`;
-    const strict = { throwOnExpectedError: true };
-    // Both tips `countUniqueCommits` counts must be on the base: a detached HEAD can hold
-    // commits the branch does not.
-    if (
-      (await isPatchEquivalent(repoPath, toBranchName(branch), remoteBaseRef, strict)) &&
-      (!(await worktreeExists(worktreePath)) ||
-        (await isPatchEquivalent(worktreePath, 'HEAD', remoteBaseRef, strict)))
-    ) {
-      check.notes.push(
-        `no ${remote}/${branch} on the remote; content is already on ` +
-          `${remoteBaseRef} (squash-merged, or merged locally and never pushed).`
-      );
-    } else {
-      check.blockers.push({
-        reason: 'remote_branch_missing',
-        message:
-          `no ${remote}/${branch} on the remote (deleted or never pushed) ` +
-          `and content not found on ${remoteBaseRef}`,
-      });
-    }
-  } catch (patchCheckError) {
-    const patchCheckErr = patchCheckError as Error;
-    getLog().warn(
-      { err: patchCheckErr, branch },
-      'isolation.complete_remote_deleted_branch_check_failed'
+function landingUnverified(env: CompletionEnvironment, err: Error, check: CompletionCheck): void {
+  getLog().warn({ err, branch: env.branch_name }, 'isolation.complete_landing_check_failed');
+  check.blockers.push({
+    reason: 'landing_unverified',
+    message: `could not check whether the work has landed (${err.message}) — refusing to delete unverified`,
+  });
+}
+
+/** How many unlanded commits a refusal names; the rest are counted. */
+const NAMED_COMMITS = 10;
+
+function uniqueCommitsBlocker(count: number, work?: Partial<UnlandedWork>): CompletionBlocker {
+  const { lookedIn = [], unlanded = [], unread = [] } = work ?? {};
+  const parts = [`${String(count)} commit(s) unique to this branch or its worktree`];
+  const places = lookedIn.join(' or ');
+  if (unlanded.length > 0) {
+    const more = unlanded.length - NAMED_COMMITS;
+    parts.push(
+      `commits not found in ${places}: ${unlanded.slice(0, NAMED_COMMITS).join(', ')}` +
+        (more > 0 ? ` and ${String(more)} more` : '')
     );
-    check.blockers.push({
-      reason: 'remote_branch_unverified',
-      message:
-        `could not verify whether ${branch}'s content is already on the base branch of ${remote} ` +
-        `(${patchCheckErr.message})`,
-    });
-  }
-}
-
-async function isCompletionRemoteRefMissing(
-  env: CompletionEnvironment,
-  remote: string
-): Promise<boolean> {
-  const branch = env.branch_name;
-  try {
-    await execFileAsync(
-      'git',
-      [
-        '-C',
-        env.codebase_default_cwd,
-        'show-ref',
-        '--verify',
-        '--quiet',
-        `refs/remotes/${remote}/${branch}`,
-      ],
-      { timeout: 15000 }
-    );
-    return false;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) return true;
-    getLog().warn({ err: error, branch }, 'isolation.complete_remote_ref_check_failed');
-    return false;
-  }
-}
-
-function uniqueCommitsBlocker(count: number): CompletionBlocker {
-  return {
-    reason: 'unique_commits',
-    message: `${String(count)} commit(s) unique to this branch or its worktree`,
-  };
+  } else if (places) parts.push(`the work was not found in ${places}`);
+  return { reason: 'unique_commits', message: [...parts, ...unread].join('; ') };
 }
 
 async function checkCompletionUnpushedCommits(
   env: CompletionEnvironment,
   remote: string,
-  uniqueCommitCount: number | undefined,
   check: CompletionCheck
 ): Promise<void> {
   const branch = env.branch_name;
   try {
-    // Missing revisions are handled below, so every failed log remains a refusal.
-    const unpushedResult = await execFileAsync(
+    // `--ignore-missing` passes a branch that is not on the remote: the unique-commit check
+    // covers it. So every failed log is a refusal.
+    const { stdout } = await execFileAsync(
       'git',
       [
         '-C',
@@ -251,29 +194,19 @@ async function checkCompletionUnpushedCommits(
       ],
       { timeout: 15000 }
     );
-    const unpushedLines = unpushedResult.stdout.trim().split('\n').filter(Boolean);
-    if (unpushedLines.length > 0) {
+    const unpushed = stdout.trim().split('\n').filter(Boolean).length;
+    if (unpushed > 0)
       check.blockers.push({
         reason: 'unpushed_commits',
-        message: `${String(unpushedLines.length)} commit(s) not pushed to ${remote}`,
+        message: `${String(unpushed)} commit(s) not pushed to ${remote}`,
       });
-    }
-    if (uniqueCommitCount === undefined || uniqueCommitCount === 0) return;
-    if (await isCompletionRemoteRefMissing(env, remote)) {
-      await checkMissingRemoteBranch(env, remote, check);
-      return;
-    }
-    check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount));
   } catch (error) {
     const err = error as Error;
-    if (uniqueCommitCount !== undefined && uniqueCommitCount > 0) {
-      check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount));
-    }
+    getLog().warn({ err, branch }, 'isolation.complete_unpushed_check_failed');
     check.blockers.push({
       reason: 'commits_unverified',
       message: `could not verify commits not pushed to ${remote} (${err.message}) — refusing to delete unverified`,
     });
-    getLog().warn({ err, branch }, 'isolation.complete_unpushed_check_failed');
   }
 }
 
@@ -297,7 +230,7 @@ async function countUniqueCommits(
     getLog().warn({ err, branch }, 'isolation.complete_unique_commit_check_failed');
     check.blockers.push({
       reason: 'commits_unverified',
-      message: `could not determine unique commits (${err.message}) — refusing to delete unverified`,
+      message: `could not determine unique commits (${await worktreeReadFailure(env, error)}) — refusing to delete unverified`,
     });
     return undefined;
   }
@@ -321,10 +254,29 @@ async function readCompletionRemote(
   }
 }
 
+/** Work that has landed may go; otherwise every commit must survive somewhere else. */
+async function checkCompletionWithRemote(
+  env: CompletionEnvironment,
+  remote: string,
+  check: CompletionCheck
+): Promise<void> {
+  const verdict = await judgeCompletion(env, remote, check);
+  if (verdict?.kind === 'merged') {
+    check.notes.push(`${env.branch_name} has landed: ${verdict.proof}.`);
+    return;
+  }
+  const uniqueCommitCount = await countUniqueCommits(env, remote, check);
+  await checkCompletionUnpushedCommits(env, remote, check);
+  if (!uniqueCommitCount) return;
+  const work = verdict && 'unlanded' in verdict ? verdict : undefined;
+  check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount, work));
+}
+
 /**
  * The commit check for a repository with no remote. It has no pull request or push to check,
- * so commits held by another branch or tag are the proof that completing loses nothing.
- * Refusing even then would leave only `force`, which also discards uncommitted work.
+ * so commits held by another branch or tag, or work that landed on a local base, are the proof
+ * that completing loses nothing. Refusing even then would leave only `force`, which also
+ * discards uncommitted work.
  */
 async function checkCompletionWithoutRemote(
   env: CompletionEnvironment,
@@ -332,15 +284,30 @@ async function checkCompletionWithoutRemote(
 ): Promise<void> {
   const uniqueCommitCount = await countUniqueCommits(env, null, check);
   if (uniqueCommitCount === undefined) return;
-  if (uniqueCommitCount > 0) {
-    const { reason, message } = uniqueCommitsBlocker(uniqueCommitCount);
-    check.blockers.push({ reason, message: `${message}, and the repository has no remote` });
+  const unchecked = 'the repository has no remote, so no pull request or push check ran; ';
+  if (uniqueCommitCount === 0) {
+    check.notes.push(
+      `${unchecked}every commit on ${env.branch_name} and in its worktree is on another branch or tag.`
+    );
     return;
   }
-  check.notes.push(
-    'the repository has no remote, so no pull request or push check ran; ' +
-      `every commit on ${env.branch_name} and in its worktree is on another branch or tag.`
-  );
+  let lookedIn: string[] = [];
+  let landing: GitLanding = { base: null, unread: [] };
+  try {
+    const repoPath = toRepoPath(env.codebase_default_cwd);
+    const projectBase = await readSettingsBase(env.codebase_id, repoPath);
+    const local = await landingBases(env, repoPath, { remote: null, projectBase });
+    lookedIn = local.found.map(({ name }) => name);
+    landing = await landedByContent(env, repoPath, await readLocalTips(repoPath, env), local);
+  } catch (error) {
+    landingUnverified(env, error as Error, check);
+  }
+  if (landing.base !== null) {
+    check.notes.push(`${unchecked}${env.branch_name} has landed: its work is on ${landing.base}.`);
+    return;
+  }
+  const unread = ['the repository has no remote', ...landing.unread];
+  check.blockers.push(uniqueCommitsBlocker(uniqueCommitCount, { lookedIn, unread }));
 }
 
 /** Run every completion check on `env`, in safety order, and return what they found. */
@@ -354,10 +321,7 @@ export async function readCompletionBlockers(env: CompletionEnvironment): Promis
     return check;
   }
   if (choice?.kind === 'remote') {
-    const remote = choice.name;
-    await checkCompletionPullRequests(env, remote, check);
-    const uniqueCommitCount = await countUniqueCommits(env, remote, check);
-    await checkCompletionUnpushedCommits(env, remote, uniqueCommitCount, check);
+    await checkCompletionWithRemote(env, choice.name, check);
     return check;
   }
   if (choice?.kind === 'ambiguous') {

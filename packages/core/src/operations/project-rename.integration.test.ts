@@ -177,7 +177,6 @@ test('a renamed project keeps its items, runs, holds, state, credentials, files 
       codebaseId: after.id,
       project: after,
       canonicalRepoPath: toRepoPath(after.default_cwd),
-      workflowType: 'task',
       identifier: 'after-rename',
     },
     createdByPlatform: 'test',

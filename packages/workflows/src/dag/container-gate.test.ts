@@ -341,7 +341,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       async wait => {
         const group = dagNodeSchema.parse({
           id: 'group',
-          loop_group: {
+          loop: {
             nodes: [{ id: 'delay', wait }],
             until_bash: 'false',
             max_iterations: 1,
@@ -375,11 +375,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   it('a nested wait pause stops before completion checks or another iteration', async () => {
     const outer = dagNodeSchema.parse({
       id: 'outer',
-      loop_group: {
+      loop: {
         nodes: [
           {
             id: 'inner',
-            loop_group: {
+            loop: {
               nodes: [{ id: 'delay', wait: { duration_ms: 60_000 } }],
               until_bash: 'false',
               max_iterations: 2,
@@ -550,7 +550,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         ['selected', 'deferred'].map(id =>
           dagNodeSchema.parse({
             id,
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'hold', wait }],

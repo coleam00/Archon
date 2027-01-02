@@ -32,8 +32,8 @@ const CUT_OFF_REPAIRED = {
   findings: [{ line: 'a', severity: 'minor' }],
 };
 
-/** A review as an agent node or a one-iteration loop (ending on `done`), and a merge gated on its approval. */
-function cutOffReviewNodes(kind: 'agent' | 'loop'): DagNode[] {
+/** A review, and a merge gated on its approval. */
+function cutOffReviewNodes(): DagNode[] {
   const output_format = {
     type: 'object',
     properties: {
@@ -43,15 +43,12 @@ function cutOffReviewNodes(kind: 'agent' | 'loop'): DagNode[] {
     },
     required: ['verdict', 'findings', 'done'],
   };
-  const review: DagNode =
-    kind === 'agent'
-      ? { id: 'review', kind, source: { kind: 'inline', prompt: 'Review.' }, output_format }
-      : {
-          id: 'review',
-          kind,
-          output_format,
-          loop: { prompt: 'Review.', fresh_context: false, max_iterations: 1, until_field: 'done' },
-        };
+  const review: DagNode = {
+    id: 'review',
+    kind: 'agent',
+    source: { kind: 'inline', prompt: 'Review.' },
+    output_format,
+  };
   return [
     review,
     {
@@ -75,12 +72,8 @@ const CUT_OFF_ENDINGS = [
   { ending: 'max_tokens', payload: undefined, ...refused },
   { ending: 'end_turn', payload: CUT_OFF_REPAIRED, calls: 2, failureKind: undefined, error: '' },
 ] as const;
-const CUT_OFF_CASES = (['agent', 'loop'] as const).flatMap(kind =>
-  CUT_OFF_ENDINGS.map(expected => ({ kind, expected }))
-);
 
 async function runCutOffCase(
-  kind: 'agent' | 'loop',
   expected: (typeof CUT_OFF_ENDINGS)[number],
   cwd: string
 ): Promise<void> {
@@ -98,7 +91,7 @@ async function runCutOffCase(
     dagOptions({
       deps: createMockDeps(store),
       cwd,
-      workflow: { name: 'cut-off-review', nodes: cutOffReviewNodes(kind) },
+      workflow: { name: 'cut-off-review', nodes: cutOffReviewNodes() },
       workflowRun: makeWorkflowRun('cut-off-review-run'),
       workflowProvider: 'pi',
       config: { ...minimalConfig, assistant: 'pi' },
@@ -140,157 +133,120 @@ export function registerStructuredOutputTests() {
       await removeTempTree(testDir);
     });
 
-    for (const kind of ['agent', 'loop'] as const) {
-      for (const mode of ['stream', 'reask', 'unknown-first-reask', 'iterations'] as const) {
-        if (kind === 'agent' && mode === 'iterations') continue;
-        it(`keeps ${kind} node tokens unknown after an unavailable interval (${mode})`, async () => {
-          const reask = mode === 'reask' || mode === 'unknown-first-reask';
-          const usage = { input: 170, output: 20, cacheRead: 30, cacheWrite: 40 };
-          let calls = 0;
-          mockSendQueryDag.mockImplementation(async function* () {
-            calls++;
-            const unknown = mode === 'unknown-first-reask' ? calls === 1 : calls === 2;
-            if (mode === 'stream') {
-              yield { type: 'result', sessionId: 's', tokens: usage, cost: 0.1 };
-              yield { type: 'result', sessionId: 's', tokensUnknown: true, cost: 0.2 };
-              yield {
-                type: 'result',
-                sessionId: 's',
-                tokens: usage,
-                cost: 0.1,
-                text: 'Done.',
-              };
-            } else {
-              yield {
-                type: 'result',
-                sessionId: 's',
-                cost: 0.1,
-                ...(unknown ? { tokensUnknown: true } : { tokens: usage }),
-                ...(reask
-                  ? { structuredOutput: calls === 1 ? {} : { done: true } }
-                  : { text: calls === 3 ? 'Done.' : 'Keep working.' }),
-              };
-            }
-          });
-          const store = createMockStore();
-          const outputFormat = {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          };
-          function unknownTokenNode(): DagNode {
-            return kind === 'agent'
-              ? {
-                  id: 'work',
-                  kind: 'agent',
-                  source: { kind: 'inline', prompt: 'Work.' },
-                  ...(reask ? { output_format: outputFormat } : {}),
-                }
-              : {
-                  id: 'work',
-                  kind: 'loop',
-                  ...(reask ? { output_format: outputFormat } : {}),
-                  loop: {
-                    prompt: 'Work.',
-                    fresh_context: false,
-                    max_iterations: 3,
-                    ...(reask
-                      ? { until_field: 'done' }
-                      : {
-                          // The cwd counts iterations; the stream run completes on the
-                          // first, the iterations run on the third.
-                          until_bash: `echo >> iterations; test $(wc -l < iterations) -ge ${mode === 'stream' ? 1 : 3}`,
-                        }),
-                  },
-                };
-          }
-          await executeDagWorkflow(
-            dagOptions({
-              deps: createMockDeps(store),
-              cwd: testDir,
-              workflow: { name: 'unknown-node-tokens', nodes: [unknownTokenNode()] },
-              workflowRun: makeWorkflowRun('unknown-node-tokens-run'),
-              workflowProvider: reask ? 'pi' : 'claude',
-              config: { ...minimalConfig, assistant: reask ? 'pi' : 'claude' },
-            })
-          );
-          expect(calls).toBe(mode === 'stream' ? 1 : reask ? 2 : 3);
-          const completed = persistedEvents(store).find(
-            event => event.event_type === 'node_completed' && event.step_name === 'work'
-          );
-          expect(completed).toBeDefined();
-          expect(completed?.data?.tokens).toBeUndefined();
-          const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
-          expect(record?.metadata?.spend.tokens).toMatchObject({ source: 'unavailable' });
-          expect(completed?.data?.cost_usd).toBeCloseTo(
-            mode === 'stream' ? 0.4 : reask ? 0.2 : 0.3
-          );
-          expect(store.completeWorkflowRun).toHaveBeenCalled();
-        });
-      }
-    }
-
-    // Pi corrects in a fresh session: an agent node sums turns over its passes, as a loop iteration does.
-    for (const kind of ['agent', 'loop'] as const) {
-      for (const passes of [[5, 1], [3]]) {
-        it(`sums ${kind} node turns over ${passes.length} structured-output pass(es)`, async () => {
-          let calls = 0;
-          mockSendQueryDag.mockImplementation(async function* () {
-            calls++;
+    for (const mode of ['stream', 'reask', 'unknown-first-reask'] as const) {
+      it(`keeps agent node tokens unknown after an unavailable interval (${mode})`, async () => {
+        const reask = mode === 'reask' || mode === 'unknown-first-reask';
+        const usage = { input: 170, output: 20, cacheRead: 30, cacheWrite: 40 };
+        let calls = 0;
+        mockSendQueryDag.mockImplementation(async function* () {
+          calls++;
+          const unknown = mode === 'unknown-first-reask' ? calls === 1 : calls === 2;
+          if (mode === 'stream') {
+            yield { type: 'result', sessionId: 's', tokens: usage, cost: 0.1 };
+            yield { type: 'result', sessionId: 's', tokensUnknown: true, cost: 0.2 };
             yield {
               type: 'result',
               sessionId: 's',
-              cost: 0.01,
-              numTurns: passes[calls - 1],
-              structuredOutput: calls === passes.length ? { done: true } : {},
+              tokens: usage,
+              cost: 0.1,
+              text: 'Done.',
             };
-          });
-          const store = createMockStore();
-          const outputFormat = {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          };
-          const work: DagNode =
-            kind === 'agent'
-              ? {
-                  id: 'work',
-                  kind: 'agent',
-                  source: { kind: 'inline', prompt: 'Work.' },
-                  output_format: outputFormat,
-                }
-              : {
-                  id: 'work',
-                  kind: 'loop',
-                  output_format: outputFormat,
-                  loop: {
-                    prompt: 'Work.',
-                    fresh_context: false,
-                    max_iterations: 1,
-                    until_field: 'done',
-                  },
-                };
-          await executeDagWorkflow(
-            dagOptions({
-              deps: createMockDeps(store),
-              cwd: testDir,
-              workflow: { name: 'reask-turns', nodes: [work] },
-              workflowRun: makeWorkflowRun('reask-turns-run'),
-              workflowProvider: 'pi',
-              config: { ...minimalConfig, assistant: 'pi' },
-            })
-          );
-          const turns = passes.reduce((sum, n) => sum + n, 0);
-          expect(calls).toBe(passes.length);
-          const completed = persistedEvents(store).find(
-            event => event.event_type === 'node_completed' && event.step_name === 'work'
-          );
-          expect(completed?.data?.num_turns).toBe(turns);
-          expect(completed?.data?.cost_usd).toBeCloseTo(0.01 * passes.length);
-          const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
-          expect(record?.metadata?.spend.numTurns).toEqual({ source: 'provider', value: turns });
+          } else {
+            yield {
+              type: 'result',
+              sessionId: 's',
+              cost: 0.1,
+              ...(unknown ? { tokensUnknown: true } : { tokens: usage }),
+              ...(reask
+                ? { structuredOutput: calls === 1 ? {} : { done: true } }
+                : { text: calls === 3 ? 'Done.' : 'Keep working.' }),
+            };
+          }
         });
-      }
+        const store = createMockStore();
+        const outputFormat = {
+          type: 'object',
+          properties: { done: { type: 'boolean' } },
+          required: ['done'],
+        };
+        function unknownTokenNode(): DagNode {
+          return {
+            id: 'work',
+            kind: 'agent',
+            source: { kind: 'inline', prompt: 'Work.' },
+            ...(reask ? { output_format: outputFormat } : {}),
+          };
+        }
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflow: { name: 'unknown-node-tokens', nodes: [unknownTokenNode()] },
+            workflowRun: makeWorkflowRun('unknown-node-tokens-run'),
+            workflowProvider: reask ? 'pi' : 'claude',
+            config: { ...minimalConfig, assistant: reask ? 'pi' : 'claude' },
+          })
+        );
+        expect(calls).toBe(mode === 'stream' ? 1 : reask ? 2 : 3);
+        const completed = persistedEvents(store).find(
+          event => event.event_type === 'node_completed' && event.step_name === 'work'
+        );
+        expect(completed).toBeDefined();
+        expect(completed?.data?.tokens).toBeUndefined();
+        const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
+        expect(record?.metadata?.spend.tokens).toMatchObject({ source: 'unavailable' });
+        expect(completed?.data?.cost_usd).toBeCloseTo(mode === 'stream' ? 0.4 : reask ? 0.2 : 0.3);
+        expect(store.completeWorkflowRun).toHaveBeenCalled();
+      });
+    }
+
+    // Pi corrects in a fresh session: an agent node sums turns over its passes,.
+
+    for (const passes of [[5, 1], [3]]) {
+      it(`sums agent node turns over ${passes.length} structured-output pass(es)`, async () => {
+        let calls = 0;
+        mockSendQueryDag.mockImplementation(async function* () {
+          calls++;
+          yield {
+            type: 'result',
+            sessionId: 's',
+            cost: 0.01,
+            numTurns: passes[calls - 1],
+            structuredOutput: calls === passes.length ? { done: true } : {},
+          };
+        });
+        const store = createMockStore();
+        const outputFormat = {
+          type: 'object',
+          properties: { done: { type: 'boolean' } },
+          required: ['done'],
+        };
+        const work: DagNode = {
+          id: 'work',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Work.' },
+          output_format: outputFormat,
+        };
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflow: { name: 'reask-turns', nodes: [work] },
+            workflowRun: makeWorkflowRun('reask-turns-run'),
+            workflowProvider: 'pi',
+            config: { ...minimalConfig, assistant: 'pi' },
+          })
+        );
+        const turns = passes.reduce((sum, n) => sum + n, 0);
+        expect(calls).toBe(passes.length);
+        const completed = persistedEvents(store).find(
+          event => event.event_type === 'node_completed' && event.step_name === 'work'
+        );
+        expect(completed?.data?.num_turns).toBe(turns);
+        expect(completed?.data?.cost_usd).toBeCloseTo(0.01 * passes.length);
+        const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
+        expect(record?.metadata?.spend.numTurns).toEqual({ source: 'provider', value: turns });
+      });
     }
 
     for (const scope of ['retry', 'run', 'loop-group'] as const) {
@@ -377,9 +333,9 @@ export function registerStructuredOutputTests() {
       }
     }
 
-    for (const { kind, expected } of CUT_OFF_CASES) {
-      it(`judges a ${kind} reply that stopped at ${expected.ending} (payload: ${String(!!expected.payload)})`, () =>
-        runCutOffCase(kind, expected, testDir));
+    for (const expected of CUT_OFF_ENDINGS) {
+      it(`judges a reply that stopped at ${expected.ending} (payload: ${String(!!expected.payload)})`, () =>
+        runCutOffCase(expected, testDir));
     }
 
     it('uses structuredOutput from result when output_format is set', async () => {

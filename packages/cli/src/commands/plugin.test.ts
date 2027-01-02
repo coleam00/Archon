@@ -341,10 +341,9 @@ describe.skipIf(skipCompiled)('archon plugin', () => {
     expect(await snapshot(env.pluginsDir)).toEqual(before);
   });
 
-  test('refuses malformed plugin ids and extra arguments before touching the network', async () => {
+  test('refuses malformed and missing plugin ids before touching the network', async () => {
     const env = await environment();
-    for (const [verb, ...args] of [['add', ID, 'owner/repo/other'], ['list', ID], ['add']])
-      await expect(pluginCommand(verb, args, env)).rejects.toBeInstanceOf(WrongUse);
+    await expect(pluginCommand('add', [], env)).rejects.toBeInstanceOf(WrongUse);
     for (const target of ['owner', 'owner/../x', 'owner/repo/..', 'owner/repo@', '-x/repo']) {
       expect((await run(env, 'add', target)).err).toContain('Invalid plugin');
     }

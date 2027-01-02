@@ -20,7 +20,7 @@ This page is about what a workflow does by itself on a failure, and what you can
 
 ## Which failures are retried
 
-Agent nodes, and each round of a `loop`, retry by themselves. `bash` and `script` nodes run once, because running a deploy twice can do harm.
+Agent nodes retry by themselves, also inside a loop. `bash` and `script` nodes run once, because running a deploy twice can do harm.
 
 | Kind of failure | Agent node | `bash`, `script` |
 |---|---|---|
@@ -48,13 +48,13 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 | Key | What it does |
 |---|---|
 | `max_attempts` | Required. Retries after the first try, 1 to 5 |
-| `delay_ms` | The first wait, 1000 to 60000. Doubles each time. Default 3000. A `loop` may use 0 |
+| `delay_ms` | The first wait, 1000 to 60000. Doubles each time. Default 3000 |
 | `on_error` | What `max_attempts` counts for: `transient`, `schema_unmet` or `all`. Each includes the one before. Leave it out for the default below |
 
 - **Without `on_error`**, `max_attempts` counts for dropped connections, server errors, timeouts and provider limits. An agent whose output does not fit gets 1 fresh try on top of it, so `max_attempts: 1` can lead to 2 retries. `on_error: transient` turns that fresh try off. `schema_unmet` and `all` give such an output `max_attempts` retries instead.
 - For a `bash` or `script` node, use `on_error: all`. Any exit code other than 0 is an unknown error, so without it only a timeout is retried.
 - Set `retry:` on such a node only when running it twice is safe.
-- `loop_group` and `workflow` nodes take no `retry:`. Put it on the nodes inside. A `loop` does not take `on_error: all`.
+- `loop` and `workflow` nodes take no `retry:`. Put it on the nodes inside.
 - An agent retry starts the node again from the beginning: it reads and does everything a second time.
 - A retried `bash` or `script` node keeps the files of the try before it, and so does a resume. For an agent, see the next section.
 
@@ -64,7 +64,7 @@ A hung agent node counts as a timeout after 30 minutes without any sign of life.
 
 When only the output did not fit its format, the work is done: the checkout stays as the try left it, with its commits and files. The next try is told that the work is there and that only the answer did not fit. The rest of this section is about a try that was interrupted, except that new branches are named to the next try in both cases.
 
-In a worktree that Archon made for the run, a retried agent node or `loop` round starts from the checkout the first try started from, or from what the last try with a wrong format left: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
+In a worktree that Archon made for the run, a retried agent node starts from the checkout the first try started from, or from what the last try with a wrong format left: the same branch, commit, and staged, unstaged and new files. What the interrupted try left is first saved on a local branch, its commits and its open edits. The next try is told the branch and decides whether to use that work. The retry message, `archon workflow logs` and the run's `node_retry_scheduled` event name it too:
 
 ```bash
 git log -p archon/recovered/<run>-<node>-<id>      # look at the work
@@ -88,7 +88,7 @@ Files that Git ignores always stay as they were left, and so does everything out
 
 ## A usage limit pauses the run
 
-When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time.
+When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time. To see past waits too, and how long they took, [list them](/reference/cost-and-tokens/#how-long-work-waited-for-a-limit).
 
 Something must wake the run at that time: `archon serve`, or `archon workflow wake`. A command that still follows the run does it too. A run in a container fails instead of waiting.
 
@@ -109,7 +109,7 @@ nodes:
 
 - **A cost cap needs a provider that reports cost.** Codex does not, so a run with a Codex node is refused at the start.
 - **An unknown cost fails the run.** A crash or a rate limit in the middle of an agent node is enough, or Claude continuing a session after a pause or resume. Use `max_work_units` alone if you want retries.
-- **It does not work with** `loop`, `loop_group`, `workflow:` or any `fan_out`. The workflow does not load.
+- **It does not work with** `loop`, `workflow:` or any `fan_out`. The workflow does not load.
 - **Resuming does not raise the cap.** The run keeps its count and the cap it started with. Start a new run with a higher one.
 
 For one Claude node, use `maxBudgetUsd` on the node.
@@ -120,9 +120,9 @@ For one Claude node, use `maxBudgetUsd` on the node.
 
 - Nodes that completed are skipped, and their output is used again. One whose input changed runs again.
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
-- A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
+- A `loop` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a loop that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop).
 - Files that nodes changed in the worktree are still there.
-- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
+- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move`, which [reconnects its worktrees](/reference/troubleshooting/#the-checkout-was-moved-or-deleted). If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.
 - A run whose directory does not exist on this machine is not resumed either, and stays as it was. It may be on another machine, or on a disk that is not mounted. If a wake pass found a paused run like that, `archon workflow attention` lists it with the path. Put the directory back, and a later wake continues the run. If it is gone for good, end the run with `archon workflow abandon --run <run-id>` and start it again with `archon workflow restart --run <run-id>`.
 - When a failed run cannot be resumed, `archon workflow get`, `archon workflow attention` and the run's page in the console say why and what to do instead. The page has a **Restart** button when a restart is the way on.

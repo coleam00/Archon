@@ -1,4 +1,5 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
+import { authoredNodeWord } from './node-type-name';
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath, getRunArtifactsDirForRoot } from '@archon/paths';
 import { isRecord } from '@archon/paths/record';
@@ -28,6 +29,7 @@ import {
   isExecNode,
   isAgentNode,
   isLoopGroupNode,
+  outputContractNode,
   type DagNode,
   type NodeOutput,
   type ResolvedWorkflow,
@@ -123,19 +125,17 @@ function resolveDryRunOutcome(
   const returns = workflow.returns;
   if (declared === undefined || returns === undefined) return null;
 
-  const selectedNode = workflow.nodes.find(node => node.id === returns);
-  if (
-    !consumedStubs.has(returns) &&
-    !(execCode && selectedNode !== undefined && isExecNode(selectedNode))
-  )
-    return null;
+  const returned = workflow.nodes.find(node => node.id === returns);
+  const selectedNode = returned && outputContractNode(returned);
+  if (selectedNode === undefined) return null;
+  if (!consumedStubs.has(selectedNode.id) && !(execCode && isExecNode(selectedNode))) return null;
 
   const selectedOutput = outputs.get(returns);
   if (selectedOutput?.state !== 'completed' || !('structuredOutput' in selectedOutput)) return null;
 
   const structured = selectedOutput.structuredOutput;
   if (
-    selectedNode?.output_format === undefined ||
+    selectedNode.output_format === undefined ||
     !validateNodeOutput(selectedNode, structured).valid
   ) {
     return null;
@@ -452,7 +452,7 @@ export function formatDryRunTraceLine(entry: DryRunTraceSummary): string {
   const attempts = entry.attempts
     ? ` [${String(entry.attempts)} attempt${entry.attempts === 1 ? '' : 's'}]`
     : '';
-  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${entry.nodeType})${iteration}${attempts}${suffix}`;
+  return `${entry.state.toUpperCase().padEnd(9)} ${entry.nodeId} (${authoredNodeWord(entry.nodeType)})${iteration}${attempts}${suffix}`;
 }
 
 function formatDryRunNotice({ node, text, labels }: DryRunResult['notices'][number]): string {

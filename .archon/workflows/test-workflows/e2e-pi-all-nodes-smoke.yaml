@@ -1,5 +1,5 @@
 # E2E smoke test — Pi provider, every node type
-# Covers: prompt, command, loop (AI node types) + bash, script bun/uv
+# Covers: prompt, command, loop (AI) + bash, script bun/uv
 #   (deterministic node types) + depends_on / when / trigger_rule / $nodeId.output
 #   (DAG features).
 # Skipped: `wait: attention` — pauses until answered, incompatible with CI.
@@ -27,15 +27,17 @@ nodes:
     allowed_tools: []
     idle_timeout: 30000
 
-  # 3. loop: iterative AI prompt, ended by its until_bash check
+  # 3. loop: repeats an AI node, ended by its until_bash check
   #    Bounded by max_iterations: 2 so a misbehaving model can't hang CI.
   - id: loop-node
     loop:
-      prompt: "Reply with exactly 'DONE' and nothing else."
       until_bash: 'true'
       max_iterations: 2
-    allowed_tools: []
-    idle_timeout: 60000
+      nodes:
+        - id: reply
+          prompt: "Reply with exactly 'DONE' and nothing else."
+          allowed_tools: []
+          idle_timeout: 60000
 
   # ─── Deterministic node types (no AI) ───────────────────────────────────
 

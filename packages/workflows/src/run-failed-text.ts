@@ -47,7 +47,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
     first: 'raise or change the budget in the workflow, then ',
   },
   max_iterations: {
-    why: 'a loop_group in it used all its max_iterations, and a resume starts no other round',
+    why: 'a loop in it used all its max_iterations, and a resume starts no other round',
     first: 'raise max_iterations in the workflow, then ',
   },
   child_limit: {
@@ -55,6 +55,11 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   },
   child_cancelled: {
     why: 'a sub-run was cancelled, and a resume takes it as it ended and fails again',
+  },
+  workflow_not_loadable: {
+    why: 'this version of Archon no longer loads the workflow it started with',
+    first:
+      'change the workflow until it loads (`archon validate workflows` shows how, a loop in an old form included), then ',
   },
 };
 
@@ -65,7 +70,7 @@ const CHILD_LIMIT_TEXT: Record<ChildLimit['limit'], { used: string; raise: strin
     raise: 'raise or change the budget',
   },
   max_iterations: {
-    used: 'a loop_group in it used all its max_iterations',
+    used: 'a loop in it used all its max_iterations',
     raise: 'raise max_iterations',
   },
 };
@@ -118,12 +123,13 @@ const supersedeRunCommand = (run: RunRecord): string =>
   );
 
 /**
- * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
- * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
- * names operations and labels their CLI forms.
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs, and the
+ * files sent with the message only with the input that message filled (`takenOver` in core). So a
+ * message given again would lose them. A chat or MCP caller reads it in a refusal, so it names
+ * operations and labels their CLI forms.
  */
 const supersedeLeavesMessage = (runId: string): string =>
-  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
+  `the new run takes over the inputs of run ${runId}; if its message filled one (an input with \`from: message\`), give no message, and the new run has that input and the files sent with it; if not, its message is not taken over: if it came with files, send it with them again in the chat, else read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
@@ -198,7 +204,7 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
           checkout === undefined ? '' : ` in this run's checkout (${checkout})`
         )
       : 'fix what its error names';
-  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 }
 
 /** The resume of a failed run, here or in the home that can make it; none when nothing can. */
@@ -308,18 +314,25 @@ export interface FailedRunWayOn {
 export const FAILURE_CLOSED_TEXT =
   'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done';
 
-/** What does the work of failed run `runId` again, or waits to. */
-function repairLine(runId: string, repair: RunRepair): string {
+/** What does the work of failed run `runId` again, or waits to, and the command that shows it. */
+export function describeRepair(
+  runId: string,
+  repair: RunRepair
+): { says: string; inspect: string } {
   switch (repair.by) {
     case 'run':
-      return `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`;
+      return {
+        says: `run ${repair.runId} is already doing its work again`,
+        inspect: command(`get ${repair.runId}`),
+      };
     case 'start': {
       const { standing, inspect } = describeOpenStart(repair.start);
-      return `a superseding start will do its work again, and is ${standing}: ${inspect}`;
+      return { says: `a superseding start will do its work again, and is ${standing}`, inspect };
     }
     case 'restart': {
       const { standing, inspect } = describeOpenStart(repair.restart);
-      return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
+      const restart = repair.of === runId ? 'its restart' : 'a later restart';
+      return { says: `${restart} does its work again, and is ${standing}`, inspect };
     }
   }
 }
@@ -357,8 +370,10 @@ export function failedRunWayOnLines(
       return unknownOutcomeAdvice(runId, resume);
     case 'sub_run':
       return [...why, ...subRunLines(runId, resume, on.parentRunId)];
-    case 'repaired':
-      return page ? why : [...why, repairLine(runId, on.repair)];
+    case 'repaired': {
+      const { says, inspect } = describeRepair(runId, on.repair);
+      return page ? why : [...why, `${says}: ${inspect}`];
+    }
     case 'closed':
       return [...why, FAILURE_CLOSED_TEXT];
     case 'carried_on':

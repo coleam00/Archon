@@ -21,22 +21,12 @@ import { executeDagWorkflow } from '../dag-executor';
 
 type Work = 'stalls' | 'progresses' | 'refuses';
 
-/** An agent node or a one-iteration loop node that completes after its iteration. */
-function nodeOf(kind: 'agent' | 'loop') {
-  return kind === 'agent'
-    ? {
-        id: 'ci',
-        kind: 'agent' as const,
-        source: { kind: 'command' as const, name: 'my-cmd' },
-        idle_timeout: 5_000,
-      }
-    : {
-        id: 'ci',
-        kind: 'loop' as const,
-        idle_timeout: 5_000,
-        loop: { prompt: 'Check CI', max_iterations: 1, until_bash: 'true', fresh_context: false },
-      };
-}
+const node = {
+  id: 'ci',
+  kind: 'agent' as const,
+  source: { kind: 'command' as const, name: 'my-cmd' },
+  idle_timeout: 5_000,
+};
 
 describe('the engine asks a stalled session', () => {
   let testDir: string;
@@ -53,9 +43,9 @@ describe('the engine asks a stalled session', () => {
     await removeTempTree(testDir);
   });
 
-  async function runNode(kind: 'agent' | 'loop', provider: 'claude' | 'codex' | 'pi', work: Work) {
+  async function runNode(provider: 'claude' | 'codex' | 'pi', work: Work) {
     const store = createMockStore();
-    const workflowRun = makeWorkflowRun(`stall-message-${kind}-${provider}-${work}`);
+    const workflowRun = makeWorkflowRun(`stall-message-${provider}-${work}`);
     store.getWorkflowRunStatus.mockImplementation(async () => workflowRun.status);
     store.getWorkflowRun.mockImplementation(async () => workflowRun);
     store.setToolCallAttention.mockImplementation(async (_run, _stream, calls) => {
@@ -113,7 +103,7 @@ describe('the engine asks a stalled session', () => {
           workflows: { autoResumeOnQuotaReset: false, toolCallAttentionMs: 20 },
         },
         cwd: testDir,
-        workflow: { name: 'stall-message', nodes: [nodeOf(kind)] },
+        workflow: { name: 'stall-message', nodes: [node] },
         workflowRun,
       })
     );
@@ -127,40 +117,36 @@ describe('the engine asks a stalled session', () => {
     };
   }
 
-  it.each(['agent', 'loop'] as const)(
-    'a stalled %s receives one message in its session and completes without an operator',
-    async kind => {
-      const outcome = await runNode(kind, 'claude', 'stalls');
-      expect(outcome.completed).toBe(true);
-      expect(outcome.aborted).toBe(false);
-      expect(outcome.received).toHaveLength(1);
-      expect(outcome.received[0]).toContain('Bash ("sleep 900")');
-      expect(outcome.messages).toEqual([
-        expect.objectContaining({
-          step_name: 'ci',
-          data: expect.objectContaining({
-            sent: true,
-            sender: 'engine',
-            provider: 'claude',
-            count: 1,
-            limit: 2,
-            text: outcome.received[0],
-            ...(kind === 'loop' ? { iteration: 1 } : {}),
-          }),
+  it('a stalled node receives one message in its session and completes without an operator', async () => {
+    const outcome = await runNode('claude', 'stalls');
+    expect(outcome.completed).toBe(true);
+    expect(outcome.aborted).toBe(false);
+    expect(outcome.received).toHaveLength(1);
+    expect(outcome.received[0]).toContain('Bash ("sleep 900")');
+    expect(outcome.messages).toEqual([
+      expect.objectContaining({
+        step_name: 'ci',
+        data: expect.objectContaining({
+          sent: true,
+          sender: 'engine',
+          provider: 'claude',
+          count: 1,
+          limit: 2,
+          text: outcome.received[0],
         }),
-      ]);
-    }
-  );
+      }),
+    ]);
+  });
 
   it('a session that keeps reporting progress gets no message', async () => {
-    const outcome = await runNode('agent', 'claude', 'progresses');
+    const outcome = await runNode('claude', 'progresses');
     expect(outcome.offered).toBe(true);
     expect(outcome.completed).toBe(true);
     expect(outcome.messages).toEqual([]);
   });
 
   it('a message the provider refuses is recorded as refused, not as delivered', async () => {
-    const outcome = await runNode('agent', 'codex', 'refuses');
+    const outcome = await runNode('codex', 'refuses');
     expect(outcome.completed).toBe(true);
     expect(outcome.messages.map(event => event.data)).toEqual([
       expect.objectContaining({ sent: true, count: 1 }),
@@ -176,7 +162,7 @@ describe('the engine asks a stalled session', () => {
   });
 
   it('a provider that cannot take a message gets none, and the stall is recorded', async () => {
-    const outcome = await runNode('agent', 'pi', 'stalls');
+    const outcome = await runNode('pi', 'stalls');
     expect(outcome.offered).toBe(false);
     expect(outcome.completed).toBe(true);
     expect(outcome.messages.map(event => event.data)).toEqual([

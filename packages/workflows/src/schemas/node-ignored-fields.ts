@@ -3,14 +3,12 @@
  * them, and whether `output_format` is enforced derives from the same lists.
  */
 import type { AuthoredNode } from './dag-node';
-import { loopAiAuthoringSchema } from './loop-node';
 import {
   isComposeFanOutNode,
   isExecNode,
   isHaltNode,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './node-guards';
@@ -46,31 +44,32 @@ export const BASH_NODE_AI_FIELDS: readonly string[] = [
   'persist_session',
 ];
 
-/** Fields ignored by a loop's own provider call, derived from its authored projection. */
-export const LOOP_NODE_AI_FIELDS: readonly string[] = [
-  ...BASH_NODE_AI_FIELDS.filter(
-    // `agents` is absent because a loop REJECTS it outright (node-validation.ts), so it
-    // never reaches this warn set.
-    field => !(field in loopAiAuthoringSchema.shape) && field !== 'agents'
-  ),
-  // Tree-integrity enforcement belongs to exec/agent nodes, not whole loops.
-  'mutates_checkout',
-];
+/**
+ * Fields that set up one turn, which a loop does not run: refused on the loop, because a
+ * dropped tool limit or time limit would leave the turns with more than the author meant.
+ */
+export const LOOP_TURN_FIELDS = [
+  'idle_timeout',
+  'allowed_tools',
+  'denied_tools',
+  'pi',
+  'retry',
+] as const;
 
 /**
- * AI-specific fields that are unsupported on loop_group nodes. `model`/`provider`
- * are forwarded to each body AI node (overridable per-node), so they remain
- * meaningful at the group level. `pi` is NOT forwarded — the group never calls
- * sendQuery, and body nodes carry their own `pi:` block — so it's warned as
- * ignored here (unlike on a plain `loop:` node, which does sendQuery itself).
+ * AI-specific fields that are ignored on a loop, with a warning. `model`/`provider` are
+ * forwarded to each body AI node (overridable per-node), so they remain meaningful on the
+ * loop; `LOOP_TURN_FIELDS` are refused outright and never reach this warn set.
  */
 export const LOOP_GROUP_NODE_AI_FIELDS: readonly string[] = [
-  ...BASH_NODE_AI_FIELDS.filter(f => f !== 'model' && f !== 'provider'),
-  // Still inert here after #2453 made it live on exec nodes: a group never calls
-  // sendQuery and never certifies a payload of its own — its output is the last
-  // iteration's raw text — so a schema declared on the group governs nothing.
+  ...BASH_NODE_AI_FIELDS.filter(
+    f => f !== 'model' && f !== 'provider' && !LOOP_TURN_FIELDS.some(turn => turn === f)
+  ),
+  // Still inert here after #2453 made it live on exec nodes: a loop's output is its output
+  // node's, and so is the contract (`outputContractNode`), so a schema declared on the
+  // loop governs nothing.
   'output_format',
-  // Same as `loop:` above — body-node enforcement is the only real coverage.
+  // Tree-integrity enforcement belongs to the body's exec and agent nodes.
   'mutates_checkout',
 ];
 
@@ -157,8 +156,7 @@ export function ignoredFieldsForNode(
   if (isHaltNode(node)) return { type: 'cancel', fields: HALT_IGNORED_FIELDS };
   if (isWorkflowNode(node)) return { type: 'workflow', fields: WORKFLOW_NODE_IGNORED_FIELDS };
   if (isWaitNode(node)) return { type: 'wait', fields: WAIT_NODE_IGNORED_FIELDS };
-  if (isLoopNode(node)) return { type: 'loop', fields: LOOP_NODE_AI_FIELDS };
-  if (isLoopGroupNode(node)) return { type: 'loop_group', fields: LOOP_GROUP_NODE_AI_FIELDS };
+  if (isLoopGroupNode(node)) return { type: 'loop', fields: LOOP_GROUP_NODE_AI_FIELDS };
   if (isExecNode(node)) {
     return { type: node.runtime === 'sh' ? 'bash' : 'script', fields: BASH_NODE_AI_FIELDS };
   }
@@ -168,8 +166,8 @@ export function ignoredFieldsForNode(
 /**
  * Whether the engine enforces this node's `output_format` against its output. Derived
  * from the ignored-field lists rather than enumerated again: a kind whose list names
- * the field (loop_group, gate, halt, include, composed fan-out) is inert, everything
- * else (agent, exec, `loop:`, `workflow:`) certifies or validates against it. The
+ * the field (loop, halt, include, composed fan-out) is inert, everything
+ * else (agent, exec, `workflow:`) certifies or validates against it. The
  * load-time compile gate and the resource validator both read this, so a schema is
  * rejected at load exactly where a broken one would later fail a node. A `workflow:`
  * node's `output_format` is rejected at load by ownership before this predicate is

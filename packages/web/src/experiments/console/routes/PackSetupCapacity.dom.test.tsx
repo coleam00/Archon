@@ -136,6 +136,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
       previous: 1,
       drainedHosts: ['host'],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [],
       slot: {
         resource: 'checks',
@@ -230,6 +231,7 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     limit: 4,
     previous: null,
     drainedHosts: [],
+    retryingStarts: [],
     refusedStarts: [
       {
         startId: 'start-1',

@@ -20,7 +20,7 @@ archon workflow logs <run-id> --format text
 | You want | Command | What it does |
 |---|---|---|
 | Continue a failed or paused run | `resume` | Skips the nodes that completed, and after a `pause` the rounds and items too. The models and workflow files stay as they were |
-| Start over | `restart` | A new run from the record: same workflow name, message, inputs, item and models. No completed nodes. Reads the workflow files as they are now. **Every step runs again, so mail it sent or a branch it pushed goes out twice** |
+| Start over | `restart` | A new run from the record: same workflow name, message and files sent with it, inputs, item and models. It is refused when those files are gone. No completed nodes. Reads the workflow files as they are now. **Every step runs again, so mail it sent or a branch it pushed goes out twice** |
 | Stop for now | `pause` | Stops before the next node, round of a loop or item of a list. What is running finishes first: a round or an item with everything in it, and a sub-run, to its end. The run keeps its slot, checkout and item, and only `resume` continues it |
 | End a run that a process executes | `cancel` | Stops the processes. The work of the current node is lost. The worktree stays, and its uncommitted files with it, until an `abandon`. A cleanup keeps a worktree with changed or new files. Files that git ignores, such as a copied `.env`, go with a worktree it removes. A container run loses every change not yet applied. The run cannot be resumed, only restarted |
 | End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted** |
@@ -38,7 +38,7 @@ All six take the full run id, not a short one. `archon workflow runs` lists it, 
 
 Read the error with `workflow get`, which also names how to go on. Fix the cause, then `resume`. The nodes that completed are not paid for again.
 
-Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`. While that run waits to start or works, `archon workflow attention` does not list the failure, and the failed run's page in the console names what does the work and offers no **Resume**. Once it completes, the page says that nothing is left to do for the failure and still offers none. If it fails or is cancelled, or you withdraw it before it starts, **Resume** is back. On a page or a **Needs you** card opened before you started it, a click on **Resume** or **Restart** starts nothing while it waits or works or once it has completed, and says why. To do finished work again on purpose, use `archon workflow resume` or `archon workflow restart`.
+Use `restart` instead when the workflow itself was wrong and you fixed it, or when the first nodes must run again. A resumed run keeps the workflow files it started with, so it does not see your fix. To change an input, start a new run with `archon workflow run ... --supersedes <run-id>`. While that run waits to start or works, `archon workflow attention` does not list the failure, and the failed run's page in the console names what does the work and offers no **Resume**. Once it completes, the page says that nothing is left to do for the failure and still offers none. If it fails or is cancelled, or you withdraw it before it starts, **Resume** is back. On a page or a **Needs you** card opened before you started it, a click on **Resume** or **Restart** starts nothing while it waits or works or once it has completed, and says why. `archon workflow restart --project <project> --item <key>` starts nothing either while that run waits or works, and names it. To do the work again on purpose, name the failed run: `archon workflow resume --run <run-id>` or `archon workflow restart --run <run-id>`.
 
 Use `restart` too when the run failed because one of its sub-runs was cancelled. A resume takes that sub-run as it ended and fails again, and `archon workflow attention` says so.
 
@@ -46,7 +46,9 @@ Use `restart` too when the run failed because one of its sub-runs was cancelled.
 
 - **A sub-run.** Restart its parent, or the top run when the parent is a sub-run too. If the parent is one of the two kinds below, start the parent's work again as that kind says.
 - **A run on a pull request's head.** Send a new event to its binding, or make the request on the pull request again.
-- **A run whose recorded workflow source cannot be read.** Start a new run with `archon workflow run --workflow <name> --project <project> --supersedes <run-id>`. It takes over the inputs but, unlike a restart, not the message. Read that with `archon workflow get <run-id> --json` and give it again with `--message <text>`.
+- **A run whose recorded workflow source cannot be read.** Start a new run with `archon workflow run --workflow <name> --project <project> --supersedes <run-id>`. It takes over the inputs. What to do about the message:
+  - **It filled an input** (one with `from: message`): leave `--message` out. The new run takes over that input and gets copies of the files sent with it.
+  - **It filled none:** it is not taken over. Read it with `archon workflow get <run-id> --json` and give it again with `--message <text>`. If it came with files, send it with them again in the chat instead.
 
 A failed run on a held item or project cannot be resumed until the [hold](/guides/starts/#hold-new-work) is gone. [When a node fails](/guides/failure-and-resume/) covers retries and what counts as completed.
 
@@ -112,7 +114,7 @@ Machines that share a database do not share the files of a run. So a run goes on
 ## What is left after you stop
 
 - Ending a run frees its slot, and the next start queued behind it begins at once. To stop both, [withdraw the queued one](/guides/starts/#withdraw-a-start) first.
-- Commits stay on the run's branch, after an abandon too. A generated branch without commits of its own is deleted with the worktree.
+- Commits stay on the run's branch, after an abandon too. A generated branch without commits of its own is deleted with the worktree. The local branch of a completed child run goes too, [once its commits are held elsewhere](/guides/worktrees/#what-is-cleaned-up).
 - An abandon keeps a checkout when it cannot account for every process of the run, and prints the command that removes it.
 - If you ended a run on an item before it finished, the item shows as `stopped`. Start a stage on it, or close it with `archon item end`. If the run had already failed, an abandon closes its failure and leaves no entry for it.
 - If Archon could not confirm that all processes of a cancelled run stopped, the run keeps its slot and checkout. See [a hold on an ended run](/guides/starts/#a-hold-on-an-ended-run).

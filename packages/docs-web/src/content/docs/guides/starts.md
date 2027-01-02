@@ -19,7 +19,7 @@ A start is one piece of work that is owed. Archon records it before anything run
 - A **resource** is a named slot. Runs that must not overlap share one.
 - A **blocker** is another run that a start waits behind. It is never the start's own run.
 
-A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or [later work replaces it](#what-replaces-a-refused-start). **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it now.
+A start ends without a run when it is skipped or withdrawn. A refused start did not run and will not run by itself: someone retries or withdraws it, or [later work replaces it](#what-replaces-a-refused-start). **`start_not_prepared` is different:** the start is recorded and is tried again, so do not start the work a second time. The refusal says who tries it, and `retry.command` does it: now, or from `retry.notBefore` on when that is set.
 
 ## Why a start has not run
 
@@ -39,6 +39,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Waiting under a hold | An install, project or item hold keeps it | `archon hold list`, then withdraw the hold or allow this work through |
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
 | Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. The reason names what failed. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
+| Pending, prepared again at a time | Its preparation failed without a known reason. The start says what failed, and when it is prepared again | Nothing: [Archon tries it again](#a-start-whose-preparation-failed) |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
@@ -46,6 +47,12 @@ One event can make several starts, one for each rule it matched. They share a re
 | Nothing recorded | No watcher runs, the label was there before the first read, someone not in `labellers` added it, or no rule matched | `archon event list`, then [event sources](/guides/event-sources/) or [triggers](/guides/triggers/) |
 
 Archon never decides that a run or a start is dead because time passed. When it cannot prove that an owner is gone, you decide.
+
+### A start whose preparation failed
+
+Before a run exists, Archon reads the workflows, fetches the base branch and stores what it read. When that fails without a known reason, such as a fetch that did not get through, Archon prepares the same start again after 15 seconds, then after 1 minute and after 3 minutes. Only when the fourth preparation fails is the start refused. A missing input, an unknown workflow or another known reason is refused at once.
+
+A running server or wake watch does this, and so does the command that made the start. Attention lists the start when nothing prepared it within two minutes of its time.
 
 ### Retry a refused start
 
@@ -116,8 +123,8 @@ archon workflow wake --watch            # in a terminal you leave open; installs
 
 Without one, `archon workflow attention` shows `no_waker`. The same process polls [event sources](/guides/event-sources/); there it is called a watcher.
 
-- Restart `archon serve`, and any `wake --watch` you started by hand, after an update or a change to an `.env` file. The installed job restarts itself after an update.
-- The installed job keeps the `PATH` of the shell that installed it, and reads `~/.archon/.env` only when it begins. After a change to either, run `archon workflow wake schedule remove` and then `install` again.
+- Restart `archon serve`, and any `wake --watch` you started by hand, after an update or a change to an `.env` file. The installed job restarts itself after both.
+- The installed job keeps the `PATH` of the shell that installed it. After a change to it, run `archon workflow wake schedule remove` and then `install` again.
 - On macOS and Windows the job runs only while you are logged in. On Linux it needs a session, or `loginctl enable-linger`.
 - A container run is never continued by a waker. Continue it with `archon workflow resume --run <run-id>`.
 
@@ -193,7 +200,7 @@ The first ends by itself when `issue-41` has landed: its merge is recorded, or e
 
 ### A hold on an ended run
 
-When Archon ends a run and cannot confirm that all its processes stopped, it holds the slot and the checkout of that run. `archon hold list` says what it could not confirm. Find the processes, for example with `lsof +D <checkout>`, and stop them. Then release the run:
+When Archon ends a run and cannot confirm that all its processes stopped, it holds the slot and the checkout of that run. `archon hold list` says what it could not confirm. On Windows it names each process it can still list by number, program and start time. On macOS and Linux, find the processes, for example with `lsof +D <checkout>`. Stop them. Then release the run:
 
 ```bash
 archon hold withdraw --run <run-id>

@@ -79,8 +79,9 @@ export async function recordStartLimitReset(query: Query, runId: string): Promis
     [run.item_id]
   );
   if (limited.rows.length === 0) return;
-  // Taken only here, after the run row, and no admission updates an existing run row, so
-  // this cannot deadlock with admission.
+  // Taken while holding the completed run's row, and the completion locks the item's failed runs
+  // after it. A resume locks its failed run's row before this lock. Both take the item's turn
+  // (`takeItemTurn`) first, so one waits for the other whole and they do not deadlock.
   await lockAdmission(query);
   const last = await query<{ position: number | string | null }>(
     'SELECT MAX(queue_position) AS position FROM remote_agent_resource_start_requests'

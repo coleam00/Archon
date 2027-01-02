@@ -299,11 +299,17 @@ async function install() {
       await store.claimPendingWorkflowRun(run.id);
       await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, { waits });
     },
-    async deliver(eventName: string, payload: Record<string, unknown>, id = 'delivery-1') {
+    async deliver(
+      eventName: string,
+      payload: Record<string, unknown>,
+      id = 'delivery-1',
+      /** `ring` as the watcher's own webhook address takes it. */
+      way: 'receive' | 'ring' = 'receive'
+    ) {
       const body = JSON.stringify({ repository: { full_name: 'owner/repo' }, ...payload });
       const signature = createHmac('sha256', SECRET).update(body).digest('hex');
       expect(
-        await receiving.receive('github', {
+        await receiving[way]('github', {
           body,
           headers: {
             'x-hub-signature-256': `sha256=${signature}`,
@@ -312,7 +318,7 @@ async function install() {
           },
           receivedAt: new Date().toISOString(),
         })
-      ).toBe('accepted');
+      ).toBe(way === 'ring' ? 'rung' : 'accepted');
     },
     /** Let `seconds` go by with no poll due. */
     async tick(seconds: number) {
@@ -361,6 +367,17 @@ test('a label starts its stage within 10 seconds of its delivery, once, whoever 
   await archon.deliver('issues', labelled(5), 'delivery-2');
   await archon.tick(10);
   expect(await archon.starts()).toEqual(['intake']);
+  expect(archon.failures).toEqual([]);
+});
+
+test("a label delivered to the watcher's own address starts its stage once, sent again under any id", async () => {
+  const archon = await install();
+  archon.forge.labelled.set(5, { id: 'add-5', login: 'maintainer' });
+  for (const id of ['delivery-1', 'delivery-1', 'delivery-2']) {
+    await archon.deliver('issues', labelled(5), id, 'ring');
+    await archon.tick(10);
+    expect(await archon.starts()).toEqual(['intake']);
+  }
   expect(archon.failures).toEqual([]);
 });
 

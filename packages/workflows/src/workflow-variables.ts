@@ -1,9 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { packDirOrThrow, type PackDirScope } from './pack-dir';
-import {
-  USER_CONTROLLED_VARIABLES,
-  type UserControlledVariableContext,
-} from './user-controlled-variables';
+import { USER_CONTROLLED_VARIABLES } from './user-controlled-variables';
 import {
   inputRefToken,
   OUTPUT_REF_SOURCE,
@@ -149,30 +146,50 @@ export function waitQuestionTokens(values: WaitQuestionValues): TemplateToken[] 
   return WAIT_QUESTION_VARIABLES.map(name => variableToken(name, resolvers[name]));
 }
 
-/**
- * Variables Archon no longer fills. The loader refuses a workflow that names one. A run
- * admitted before that rule still resumes, and gets empty text there, as it did before.
- */
-const RETIRED_VARIABLES = ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'] as const;
+const DECLARE_INPUT = "declare a workflow input and use '$INPUTS.<name>' instead";
 
-const retiredVariableToken = (resolve: TemplateToken['resolve']): TemplateToken =>
-  templateToken(`\\$(?:${RETIRED_VARIABLES.join('|')})(?![A-Za-z0-9_])`, resolve);
+/**
+ * Variables Archon no longer fills in a text it renders, each with what to use instead. The
+ * loader refuses a workflow that names one. A run admitted before that rule still resumes,
+ * and gets empty text there, as it did before. Shell text is not rendered, so `until_bash`
+ * still reads `$LOOP_PREV_OUTPUT` from its environment.
+ */
+const RETIRED_VARIABLES = {
+  CONTEXT: DECLARE_INPUT,
+  EXTERNAL_CONTEXT: DECLARE_INPUT,
+  ISSUE_CONTEXT: DECLARE_INPUT,
+  LOOP_PREV_OUTPUT:
+    "read a loop node's previous round with '$LOOP_PREV.<id>.output' instead, naming the node",
+} as const satisfies Record<string, string>;
+type RetiredVariable = keyof typeof RETIRED_VARIABLES;
+
+const retiredVariableToken = (resolve: (name: RetiredVariable) => string): TemplateToken =>
+  templateToken(`\\$(${Object.keys(RETIRED_VARIABLES).join('|')})(?![A-Za-z0-9_])`, match =>
+    resolve(match[1] as RetiredVariable)
+  );
 
 /**
  * Which retired variables a text Archon fills names, and what to use instead; undefined when
  * it names none. A node may have such a name, so its output reference is not one.
  */
 export function retiredVariableProblem(text: string): string | undefined {
-  const names = new Set<string>();
+  const byReplacement = new Map<string, Set<string>>();
   substituteTemplate(text, [
     templateToken(OUTPUT_REF_SOURCE, match => match[0]),
-    retiredVariableToken(match => {
-      names.add(`'${match[0]}'`);
-      return match[0];
+    retiredVariableToken(name => {
+      const replacement = RETIRED_VARIABLES[name];
+      const names = byReplacement.get(replacement) ?? new Set();
+      byReplacement.set(replacement, names.add(`'$${name}'`));
+      return '';
     }),
   ]);
-  if (names.size === 0) return undefined;
-  return `names ${[...names].join(', ')}, which Archon no longer fills; declare a workflow input and use '$INPUTS.<name>' instead`;
+  if (byReplacement.size === 0) return undefined;
+  return [...byReplacement]
+    .map(
+      ([replacement, names]) =>
+        `names ${[...names].join(', ')}, which Archon no longer fills; ${replacement}`
+    )
+    .join('; and ');
 }
 
 /**
@@ -212,9 +229,6 @@ export interface TemplateReferences {
  * - $RUN_START_COMMIT - The commit of the run's `checkout_baseline` (see {@link RunScope}).
  *   Throws when the run recorded none.
  * - $DOCS_DIR - Documentation directory path (configured or default 'docs/')
- * - $LOOP_PREV_OUTPUT - Output of the previous loop iteration. Empty string on the
- *   first iteration (no prior output exists). Useful for fresh_context loops that need
- *   to reference what the previous pass produced or why it failed.
  * - $INPUTS.<name> - Named sub-run inputs (#2470), supplied by a caller's `with:` on a
  *   `workflow:` node. Resolved from `options.inputs` in the non-shell branch only; a
  *   name without a value THROWS. In a shell or script body, exec-input-references.ts owns it.
@@ -229,7 +243,6 @@ export function substituteWorkflowVariables(
   artifactsDir: string,
   baseBranch: string,
   docsDir: string,
-  loopPrevOutput?: string,
   options?: {
     shellSafe?: boolean;
     stateDir?: string;
@@ -340,13 +353,9 @@ export function substituteWorkflowVariables(
   // When shellSafe is true, user-controlled variables stay literal — they are passed via
   // subprocess environment variables instead to prevent shell injection (#2115).
   if (!options?.shellSafe) {
-    const values: UserControlledVariableContext = {
-      userMessage,
-      loopPrevOutput,
-    };
     tokens.push(
-      ...USER_CONTROLLED_VARIABLES.flatMap(group =>
-        group.names.map(name => variableToken(name, () => values[group.source] ?? ''))
+      ...USER_CONTROLLED_VARIABLES.filter(group => group.source === 'userMessage').flatMap(group =>
+        group.names.map(name => variableToken(name, () => userMessage))
       )
     );
     tokens.push(

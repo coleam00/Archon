@@ -1,19 +1,19 @@
-import { describe, expect, mock, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test';
 import { parseGitCredential } from '@archon/workflows/run-git-credential-binding';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import { type TurnGithubAccess, withTurnGithubAccess } from './turn-github-access';
 import { heldTurn } from './turn-git-credentials';
 
-/** An install with a GitHub App where `member-1` and the install operator connected accounts. */
-function install(): WorkflowGithubDeps {
+/** An install with a GitHub App where every member acts with their own account, or the App does. */
+function install(identity: 'members' | 'app' = 'members'): WorkflowGithubDeps {
   return {
     githubApp: () => ({
       resolveInstallationToken: async () => 'ghs_app',
       installCliShim: () => '/shim',
       installCredentialHelper: () => '/helper',
     }),
-    isPerUserGitHubEnabled: () => true,
-    getUserGithubToken: async userId => `ghu_${userId}`,
+    isPerUserGitHubEnabled: () => identity === 'members',
+    getUserGithubToken: async userId => (userId === 'stranger' ? undefined : `ghu_${userId}`),
     store: {
       getCodebase: async id =>
         id === 'codebase-1'
@@ -48,9 +48,27 @@ async function accessOf(
 }
 
 describe('withTurnGithubAccess', () => {
-  test("carries the sender's own login and a credential held for the turn", async () => {
-    const { env, protectedKeys, held } = await accessOf(install(), 'codebase-1', 'member-1');
-    expect(env.GH_TOKEN).toBe('ghu_member-1');
+  const inheritedPort = process.env.ARCHON_GIT_CREDENTIAL_PORT;
+  // A process that acts as the App serves the credential source.
+  beforeAll(() => {
+    process.env.ARCHON_GIT_CREDENTIAL_PORT = '3090';
+  });
+  afterAll(() => {
+    process.env.ARCHON_GIT_CREDENTIAL_PORT = inheritedPort ?? '';
+  });
+
+  test.each([
+    ['member-1', 'ghu_member-1'],
+    ['stranger', ''],
+  ])("carries %s's own login, and no App credential", async (userId, token) => {
+    const { env, held } = await accessOf(install(), 'codebase-1', userId);
+    expect(env).toMatchObject({ GH_TOKEN: token, ARCHON_GIT_CREDENTIAL: '' });
+    expect(held).toBe(false);
+  });
+
+  test('carries a credential held for the turn when it acts as the App', async () => {
+    const { env, protectedKeys, held } = await accessOf(install('app'), 'codebase-1', 'member-1');
+    expect(env.GH_TOKEN).toBe('ghs_app');
     expect(held).toBe(true);
     expect(protectedKeys).toEqual(expect.arrayContaining(['GH_TOKEN', 'ARCHON_GIT_CREDENTIAL']));
   });
@@ -81,7 +99,7 @@ describe('withTurnGithubAccess', () => {
     let holder = '';
     await expect(
       withTurnGithubAccess(
-        install(),
+        install('app'),
         { codebaseId: 'codebase-1', userId: async () => 'member-1' },
         async githubAccess => {
           const { env } = await githubAccess({});

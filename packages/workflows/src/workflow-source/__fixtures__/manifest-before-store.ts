@@ -7,7 +7,7 @@ import { readFile } from 'fs/promises';
 import { join } from 'path';
 import { z } from 'zod';
 import { workflowSourceConfigSchema } from '../../schemas/workflow-run';
-import { installedPluginRecordSchema } from '../installed-packs';
+import { installedPluginRecordSchema } from '../../schemas/installed-pack-record';
 import { WorkflowSourceIntegrityError, isSystemError, sourceReadError } from '../integrity';
 import {
   BUNDLED_SCOPE_DIR,

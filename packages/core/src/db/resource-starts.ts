@@ -21,6 +21,7 @@ import type { HostQueueDrain } from '@archon/workflows/host-start-decision';
 import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
+  IResourceStartStore,
   PreparedBindingInput,
   RefusedPreparation,
   StartBlocker,
@@ -591,9 +592,12 @@ export async function claimStartBindingPreparation(input: {
   // The claiming process is recorded beside the owner id, so a reader can prove it gone.
   const { receiptId, bindingId, ownerId } = input;
   const params: unknown[] = [receiptId, bindingId, ownerId, JSON.stringify(currentProcessOwner)];
+  // SQLite compares it as text, so in the form the put-back writes, not the dialect's `now()`.
+  params.push(new Date().toISOString());
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'preparing', preparation_owner = $3, preparation_process = $4, updated_at = ${getDialect().now()}
-      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})`,
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})
+        AND (preparation_retry_at IS NULL OR preparation_retry_at <= $5)`,
     params
   );
   return result.rowCount === 1;
@@ -669,7 +673,7 @@ export async function completeStartBindingPreparation(
       counted
     );
     await query(
-      `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete', preparation_error = NULL, forge_refusal = NULL, updated_at = ${getDialect().now()}
+      `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete', preparation_error = NULL, preparation_attempts = NULL, preparation_retry_at = NULL, forge_refusal = NULL, updated_at = ${getDialect().now()}
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_owner = $3`,
       [input.receiptId, input.bindingId, input.ownerId]
     );
@@ -807,13 +811,14 @@ async function returnToPreparation(
 
 /** See `IResourceStartStore.resetStartBindingPreparation`. */
 export async function resetStartBindingPreparation(
-  input: { receiptId: string; bindingId: string; ownerId: string; problem?: string },
+  input: Parameters<IResourceStartStore['resetStartBindingPreparation']>[0],
   query: Query = (sql, params) => getDatabase().query(sql, params)
 ): Promise<boolean> {
+  const { receiptId, bindingId, ownerId, problem = null, retry } = input;
   const result = await query(
-    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, preparation_error = $4, updated_at = ${getDialect().now()}
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, preparation_error = $4, preparation_attempts = $5, preparation_retry_at = $6, updated_at = ${getDialect().now()}
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
-    [input.receiptId, input.bindingId, input.ownerId, input.problem ?? null]
+    [receiptId, bindingId, ownerId, problem, retry?.attempts ?? null, retry?.at ?? null]
   );
   return result.rowCount === 1;
 }

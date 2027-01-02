@@ -31,6 +31,7 @@ import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { decryptToken, encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
 import { retiredPiCapError } from './retired-pi-cap';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { isRecord } from '@archon/paths/record';
 
 type ConfigKey = keyof GlobalConfig | keyof RepoConfig;
@@ -108,15 +109,22 @@ export const workflowRunConfigKeys = Object.entries(keyClassifications)
   .filter(([, classification]) => classification.kind === 'runtime')
   .map(([key]) => key);
 
+/** A run config that cannot be used until somebody changes the file, the values or the record. */
+export class InvalidRunConfigError extends Error {
+  override name = 'InvalidRunConfigError';
+}
+
 function validationError(error: { issues: { path: PropertyKey[]; message: string }[] }): Error {
   const issue = error.issues[0];
   const path = issue?.path.length ? issue.path.map(String).join('.') : 'document';
-  return new Error(`Invalid run config at '${path}': ${issue?.message ?? 'invalid value'}`);
+  return new InvalidRunConfigError(
+    `Invalid run config at '${path}': ${issue?.message ?? 'invalid value'}`
+  );
 }
 
 function assertRegisteredProvider(provider: string, path: string): void {
   if (isRegisteredProvider(provider)) return;
-  throw new Error(
+  throw new InvalidRunConfigError(
     `Invalid run config at '${path}': ${missingProviderMessage(providerRegistry, provider)}`
   );
 }
@@ -127,7 +135,7 @@ function normalizePreset(path: string, preset: ModelAliasPreset): ModelAliasPres
   } catch (error) {
     if (!(error instanceof RunModelPresetValidationError)) throw error;
     const issuePath = `${path}.${error.issue.field}`;
-    throw new Error(`Invalid run config at '${issuePath}': ${error.message}.`);
+    throw new InvalidRunConfigError(`Invalid run config at '${issuePath}': ${error.message}.`);
   }
 }
 
@@ -141,7 +149,9 @@ function parseAssistantDefaults(
   } catch (error) {
     if (!(error instanceof InvalidProviderRunConfigError)) throw error;
     const suffix = error.fieldPath ? `.${error.fieldPath}` : '';
-    throw new Error(`Invalid run config at 'assistants.${provider}${suffix}': ${error.message}.`);
+    throw new InvalidRunConfigError(
+      `Invalid run config at 'assistants.${provider}${suffix}': ${error.message}.`
+    );
   }
 }
 
@@ -188,7 +198,7 @@ export function parseWorkflowRunConfig(
   source: WorkflowRunConfigSource
 ): WorkflowRunConfigInput {
   if (!isRecord(value)) {
-    throw new Error("Invalid run config at 'document': expected an object");
+    throw new InvalidRunConfigError("Invalid run config at 'document': expected an object");
   }
 
   // Before the key check, which refuses a `concurrency` key first: a config with both would
@@ -197,14 +207,16 @@ export function parseWorkflowRunConfig(
   if (retiredPiCap) {
     // Only a `cli` source is a file; an inline layer's label is no name an operator gave.
     const file = source.kind === 'cli' ? ` '${source.label}'` : '';
-    throw new Error(`Invalid run config${file} at 'assistants.pi.maxConcurrent': ${retiredPiCap}`);
+    throw new InvalidRunConfigError(
+      `Invalid run config${file} at 'assistants.pi.maxConcurrent': ${retiredPiCap}`
+    );
   }
   assertRunConfigKeys(value);
   const docs = value.docs;
   assertRunConfigDocs(docs);
   assertRunConfigAliasNames(value.aliases);
   const retired = retiredQuotaPolicyError(value.workflows);
-  if (retired) throw new Error(`Invalid run config at 'workflows': ${retired}`);
+  if (retired) throw new InvalidRunConfigError(`Invalid run config at 'workflows': ${retired}`);
   const candidate = runConfigCandidate(value, docs);
   const parsed = workflowRunConfigLayerSchema.safeParse(candidate);
   if (!parsed.success) throw validationError(parsed.error);
@@ -215,15 +227,17 @@ function assertRunConfigKeys(value: Record<string, unknown>): void {
   for (const key of Object.keys(value)) {
     const classification = keyClassifications[key as ConfigKey] as KeyClassification | undefined;
     if (!classification) {
-      throw new Error(`Unknown run config key '${key}'.`);
+      throw new InvalidRunConfigError(`Unknown run config key '${key}'.`);
     }
     if (classification.kind === 'unavailable') {
-      throw new Error(`Run config key '${key}' cannot apply: ${classification.reason}.`);
+      throw new InvalidRunConfigError(
+        `Run config key '${key}' cannot apply: ${classification.reason}.`
+      );
     }
   }
 
   if (value.assistant !== undefined && value.defaultAssistant !== undefined) {
-    throw new Error(
+    throw new InvalidRunConfigError(
       "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling."
     );
   }
@@ -238,18 +252,19 @@ function assertRunConfigAliasNames(aliases: unknown): void {
   if (!isRecord(aliases)) return;
   for (const name of Object.keys(aliases)) {
     const error = aliasNameError(name);
-    if (error !== null) throw new Error(`Invalid run config at 'aliases.${name}': ${error}`);
+    if (error !== null)
+      throw new InvalidRunConfigError(`Invalid run config at 'aliases.${name}': ${error}`);
   }
 }
 
 function assertRunConfigDocs(docs: unknown): asserts docs is Record<string, unknown> | undefined {
   if (docs !== undefined) {
     if (!isRecord(docs)) {
-      throw new Error("Invalid run config at 'docs': expected an object");
+      throw new InvalidRunConfigError("Invalid run config at 'docs': expected an object");
     }
     const unknownDocsKey = Object.keys(docs).find(key => key !== 'path');
     if (unknownDocsKey) {
-      throw new Error(`Unknown run config key 'docs.${unknownDocsKey}'.`);
+      throw new InvalidRunConfigError(`Unknown run config key 'docs.${unknownDocsKey}'.`);
     }
   }
 }
@@ -276,13 +291,17 @@ export async function loadWorkflowRunConfigFile(path: string): Promise<WorkflowR
   try {
     content = await readFile(path, 'utf8');
   } catch (error) {
-    throw new Error(`Unable to read run config '${path}': ${(error as Error).message}`);
+    const unread = `Unable to read run config '${path}': ${(error as Error).message}`;
+    if (isMissingPathError(error)) throw new InvalidRunConfigError(unread, { cause: error });
+    throw new Error(unread, { cause: error });
   }
   let value: unknown;
   try {
     value = Bun.YAML.parse(content);
   } catch (error) {
-    throw new Error(`Invalid YAML in run config '${path}': ${(error as Error).message}`);
+    throw new InvalidRunConfigError(
+      `Invalid YAML in run config '${path}': ${(error as Error).message}`
+    );
   }
   return parseWorkflowRunConfig(value ?? {}, { kind: 'cli', label: basename(path) });
 }
@@ -337,16 +356,16 @@ function unsealWorkflowRunConfigStructure(
   try {
     plaintext = decryptToken(metadata.ciphertext, getEncryptionKey());
   } catch {
-    throw new Error('Workflow run config could not be decrypted.');
+    throw new InvalidRunConfigError('Workflow run config could not be decrypted.');
   }
   let value: unknown;
   try {
     value = JSON.parse(plaintext) as unknown;
   } catch {
-    throw new Error('Workflow run config payload is not valid JSON.');
+    throw new InvalidRunConfigError('Workflow run config payload is not valid JSON.');
   }
   const parsed = workflowRunConfigLayerRecordSchema.safeParse(value);
-  if (!parsed.success) throw new Error('Workflow run config payload is invalid.');
+  if (!parsed.success) throw new InvalidRunConfigError('Workflow run config payload is invalid.');
   return parsed.data;
 }
 
@@ -385,7 +404,7 @@ export function itemRunConfig(
 ): WorkflowRunConfigInput | undefined {
   if (record === null) return undefined;
   if ('type' in record) {
-    throw new Error(
+    throw new InvalidRunConfigError(
       `The run config recorded on item '${item.key}' cannot be read, so the config the item runs on is unknown. ` +
         'Set it again with `archon workflow config`.'
     );
