@@ -3,6 +3,8 @@ import {
   InvalidConfigError,
   readForgeBlock,
 } from '@archon/core/config/config-file';
+import { AppPrivateKeyError } from '@archon/core/github-auth/errors';
+import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -335,14 +337,24 @@ async function answerMetadata(input: ForgeInput, context: ForgeCommandContext): 
  * credential source, read the way dispatch reads them, and for a remote or repository
  * whose plugin advertises `pr.view` one read with that credential. The read is not audited: a check runs before the run it
  * guards exists.
+ *
+ * It may act as the install's GitHub App, which no other operation here may: it returns neither
+ * content nor a token. A call with a run's identity does not get the App, because the engine
+ * asks here whether the run's own credential works, and the App would answer for a run that
+ * has none. That keeps the answer correct; it is not a security boundary.
  */
 async function answerCheck(input: ForgeInput, context: ForgeCommandContext): Promise<PlainExit> {
   const { op, supplied } = input;
   const { operationId, env, write } = context;
   const request = cliForgeCheckRequestSchema.parse({ ...supplied, op, operationId });
+  // Loaded here because it brings the config loader, which no other forge call needs.
+  const githubApp = carriesRunGitHubIdentity(env)
+    ? undefined
+    : (await import('@archon/core/github-auth/process-app')).hostGitHubApp;
   const check = await checkForgeAccess(request, {
     ...input.discovery,
     credentialEnv: env,
+    githubApp,
   });
   if (!check.ok) {
     const { error, unsupported, remedy } = check;
@@ -576,10 +588,12 @@ function failureMessage(error: unknown, dispatched: boolean): string {
   if (error instanceof UnknownForgeSubcommandError || error instanceof UsageError)
     return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
+  // A bad GitHub App key is named the same way, without the configured value.
   if (
     error instanceof ForgeConfigError ||
     error instanceof InvalidConfigError ||
-    error instanceof ConfigParseError
+    error instanceof ConfigParseError ||
+    error instanceof AppPrivateKeyError
   )
     return error.message;
   if (error instanceof SyntaxError) return 'Invalid JSON input or configuration';
