@@ -49,7 +49,7 @@ The exit code says what happened:
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
 - Test the exit code, not `ok`: some reads, such as `workflow runs --item`, print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
-- Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
+- Keep stderr apart. Without `--json`, errors and warnings go there, one plain line each. A command writes log records there only with `--verbose` or `LOG_LEVEL`; a watch always does, and `workflow signal` and `workflow wake` do while they execute a run themselves. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
 
 **One refusal means "not yet": `start_not_prepared`.** The start is recorded, so do not start it again. `retry` in the refusal says who tries it again and the command that does. With `retry.notBefore`, nothing does before that time.
@@ -77,10 +77,10 @@ These commands read the project of the folder you are in:
 In a script, do not depend on the folder:
 
 - `--cwd <checkout>` works on all of them. A relative path in a flag or an argument is read from `--cwd`, or from your current directory when you leave it out. Only `--stubs` and `--stubs-init` of `workflow dry-run` differ: they are read from the checkout root.
-- `--all` reads the whole install, on `workflow runs`, `status` and `attention`.
-- `--project` works on `workflow runs`, `workflow attention`, `validate workflows` and `state`.
+- `--all` reads the whole install, on `workflow runs`, `status`, `attention` and `limit-waits`.
+- `--project` works on `workflow runs`, `workflow attention`, `workflow limit-waits`, `validate workflows` and `state`.
 
-**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow runs` and `workflow status` list the whole install too, and `--json` says so with `project: null`. Without `--json`, `workflow status` does this only in a git repository; in any other folder it fails. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait` and `workflow runs --since` do not fall back: in such a folder both refuse unless you pass `--all` or `--project`.
+**In a folder that is not a registered project, `state` does not fail.** In a Git checkout it registers the repository first. In any other folder it reads and writes documents that belong to that folder alone, so `state list` there is empty until you put one. `workflow attention` there shows the whole install and says so. With `--json` it sets `scopeFallback: true` when it falls back this way, and `false` with `--all`. `workflow runs` and `workflow status` list the whole install too, and `--json` says so with `project: null`. Without `--json`, `workflow status` does this only in a git repository; in any other folder it fails. These have no `scopeFallback`: `workflow attention --watch`, which writes a note to stderr instead, and `workflow attention <run-id>`. `workflow attention --wait`, `workflow runs --since` and `workflow limit-waits` do not fall back: in such a folder they refuse unless you pass `--all` or `--project`.
 
 `workflow run` always needs `--project`. It uses that project's registered checkout, not your folder.
 

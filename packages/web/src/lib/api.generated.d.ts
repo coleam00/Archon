@@ -2996,7 +2996,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Move a registered project to another checkout path */
+    /** Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect */
     post: {
       parameters: {
         query?: never;
@@ -4474,6 +4474,7 @@ export interface paths {
         /**
          * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
          *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `under_repair`: Another run already does the item's failed work again, or a start waits to, so nothing was started. repairs names each, with the failed run it is for.
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.
@@ -5185,6 +5186,85 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['RunListEndedRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/run/list-limit-waits': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** List the waits for a provider's limit in a window, over or not: the run and its item, when each began and ended, the provider, and whether a quota was used up or a rate limit was hit, with their count and total time */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunListLimitWaitsInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunListLimitWaitsRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -10254,7 +10334,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A pack's stages, outcomes and run-ended arrows, each active or declared */
+    /** A pack's stages, outcomes and run-ended arrows, and the model each role runs on for each registered rule */
     get: {
       parameters: {
         query: {
@@ -14241,7 +14321,7 @@ export interface components {
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /** @enum {string} */
       kind: 'refused_start';
@@ -14274,6 +14354,7 @@ export interface components {
         /** Format: date-time */
         lastReceivedAt: string;
       };
+      cause?: string;
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `startRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
@@ -15851,6 +15932,11 @@ export interface components {
       };
       previousPath: string;
       moved: boolean;
+      reconnectedWorktrees?: string[];
+      unlinkedWorktrees?: {
+        path: string;
+        reason: string;
+      }[];
     };
     ProjectMoveInput: {
       project: string;
@@ -16934,6 +17020,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -16967,6 +17054,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -16993,6 +17081,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -17016,6 +17105,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -18585,6 +18675,47 @@ export interface components {
             workflow: string;
             status: string;
             startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'under_repair';
+          message: string;
+          repairs: {
+            runId: string;
+            repair:
+              | {
+                  /** @enum {string} */
+                  by: 'run';
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'start';
+                  start: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'restart';
+                  of: string;
+                  restart: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'admitted' | 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand?: string;
+                  };
+                };
           }[];
         }
       | {
@@ -21651,6 +21782,94 @@ export interface components {
           /** @description The runs that completed with this named outcome, one their workflow declares; never the boolean succeeded or failed */
           outcome: string;
         };
+    RunListLimitWaitsResult: {
+      /** Format: date-time */
+      since: string;
+      /**
+       * Format: date-time
+       * @description The end of the window: when the list was read
+       */
+      until: string;
+      /** @description The waits that overlap the window, newest first */
+      waits: components['schemas']['LimitWait'][];
+      /** @description How many waits match, also past limit */
+      total: number;
+      /** @description The sum of waitedMs over every match, also past limit. Runs that waited side by side add up, so it can exceed the window */
+      totalWaitedMs: number;
+    };
+    LimitWait: {
+      run: {
+        id: string;
+        workflow: string;
+      };
+      /** @description The run's project; null for a run in no registered one */
+      project: {
+        id: string;
+        name: string;
+        key: string | null;
+      } | null;
+      /** @description The item the run belongs to, its root run's item for a sub-run; null for none */
+      item: {
+        key: string;
+        title: string | null;
+      } | null;
+      /**
+       * Format: date-time
+       * @description When the wait began, also when that is before the window
+       */
+      startedAt: string;
+      /**
+       * Format: date-time
+       * @description When the run went on or ended; null while the wait still lasts
+       */
+      endedAt: string | null;
+      /** @description The part of the wait inside the window; a wait that still lasts counts to until */
+      waitedMs: number;
+      /** @description The provider whose limit it was; null when not recorded, as for every wait from before Archon recorded it */
+      provider: string | null;
+      /**
+       * @description quota_exhausted: a used-up quota. rate_limited: a rate limit that outlasted the retries. Null when not recorded, as provider is
+       * @enum {string|null}
+       */
+      limitClass: 'rate_limited' | 'quota_exhausted' | null;
+    };
+    RunListLimitWaitsRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunListLimitWaitsRefusal'];
+    };
+    RunListLimitWaitsRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunListLimitWaitsInput: {
+      /** @description The window goes from this time to now: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time (default 30 days back). Every wait that overlaps it is listed, and only the part inside it is counted */
+      since?: string;
+      /** @description One project, by id, name or key; without it, the whole install */
+      project?: string;
+      /**
+       * @description The whole install
+       * @enum {boolean}
+       */
+      all?: true;
+      /** @description How many waits to list, newest first (default 20); total and totalWaitedMs cover every match */
+      limit?: number;
+    };
     RunDeleteOldResult:
       | {
           days: number;
@@ -31071,8 +31290,8 @@ export interface components {
         workflow: string;
         entry: boolean;
         roles: {
-          role: string;
-          fallback: string;
+          names: string[];
+          fallback: string | null;
         }[];
         inFlow: boolean;
         returns: string | null;
@@ -31172,7 +31391,7 @@ export interface components {
       entries: {
         binding: string;
         /** @enum {string} */
-        kind: 'timer' | 'event' | 'fire';
+        kind: 'timer' | 'clock' | 'event' | 'fire';
         stage: string;
       }[];
       document: {
@@ -31323,6 +31542,30 @@ export interface components {
             installed: unknown;
           }
       )[];
+      rules: {
+        rule: string;
+        file: string;
+        starts: string;
+        configSource: string | null;
+        runAsUserId: string;
+        roles: {
+          names: string[];
+          fallback: string | null;
+          resolution:
+            | {
+                provider: string;
+                model: string;
+                uses: string;
+                /** @enum {string|null} */
+                setBy: 'built-in' | 'install' | 'project' | 'user' | 'run' | null;
+              }
+            | {
+                problem: string;
+              };
+        }[];
+        problems: string[];
+      }[];
+      timerRulesRead: boolean;
       fanOutBlocks: {
         workflow: string;
         nodes: {

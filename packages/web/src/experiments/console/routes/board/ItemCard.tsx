@@ -29,9 +29,10 @@ import {
   decisionReason,
   howItEnded,
   needsDecision,
+  queuedWait,
   runToOpen,
   stalledRunId,
-  startHolder,
+  startHolderId,
   standingRun,
   stateChip,
 } from './standing';
@@ -78,7 +79,7 @@ export function ItemCard({
         at => runStageName(packs === null ? null : packOf(packs, read), at),
         words
       )
-    : startHolder(read)?.text;
+    : queuedWait(read)?.text;
   const meta = [
     stage,
     run === undefined
@@ -170,7 +171,7 @@ function CardActions({
     question.kind === 'ask' && question.run !== undefined ? [question.run] : []
   );
   const stalledRun = stalledRunId(read);
-  const holder = startHolder(read)?.holderRunId;
+  const holder = startHolderId(read);
   if (
     progress.pr === null &&
     progress.needsYou === null &&

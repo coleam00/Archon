@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
@@ -514,10 +515,7 @@ export function queuedItemHolder(
   });
 }
 
-/**
- * The queued starts whose admission facts (checkout guard, providers) read; a corrupt one is
- * logged and passed over.
- */
+/** The queued starts whose checkout guard and providers read; a corrupt one is reported. */
 export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
   return slot.queue.filter(start => {
     try {
@@ -532,6 +530,7 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
         { err: error, requestId: start.id },
         'resource_start.invalid_queued_admission_metadata'
       );
+      tellOperator(`Queued start ${start.id} does not start: ${error.message}`);
       return false;
     }
   });

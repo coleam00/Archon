@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { join } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { receiptPath } from '@archon/plugin-manifest/store';
@@ -33,6 +34,9 @@ export async function loadChatPlugins(pluginsDir: string): Promise<InstalledChat
           reason: 'receipt does not own its executable',
         },
         `Plugin unavailable. Run archon plugin update ${receiptId} or archon plugin remove ${receiptId}`
+      );
+      tellOperator(
+        `Plugin ${receiptId} is unavailable: its receipt does not own its executable. Run archon plugin update ${receiptId} or archon plugin remove ${receiptId}`
       );
       return [];
     }

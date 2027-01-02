@@ -4,6 +4,7 @@
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { failuresNoJoinTook } from './fan-out-failures';
 import { readNodeRow } from './node-record-reader';
@@ -228,6 +229,9 @@ async function readResumeRefusal(
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.
     getLog().warn({ err, runId: run.id }, 'attention.failed_run_checkout_unreadable');
+    tellOperator(
+      `Whether the checkout of run ${run.id} still exists could not be checked: ${(err as Error).message}`
+    );
     return { resumeRefusal: null };
   }
 }

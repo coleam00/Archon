@@ -130,12 +130,15 @@ async function launchServer(
     // Ignore it here so the CLI stays until the server has shut down.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
-      [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
+      [
+        ...command,
+        ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, logLevel: getLogLevel(), ...launch }),
+      ],
       {
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
-        env: { ...process.env, LOG_LEVEL: getLogLevel() },
+        env: { ...process.env },
       }
     );
     forwardTerminate = (): void => {

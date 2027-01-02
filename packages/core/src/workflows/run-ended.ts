@@ -80,8 +80,8 @@ import {
   mayBindEnd,
   readOnBindings,
   type OnBinding,
-  type OnBindingFile,
   type RunEndedBinding,
+  type StartFile,
 } from './trigger-files';
 
 /**
@@ -647,7 +647,7 @@ export function launchProjectKey(
 
 /** The project a binding launches in; a failure to resolve it names the file. */
 export async function bindingProjectKey(
-  candidate: OnBindingFile,
+  candidate: Pick<StartFile, 'file' | 'binding'>,
   dependencies: Pick<RunEndedStartsDependencies, 'projectKeyOf'>
 ): Promise<string | null> {
   try {

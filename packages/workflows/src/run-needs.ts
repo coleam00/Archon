@@ -4,6 +4,7 @@
  * a value here, so every view shows the run and says what it could not read.
  * `run-needs-text.ts` puts it into words.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import {
   readRunOwnItems,
@@ -91,5 +92,6 @@ function unread(
     { err: error as Error, runId: run.id, what },
     'workflow.run_needs_read_failed'
   );
+  tellOperator(`What run ${run.id} needs could not be read: ${(error as Error).message}`);
   return { what, error };
 }

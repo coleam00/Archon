@@ -20,10 +20,8 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { startAgainOf, type RunRecord } from '@archon/workflows/schemas/restart-from';
 import type { RunDefinitions } from '@archon/workflows/schemas/run-definitions';
-import {
-  readSubrunMetadata,
-  readWorkflowSourceState,
-} from '@archon/workflows/schemas/run-metadata';
+import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
+import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { refusedForBaseChange } from '@archon/workflows/schemas/run-terminal-reason';
 import {
   isContainerRun,
@@ -32,6 +30,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { parentStartAgain, type IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from './host-store';
+import { givenToRun } from './start-files';
 
 /** Why a run cannot be started again from its record. */
 export type RestartRefusal = {
@@ -50,11 +49,14 @@ export type RestartRefusal = {
 export interface RunRestart {
   run: WorkflowRun;
   /**
-   * The run's logical input values (`readSubrunMetadata`), so a number or boolean a binding
+   * The logical input values the run was given (`givenToRun`), so a number or boolean a binding
    * started it with stays one. A row that recorded only the text map gives its text, which
    * is what its first run saw.
    */
   inputs: Record<string, JsonValue>;
+  /** The run's message, and the files sent with it, which the new run gets copies of. */
+  message: string;
+  files: StartOverrides['files'];
   /** Where the run read its definitions, when it recorded that. */
   definitions: RunDefinitions | undefined;
   /** The checkout another run handed the run, which the restart is handed again. */
@@ -123,11 +125,14 @@ export function restartOfRun(
   const refusal = restartRefusalOf(run, parent);
   if (refusal !== undefined) return { ok: false, refusal };
   const source = readWorkflowSourceState(run.metadata);
+  const given = givenToRun(run);
   return {
     ok: true,
     restart: {
       run,
-      inputs: readSubrunMetadata(run.metadata).inputs ?? {},
+      inputs: given.inputs,
+      message: given.message,
+      files: given.files,
       definitions: source.kind === 'recorded' ? source.record.definitions : undefined,
       handoff: readCheckoutHandoff(run),
     },
@@ -187,7 +192,8 @@ export async function restartStart(
       : { checkoutFrom: { runId: handoff.runId, branch: handoff.branch, commit: handoff.commit } }),
     startOverrides: {
       restart: { runId: run.id },
-      message: run.user_message ?? '',
+      message: restart.message,
+      ...(restart.files && { files: restart.files }),
       // A `continue` hand-off continues the checkout it was given; anything else replaces
       // the run, on a copy of the hand-off's commit when it was given one.
       continuation:

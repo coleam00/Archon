@@ -1,4 +1,5 @@
 /** The open waits an observation pass reads for, as a source is handed them. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { ObservedItemWait } from '@archon/workflows/webhook-source-plugin';
@@ -58,6 +59,7 @@ export async function readOpenWaits(
     } catch (error) {
       if (!(error instanceof InvalidCodebaseDefaultCwdError)) throw error;
       log.warn({ err: error, runId: wait.runId }, 'source_observe_wait_checkout_unusable');
+      tellOperator(`Run ${wait.runId} waits for an event that is not looked for: ${error.message}`);
       continue;
     }
     if (codebase !== null) checkouts.set(wait.runId, codebase.cwd);

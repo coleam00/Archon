@@ -18,6 +18,9 @@ import { z } from 'zod';
  * keeps it. A file written before the field has none. It is stored in every install's files, so
  * a change to how it is computed makes each of them read as edited.
  *
+ * `copy` is where the `--out` copy of a clock rule is. `archon trigger set` writes the choice there
+ * too, so that it outlasts the registered file when the operator turns the rule off.
+ *
  * `applied` and `byHand` mark a binding this install had. An apply writes `applied` on the file of
  * each trigger or event binding it offers; the operator's own command writes `byHand`: `trigger
  * add`, `event add`, or `trigger schedule remove`. A binding marked in `--out` that does not run
@@ -31,6 +34,7 @@ export const triggerProvenanceSchema = z.object({
   binding: z.string().min(1),
   version: z.string().min(1).optional(),
   digest: z.string().min(1).optional(),
+  copy: z.string().min(1).optional(),
   applied: z.boolean().optional(),
   byHand: z.boolean().optional(),
 });

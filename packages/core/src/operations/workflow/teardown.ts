@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
 import { readRunEndUsage } from '@archon/workflows/run-end-usage';
@@ -210,8 +211,12 @@ async function recordSubrunCancelled(
     if (current && CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(current.status))
       return { kind: 'completed' };
     getLog().warn({ childId }, 'operations.workflow_abandon_cascade_cancel_failed');
+    tellOperator(
+      `Sub-run ${childId} was not cancelled: its status is '${current?.status ?? 'missing'}'.`
+    );
   } catch (err) {
     getLog().warn({ err, childId }, 'operations.workflow_abandon_cascade_cancel_failed');
+    tellOperator(`Sub-run ${childId} was not cancelled: ${(err as Error).message}`);
   }
   return { kind: 'failed' };
 }
@@ -240,6 +245,9 @@ export async function findParentBlockedOn(
       { err, runId: run.id, parentRunId: run.parent_run_id },
       'operations.workflow_abandon_parent_lookup_failed'
     );
+    tellOperator(
+      `Whether run ${run.parent_run_id} waits on run ${run.id} could not be read: ${(err as Error).message}`
+    );
     return null;
   }
 }
@@ -259,6 +267,7 @@ export async function reclaimCancelledRunContainer(
     );
   } catch (err) {
     getLog().warn({ err, runId: run.id }, 'operations.workflow_abandon_container_reclaim_failed');
+    tellOperator(`The container of run ${run.id} could not be removed: ${(err as Error).message}`);
     return [
       `Could not reclaim container environment ${run.metadata[ISOLATION_ENV_ID_METADATA_KEY]} for run ${run.id}; resources may remain allocated. Inspect the managed containers before retrying cleanup.`,
     ];
@@ -638,6 +647,7 @@ async function askMembers(
       if (!idle && (await ctx.store.requestRunStop(run.id, inheritedStopRequest(ask)))) continue;
     } catch (err) {
       getLog().warn({ err, childId: run.id }, 'operations.workflow_subrun_stop_request_failed');
+      tellOperator(`Sub-run ${run.id} could not be asked to stop: ${(err as Error).message}`);
       failures++;
       continue;
     }

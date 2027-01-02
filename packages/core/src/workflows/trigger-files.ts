@@ -50,6 +50,11 @@ export interface OnBindingFile {
   pack?: TriggerConfig['pack'];
 }
 
+/** What a registered file of any kind, an event binding included, says of the start it makes. */
+export interface StartFile extends Pick<OnBindingFile, 'file' | 'pack'> {
+  binding: Pick<TriggerConfig['binding'], 'bindingId' | 'runAsUserId' | 'launch'>;
+}
+
 /**
  * A trigger file with `on`, as read (`onBindingOf`): its kind, and what it holds for that kind.
  * A reader that treats the kinds differently switches on `kind` and names each, so a new kind
@@ -549,14 +554,14 @@ export async function readFireOnlyBindings(
 export type RuleFile = OnBindingFile & Required<Pick<OnBindingFile, 'pack'>>;
 
 /**
- * Every rule file of a pack in `directory` and among `timerFiles`, the files installed timers
- * fire, and the files that do not read. A file reached both ways is listed once. A timer's file
- * that is gone is left out: `trigger check` reports it.
+ * Every registered binding, of any form: the files in `directory` and those among `timerFiles`,
+ * the files installed timers fire, and the files that do not read. A file reached both ways is
+ * listed once. A timer's file that is gone is left out: `trigger check` reports it.
  */
-export async function readRuleFiles(
+export async function readRegisteredBindings(
   directory: string,
   timerFiles: readonly string[]
-): Promise<{ rules: RuleFile[]; unread: UnreadTriggerFile[] }> {
+): Promise<{ bindings: OnBindingFile[]; unread: UnreadTriggerFile[] }> {
   const files = (await readTriggerFiles(directory)) ?? [];
   const listed = new Set(await Promise.all(files.map(({ file }) => canonicalPath(file))));
   for (const timerFile of timerFiles) {
@@ -567,13 +572,22 @@ export async function readRuleFiles(
     if (read) files.push(read);
   }
   return {
-    rules: files.flatMap(entry => {
-      if ('unread' in entry || entry.config.pack === undefined) return [];
+    bindings: files.flatMap(entry => {
+      if ('unread' in entry) return [];
       const { sourceInstanceId, binding, pack } = entry.config;
-      return [{ file: entry.file, sourceInstanceId, binding, pack }];
+      return [{ file: entry.file, sourceInstanceId, binding, ...(pack && { pack }) }];
     }),
     unread: files.flatMap(entry => ('unread' in entry ? [entry.unread] : [])),
   };
+}
+
+/** The registered bindings a pack wrote (`readRegisteredBindings`). */
+export async function readRuleFiles(
+  directory: string,
+  timerFiles: readonly string[]
+): Promise<{ rules: RuleFile[]; unread: UnreadTriggerFile[] }> {
+  const { bindings, unread } = await readRegisteredBindings(directory, timerFiles);
+  return { rules: bindings.filter((file): file is RuleFile => file.pack !== undefined), unread };
 }
 
 /** Every run-failed binding in `directory`, and the unread files that may be one. */

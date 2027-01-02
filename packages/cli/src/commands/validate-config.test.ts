@@ -87,6 +87,49 @@ test('a malformed project config fails validate commands with the loader error',
   await expect(validateCommandsCommand(project)).rejects.toThrow('is not valid YAML');
 });
 
+test.each<[string, { pack: string; from?: string; asSource?: boolean; name?: string }]>([
+  ['the pack is the project', { pack: '.' }],
+  ['the command runs inside the pack', { pack: '.', from: 'plan' }],
+  ['the pack is the workflow source', { pack: '.', asSource: true }],
+  ['the pack is under .archon/workflows', { pack: '.archon/workflows/kit' }],
+  ['another workflow is asked for', { pack: '.', name: 't' }],
+])(
+  'a broken manifest gives one report when %s',
+  async (_, { pack, from = '.', asSource, name }) => {
+    const { project, source } = await setup();
+    const root = asSource ? source : project;
+    const manifest = join(root, pack, 'archon-plugin.json');
+    await mkdir(join(root, pack, 'plan'), { recursive: true });
+    // It has no name.
+    await writeFile(
+      manifest,
+      JSON.stringify({
+        schemaVersion: 1,
+        kind: 'workflow-pack',
+        description: 'd',
+        entrypoints: { plan: 'plan/plan.yaml' },
+      })
+    );
+    expect(
+      await validateWorkflowsCommand(
+        project,
+        name,
+        true,
+        process.env,
+        join(project, from),
+        asSource ? source : undefined
+      )
+    ).toBe(1);
+    const { results } = JSON.parse(String(spyOn(stdout, 'writeStdout').mock.calls[0]?.[0])) as {
+      results: { issues: { message: string }[] }[];
+    };
+    const reports = results
+      .flatMap(({ issues }) => issues)
+      .filter(({ message }) => message.includes('archon-plugin.json'));
+    expect(reports).toHaveLength(1);
+  }
+);
+
 test('a workflow Git ignores in a source pack folder fails validate workflows', async () => {
   const { project } = await setup();
   const pack = await tempDir('archon-validate-config-pack-');

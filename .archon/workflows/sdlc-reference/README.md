@@ -177,7 +177,7 @@ Each agent names an alias and a tier to fall back to, so nothing needs setting. 
 archon ai alias set @planner claude opus --effort high
 ```
 
-The aliases are `@triage`, `@planner`, `@implementer`, `@review` and `@merge`.
+The aliases are `@triage`, `@planner`, `@implementer`, `@review` and `@merge`. `archon pack graph sdlc-reference` shows the model each one runs on and what set it.
 
 ## Build your own
 

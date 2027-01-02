@@ -13,12 +13,17 @@
  * nothing and is answered with the first (`alreadyRequested`).
  */
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import { START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
+import { describeRepair, START_AGAIN_WITH } from '@archon/workflows/run-failed-text';
 import { readParentRecord } from '@archon/workflows/item-of-run';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
-import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
+import {
+  reportedRunRepairSchema,
+  reportRunRepair,
+  startStandingSchema,
+  type RunRepair,
+} from '@archon/workflows/schemas/start-acceptance';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { z } from 'zod';
@@ -69,6 +74,7 @@ export interface RunRestartDeps extends RunTargetDeps, StartRetrierDeps {
         | 'listStoppedItemRuns'
         | 'listRunFailures'
         | 'openRestarts'
+        | 'readRunRepair'
       > &
       RecordedHostsStore;
     codebases: RestartStartDeps['codebases'];
@@ -131,6 +137,12 @@ export const runRestartResultSchema = z.object({
 
 export const runRestartRefusalSchema = z.discriminatedUnion('code', [
   ...runTargetRefusalSchemas,
+  z.object({
+    code: z.literal('under_repair'),
+    message: z.string(),
+    /** Each run or waiting start that does the item's failed work again, with the failed run. */
+    repairs: z.array(z.object({ runId: z.string(), repair: reportedRunRepairSchema })),
+  }),
   notPermittedRefusalSchema,
   z.object({ code: z.literal('not_terminal'), message: z.string() }),
   z.object({ code: z.literal('sub_run'), message: z.string() }),
@@ -157,6 +169,11 @@ export const runRestartRefusals = refusalSet({
   schema: runRestartRefusalSchema,
   byCode: {
     ...runTargetRefusals,
+    under_repair: {
+      kind: 'conflict',
+      meaning:
+        "Another run already does the item's failed work again, or a start waits to, so nothing was started. repairs names each, with the failed run it is for.",
+    },
     ...notPermittedRefusals,
     not_terminal: {
       kind: 'conflict',
@@ -230,18 +247,58 @@ async function forbiddenFor(
   }
 }
 
+type UnderRepairRefusal = Extract<RunRestartRefusal, { code: 'under_repair' }>;
+
+/**
+ * The refusal that names what repairs the failed runs of `runs`, which are in start order, or
+ * undefined when nothing does. One repair can cover several failures of the same work: it is
+ * named once, for the newest of them.
+ */
+async function underRepair(
+  store: RunRestartDeps['runRestart']['store'],
+  runs: readonly { id: string; status: string }[]
+): Promise<UnderRepairRefusal | undefined> {
+  const found = new Map<string, { runId: string; repair: RunRepair }>();
+  for (const { id: runId, status } of runs) {
+    if (status !== 'failed') continue;
+    const repair = await store.readRunRepair(runId);
+    if (repair === null) continue;
+    const by =
+      repair.by === 'run'
+        ? repair.runId
+        : ('start' in repair ? repair.start : repair.restart).receiptId;
+    found.set(by, { runId, repair });
+  }
+  if (found.size === 0) return undefined;
+  const repairs = [...found.values()];
+  return {
+    code: 'under_repair',
+    message: [
+      "Nothing was started: the item's failed work is already being done again, or waits to be.",
+      ...repairs.map(({ runId, repair }) => {
+        const { says, inspect } = describeRepair(runId, repair);
+        return `Failed run ${runId}: ${says} (on the CLI: \`${inspect}\`).`;
+      }),
+    ].join('\n'),
+    repairs: repairs.map(({ runId, repair }) => ({ runId, repair: reportRunRepair(repair) })),
+  };
+}
+
 type RunRestartInput = z.infer<typeof runRestartInputSchema>;
 
 /**
  * The run `input` names. Attention holds an item's stop back while its restart waits, and the
  * restart's run closes it, so an item with no run listed is looked at once more for the one run
- * whose restart is open: `open` is that restart's receipt, and the answer. The target is never
- * resolved again for a write, which could start a run the caller did not name.
+ * whose restart is open: `open` is that restart's receipt, and the answer. Without one such run,
+ * whatever else repairs the item's failed runs refuses the restart (`underRepair`). The target is
+ * never resolved again for a write, which could start a run the caller did not name.
  */
 async function restartTarget(
   deps: RunRestartDeps,
   input: RunRestartInput
-): Promise<{ run: WorkflowRun; open?: string } | { refusal: RunTargetRefusal }> {
+): Promise<
+  { run: WorkflowRun; open?: string } | { refusal: RunTargetRefusal | UnderRepairRefusal }
+> {
   const { store } = deps.runRestart;
   const target = await resolveRunTarget(deps, input, {
     applies: run => isListedStop(store, run),
@@ -252,7 +309,8 @@ async function restartTarget(
   const { refusal } = target;
   if (refusal.code !== 'no_run') return { refusal };
   const [restart, ...others] = await store.openRestarts(refusal.runs.map(({ id }) => id));
-  if (restart === undefined || others.length > 0) return { refusal };
+  if (restart === undefined || others.length > 0)
+    return { refusal: (await underRepair(store, refusal.runs)) ?? refusal };
   const run = await deps.runTargets.store.getWorkflowRun(restart[0]);
   return run === null ? { refusal } : { run, open: restart[1].receiptId };
 }
@@ -309,6 +367,7 @@ const runRestart = operation(operatorDeclarations.runRestart, {
       'unknown_item',
       'item_unreadable',
       'no_run',
+      'under_repair',
       'several_runs',
       'not_permitted',
       'not_terminal',

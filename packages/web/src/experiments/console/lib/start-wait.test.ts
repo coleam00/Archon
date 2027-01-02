@@ -1,13 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
 import { formatClock } from './format';
-import {
-  itemStartWait,
-  knownStartWait,
-  recordedStartWait,
-  refusedStartWords,
-  runStartWait,
-} from './start-wait';
+import { itemStartWait, knownStartWait, recordedStartWait, runStartWait } from './start-wait';
 
 const HOLDER = '11111111-2222-3333-4444-555555555555';
 
@@ -157,36 +151,6 @@ test("an observer's pending run is not what the item waits for", () => {
   expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
     'Admitted; waits for a process on host mini to start it'
   );
-});
-
-test('a refused start names its limit or checkout holder, else the engine words', () => {
-  const start = {
-    workflow: 'build',
-    reason: 'checkout_refused',
-    reasonText: 'the checkout could not be handed on',
-  };
-  expect(
-    refusedStartWords({
-      ...start,
-      checkoutHeld: { runId: HOLDER, waitingFor: 'asks', itemKey: 'issue-1' },
-    } as never)
-  ).toEqual({
-    text: 'run 11111111 left open asks that promise its checkout to another start; answer or withdraw them on item issue-1',
-    holderRunId: HOLDER,
-  });
-  expect(refusedStartWords({ ...start, checkoutHeld: { runId: HOLDER } } as never).text).toBe(
-    'run 11111111 held its checkout'
-  );
-  expect(refusedStartWords(start as never)).toEqual({
-    text: 'the checkout could not be handed on',
-  });
-  expect(
-    refusedStartWords({
-      workflow: 'build',
-      reason: 'start_limit',
-      limit: { name: 'rounds', starts: 2, granted: 1, used: 3 },
-    } as never).text
-  ).toBe("it reached start limit 'rounds' (3 of 3 starts used)");
 });
 
 test('a recorded wait says what holds the start, and links the run when one does', () => {

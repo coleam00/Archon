@@ -3,7 +3,7 @@
  * in its `.pack/pack.yaml`.
  *
  * A declaration starts nothing. `archon pack bindings` turns it into binding files for one
- * repository, written to `--out`. The operator registers every file; a run-ended or
+ * repository, written to `--out`. The operator registers every file; a clock, run-ended or
  * asks-settled file, and a fire-only one with `order`, is registered by copying it into the
  * triggers directory, where it is active at once. The declaration holds what the pack knows (the workflow, what starts
  * it, how starts may overlap, its inputs, the item a start is on); the operator supplies
@@ -16,6 +16,12 @@ import {
   endedItemKeySourceSchema,
   linkedEntrySourceSchema,
 } from './binding-input-source';
+import {
+  clockMonthDaySchema,
+  type ClockTrigger,
+  clockTriggerSchema,
+  clockWeekdaysSchema,
+} from './clock-trigger';
 import { orderEntrySchema, refineOrder } from './order-entry';
 import {
   asksSettledTriggerSchema,
@@ -86,6 +92,29 @@ export const packTimerBindingSchema = z
   .object({
     ...bindingShape,
     schedule: z.object({ interval_seconds: z.number().int().positive() }).strict(),
+  })
+  .strict();
+
+/**
+ * Starts at times of day, as `clock` of a trigger file does. The pack names no time zone: the
+ * install that registers the binding chooses it.
+ */
+export const packClockBindingSchema = z
+  .object({
+    ...bindingShape,
+    clock: z
+      .object({
+        at: clockTriggerSchema.shape.at,
+        days: z.union(
+          [clockWeekdaysSchema, z.object({ month_day: clockMonthDaySchema }).strict()],
+          {
+            error:
+              'must be daily, weekdays, a list of different weekdays such as [monday], or { month_day: 1 to 28 or last }',
+          }
+        ),
+        input: clockTriggerSchema.shape.input,
+      })
+      .strict(),
   })
   .strict();
 
@@ -217,9 +246,9 @@ export const packAsksSettledBindingSchema = z
   .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);
 
 /**
- * A binding no clock, no event, no ended run and no settled asks start: only a fire does
- * (`archon trigger fire`, or `archon item order` with `order`), from a run or an operator. It is its own strict shape, so a
- * `schedule:`, `event:`, `run_ended:` or `asks_settled:` key that is present but invalid
+ * A binding nothing starts by itself: only a fire does (`archon trigger fire`, or `archon item
+ * order` with `order`), from a run or an operator. It is its own strict shape, so a key of another
+ * kind, such as `schedule:` or `event:`, that is present but invalid
  * is refused by its own schema and never read as fire-only.
  */
 export const packFireBindingSchema = z
@@ -234,28 +263,34 @@ export const packFireBindingSchema = z
   .superRefine(refineOrder);
 
 export type PackTimerBinding = z.infer<typeof packTimerBindingSchema>;
+export type PackClockBinding = z.infer<typeof packClockBindingSchema>;
 export type PackEventBinding = z.infer<typeof packEventBindingSchema>;
 export type PackFireBinding = z.infer<typeof packFireBindingSchema>;
 export type PackRunEndedBinding = z.infer<typeof packRunEndedBindingSchema>;
 export type PackAsksSettledBinding = z.infer<typeof packAsksSettledBindingSchema>;
 export type PackBinding =
   | PackTimerBinding
+  | PackClockBinding
   | PackEventBinding
   | PackRunEndedBinding
   | PackAsksSettledBinding
   | PackFireBinding;
 
 /**
- * A binding with what starts it: a `timer`, an `event`, an ended run, settled asks, or
+ * A binding with what starts it: a `timer`, a `clock`, an `event`, an ended run, settled asks, or
  * only a `fire`.
  */
 export type KindedPackBinding =
   | { kind: 'timer'; binding: PackTimerBinding }
+  | { kind: 'clock'; binding: PackClockBinding }
   | { kind: 'event'; binding: PackEventBinding }
   | { kind: 'run_ended'; binding: PackRunEndedBinding }
   | { kind: 'asks_settled'; binding: PackAsksSettledBinding }
   | { kind: 'fire'; binding: PackFireBinding };
 export type PackBindingKind = KindedPackBinding['kind'];
+
+/** The kinds through which work enters a pack; the others follow a run of it. */
+export const packEntryKindSchema = z.enum(['timer', 'clock', 'event', 'fire']);
 
 /**
  * The outcomes a run-ended binding starts on, in declared order: one trigger file, one graph
@@ -275,9 +310,19 @@ export function asksSettledOptions({
   return option === undefined ? [undefined] : typeof option === 'string' ? [option] : option;
 }
 
+/** A binding's clock as its trigger file spells it, without the zone the install chooses. */
+export function packClockOf({ clock }: PackClockBinding): Omit<ClockTrigger, 'timeZone'> {
+  const { days } = clock;
+  return {
+    ...clock,
+    days: typeof days === 'object' && 'month_day' in days ? { monthDay: days.month_day } : days,
+  };
+}
+
 /** The one place a binding's kind is read off its shape. */
 export function kindedPackBinding(binding: PackBinding): KindedPackBinding {
   if ('schedule' in binding) return { kind: 'timer', binding };
+  if ('clock' in binding) return { kind: 'clock', binding };
   if ('event' in binding) return { kind: 'event', binding };
   if ('run_ended' in binding) return { kind: 'run_ended', binding };
   if ('asks_settled' in binding) return { kind: 'asks_settled', binding };
