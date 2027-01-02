@@ -7,7 +7,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import { useParams } from 'react-router';
+import { useNavigate, useParams } from 'react-router';
 import { ChatStream } from '../components/ChatStream';
 import { ChatComposer } from '../components/ChatComposer';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
@@ -20,11 +20,13 @@ import { useConversationSSE } from '../lib/sse';
 import { EMPTY_DRAFT, useChatDrafts } from '../lib/chat-drafts';
 import { followTail } from '../lib/follow-tail';
 import { relativeTime } from '../lib/format';
+import { errorDetail } from '../lib/http';
 import { readPreference, writePreference } from '../lib/browser-preference';
 import { useEntity, invalidate } from '../store/cache';
 import { ALL_SCOPE, K, type Scope } from '../store/keys';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import type { Message } from '../primitives/message';
 import type { ConversationSummary } from '../primitives/conversation';
 
@@ -50,12 +52,38 @@ const chatKey = (scope: Scope): string => `archon.console.chat.${scope}`;
 
 /**
  * `/console/chat`, the chat that belongs to no project, and `/console/p/:projectId/chat`, a tab
- * of its project. Keyed by scope, so that going from one to another starts the page over
- * instead of keeping the other's conversation.
+ * of its project. Going from one to another starts the page over instead of keeping the
+ * other's conversation, except when the open chat itself moved: then the page follows it to
+ * its new address and keeps what it holds, unsent text included.
  */
 export function ChatPage(): ReactElement {
   const { projectId } = useParams<{ projectId?: string }>();
-  return <ScopedChat key={projectId ?? ALL_SCOPE} projectId={projectId} />;
+  const scope: Scope = projectId ?? ALL_SCOPE;
+  const navigate = useNavigate();
+
+  // `visit` keys the chat; `movingTo` is the one scope change that does not start it over.
+  const [page, setPage] = useState<{ scope: Scope; visit: number; movingTo?: Scope }>({
+    scope,
+    visit: 0,
+  });
+  if (page.scope !== scope) {
+    setPage({ scope, visit: page.movingTo === scope ? page.visit : page.visit + 1 });
+  }
+
+  const followChat = useCallback(
+    (chatId: string, to: string | null): void => {
+      const target: Scope = to ?? ALL_SCOPE;
+      writePreference(chatKey(target), chatId);
+      invalidate(K.conversations(scope));
+      invalidate(K.conversations(target));
+      setPage(current => ({ ...current, movingTo: target }));
+      // Replace: the address being left no longer shows this chat.
+      navigate(to === null ? '/console/chat' : projectPath(to, 'chat'), { replace: true });
+    },
+    [scope, navigate]
+  );
+
+  return <ScopedChat key={page.visit} projectId={projectId} onMoved={followChat} />;
 }
 
 /**
@@ -64,13 +92,20 @@ export function ChatPage(): ReactElement {
  * Conversation model: one active conversation at a time, the one this browser last
  * had open in the scope, else the most-recent web conversation, else created lazily
  * on first send. The header's picker switches between the scope's web conversations
- * or starts a new one.
+ * or starts a new one. When the open chat's project turns out to be another one,
+ * `onMoved` moves the page to it, and this component stays mounted with a new `projectId`.
  *
  * Data flow mirrors RunDetailPage: load messages via useEntity(K.messages),
  * keep live via useConversationSSE (invalidate → refetch), render with the
  * shared MessageItem/ToolCallItem cards inside a StreamContextProvider.
  */
-function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElement {
+function ScopedChat({
+  projectId,
+  onMoved,
+}: {
+  projectId: string | undefined;
+  onMoved: (chatId: string, projectId: string | null) => void;
+}): ReactElement {
   const scope: Scope = projectId ?? ALL_SCOPE;
 
   const { data: conversations, error: conversationsError } = useEntity<ConversationSummary[]>(
@@ -208,6 +243,29 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
       clearInterval(id);
     };
   }, [busy, activeConvId]);
+
+  // A turn can change the chat's project (`/setproject`, `/detach-project`, a run started on
+  // another project), so read which one it has when it is opened and after each turn. Not
+  // through the cache: it serves a kept value first, and an old project would move the page.
+  useEffect(() => {
+    if (busy || activeConvId === null) return;
+    let outdated = false;
+    skill.getConversation(activeConvId).then(
+      chat => {
+        if (outdated || chat.projectId === (projectId ?? null)) return;
+        updateDraft(null, () => EMPTY_DRAFT); // the new chat's draft belongs to the scope being left
+        onMoved(activeConvId, chat.projectId);
+      },
+      (e: unknown) => {
+        if (outdated) return;
+        const failure = `Could not check which project this chat belongs to: ${errorDetail(e)}`;
+        setNotice(shown => shown ?? failure);
+      }
+    );
+    return (): void => {
+      outdated = true;
+    };
+  }, [busy, activeConvId, projectId, onMoved, updateDraft]);
 
   // Reveal the raw tool trace inline (toggled from the working indicator).
   const [showTools, setShowTools] = useState(false);
