@@ -1568,190 +1568,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/codebases/{id}/env': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** List env vars for a codebase */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Env vars for codebase */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['CodebaseEnvVarsResponse'];
-          };
-        };
-        /** @description Codebase not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    /** Set (upsert) an env var for a codebase */
-    put: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: {
-        content: {
-          'application/json': components['schemas']['SetEnvVarBody'];
-        };
-      };
-      responses: {
-        /** @description Env var set */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EnvVarMutationResponse'];
-          };
-        };
-        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may change project variables */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Codebase not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The caller could not be looked up */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/codebases/{id}/env/{key}': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    post?: never;
-    /** Delete an env var from a codebase */
-    delete: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          id: string;
-          key: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Env var deleted */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['EnvVarMutationResponse'];
-          };
-        };
-        /** @description Web auth required (no signed-in user and no configured proxy identity header) */
-        401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Only the operator or an admin may change project variables */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Codebase not found */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description The caller could not be looked up */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/workflows': {
     parameters: {
       query?: never;
@@ -3306,6 +3122,271 @@ export interface paths {
             'application/json':
               | components['schemas']['ProjectRefusalError']
               | components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project-env/set': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Set an environment variable of a project for its runs, or replace its value */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectEnvSetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvSetResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project-env/list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the environment variables of a project by name, never their values */
+    get: {
+      parameters: {
+        query: {
+          project: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvListResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description - `unknown_project`: No registered project matches the one named. */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/project-env/unset': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Remove an environment variable of a project */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['ProjectEnvUnsetInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvUnsetResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_variable`: The project has no variable with this name.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ProjectEnvRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
           };
         };
         /** @description The caller could not be looked up */
@@ -12888,16 +12969,6 @@ export interface components {
       | {
           path: string;
         };
-    CodebaseEnvVarsResponse: {
-      keys: string[];
-    };
-    EnvVarMutationResponse: {
-      success: boolean;
-    };
-    SetEnvVarBody: {
-      key: string;
-      value: string;
-    };
     WorkflowListResponse: {
       workflows: components['schemas']['WorkflowListEntry'][];
       recommended: string[];
@@ -16216,6 +16287,75 @@ export interface components {
       project: string;
       /** @enum {boolean} */
       force?: true;
+    };
+    ProjectEnvSetResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      name: string;
+    };
+    ProjectEnvRefusalError: {
+      error: string;
+      refusal: components['schemas']['ProjectEnvRefusal'];
+    };
+    ProjectEnvRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'surface_unsupported';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_variable';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    ProjectEnvSetInput: {
+      project: string;
+      name: string;
+      value: string;
+    };
+    ProjectEnvListResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      names: string[];
+    };
+    ProjectEnvUnsetResult: {
+      project: {
+        id: string;
+        name: string;
+      };
+      name: string;
+    };
+    ProjectEnvUnsetInput: {
+      project: string;
+      name: string;
     };
     WorkflowValidateResult: {
       checked: {

@@ -14,6 +14,8 @@ import {
   modelMayCall,
   readsIntoModel,
   surfaceUnsupportedRefusal,
+  type CarriesSecret,
+  type SecretRefusals,
   type SurfaceUnsupportedRefusal,
 } from './model-surfaces';
 import {
@@ -116,28 +118,33 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
  * resolves against its working directory (`--cwd`) when it is relative, as a shell user means
  * it; the operation, and every other surface, read it as given. A document's file is read
  * by the CLI, so the operation, like every other surface, receives its content.
+ *
+ * A `secret` is text that may enter neither argv nor a model's transcript: it has no flag, the
+ * CLI reads it from standard input, and no surface a model reads offers or runs the operation
+ * (`modelMayCall`).
  */
 export type CliFlagKind =
-  'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs' | 'document';
+  'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs' | 'document' | 'secret';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
  * the CLI prints for it. A flag that takes a value names its placeholder, such as `<ref>`;
- * a switch has none. A flag whose key every variant of the input requires is marked
- * `required`, and only such a flag (`operationOver` checks the mark against the input type),
- * so usage and help show which flags a call must give without reading the schema.
+ * a switch has none, and neither has a secret, which no flag carries. A flag whose key every
+ * variant of the input requires is marked `required`, and only such a flag (`operationOver`
+ * checks the mark against the input type), so usage and help show which flags a call must give
+ * without reading the schema.
  *
  * The flag is spelled as its key in kebab case unless `flag` names another spelling, for a
  * key whose flag reads better singular (`inputs` is `--input name=value`, repeatable). A
  * pairs flag may name `files`, a second repeatable flag of `key=path` whose file's content
  * fills the same map, so a long value is not typed on the command line.
  */
-export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean'
+export type CliInputFlag<K extends CliFlagKind = CliFlagKind> = (K extends 'boolean' | 'secret'
   ? { kind: K; description: string }
   : { kind: K; value: string; description: string }) & {
   required?: true;
-  flag?: string;
-} & (K extends 'pairs' ? { files?: CliFilesFlag } : { files?: never });
+} & (K extends 'secret' ? { flag?: never } : { flag?: string }) &
+  (K extends 'pairs' ? { files?: CliFilesFlag } : { files?: never });
 
 /** A pairs flag's second flag, `--<flag> key=path`, whose file's content is the key's value. */
 export interface CliFilesFlag {
@@ -150,7 +157,7 @@ export interface CliFilesFlag {
 export type CliFlagOf<V> = V extends boolean
   ? 'boolean'
   : V extends string
-    ? 'string' | 'path'
+    ? 'string' | 'path' | 'secret'
     : V extends number
       ? 'integer'
       : V extends readonly string[]
@@ -459,18 +466,6 @@ type PermissionRefusals<
       : unknown;
 
 /**
- * Whether the refusals fit a declaration that answers with a secret: `invokeOperation`
- * refuses it on a model surface with `surface_unsupported`, so its set must carry that code.
- */
-type SecretRefusals<D extends OperationDeclaration, R extends Refusal> = D extends {
-  answersWithSecret: true;
-}
-  ? SurfaceUnsupportedRefusal extends R
-    ? unknown
-    : 'an entry that answers with a secret needs a refusal set with surfaceUnsupportedRefusalSchema'
-  : unknown;
-
-/**
  * Operations whose `run` reads `Deps`: each joins a declaration to its implementation. The
  * declaration's CLI address is checked against the implementation's input, its permission
  * against the codes `run` returns, and the entry keeps the declaration's own type, so a
@@ -532,13 +527,13 @@ export type ResultOf<Op extends AnyOperation> = Extract<Outcome<Op>, { ok: true 
 /**
  * Every refusal the operation can return through a surface: its declared ones,
  * `input_invalid`, for an `admin` entry the table's `not_permitted`, and for an entry that
- * answers with a secret the table's `surface_unsupported`.
+ * answers with a secret or takes one the table's `surface_unsupported`.
  */
 export type RefusalOf<Op extends AnyOperation> =
   | Extract<Outcome<Op>, { ok: false }>['refusal']
   | InputInvalidRefusal
   | (Op['permission'] extends 'admin' ? NotPermittedRefusal : never)
-  | (Op extends { answersWithSecret: true } ? SurfaceUnsupportedRefusal : never);
+  | (CarriesSecret<Op> extends true ? SurfaceUnsupportedRefusal : never);
 
 /**
  * The refusals {@link RefusalOf} types, as data a surface can print: each code the operation can
@@ -763,9 +758,9 @@ function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusa
 /**
  * Run `operation` for `actor`: the one way every surface runs an entry. It checks the
  * declared permission first, so a caller who may not is refused before the input is read;
- * then refuses an entry that answers with a secret on a surface a model reads (the catalogs
- * do not offer it, so this holds for a surface that forgets to filter); then parses `raw` as
- * the input, lets the surface `prepare` it (fill a default only the surface knows), and runs
+ * then refuses an entry that answers with a secret or takes one on a surface a model reads (the
+ * catalogs do not offer it, so this holds for a surface that forgets to filter); then parses
+ * `raw` as the input, lets the surface `prepare` it (fill a default only the surface knows), and runs
  * it. A caller who cannot be looked up on an `admin` or `runStarter` entry throws
  * `UserLookupFailedError`: not knowing who asks is a failure, never a refusal.
  */
@@ -781,7 +776,7 @@ export async function invokeOperation<Op extends AnyOperation>(
   const refused = await own.admit(deps, actor);
   // Only an `admin` entry refuses here, and its refusals include `not_permitted`.
   if (refused !== undefined) return { ok: false, refusal: refused as RefusalOf<Op> };
-  // Only an entry that answers with a secret refuses here, and its refusals include it.
+  // Only an entry that carries a secret refuses here, and its refusals include it.
   if (!modelMayCall(operation) && readsIntoModel(via))
     return { ok: false, refusal: surfaceUnsupportedRefusal(operation) as RefusalOf<Op> };
   const parsed = parseOperationInput<Op['input']>(operation, raw);

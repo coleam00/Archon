@@ -5,6 +5,7 @@
  * same way.
  */
 import * as codebaseDb from '@archon/core/db/codebases';
+import * as envVars from '@archon/core/db/env-vars';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
@@ -172,6 +173,7 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       readPullRequest: (url, codebaseId) => openReads()(url, codebaseId),
     },
     credentials: { store: namedCredentials, codebases: records.codebases },
+    projectEnv: { store: envVars, codebases: records.codebases },
     install: homeBackupInstall(host.appVersion),
     installHealth: {
       readHolds: () => store.listHolds(),

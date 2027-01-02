@@ -29,7 +29,7 @@ A repository's `.archon/.env` may not set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, 
 - **It is only in your shell.** A server, timer or wake job does not see your shell. Move it to `~/.archon/.env`.
 - **The server started earlier.** Restart `archon serve`. The installed wake job restarts itself.
 - **Your app's `.env` names it.** See above.
-- **A script needs it, not Archon.** Give runs their variables with `env:` in the project's config, or, for a secret, in the project's Environment variables in the console.
+- **A script needs it, not Archon.** Give runs their variables with `env:` in the project's config, or, for a secret, with a [project variable](/reference/security/#a-projects-secrets).
 
 ## General
 

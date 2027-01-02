@@ -267,7 +267,7 @@ function EnvVarsBody({ projectId, projectName, onClose }: BodyProps): ReactEleme
                 if (actionError !== null) setActionError(null);
               }}
               onKeyDown={onAddKeyKey}
-              placeholder="value (encrypted at rest)"
+              placeholder="value"
               spellCheck={false}
               className="min-w-0 flex-1 rounded-lg border bg-surface-elevated px-2.75 py-2.25 font-mono text-console-13 text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:shadow-[0_0_0_3px_color-mix(in_oklch,var(--brand-magenta),transparent_92%)]"
               style={{ borderColor: 'var(--border-bright)' }}

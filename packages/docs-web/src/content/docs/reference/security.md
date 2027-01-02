@@ -100,7 +100,7 @@ Treat a token like the login itself: its holder may do everything the operator m
 ## Secrets
 
 - **Archon's own secrets** belong in `~/.archon/.env`. Keep a repository's `.archon/.env` out of Git.
-- **A project's secrets for its runs** belong in its Environment variables in the console. They are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
+- **A project's secrets for its runs** are project variables or copied files: see [below](#a-projects-secrets).
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
 - **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
@@ -108,6 +108,25 @@ Treat a token like the login itself: its holder may do everything the operator m
 - **A backup** holds all of these.
 
 In [GitHub App mode](/adapters/github-app-setup/) the token of a run or a chat reaches only its own project's repository, and the repositories you list for it. That limits mistakes. It does not stop hostile code on the same machine, since processes of one user can read each other's environment.
+
+### A project's secrets
+
+**A run reads it from its environment:** set a project variable, with the command below or under **Environment variables** in the console. The command reads the value from standard input, or from a prompt:
+
+```bash
+printf %s "$TOKEN" | archon project env set API_TOKEN --project my-app
+archon project env set TLS_KEY --project my-app < key.pem
+archon project env list --project my-app        # names, never values
+archon project env unset API_TOKEN --project my-app
+```
+
+One final line break is removed. A binary or UTF-16 file is refused, because no environment variable can hold its NUL bytes. To keep a value exactly, pass the whole input as JSON with `--data-file`. An agent cannot set a variable through chat or MCP tools, because the value would stay in its transcript. It can list and remove them.
+
+Project variables are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide.
+
+**A tool must read it from a file**, such as `.env`: keep the file in the registered checkout, ignored by Git, and list it under [`worktree.copyFiles`](/guides/worktrees/).
+
+**Never for secrets:** `env:` in `.archon/config.yaml`, which is committed, and workflow inputs, which are stored and shown as plain text.
 
 ## Telemetry
 
@@ -119,8 +138,8 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `workflow limit-waits`, `item get`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `project env list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `workflow limit-waits`, `item get`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
 - **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow steer`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.
-- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `isolation cleanup`, `isolation complete`, `start retry`, `start withdraw`, `start recover-preparation`, `trigger retry-hand-off`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `home doctor`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.
+- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `project env set`, `project env unset`, `isolation cleanup`, `isolation complete`, `start retry`, `start withdraw`, `start recover-preparation`, `trigger retry-hand-off`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `home doctor`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.

@@ -231,4 +231,4 @@ To get output into the repository, write or copy it into the checkout in a node 
 
 **Never pass a secret as an input.** Archon stores inputs as plain text and shows them in prompts and logs, whatever their name. It also stores what a `bash` or `script` node prints.
 
-Set the secret as a project environment variable, or in `~/.archon/.env` under a name that ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`. Archon removes such values from the logs it writes, but not from a node's output.
+Set the secret as a [project variable](/reference/security/#a-projects-secrets), or in `~/.archon/.env` under a name that ends in `TOKEN`, `KEY`, `SECRET` or `PASSWORD`. Archon removes such values from the logs it writes, but not from a node's output.

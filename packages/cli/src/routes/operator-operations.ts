@@ -105,10 +105,17 @@ function inputSpec(cli: CliAddress, key: string, input: CliInputFlag): string {
   return key === cli.word && 'value' in input ? input.value : inputFlagSpec(key, input);
 }
 
-/** The inputs declared for `cli`, in declaration order, the one its word gives first. */
+/** The input of `cli` that is a secret, if it takes one: the CLI reads it from standard input. */
+export function secretInput(cli: CliAddress): { key: string; input: CliInputFlag } | undefined {
+  for (const [key, input] of Object.entries(cli.input))
+    if (input?.kind === 'secret') return { key, input };
+  return undefined;
+}
+
+/** The inputs of `cli` its argv gives, in declaration order, the one its word gives first. */
 function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
   const inputs = Object.entries(cli.input).flatMap(([key, input]) =>
-    input === undefined ? [] : [{ key, input }]
+    input === undefined || input.kind === 'secret' ? [] : [{ key, input }]
   );
   return [
     ...inputs.filter(({ key }) => key === cli.word),
@@ -132,15 +139,18 @@ export function operationCall<const Cli extends CliAddress>(
 /**
  * The sentence naming the flags a call left out, from the ways `parseOperationInput` found to
  * complete its input: `Missing --run <run-id>, or --project <project> and --item <key>.` Flags
- * are in declaration order; a key no flag carries is named as itself. Undefined for no ways.
+ * are in declaration order; a key no flag carries is named as itself. Undefined for no ways, and
+ * for one that lacks only the secret, which is read after the flags.
  */
 export function missingFlags(
   cli: CliAddress,
   ways: readonly (readonly string[])[]
 ): string | undefined {
-  if (ways.length === 0) return undefined;
+  const secret = secretInput(cli)?.key;
+  const asked = ways.map(keys => keys.filter(key => key !== secret));
+  if (asked.length === 0 || asked.some(keys => keys.length === 0)) return undefined;
   const flags = inputFlags(cli);
-  const named = ways.map(keys =>
+  const named = asked.map(keys =>
     [
       ...flags
         .filter(({ key }) => keys.includes(key))
@@ -178,9 +188,11 @@ export function operationSpec(cli: CliAddress): string {
   ].join(' ');
 }
 
-/** The usage line of `cli`'s operation. */
+/** The usage line of `cli`'s operation, and what it reads from standard input. */
 export function operationUsage(cli: CliAddress): string {
-  return `Usage: archon ${operationSpec(cli)}`;
+  const usage = `Usage: archon ${operationSpec(cli)}`;
+  const secret = secretInput(cli);
+  return secret === undefined ? usage : `${usage}\nStandard input: ${secret.input.description}`;
 }
 
 /** Whether `positionals` begin with every word of `cli`'s command. */

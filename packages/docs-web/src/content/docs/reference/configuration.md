@@ -65,7 +65,7 @@ env:
 recommendedWorkflows: [explain]   # listed first in the console
 ```
 
-**`env:` is committed with the repository.** Every value must be a string, so quote numbers. Put secrets in the project's Environment variables in the console instead.
+**`env:` is committed with the repository.** Every value must be a string, so quote numbers. It is not for secrets: [where they belong](/reference/security/#a-projects-secrets).
 
 ## Every key, and which file it belongs to
 

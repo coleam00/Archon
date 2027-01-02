@@ -44,32 +44,6 @@ export const codebaseListResponseSchema = z
 /** Path params for routes with :id (codebase ID). */
 export const codebaseIdParamsSchema = z.object({ id: z.string() });
 
-/** Response for GET /api/codebases/:id/env — returns only keys, never values */
-export const codebaseEnvVarsResponseSchema = z
-  .object({
-    keys: z.array(z.string()),
-  })
-  .openapi('CodebaseEnvVarsResponse');
-
-/** Body for PUT /api/codebases/:id/env — upsert one key-value pair */
-export const setEnvVarBodySchema = z
-  .object({
-    key: z.string().min(1).max(255),
-    value: z.string(),
-  })
-  .openapi('SetEnvVarBody');
-
-/** Path params for routes with :id/:key */
-export const codebaseEnvVarParamsSchema = z.object({
-  id: z.string(),
-  key: z.string(),
-});
-
-/** Response for PUT/DELETE /api/codebases/:id/env */
-export const envVarMutationResponseSchema = z
-  .object({ success: z.boolean() })
-  .openapi('EnvVarMutationResponse');
-
 export const inspectBaseBranchBodySchema = codebaseSourceSchema.meta({
   id: 'InspectBaseBranchBody',
 });

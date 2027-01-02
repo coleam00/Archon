@@ -185,10 +185,15 @@ const commandArgOptions = {
 
 type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
 
-/** The flags one declared input flag is spelled as: its own, and a pairs flag's `files` flag. */
-type InputFlagNames<F, K extends string> =
-  | (F extends { flag: infer S extends string } ? S : Kebab<K>)
-  | (F extends { files: { flag: infer S extends string } } ? S : never);
+/**
+ * The flags one declared input is spelled as: its own, and a pairs flag's `files` flag. A secret
+ * has none.
+ */
+type InputFlagNames<F, K extends string> = F extends { kind: 'secret' }
+  ? never
+  :
+      | (F extends { flag: infer S extends string } ? S : Kebab<K>)
+      | (F extends { files: { flag: infer S extends string } } ? S : never);
 
 /** The flags one CLI address declares: its input flags, mode flag and switches. */
 type AddressFlags<A extends { input: object }> =
@@ -220,7 +225,10 @@ export const GLOBAL_FLAGS = [
  */
 export const SHARED_FLAGS = [...GLOBAL_FLAGS, 'json'] as const satisfies readonly CliFlag[];
 
-const FLAG_OPTIONS: Record<CliFlagKind, CliArgOption> = {
+/** The kinds of input a flag carries: a secret is read from standard input. */
+type ArgvKind = Exclude<CliFlagKind, 'secret'>;
+
+const FLAG_OPTIONS: Record<ArgvKind, CliArgOption> = {
   string: { type: 'string' },
   // Parsed as text; the command resolves a relative one against its working directory.
   path: { type: 'string' },
@@ -241,20 +249,20 @@ export function inputFlagName(key: string, input: CliInputFlag): string {
 /**
  * Each flag an operation's CLI address declares, with its kind: its input flags (a pairs
  * flag's `files` flag beside it), its mode flag and its switches. The input its word gives
- * (`CliAddress.word`) has no flag.
+ * (`CliAddress.word`) has no flag, and neither has a secret.
  */
-export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
-  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] => {
-    if (input === undefined || key === cli.word) return [];
-    const files: [string, CliFlagKind][] =
+export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, ArgvKind][] {
+  const flags = Object.entries(cli.input).flatMap(([key, input]): [string, ArgvKind][] => {
+    if (input === undefined || input.kind === 'secret' || key === cli.word) return [];
+    const files: [string, ArgvKind][] =
       input.files !== undefined ? [[input.files.flag, 'pairs']] : [];
     return [[inputFlagName(key, input), input.kind], ...files];
   });
-  const switches = Object.keys(cli.switches ?? {}).map((flag): [string, CliFlagKind] => [
+  const switches = Object.keys(cli.switches ?? {}).map((flag): [string, ArgvKind] => [
     flag,
     'boolean',
   ]);
-  const mode: [string, CliFlagKind][] =
+  const mode: [string, ArgvKind][] =
     cli.modeFlag === undefined ? [] : [[cli.modeFlag.flag, 'boolean']];
   return [...flags, ...switches, ...mode];
 }

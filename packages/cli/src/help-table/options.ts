@@ -226,7 +226,8 @@ export const orderedFlags: FlagHelp[] = [
 /**
  * The help rows of an operator operation's mode flag, input flags (a pairs flag's `files` flag
  * after it) and switches, from its declaration, so a flag an operation gains is in its help
- * with no second edit. The input its word gives is in its usage line.
+ * with no second edit. The input its word gives is in its usage line; a secret has no flag, so its
+ * row names where it is read from.
  */
 export function inputFlagRows(cli: CliAddress): FlagHelp[] {
   const mode =
@@ -235,6 +236,13 @@ export function inputFlagRows(cli: CliAddress): FlagHelp[] {
       : [{ spec: `--${cli.modeFlag.flag}`, description: cli.modeFlag.description }];
   const inputs = Object.entries(cli.input).flatMap(([key, input]) => {
     if (input === undefined || key === cli.word) return [];
+    if (input.kind === 'secret')
+      return [
+        {
+          spec: '(standard input)',
+          description: `${input.description}: piped, without its final line break, or typed at a prompt`,
+        },
+      ];
     const files =
       input.files !== undefined
         ? [

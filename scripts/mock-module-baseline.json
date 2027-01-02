@@ -355,7 +355,6 @@
       "@archon/core",
       "@archon/core/db/codebases",
       "@archon/core/db/conversations",
-      "@archon/core/db/env-vars",
       "@archon/core/db/isolation-environments",
       "@archon/core/db/messages",
       "@archon/core/db/workflow-events",
@@ -550,11 +549,7 @@
       "updateConversation",
       "updateConversationTitle"
     ],
-    "packages/core/src/db/env-vars.ts": [
-      "deleteCodebaseEnvVar",
-      "getCodebaseEnvVars",
-      "setCodebaseEnvVar"
-    ],
+    "packages/core/src/db/env-vars.ts": ["deleteCodebaseEnvVar", "setCodebaseEnvVar"],
     "packages/core/src/db/isolation-environments.ts": [
       "countActiveByCodebase",
       "create",

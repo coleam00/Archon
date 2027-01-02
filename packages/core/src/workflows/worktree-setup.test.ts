@@ -22,6 +22,7 @@ mock.module('../config/config-loader', () => ({
 }));
 mock.module('../db/env-vars', () => ({
   getCodebaseEnvVars: async () => ({ PROJECT_VALUE: 'project', PRECEDENCE: 'project' }),
+  listCodebaseEnvVarNames: async () => [],
 }));
 const { createRunWorktreeSetupExecutor, executeStandaloneWorktreeSetup } = await import(
   './worktree-setup'

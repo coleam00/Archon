@@ -48,6 +48,7 @@ import {
   type TableDeps,
 } from './operation';
 import { projectConformance } from './project-operations.conformance';
+import { projectEnvConformance } from './project-env-operations.conformance';
 import { operatorTokenConformance } from './operator-token-operations.conformance';
 import { oauthGrantConformance } from './oauth-grant-operations.conformance';
 import { permissionConformance } from './operator-permissions.conformance';
@@ -116,7 +117,7 @@ export interface ConformanceHost extends ConformanceInstall {
   callNamed: NonNullable<OperationSurface<OperatorOperationName>['callNamed']>;
   /**
    * Whether what the surface answers goes into a model's transcript, as a chat's tool results
-   * do, so it offers no operation that answers with a secret (`modelMayCall`).
+   * do, so it offers no operation that answers with a secret or takes one (`modelMayCall`).
    */
   transcribed: boolean;
 }
@@ -132,6 +133,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   attentionClaimConformance,
   eventWaitConformance,
   projectConformance,
+  projectEnvConformance,
   workflowValidateConformance,
   startConformance,
   runOperationsConformance,
@@ -295,6 +297,7 @@ export function runOperatorConformance(
       const { createCodebase, moveCodebase, renameCodebase } = await import('../db/codebases');
       const { deleteProject } = await import('./project-delete');
       const namedCredentials = await import('../db/named-credentials');
+      const envVars = await import('../db/env-vars');
       const { createSqlWorkflowHost } = await import('../workflows/sql-host');
       const { drainResourceStartHost, startReceiptBindings } = await import(
         '../workflows/resource-start-host'
@@ -324,6 +327,7 @@ export function runOperatorConformance(
           moveProject: moveCodebase,
           deleteProject,
         },
+        projectEnv: { store: envVars, codebases: records.codebases },
         // No surface starts what a retry writes here; its host's drain would.
         ...startRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }, {}),
         ...handOffRetryDeps({ deps: { ...createWorkflowDeps(), store }, records }),

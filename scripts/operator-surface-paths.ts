@@ -17,8 +17,7 @@ import type { SurfaceName } from './check-operator-surface';
 export type OutOfScopeRule =
   /**
    * Install configuration: provider, plugin, ai login and prefs, credentials, pack bindings,
-   * per-project env, global config, web push, and user role and user link (maintainer ruling,
-   * 2026-12-16).
+   * global config, web push, and user role and user link (maintainer ruling, 2026-12-16).
    */
   | 'install-config'
   /** Reads: the path writes nothing. */
@@ -68,8 +67,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   },
 
   // Server route writes, by writer.
-  { kind: 'writer', surface: 'server', name: 'setProjectEnvVar', reason: INSTALL_CONFIG },
-  { kind: 'writer', surface: 'server', name: 'deleteProjectEnvVar', reason: INSTALL_CONFIG },
   { kind: 'writer', surface: 'server', name: 'getOrCreateConversation', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'server', name: 'setConversationTitle', reason: CHAT_TRANSPORT },
   { kind: 'writer', surface: 'server', name: 'generateConversationTitle', reason: CHAT_TRANSPORT },
@@ -141,8 +138,6 @@ export const operatorSurfacePaths: readonly OperatorSurfacePath[] = [
   { kind: 'web', method: 'post', path: '/api/conversations/{id}/cancel', reason: CHAT_TRANSPORT },
   // Inspects a checkout's base branch before registering it; writes nothing.
   { kind: 'web', method: 'post', path: '/api/codebases/base-branch', reason: READS },
-  { kind: 'web', method: 'put', path: '/api/codebases/{id}/env', reason: INSTALL_CONFIG },
-  { kind: 'web', method: 'delete', path: '/api/codebases/{id}/env/{key}', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/start', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'post', path: '/api/auth/github/device/poll', reason: INSTALL_CONFIG },
   { kind: 'web', method: 'delete', path: '/api/auth/github', reason: INSTALL_CONFIG },

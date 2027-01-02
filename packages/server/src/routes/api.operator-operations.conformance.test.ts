@@ -176,6 +176,7 @@ const REFUSAL_STATUS = {
   not_removable: 409,
   removal_incomplete: 500,
   surface_unsupported: 400,
+  unknown_variable: 404,
   unknown_token: 404,
   unknown_grant: 404,
 };

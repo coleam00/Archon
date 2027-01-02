@@ -19,6 +19,15 @@ export async function getCodebaseEnvVars(codebaseId: string): Promise<Record<str
   return Object.fromEntries(result.rows.map(r => [r.key, r.value]));
 }
 
+/** The names of a codebase's env vars, in order. Reads no value, so a caller that lists holds none. */
+export async function listCodebaseEnvVarNames(codebaseId: string): Promise<string[]> {
+  const result = await pool.query<{ key: string }>(
+    'SELECT key FROM remote_agent_codebase_env_vars WHERE codebase_id = $1 ORDER BY key ASC',
+    [codebaseId]
+  );
+  return result.rows.map(row => row.key);
+}
+
 /** Upsert a single env var (INSERT or UPDATE on conflict). */
 export async function setCodebaseEnvVar(
   codebaseId: string,
@@ -36,11 +45,13 @@ export async function setCodebaseEnvVar(
   getLog().debug({ codebaseId, key }, 'db.env_var_set_completed');
 }
 
-/** Delete a single env var. No-op if key doesn't exist. */
-export async function deleteCodebaseEnvVar(codebaseId: string, key: string): Promise<void> {
-  await pool.query(
+/** Delete a single env var. Returns whether it was set. */
+export async function deleteCodebaseEnvVar(codebaseId: string, key: string): Promise<boolean> {
+  const result = await pool.query(
     'DELETE FROM remote_agent_codebase_env_vars WHERE codebase_id = $1 AND key = $2',
     [codebaseId, key]
   );
-  getLog().debug({ codebaseId, key }, 'db.env_var_delete_completed');
+  const deleted = result.rowCount > 0;
+  getLog().debug({ codebaseId, key, deleted }, 'db.env_var_delete_completed');
+  return deleted;
 }

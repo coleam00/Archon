@@ -251,7 +251,7 @@ test('an admin entry checks its caller before it reads the input, and run never 
   expect(ran).toEqual(['v', 'v']);
 });
 
-test('an entry that answers with a secret is refused on a model surface before its input is read', async () => {
+test('an entry that answers with a secret, or takes one, is refused on a model surface before its input is read', async () => {
   const ran: string[] = [];
   const result = z.object({ value: z.string() });
   const run = async (_deps: object, { value }: { value: string }) => {
@@ -275,26 +275,42 @@ test('an entry that answers with a secret is refused on a model surface before i
     // @ts-expect-error an entry that answers with a secret needs surface_unsupported in its set.
     { input, result, refusals: { set: echoRefusals, codes: [] }, run }
   );
-  expect(leaky.name).toBe('leaky');
+  const base = declaration('takes');
+  const takesSecret = {
+    ...base,
+    cli: {
+      ...base.cli,
+      input: { value: { kind: 'secret', required: true, description: 'The value to echo' } },
+    },
+  } as const;
+  const takes = operation(takesSecret, {
+    input,
+    result,
+    refusals: { set: secretRefusals, codes: [] },
+    run,
+  });
+  const takesLeaky = operation(
+    takesSecret,
+    // @ts-expect-error an entry that takes a secret needs surface_unsupported in its set.
+    { input, result, refusals: { set: echoRefusals, codes: [] }, run }
+  );
+  expect([leaky.name, takesLeaky.name]).toEqual(['leaky', 'takes']);
 
   // An input the schema would refuse is refused for the surface: nothing was parsed.
-  for (const via of ['chat_tool', 'mcp'] as const)
-    expect(await invokeOperation(secret, {}, { stray: 1 }, { kind: 'operator' }, via)).toEqual({
-      ok: false,
-      refusal: {
-        code: 'surface_unsupported',
-        message:
-          "secret answers with a secret that would stay in a model's transcript; run it on the CLI or over HTTP (on the CLI: `archon test echo`).",
-      },
-    });
+  for (const entry of [secret, takes])
+    for (const via of ['chat_tool', 'mcp'] as const)
+      expect(
+        await invokeOperation(entry, {}, { stray: 1 }, { kind: 'operator' }, via)
+      ).toMatchObject({ ok: false, refusal: { code: 'surface_unsupported' } });
   expect(ran).toEqual([]);
 
-  for (const via of ['cli', 'http'] as const)
-    expect(await invokeOperation(secret, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
-      ok: true,
-      result: { value: via },
-    });
-  expect(ran).toEqual(['cli', 'http']);
+  for (const entry of [secret, takes])
+    for (const via of ['cli', 'http'] as const)
+      expect(await invokeOperation(entry, {}, { value: via }, { kind: 'operator' }, via)).toEqual({
+        ok: true,
+        result: { value: via },
+      });
+  expect(ran).toEqual(['cli', 'http', 'cli', 'http']);
 });
 
 test('a refusal set declares a kind and a meaning for every code', () => {
