@@ -16,6 +16,7 @@ import { processTableSupported, readOwnProcesses } from '@archon/paths/process-t
 import { removeTempTree } from '@archon/paths/test-utils';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import type { ProbedKind } from '../db/attention-wakes';
 
 const home = await mkdtemp(join(tmpdir(), 'attention-observer-'));
 process.env.ARCHON_HOME = home;
@@ -25,7 +26,8 @@ const { closeDatabase, getDatabase } = await import('../db/connection');
 const { ATTENTION_SEQUENCE_READ_SQL } = await import('../db/adapters/attention-sequence-sql');
 const { attentionQueueSource } = await import('../operations/attention-queue');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
-const { holdAttentionObserver, observeHostAttention } = await import('./attention-observer');
+const { holdAttentionObserver, observationDigest, observeHostAttention, readProbedKinds } =
+  await import('./attention-observer');
 const { leftoverProcessesPath, searchLeftovers } = await import('./leftover-processes');
 
 afterAll(async () => {
@@ -158,6 +160,19 @@ async function listed(store: ReturnType<typeof createWorkflowStore>, kind: strin
   return (await listAttentionQueue(source)).filter(item => 'kind' in item && item.kind === kind);
 }
 
+/** Each kind that changed from one observation to the next, for a failure to name. */
+function changedKinds(observations: Record<ProbedKind, unknown>[]): string {
+  const changes = observations.slice(1).flatMap((after, index) =>
+    (Object.keys(after) as ProbedKind[]).flatMap(kind => {
+      const [was, is] = [observations[index]?.[kind], after[kind]].map(v => JSON.stringify(v));
+      return was === is ? [] : [`observation ${String(index + 2)}: ${kind} ${was} -> ${is}`];
+    })
+  );
+  return changes.length > 0
+    ? changes.join('\n')
+    : `none of ${String(observations.length)} observations differed; after the first record, only a write to a counted table moves the sequence`;
+}
+
 /**
  * Hold the observer with its real probe, and run `happen`, which makes no database write: the
  * sequence moves once for the host's first record and once for what happened, and stays over
@@ -169,11 +184,28 @@ async function movesOnceWhen(
   happen: () => Promise<unknown>
 ): Promise<void> {
   const before = await sequence();
-  const stop = holdAttentionObserver({ store, hostId: async () => hostId, cadenceMs: CADENCE_MS });
+  const observations: Record<ProbedKind, unknown>[] = [];
+  const stop = holdAttentionObserver({
+    store,
+    hostId: async () => hostId,
+    observe: async () => {
+      const observation = await readProbedKinds(store);
+      observations.push(observation);
+      return observationDigest(observation);
+    },
+    cadenceMs: CADENCE_MS,
+  });
   const settlesAt = async (value: number): Promise<void> => {
-    await within(WITHIN_REAL_PROBE_MS, async () => (await sequence()) === value);
+    await within(WITHIN_REAL_PROBE_MS, async () => (await sequence()) === value).catch(
+      (cause: unknown) => {
+        throw new Error(`sequence not at ${String(value)}: ${changedKinds(observations)}`, {
+          cause,
+        });
+      }
+    );
     await Bun.sleep(CADENCE_MS * 6);
-    expect(await sequence()).toBe(value);
+    const settled = await sequence();
+    expect(settled, changedKinds(observations)).toBe(value);
   };
   try {
     await settlesAt(before + 1);

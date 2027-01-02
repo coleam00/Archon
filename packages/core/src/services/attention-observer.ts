@@ -74,21 +74,21 @@ export type ObservedStore = Parameters<typeof hostOwnerObserver>[0] &
   RecordedHostsStore;
 
 /**
- * A digest of what this host observes now of each probed kind, by the probes the attention list
- * runs. Only the digest is stored. No field may hold an age or a time that differs between two
- * probes of the same state: it would wake every waiter on every probe.
+ * What this host observes now of each probed kind, by the probes the attention list runs. No
+ * field may hold an age or a time that differs between two probes of the same state: it would
+ * wake every waiter on every probe.
  */
-export async function observeHostAttention(
+export async function readProbedKinds(
   store: ObservedStore,
   now = new Date()
-): Promise<string> {
+): Promise<Record<ProbedKind, unknown>> {
   const owners = hostOwnerObserver(store);
   const runs = splitAttentionRead(await owners.runs()).values;
   const lost = await observeLostOwners(owners, runs);
   const elsewhere = await observeElsewhere(owners, runs, now.getTime());
   const drained = await knownDrainedHosts(store);
   const { left, failure } = await readLeftovers(store);
-  const observation = {
+  return {
     // Which runs, never for how long.
     owner_elsewhere: runs.flatMap((run, index) =>
       elsewhere[index] == null
@@ -129,8 +129,20 @@ export async function observeHostAttention(
         .sort(),
       failure: failure?.reason ?? null,
     },
-  } satisfies Record<ProbedKind, unknown>;
+  };
+}
+
+/** An observation as the lease row stores it: only whether it changed matters there. */
+export function observationDigest(observation: Record<ProbedKind, unknown>): string {
   return createHash('sha256').update(JSON.stringify(observation)).digest('hex');
+}
+
+/** The digest of what this host observes now ({@link readProbedKinds}). */
+export async function observeHostAttention(
+  store: ObservedStore,
+  now = new Date()
+): Promise<string> {
+  return observationDigest(await readProbedKinds(store, now));
 }
 
 /**
