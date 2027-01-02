@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
-import { mappingFaultSchema } from './mapping-fault';
+import { type MappingFault, mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
 import { shellWord } from '@archon/paths/shell-word';
 import {
@@ -41,21 +41,22 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
 }
 
 /**
- * Why a binding start was refused, stored on its binding row (`refusal`) by the write that
- * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
- * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
- * with the setting it is about, `checkout_refused` with who held the checkout when another
- * start was promised it, a binding that cannot start with its file, why and the fix
- * (`binding`), or `rejected_by_source` when the event was rejected before a start was
- * recorded, by the source plugin while mapping it or while its wake was resolved (its reason
- * is recorded as `problem` too, and uncut in `preparation_error`, and `route` names how
- * the event reaches the binding again; `fault` names the part of the rule the event did not
- * fit, when its source rejected it). A preparation refused at a bare stage
- * (`launch_preparation_failed` and the like) records what failed as `problem` too. Either is
- * stored through `storedProblem`, masked and cut. The reader takes any length, since an older
- * binary wrote it whole. An older binary drops it and reads the stage alone. An item's stop
- * records the limit and the setting on its refused entry too. `reason` reads through
- * `storedRefusalReasonSchema`, so a code a newer binary writes still reads here.
+ * Why a binding start was refused, stored on its binding row (`refusal`) by the write that refuses
+ * it, so a read can name the reason without parsing `preparation_error`'s text: a
+ * `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing` with the
+ * setting it is about, `checkout_refused` with who held the checkout when another start was
+ * promised it, a binding that cannot start with its file, why and the fix (`binding`), or
+ * `rejected_by_source` when the event was rejected before a start was recorded, by the source
+ * plugin while mapping it, at admission for the binding's run-as user, or while its wake was
+ * resolved (its reason is recorded as `problem` too, and uncut in `preparation_error`, and `route`
+ * names how the event reaches the binding again; `fault` names what in the rule is at fault, when
+ * its source or admission rejected it). A preparation refused at a bare stage
+ * (`launch_preparation_failed` and the like) records what failed as `problem` too, and so does a
+ * hand-off or a wake refused with no `binding` report. Each is stored through `storedProblem`,
+ * masked and cut. The reader takes any length, since an older binary wrote it whole. An older
+ * binary drops it and reads the stage alone. An item's stop records the limit and the setting on
+ * its refused entry too. `reason` reads through `storedRefusalReasonSchema`, so a code a newer
+ * binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
   reason: storedRefusalReasonSchema,
@@ -155,8 +156,8 @@ export type BindingRefusalReason = StartRefusalReason | 'start_limit' | 'rejecte
 /**
  * Whether a refusal with this reason was made after the start was recorded. Two are made
  * before: a refusal while the binding's inputs were mapped (`inputs_unmapped`), where mapping
- * the same frozen run facts again refuses again, and a source's rejection while mapping its
- * event or resolving its wake (`rejected_by_source`), which only the event itself starts.
+ * the same frozen run facts again refuses again, and an event's rejection while it was mapped,
+ * admitted or its wake resolved (`rejected_by_source`), which only the event itself starts.
  * Their bindings keep only the template they would have started, to name the workflow and
  * place the refusal in its project. Read alone by a stop, which keeps no intent.
  */
@@ -263,6 +264,13 @@ function refusalRoute(
 const BINDING_CHANGE =
   "a change to an event binding (on the CLI: `archon event list` names its file) applies on the running watcher's next pass, with no restart";
 
+/**
+ * What gives a binding a run-as user this install knows. It also reaches chat and MCP, in the
+ * stored problem of a refused start, so its command is labelled.
+ */
+export const RUN_AS_USER_CHANGE =
+  'set runAsUserId to a user this install knows (on the CLI: `archon trigger whoami` prints yours)';
+
 /** What starts one of the messages a rule refused without a retry, by the route their refusal recorded. */
 function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): string {
   const starts = 'each message starts, and leaves this entry, when';
@@ -284,10 +292,14 @@ function messageStartsAgainText(refusal: Parameters<typeof refusalRoute>[0]): st
  * retry for those Archon kept, up to the newest, which `start` names, and the source for the others.
  */
 export function refusedMessagesFixLines(
-  start: ReceiptStartName & NonNullable<Parameters<typeof refusalRoute>[0]>,
+  start: ReceiptStartName &
+    NonNullable<Parameters<typeof refusalRoute>[0]> & { fault?: MappingFault },
   { count, kept }: Pick<RefusedMessages, 'count' | 'kept'>
 ): string[] {
-  const fix = `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`;
+  const fix =
+    start.fault?.kind === 'run_as'
+      ? `${RUN_AS_USER_CHANGE}, where ${BINDING_CHANGE}`
+      : `fix the binding, where ${BINDING_CHANGE}; or, when what the source sends is wrong, correct it there for later messages`;
   const retry = retryStartCommand(start, { sameFault: true });
   const again = messageStartsAgainText(start);
   if (kept === count)
@@ -433,10 +445,10 @@ function itemlessRefusalClearsText({
 
 /**
  * Whether a refusal is one a redelivery of its event evaluates again: the event was rejected
- * before a start was recorded, by its source while mapping it or while its wake was resolved
- * (`rejected_by_source`), which nothing but that event can start: delivered again, or as Archon
- * kept it. Every other refusal of a delivery was made after the start was recorded, so a
- * redelivery stays a replay and `archon start retry` starts it.
+ * before a start was recorded, by its source while mapping it, at admission for its binding's
+ * run-as user, or while its wake was resolved (`rejected_by_source`), which nothing but that event
+ * can start: delivered again, or as Archon kept it. Every other refusal of a delivery was made
+ * after the start was recorded, so a redelivery stays a replay and `archon start retry` starts it.
  */
 export function refusalRedelivers(refusal: { reason: string } | null | undefined): boolean {
   return refusal?.reason === 'rejected_by_source';
@@ -467,15 +479,16 @@ export function rejectedPreparationRefusal(input: {
 }
 
 /**
- * The refusal a binding that started nothing records with its receipt, the same in every store.
- * An unmatched binding was not refused; a rejection is the hand-off's, with the binding's own
- * report when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any
- * other was made before a start was recorded, by the source while mapping the event or by the
- * wake's resolution (`rejected_by_source`): only the event coming back starts it, so it records
- * the route its source named for that (`refusalRedelivers`), the `fault` its source named, which
- * lists it in attention when it is on no item (`messageEntryKey`), and the reason as `problem`,
- * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error is
- * the same reason masked but not cut (`maskedAcceptance`), for `start inspect` and older binaries.
+ * The refusal a binding that started nothing records with its receipt, the same in every store. An
+ * unmatched binding was not refused; a rejection is the hand-off's, with the binding's own report
+ * when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any other was
+ * made before a start was recorded, by the source while mapping the event, by admission for the
+ * run-as user or by the wake's resolution (`rejected_by_source`): only the event coming back
+ * starts it, so it records the route its source named for that (`refusalRedelivers`), the `fault`
+ * its source or admission named, which lists it in attention when it is on no item
+ * (`messageEntryKey`), and the reason as `problem`, masked and cut (`storedProblem`), so attention
+ * shows what to fix. The binding's error is the same reason masked but not cut
+ * (`maskedAcceptance`), for `start inspect` and older binaries.
  */
 export function evaluatedBindingRefusal(
   evaluated: EvaluatedBinding,
@@ -495,8 +508,8 @@ export function evaluatedBindingRefusal(
 }
 
 /**
- * `refusal` for a reader that is not inspecting its receipt. A source that named the `fault` wrote
- * the `problem` too, which may quote the event, so it is left out and the fault says why.
+ * `refusal` for a reader that is not inspecting its receipt. The `problem` beside a `fault` is
+ * mostly the source's, which may quote the event, so it is left out and the fault says why.
  */
 export function withoutSourceText(refusal: BindingRefusal): BindingRefusal {
   if (refusal.fault === undefined) return refusal;

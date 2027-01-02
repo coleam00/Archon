@@ -18,6 +18,7 @@ import {
   OBSERVES_ITEM_METADATA_KEY,
   observesItemRecorded,
 } from '@archon/workflows/schemas/item-role';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import {
   sourceReceiptInputSchema,
   startCause,
@@ -62,6 +63,15 @@ export function recordedText(column: string, key: string): string {
   return getDatabaseType() === 'sqlite'
     ? `CASE WHEN json_valid(${column}) THEN ${value} END`
     : value;
+}
+
+/**
+ * SQL true when run `alias` was claimed for execution at least once: the claim records an
+ * execution owner in the update that makes the run running, and nothing removes it. A run
+ * admitted to a resource and ended while still pending has none.
+ */
+export function claimedRun(alias: string): string {
+  return `${recordedText(`${alias}.metadata`, EXECUTION_OWNER_METADATA_KEY)} IS NOT NULL`;
 }
 
 /**

@@ -5,7 +5,7 @@
  */
 import type { OffHostQueuedStart } from '@archon/workflows/resource-start-store';
 import { getDatabase } from './connection';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
 
@@ -26,7 +26,7 @@ export async function listQueuedStartsOffHosts(
     blocker_run_id: string | null;
     created_at: string | Date;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key, r.host_id, r.item_id, r.created_at,
             CASE WHEN r.blocker_kind = 'run' THEN r.blocker_run_id END AS blocker_run_id
        FROM remote_agent_resource_start_requests r

@@ -323,20 +323,25 @@ const { bindingId, runAsUserId, launch } = resourceStartBindingIntentSchema.shap
 const eventStartSchema = z.object({ bindingId, runAsUserId, launch });
 
 /**
- * The start each event binding without a fault makes, read as a trigger file's is, without
- * loading its plugin. A plugin may give its binding another shape: one that holds no such
- * `launch` and `runAsUserId` is left out, and `archon event list` shows it. Throws when the
- * directory cannot be listed, as the readers of the triggers directory do.
+ * The start an event binding file makes, read as a trigger file's is, without loading its plugin.
+ * Undefined for one with a fault, and for one whose plugin gives its binding another shape,
+ * without such a `launch` and `runAsUserId`.
+ */
+export function eventStartOf({ file, entry, fault }: EventBindingFile): StartFile | undefined {
+  const start = eventStartSchema.safeParse(entry?.binding);
+  return fault === undefined && start.success
+    ? { file, binding: start.data, ...(entry?.pack && { pack: entry.pack }) }
+    : undefined;
+}
+
+/**
+ * The start each event binding makes (`eventStartOf`); `archon event list` shows the others. Throws
+ * when the directory cannot be listed, as the readers of the triggers directory do.
  */
 export async function readEventStarts(directory = getEventsPath()): Promise<StartFile[]> {
   const { bindings, unlisted } = await readEventFiles(directory);
   if (unlisted.length > 0) throw new Error(unlisted.map(({ reason }) => reason).join('; '));
-  return bindings.flatMap(({ file, entry, fault }) => {
-    const start = eventStartSchema.safeParse(entry?.binding);
-    return fault === undefined && start.success
-      ? [{ file, binding: start.data, ...(entry?.pack && { pack: entry.pack }) }]
-      : [];
-  });
+  return bindings.flatMap(file => eventStartOf(file) ?? []);
 }
 
 /** The faults that show without loading a plugin: the files', and an unlisted directory's. */

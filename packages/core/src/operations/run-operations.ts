@@ -1,12 +1,10 @@
 /**
  * The run operations: what an operator does to a run, named by its id or by its item
- * (`./run-target`). Each is the implementation of its declaration in
- * `./operator-declarations`, and maps the outcome of the one engine operation that carries
- * its lifecycle rules; none restates them. Resume also continues the run it admitted through
- * the surface's `continueRun`, restart (`./run-restart-operation`) and start
- * (`./run-start-operation`) write a start the surface starts, and end-turn (`./end-turn`)
- * records a request the run's owner reads. The operator table (`./operator-operations`) holds
- * them, and every surface reaches them through it.
+ * (`./run-target`). Each implements its declaration in `./operator-declarations`, and maps the
+ * outcome of the one engine operation that carries its lifecycle rules. Resume also continues the
+ * run through the surface's `continueRun`, restart and start write a start the surface starts, and
+ * end-turn and steer record a request the run's owner reads. Every surface reaches them through
+ * the operator table (`./operator-operations`).
  */
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import { isResumableRunStatus } from '@archon/workflows/schemas/run-status';
@@ -25,6 +23,7 @@ import { runEndTurnEntries } from './end-turn';
 import { runReleaseContainerEntries } from './run-release-container-operation';
 import { runRestartEntries } from './run-restart-operation';
 import { runStartEntries } from './run-start-operation';
+import { runSteerEntries } from './run-steer-operation';
 import { operatorDeclarations } from './operator-declarations';
 import {
   notPermittedRefusal,
@@ -797,5 +796,6 @@ export const runOperationEntries = {
   ...runRestartEntries,
   ...runStartEntries,
   ...runEndTurnEntries,
+  ...runSteerEntries,
   ...runReleaseContainerEntries,
 } as const;

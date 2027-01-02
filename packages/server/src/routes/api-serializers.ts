@@ -13,7 +13,11 @@ import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import {
+  describeOperatorMessage,
+  operatorMessageEventDataSchema,
+  type WorkflowEventRow,
+} from '@archon/workflows/schemas/workflow-event';
 import {
   displayedRunOutcome,
   readSuppliedRunInputs,
@@ -40,9 +44,9 @@ import {
 type ApiConversation = z.infer<typeof conversationSchema>;
 type ApiCodebase = z.infer<typeof codebaseSchema>;
 type ApiMessage = z.infer<typeof messageSchema>;
-type ApiWorkflowEvent = z.infer<typeof workflowEventSchema>;
 type ApiWorkflowRun = z.infer<typeof workflowRunSchema>;
 type ApiWorkflowRunSummary = z.infer<typeof workflowRunSummarySchema>;
+type ApiWorkflowEvent = z.infer<typeof workflowEventSchema>;
 type ApiDashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
 type ApiDashboardWorkflowRunSummary = z.infer<typeof dashboardWorkflowRunSummarySchema>;
 
@@ -92,6 +96,22 @@ export function toApiMessage(row: MessageRow): ApiMessage {
   return { ...row, metadata: boundMetadataToolOutputs(metadata) };
 }
 
+/**
+ * An event with what the console cannot work out, because it cannot import the engine: what its
+ * cost measures, and an operator's message or request to do steps again in words.
+ */
+export function toApiWorkflowEvent(event: WorkflowEventRow): ApiWorkflowEvent {
+  if (typeof event.data.cost_usd === 'number')
+    return { ...event, cost_scope: nodeCostScope(event.data) };
+  const [rerun] = readRerunRequests([event]);
+  if (rerun !== undefined) return { ...event, rerun_text: describeRerunRequest(rerun) };
+  if (event.event_type !== 'operator_message' || event.step_name === null) return event;
+  const { data } = operatorMessageEventDataSchema.safeParse(event.data);
+  return data === undefined
+    ? event
+    : { ...event, operator_message: describeOperatorMessage(event.step_name, data) };
+}
+
 function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
   const attention = runAttention(row);
   return attention?.kind === 'terminal'
@@ -102,19 +122,6 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
 function toApiOperatorPause(row: WorkflowRun): ApiWorkflowRun['operator_pause'] {
   const pause = operatorPause(row);
   return pause && { ...pause, who: actorText(pause.requested) };
-}
-
-/**
- * An event with what the console shows but cannot work out, since it cannot import the engine:
- * what a cost measures, and the words for a request to do steps again.
- */
-export function toApiRunEvent(event: WorkflowEventRow): ApiWorkflowEvent {
-  const [rerun] = readRerunRequests([event]);
-  return {
-    ...event,
-    ...(typeof event.data.cost_usd === 'number' ? { cost_scope: nodeCostScope(event.data) } : {}),
-    ...(rerun ? { rerun_text: describeRerunRequest(rerun) } : {}),
-  };
 }
 
 function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {

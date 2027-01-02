@@ -138,6 +138,29 @@ describe('executeDagWorkflow -- bash nodes', () => {
     expect(result).toBe('complete');
   }, 20_000);
 
+  it('gives a path variable exactly, quoted or not', async () => {
+    const result = await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        cwd: testDir,
+        docsDir: 'C:\\a  b\\docs',
+        workflowRun: makeWorkflowRun('path-variable'),
+        workflow: {
+          name: 'path-variable',
+          nodes: [
+            {
+              id: 'paths',
+              kind: 'exec',
+              runtime: 'sh',
+              script: `printf '[%s]' $DOCS_DIR/out.md "$DOCS_DIR/out.md"`,
+            },
+          ],
+        },
+      })
+    );
+    expect(result).toBe('[C:\\a  b\\docs/out.md][C:\\a  b\\docs/out.md]');
+  });
+
   it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
     const deps = createMockDeps();
     const edge = valueAtEnvLimit('INPUTS_EDGE');

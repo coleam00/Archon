@@ -1,6 +1,6 @@
-import { tellOperator } from '@archon/paths/operator-warning';
 import { dlopen, FFIType } from 'bun:ffi';
-import { createLogger } from '@archon/paths';
+import { createLogger } from './logger';
+import { tellOperator } from './operator-warning';
 
 const PROCESS_DUP_HANDLE = 0x0040;
 const DUPLICATE_SAME_ACCESS = 0x0002;
@@ -67,7 +67,7 @@ function duplicateDesktopInto(pid: number): void {
  *
  * Windows destroys a desktop when its last handle closes, and every program started on it
  * after that dies at startup: Git Bash and git exit 66 with no output (#6735). A schedule tick
- * runs on a desktop of its own (`triggers/windows-hidden-desktop.ts`), and the run outlives
+ * runs on a desktop of its own (`windows-hidden-desktop.ts` in cli), and the run outlives
  * the processes that started it. The child cannot open the desktop itself, because its parent
  * may exit before the child runs any code. It cannot inherit a handle either: since 1.5.0, Bun
  * passes a child only its stdio handles.
@@ -81,9 +81,9 @@ export function keepDesktopForDetachedChild(pid: number | undefined): void {
   try {
     duplicateDesktopInto(pid);
   } catch (error) {
-    createLogger('cli.windows-desktop-handoff').warn(
+    createLogger('paths.windows-desktop-handoff').warn(
       { err: error as Error, pid },
-      'cli.detached_child_desktop_handoff_failed'
+      'windows_desktop.child_handoff_failed'
     );
     tellOperator(
       `The started process could not keep the schedule's desktop, so its programs may fail once this command ends: ${(error as Error).message}`

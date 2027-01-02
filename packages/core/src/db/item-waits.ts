@@ -19,7 +19,7 @@ import {
 } from '@archon/workflows/schemas/item-wait';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import type { StartIds } from '@archon/workflows/start-ids';
-import { refusedStartRetryable } from '@archon/workflows/schemas/binding-refusal';
+import { refusedStartRetryable, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import {
   sourceReceiptAcceptanceSchema,
   type BindingWake,
@@ -436,6 +436,7 @@ async function resolveWake(
     const refused = {
       workflow: binding.launch.workflowName,
       reason: carried.refused.reason,
+      problem: storedProblem(carried.refused.detail),
       route: { kind: 'wake' as const },
     };
     const { evaluated } = notStarted(

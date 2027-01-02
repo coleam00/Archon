@@ -34,6 +34,8 @@ Agent nodes retry by themselves, also inside a loop. `bash` and `script` nodes r
 
 A hung agent node counts as a timeout after 30 minutes without any sign of life. Change that with `idle_timeout`, in milliseconds.
 
+The chat message about an agent's retry names the provider, the model and a short reason, with secrets masked. `archon workflow logs <run-id>` has the whole error of each try.
+
 ### Retry a node
 
 ```yaml

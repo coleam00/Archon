@@ -54,7 +54,7 @@ import {
 } from './api-route-kit';
 import {
   toApiDashboardWorkflowRunSummary,
-  toApiRunEvent,
+  toApiWorkflowEvent,
   toApiWorkflowRun,
   toApiWorkflowRunSummary,
 } from './api-serializers';
@@ -457,7 +457,7 @@ export function registerWorkflowRunReadRoutes(
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },
-        events: events.map(toApiRunEvent),
+        events: events.map(toApiWorkflowEvent),
       });
     } catch (error) {
       getLog().error({ err: error }, 'get_workflow_run_failed');

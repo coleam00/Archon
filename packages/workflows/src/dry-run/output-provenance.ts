@@ -18,16 +18,23 @@ export function assertAuthoredOutput(
     );
 }
 
+type GuardToken = (
+  token: TemplateToken,
+  sources: Map<string, NodeOutput> | undefined
+) => TemplateToken;
+
+interface OutputReferences {
+  prior: TemplateToken[];
+  current: TemplateToken[];
+}
+
 export function authoredOutputReferences(
   outputs: Map<string, NodeOutput>,
   scopes: readonly LoopBodyScope[],
   generatedOutputs: WeakSet<NodeOutput>,
   requiredContext?: RequiredOutputRefContext
-): { prior: TemplateToken[]; current: TemplateToken[] } {
-  const guarded = (
-    token: TemplateToken,
-    sources: Map<string, NodeOutput> | undefined
-  ): TemplateToken => ({
+): OutputReferences {
+  const guarded: GuardToken = (token, sources) => ({
     pattern: token.pattern,
     resolve: match => {
       const resolved = token.resolve(match);
@@ -35,6 +42,36 @@ export function authoredOutputReferences(
       return resolved;
     },
   });
+  return outputReferences(outputs, scopes, guarded, requiredContext);
+}
+
+/** Whether an input value reads an output the dry run made up, so it is no value of a real run. */
+export function readsGeneratedOutput(
+  value: JsonValue,
+  outputs: Map<string, NodeOutput>,
+  scopes: readonly LoopBodyScope[],
+  generatedOutputs: WeakSet<NodeOutput>
+): boolean {
+  let reads = false;
+  // Notes the reference and resolves nothing: a placeholder may lack the field it names.
+  const spotted: GuardToken = ({ pattern }, sources) => ({
+    pattern,
+    resolve: match => {
+      const output = sources?.get(match[1]);
+      if (output !== undefined && generatedOutputs.has(output)) reads = true;
+      return undefined;
+    },
+  });
+  assertAuthoredBindings([value], outputs, outputReferences(outputs, scopes, spotted));
+  return reads;
+}
+
+function outputReferences(
+  outputs: Map<string, NodeOutput>,
+  scopes: readonly LoopBodyScope[],
+  guarded: GuardToken,
+  requiredContext?: RequiredOutputRefContext
+): OutputReferences {
   const prior = scopes.map(scope => guarded(loopPrevRefToken(scope, false), scope.loopPrevOutputs));
   return {
     prior,
@@ -48,7 +85,7 @@ export function authoredOutputReferences(
 export function assertAuthoredBindings(
   values: readonly JsonValue[],
   outputs: Map<string, NodeOutput>,
-  references: ReturnType<typeof authoredOutputReferences>
+  references: OutputReferences
 ): void {
   for (const value of values) {
     if (typeof value === 'string') {

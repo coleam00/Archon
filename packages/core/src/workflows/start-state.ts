@@ -72,13 +72,12 @@ export function refusedStart(
 ): RefusedStart {
   const { refusal: recorded, error = null } = rejected ?? {};
   const refusal = recorded && withoutSourceText(recorded);
-  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
-  // refusal in preparation stores only the stage there, and the typed refusal says it with
-  // what failed (`problem`).
+  // What failed, for a hand-off an older binary refused: its typed refusal did not record it. A
+  // refusal that does (`problem`, or its `binding`'s reason) says it already, and one in
+  // preparation stores only its stage here.
+  const said = refusal?.problem ?? refusal?.binding ?? refusal?.fault;
   const detail =
-    error === null || refusal?.fault !== undefined || isPreparationStageFailure(error)
-      ? undefined
-      : error;
+    error === null || said !== undefined || isPreparationStageFailure(error) ? undefined : error;
   if (refusal === undefined)
     return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
   const text = bindingRefusalText(refusal);

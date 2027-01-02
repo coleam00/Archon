@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { attentionQueueItemSchema, type RunAttentionQueueItem } from './attention-queue';
 import type { CapacityWait } from './capacity-wait';
 import { refusedResume, refusedResumeSchema } from './failed-run-way-on';
+import { shownOperatorMessages, shownOperatorMessageSchema } from './operator-message';
 import type { FailedRunWayOn } from './run-failed-text';
 import type { ListedProject } from './run-fields';
 import { runFailureReason } from './run-failure-reason';
@@ -134,6 +135,8 @@ export const runDocumentSchema = runSummarySchema
       .describe(
         'Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked'
       ),
+    /** The messages operators sent its steps (`runSteer`), and what became of each, oldest first. */
+    operatorMessages: z.array(shownOperatorMessageSchema),
     /** The keys of the workflow file that Archon does not know and ignored. */
     ignoredKeys: z.array(z.string()),
     archonBuilds: z
@@ -218,6 +221,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     },
     notices: readWorkflowNotices(events),
     reruns: readRerunRequests(events),
+    operatorMessages: shownOperatorMessages(events),
     ignoredKeys: readIgnoredKeys(events),
     archonBuilds: readArchonBuilds(run.metadata).map(build => ({
       ...build,

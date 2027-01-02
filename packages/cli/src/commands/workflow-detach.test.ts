@@ -8,8 +8,8 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
 import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '@archon/paths/run-job-broker';
 import { cliArgOptions } from '../args';
-import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
 import { buildDetachedRunCmd, cliContinueRun, readRerunArg } from './workflow-detach';
 
 describe('cliContinueRun', () => {

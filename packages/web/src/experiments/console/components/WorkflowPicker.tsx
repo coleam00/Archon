@@ -228,8 +228,6 @@ export function WorkflowPicker({
     }
   };
 
-  const current = workflows.find(w => w.name === value) ?? workflows[0];
-
   const panelStyle: CSSProperties | undefined =
     anchor === null
       ? undefined
@@ -258,7 +256,7 @@ export function WorkflowPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
       >
-        <span className="flex-1 truncate text-left font-mono">{current?.name ?? '—'}</span>
+        <span className="flex-1 truncate text-left font-mono">{value === '' ? '—' : value}</span>
         <span
           aria-hidden="true"
           className="text-text-tertiary transition-transform"

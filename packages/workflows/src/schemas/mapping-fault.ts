@@ -3,10 +3,12 @@ import { z } from 'zod';
 const problemSchema = z.enum(['missing', 'unusable']);
 
 /**
- * Which part of a rule (an event binding) an event did not fit, as the source plugin that
- * mapped it names it on its rejection: an input, the item or the wait to wake, each with the
- * `field` it reads (a JSON Pointer, an event field or an input's name, as the rule writes it);
- * the pull request its checkout needs; or `unnamed`, when the plugin rejected the event and named no part.
+ * Why a rule (an event binding) could not take an event. The source plugin that mapped the event
+ * names the part of the rule it did not fit, on its rejection: an input, the item or the wait to
+ * wake, each with the `field` it reads (a JSON Pointer, an event field or an input's name, as the
+ * rule writes it); the pull request its checkout needs; or `unnamed`, when it named no part.
+ * The engine names `run_as`, when it admits a delivery: the rule's run-as user, whom this install
+ * does not know.
  *
  * It holds the rule's own words only, never a value from the event: attention prints it, and
  * the events one rule refused for the same fault are one entry there
@@ -24,6 +26,7 @@ export const mappingFaultSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('wake'), field: z.string(), problem: problemSchema }),
   z.object({ kind: z.literal('checkout') }),
   z.object({ kind: z.literal('unnamed') }),
+  z.object({ kind: z.literal('run_as'), userId: z.string() }),
 ]);
 export type MappingFault = z.infer<typeof mappingFaultSchema>;
 
@@ -32,7 +35,7 @@ const PROBLEM_TEXT: Record<z.infer<typeof problemSchema>, string> = {
   unusable: 'which holds a value the rule cannot use',
 };
 
-/** What a message did not fit, in words. */
+/** Why the rule could not take a message, in words. */
 export function mappingFaultText(fault: MappingFault): string {
   switch (fault.kind) {
     case 'input':
@@ -45,5 +48,7 @@ export function mappingFaultText(fault: MappingFault): string {
       return 'its checkout needs a pull request, and the message names none';
     case 'unnamed':
       return 'the source did not say which field; read it with archon start inspect';
+    case 'run_as':
+      return `its binding names run-as user '${fault.userId}', whom this install does not know`;
   }
 }

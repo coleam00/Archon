@@ -35,8 +35,10 @@ export const runResumeInputSchema = z
   .refine(input => !(input.rerun !== undefined && 'all' in input && input.all === true), {
     message: 'Use rerun for one run, not with all',
   })
-  .refine(input => input.reason === undefined || input.rerun !== undefined, {
-    message: 'reason says why steps are done again: give it with rerun',
+  .superRefine(({ rerun, reason }, ctx) => {
+    // Reported as a key left out, so each surface names it in its own words.
+    if (reason !== undefined && rerun === undefined)
+      ctx.addIssue({ code: 'invalid_type', expected: 'array', input: rerun, path: ['rerun'] });
   });
 
 /** The request to do steps again in `input`, recorded as asked by `actor` now; none without `rerun`. */

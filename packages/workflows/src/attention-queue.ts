@@ -558,7 +558,8 @@ async function runAttentionQueueItems(
  * Every open item in the install: the one entry every surface lists through. The items
  * paused and stalled runs hold come first, in the store's order (most recently started run first),
  * then the other runs asked to stop (`stopping`), then the runs whose owner is gone (`owner_lost`), oldest first,
- * then the sub-runs whose process is on another host (`owner_elsewhere`), then the items no run holds. A host that also needs the queue rows passes the ones it
+ * then the sub-runs whose process is on another host (`owner_elsewhere`), then the items no run holds.
+ * A run that ended while the list was read is listed by what it left, not by what it held. A host that also needs the queue rows passes the ones it
  * read as `runs`, so both come from one read. With `item`, the same list read for one item
  * (`ItemAttentionScope`): every entry of the item is in it, by the same rules and in the same
  * order, and little of the rest of the install.
@@ -587,12 +588,20 @@ export async function listAttentionQueue(
     if (owner !== undefined) ownerLost.push(await ownerLostItem(source, run, owner, codebases));
   }
   const elsewhere = await ownerElsewhereItems(source, source.ownerLost, unfinished.values);
-  return withAttentionClaims(source, [
+  const heldByRuns = [
     ...stallsGiveWay(held, elsewhere),
     ...unfinished.degraded.filter(report => !reported.has(report.runId)),
     ...ownerLost,
     ...elsewhere,
-    ...((await source.itemsWithoutRun?.(item)) ?? []),
+  ];
+  // Read last: what a run left is then newer than what it held above, so the held entry goes.
+  const withoutRun = (await source.itemsWithoutRun?.(item)) ?? [];
+  const ended = new Set(
+    splitAttentionRead(withoutRun).values.flatMap(left => leftByRun(left)?.runId ?? [])
+  );
+  return withAttentionClaims(source, [
+    ...heldByRuns.filter(entry => isAttentionDegraded(entry) || !ended.has(entry.run.id)),
+    ...withoutRun,
   ]);
 }
 

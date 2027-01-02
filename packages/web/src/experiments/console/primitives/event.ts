@@ -464,6 +464,12 @@ const EVENT_MAPPERS = {
   run_budget_refused: toFallback,
   workflow_notice: toFallback,
   stall_message: toFallback,
+  // Rendered as `text`, NOT `system`: someone changed what the agent was told.
+  operator_message: (raw, base): RunEvent =>
+    textEvent(
+      base,
+      `${raw.operator_message ?? 'Operator message'}:\n${readString(raw.data, 'text')}`
+    ),
   fan_out_instances: toFallback,
   provider_slot_wait: toSlotWait,
 } satisfies Record<WorkflowEventType, EventMapper>;

@@ -26,6 +26,7 @@ const runEnvKeys = Object.keys(
     logDir: '',
     workflowId: '',
     baseBranch: '',
+    docsDir: '',
     userMessage: '',
     loopPrevOutput: '',
     typedArtifactsFile: '',
@@ -1598,19 +1599,27 @@ process.exit(9);`,
   });
 
   test('an artifact pointer is checked as in a run', async () => {
-    const pointer = '{"type":"archon_artifact","run_id":"%s","path":"%s"}';
+    const pointTo = (path: string) =>
+      `printf '{"type":"archon_artifact","run_id":"%s","path":"%s"}' "$WORKFLOW_ID" ${path}`;
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
         name: 'pointers',
-        nodes: ['report.md', 'missing.md'].map(path => ({
-          id: path.replace('.md', ''),
-          bash: `echo text > "$ARTIFACTS_DIR/report.md"; printf '${pointer}' "$WORKFLOW_ID" ${path}`,
-          output_format: { type: 'object' },
-        })),
+        // The two run side by side, so only one of them writes.
+        nodes: [
+          {
+            id: 'report',
+            bash: `echo text > "$ARTIFACTS_DIR/report.md"; ${pointTo('report.md')}`,
+            output_format: { type: 'object' },
+          },
+          { id: 'missing', bash: pointTo('missing.md'), output_format: { type: 'object' } },
+        ],
       }),
       execCode: true,
     });
-    expect(result.trace.find(({ nodeId }) => nodeId === 'report')?.state).toBe('completed');
+    expect(result.trace.find(({ nodeId }) => nodeId === 'report')).toMatchObject({
+      state: 'completed',
+      reason: 'executed locally',
+    });
     expect(result.trace.find(({ nodeId }) => nodeId === 'missing')?.reason).toContain(
       'refers to a file that does not exist'
     );

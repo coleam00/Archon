@@ -246,6 +246,10 @@ export const workflowEventSchema = workflowEventRowSchema
       description:
         'An operator request to do finished steps again, in one line: the steps, who asked, through which surface, when and why. For display: `data` holds the fields. Present only on `workflow_rerun_requested` rows.',
     }),
+    operator_message: z.string().optional().openapi({
+      description:
+        "An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row.",
+    }),
   })
   .openapi('WorkflowEvent');
 
