@@ -400,7 +400,12 @@ describe('WorktreeProvider against real git', () => {
     expect(await branchCommit('new-task')).toBeNull();
 
     const [, command = ''] = /`([^`]+)`/.exec(failure.message) ?? [];
-    await execFileAsync(resolveBashPath(), ['-c', command], { cwd: root });
+    // In the shell it is quoted for (`shellWord`): bash would eat a bare Windows path's backslashes.
+    const [shell, ...args] =
+      process.platform === 'win32'
+        ? ['powershell', '-NoProfile', '-Command']
+        : [resolveBashPath(), '-c'];
+    await execFileAsync(shell, [...args, command], { cwd: root });
 
     expect(await branchCommit('earlier')).toBe(earlier);
     expect((await provider.create(attempt)).workingPath).toBe(path);
