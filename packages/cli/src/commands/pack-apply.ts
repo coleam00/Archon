@@ -135,8 +135,8 @@ interface SetPlan {
 
 /**
  * A check a dry run leaves out, so its plan may show what the apply refuses: the run-as user
- * of a timer it installs, which needs the user store, and the run-ended and asks-settled
- * checks, which read the install database.
+ * of the bindings, which needs the user store, and the run-ended and asks-settled checks,
+ * which read the install database.
  */
 export type PackApplyUnchecked = 'runAsUser' | 'runChecks';
 

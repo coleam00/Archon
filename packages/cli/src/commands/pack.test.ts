@@ -1163,7 +1163,15 @@ ${extra}`;
   });
 
   it.each([
-    ['trigger', RUN_ENDED_DECLARATION],
+    [
+      'fire-only',
+      `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+`,
+    ],
     ['event', DECLARATION.replace(/  sweep:[\s\S]*?  opened:/, '  opened:')],
   ])('refuses an unknown run-as user before writing %s bindings', async (_kind, declaration) => {
     await writePack(declaration);
