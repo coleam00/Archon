@@ -469,7 +469,10 @@ export function fileOn({ kind, trigger }: OnBinding): NonNullable<TriggerConfig[
  * only, one without `pack` any. `null` is known to have no pack, which no pack's file follows.
  * `undefined` is a pack not known (a deleted run), or another file's that follows any.
  */
-export function followsPack(file: OnBindingFile, pack: string | null | undefined): boolean {
+export function followsPack(
+  file: Pick<OnBindingFile, 'pack'>,
+  pack: string | null | undefined
+): boolean {
   return file.pack === undefined || pack === undefined || file.pack.key === pack;
 }
 
