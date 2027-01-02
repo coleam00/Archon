@@ -23,6 +23,14 @@ import type { IncludeCommandContent } from './compiled-command';
 import { includeCommandContent } from './workflow-discovery/command-scan';
 import type { RunModelStart } from './dag/capability-preflight';
 import type { ResolvedAiProfile } from './model-validation';
+import { newNodeInvocation, startNodeExecution } from './node-execution';
+import {
+  DEFERRED_NODE_USAGE_EVENT_TYPE,
+  serializedDeferredNodeUsageDataSchema,
+  serializeNodeStateRecord,
+  type SerializedDeferredNodeUsageEvent,
+} from './node-record-serialization';
+import type { NodeExecutionRecord } from './schemas/node-execution';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -63,10 +71,10 @@ export function makeTestResolvedWorkflow(overrides: TestWorkflowOverrides): Reso
  * not given.
  */
 export function makeTestResolvedNode(authored: unknown): DagNode {
-  const loop_group = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
+  const loop = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
   const [group] = makeTestResolvedWorkflow({
     name: 'fixture',
-    nodes: [{ id: 'group', loop_group }],
+    nodes: [{ id: 'group', loop }],
   }).nodes;
   if (group?.kind !== 'loop_group') throw new Error('Expected the enclosing group');
   return group.loop_group.nodes[0];
@@ -358,3 +366,35 @@ export const NO_RUN_HOLDS: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'> 
   listHolds: async () => ({ holds: [], allows: [] }),
   getRunAncestry: async () => [],
 };
+
+/**
+ * A started record of the removed single-prompt loop, as an older version stored it. No node
+ * builds kind `loop` any more, but the cost and metrics readers still read such rows.
+ */
+export function startStoredLoop(path = 'loop'): NodeExecutionRecord {
+  const id = path.split('__').at(-1) ?? path;
+  return {
+    ...startNodeExecution({
+      runId: 'run',
+      path,
+      node: { id, kind: 'agent', source: { kind: 'inline', prompt: 'Work' } },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    }),
+    node: { id, kind: 'loop' },
+  };
+}
+
+/** The usage row an older version wrote for a loop that stopped at its gate. Readers still count it. */
+export function serializeDeferredNodeUsage(
+  record: NodeExecutionRecord
+): SerializedDeferredNodeUsageEvent {
+  const serialized = serializeNodeStateRecord(record);
+  const data = serializedDeferredNodeUsageDataSchema.parse(serialized.data);
+  return {
+    workflow_run_id: serialized.workflow_run_id,
+    step_name: serialized.step_name,
+    event_type: DEFERRED_NODE_USAGE_EVENT_TYPE,
+    data,
+  };
+}

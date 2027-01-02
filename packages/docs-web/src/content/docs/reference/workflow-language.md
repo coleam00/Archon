@@ -108,8 +108,7 @@ A node has an `id` and exactly one of these keys:
 | `command` | Runs an agent on the text of a Markdown file. Takes `with:` | [Commands](/guides/authoring-commands/) |
 | `bash` | Runs a shell script. Its stdout is its output | [Script nodes](/guides/script-nodes/) |
 | `script` | Runs TypeScript, JavaScript or Python, inline or from a file. Needs `runtime`; takes `deps` and `with:` | [Script nodes](/guides/script-nodes/) |
-| `loop` | Repeats one prompt until a check passes | [Loops](/guides/loop-nodes/) |
-| `loop_group` | Repeats a small graph until a check passes | [Loops](/guides/loop-nodes/) |
+| `loop` | Repeats a list of nodes until a check passes | [Loops](/guides/loop-nodes/) |
 | `wait` | Pauses the run for an answer, a time or an event. A question can [name the files to read](/guides/waits/#name-the-files-to-read) in `artifacts` | [Waits](/guides/waits/) |
 | `cancel` | Ends the run as cancelled, with this reason | [Order and conditions](/guides/order-and-conditions/#end-a-run-early) |
 | `include` | Puts another workflow's nodes into this run. Takes `with:` and `fan_out` | [Composition](/guides/composition/) |
@@ -121,7 +120,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 |---|---|---|
 | `runtime` | `script` | `bun` or `uv` |
 | `deps` | `script` | Python packages for `uv` |
-| `timeout` | `bash`, `script`, `loop`, `loop_group` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
+| `timeout` | `bash`, `script`, `loop` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
 | `on_timeout` | `bash`, `script` | `skip` makes a timed-out node skipped instead of failed |
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
 | `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
@@ -168,13 +167,13 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | `fallbackModel`, `betas`, `sandbox` | Passed to Claude |
 | `pi` | Pi extension settings: `enableExtensions`, `interactive`, `extensionFlags` |
 
-A `loop` takes `provider`, `model`, `pi`, `allowed_tools`, `denied_tools`, `idle_timeout` and `output_format` from these fields. A `loop_group` takes `provider` and `model` as defaults for its body.
+A `loop` takes `provider` and `model` from these fields, as defaults for the nodes inside. `pi`, `allowed_tools`, `denied_tools`, `idle_timeout` and `retry` on a loop do not load: put them on a node inside.
 
 ## Keys that are wrong
 
 - **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing. `archon validate workflows`, `archon workflow list` and `archon workflow run` name the key, and `archon workflow get <id> --verbose` lists the keys a run ignored.
-- **A key of another node kind is an error.** So is a loop setting outside `loop:` or `loop_group:`.
-- **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format` on `loop_group`.
+- **A key of another node kind is an error.** So is a loop setting outside `loop:`.
+- **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format`, `mcp` and the other agent fields on `loop`.
 - A warning belongs to the file that has the key. Validate an included workflow by its own name.
 
 ## Inputs and returns

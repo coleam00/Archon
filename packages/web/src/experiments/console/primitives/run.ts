@@ -550,6 +550,7 @@ export const CANNOT_CONTINUE_LABEL: Partial<
   checkout_missing: 'Directory not found',
   source_home_unknown: 'Workflow files not found',
   ai_not_ready: 'AI not ready',
+  workflow_not_loadable: 'Workflow no longer loads',
 };
 
 /**

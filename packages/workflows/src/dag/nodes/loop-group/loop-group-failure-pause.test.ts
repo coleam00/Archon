@@ -50,7 +50,7 @@ for (const failed of [true, false]) {
               id: 'cycle',
               depends_on: ['outer'],
               trigger_rule: 'all_done',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 until_bash: 'exit 1',
                 nodes: [
@@ -92,7 +92,7 @@ for (const failed of [true, false]) {
           `Bash node 'broken' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
         );
         expect(groupFailure?.data.error).toBe(
-          `Loop-group node 'cycle' failed at iteration 1: 'broken': ${String(bodyError)}`
+          `Loop node 'cycle' failed at iteration 1: 'broken': ${String(bodyError)}`
         );
         expect(groupFailure?.data.cost_usd).toBe(0.02);
         expect(persisted?.status).toBe('failed');
@@ -157,7 +157,7 @@ test('an outer failure sharing the terminal wait id does not suppress a clean bo
               id: 'cycle',
               depends_on: ['pause'],
               trigger_rule: 'all_done',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'exit 1',
                 nodes: [{ id: 'pause', wait: { attention: 'Please decide' } }],
@@ -203,7 +203,7 @@ test('included cleanup failure fails the run and group before included attention
       nodes: [
         {
           id: 'cycle',
-          loop_group: {
+          loop: {
             max_iterations: 1,
             until_bash: 'exit 1',
             nodes: [
@@ -251,7 +251,7 @@ test('included cleanup failure fails the run and group before included attention
       events.find(event => event.event_type === 'node_failed' && event.step_name === 'cycle')?.data
         .error
     ).toBe(
-      `Loop-group node 'cycle' failed at iteration 1: 'stage__prune-scratch': Bash node 'stage__prune-scratch' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
+      `Loop node 'cycle' failed at iteration 1: 'stage__prune-scratch': Bash node 'stage__prune-scratch' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
     );
     expect(events.find(event => event.step_name === 'cycle.attend__ask')?.event_type).toBe(
       'node_skipped'

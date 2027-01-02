@@ -7,6 +7,7 @@
  */
 import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
+import { withLoadRefusal } from './captured-workflow-load';
 import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import {
   checkoutInUseMessage,
@@ -83,7 +84,8 @@ export async function checkoutHold(
   workflowRun: WorkflowRun,
   holderRunId: string
 ): Promise<CheckoutHold> {
-  const holder = await deps.store.getWorkflowRun(holderRunId);
+  const row = await deps.store.getWorkflowRun(holderRunId);
+  const holder = row && (await withLoadRefusal(row));
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
   // A paused holder ends only once it is answered, so the wait says how; one asked to stop ends itself.

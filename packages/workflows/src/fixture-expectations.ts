@@ -1,3 +1,4 @@
+import { authoredNodeWord } from './node-type-name';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { isRecord } from '@archon/paths/record';
 import type { DryRunResult, DryRunSimulation } from './dry-run';
@@ -74,7 +75,7 @@ export function fixtureResolvedTextFailure(
     }
     // A `workflow:` step, for one, records no text, whatever its stub returns.
     if (traceEntries.every(entry => entry.resolvedText === undefined)) {
-      return `node '${nodeId}' is a '${first.nodeType}' step with no text to check`;
+      return `node '${nodeId}' is a '${authoredNodeWord(first.nodeType)}' step with no text to check`;
     }
     // Line endings belong to the checkout, not to the workflow. A command file is read as
     // raw text, so `* text=auto` gives a Windows clone CRLF inside it, while a fixture
@@ -199,7 +200,7 @@ function computedValue(
       if (value !== undefined) return { value };
       return {
         refusal:
-          `a '${entry.nodeType}' node runs no code of its own` +
+          `a '${authoredNodeWord(entry.nodeType)}' node runs no code of its own` +
           (entry.nodeType === 'loop_group' ? '. Check the node in its body' : ''),
       };
     }

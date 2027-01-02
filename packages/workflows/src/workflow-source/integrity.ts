@@ -1,5 +1,9 @@
 import { stat } from 'fs/promises';
 import { sep } from 'path';
+import { RunPreflightRefusedError } from '../run-preflight-refusal';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '../deps';
+import { findWorkflowLoadError, type WorkflowLoadError } from '../schemas/workflow';
+import type { WorkflowRun } from '../schemas/workflow-run';
 
 /**
  * A capture whose bytes could not be trusted.
@@ -36,6 +40,38 @@ export class WorkflowSourceGoneError extends WorkflowSourceIntegrityError {
     super(message, path);
     this.name = 'WorkflowSourceGoneError';
   }
+}
+
+/**
+ * The workflow a run started from is intact, and this version refuses to load it: its YAML uses
+ * a form that was removed since. Not an integrity fault, and it does not clear by itself, so the
+ * run is refused with what an operator can do, its launch as well as a resume. `problem` is the cause alone, for a reader of a
+ * run that already ended.
+ */
+export class CapturedWorkflowLoadError extends RunPreflightRefusedError {
+  constructor(
+    readonly runId: string,
+    readonly problem: string
+  ) {
+    super(
+      `${problem}\nAbandon the run (on the CLI: \`${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}\`), ` +
+        'change the workflow, and start it again.'
+    );
+    this.name = 'CapturedWorkflowLoadError';
+  }
+}
+
+/** Throws `CapturedWorkflowLoadError` when discovery over the run's capture refused its workflow. */
+export function assertCapturedWorkflowLoads(
+  run: Pick<WorkflowRun, 'id' | 'workflow_name'>,
+  errors: readonly WorkflowLoadError[]
+): void {
+  const loadError = findWorkflowLoadError(errors, run.workflow_name);
+  if (loadError === undefined) return;
+  throw new CapturedWorkflowLoadError(
+    run.id,
+    `Run ${run.id} of '${run.workflow_name}' started from a workflow file that this version of Archon no longer loads: ${loadError.error.trimEnd()}`
+  );
 }
 
 export class WorkflowSourceUnavailableError extends WorkflowSourceIntegrityError {

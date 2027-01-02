@@ -129,7 +129,7 @@ description: block
 mutates_checkout: false
 nodes:
   - id: cycle
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: exit 1
       on_exhausted: complete
@@ -1025,7 +1025,7 @@ ${
         'mutates_checkout: false',
         'nodes:',
         '  - id: cycle',
-        '    loop_group:',
+        '    loop:',
         '      max_iterations: 2',
         "      until_bash: 'false'",
         '      nodes:',

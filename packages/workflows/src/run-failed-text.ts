@@ -47,7 +47,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
     first: 'raise or change the budget in the workflow, then ',
   },
   max_iterations: {
-    why: 'a loop_group in it used all its max_iterations, and a resume starts no other round',
+    why: 'a loop in it used all its max_iterations, and a resume starts no other round',
     first: 'raise max_iterations in the workflow, then ',
   },
   child_limit: {
@@ -55,6 +55,11 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   },
   child_cancelled: {
     why: 'a sub-run was cancelled, and a resume takes it as it ended and fails again',
+  },
+  workflow_not_loadable: {
+    why: 'this version of Archon no longer loads the workflow it started with',
+    first:
+      'change the workflow until it loads (`archon validate workflows` shows how, a loop in an old form included), then ',
   },
 };
 
@@ -65,7 +70,7 @@ const CHILD_LIMIT_TEXT: Record<ChildLimit['limit'], { used: string; raise: strin
     raise: 'raise or change the budget',
   },
   max_iterations: {
-    used: 'a loop_group in it used all its max_iterations',
+    used: 'a loop in it used all its max_iterations',
     raise: 'raise max_iterations',
   },
 };
@@ -199,7 +204,7 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
           checkout === undefined ? '' : ` in this run's checkout (${checkout})`
         )
       : 'fix what its error names';
-  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 }
 
 /** The resume of a failed run, here or in the home that can make it; none when nothing can. */

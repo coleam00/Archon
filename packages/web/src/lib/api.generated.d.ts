@@ -4355,6 +4355,7 @@ export interface paths {
          *     - `checkout_unlinked`: Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.
          *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.
          *     - `ai_not_ready`: The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.
+         *     - `workflow_not_loadable`: The run started from a workflow file this version of Archon no longer loads, as after an upgrade that removed a form it uses. The run is unchanged. message gives the load error; abandon the run, change the workflow and start it again.
          *     - `source_unavailable`: The run's stored workflow source is gone or cannot be used, so the run cannot be resumed. A paused or running run is now failed. restartCommand, when present, starts it again.
          *     - `other_home`: The run belongs to another Archon home on the same database, which has its workflow files. The run is unchanged. host, when present, names the machine it last ran on; resume it there.
          *     - `source_home_unknown`: The run's workflow files are not on this machine, and the run, which an older version started, does not say which machine has them. The run is unchanged. Resume it on the machine that started it, or abandon it if the files are gone.
@@ -11584,12 +11585,12 @@ export interface components {
               id: string;
               /** @enum {string} */
               kind: 'loop';
+              command?: string;
               composed?: {
                 nodeId: string;
                 workflow: string;
                 includes: string[];
               };
-              command?: string;
             }
           | {
               id: string;
@@ -12327,6 +12328,7 @@ export interface components {
             | 'checkout_unlinked'
             | 'ai_not_ready'
             | 'checkout_missing'
+            | 'workflow_not_loadable'
             | 'source_home_unknown';
           detail: string;
         }
@@ -13095,6 +13097,7 @@ export interface components {
         | 'max_iterations'
         | 'child_limit'
         | 'child_cancelled'
+        | 'workflow_not_loadable'
         | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
@@ -13773,7 +13776,7 @@ export interface components {
         lastProgressAt: string;
       }[];
     };
-    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. With `ai_not_ready` the run's AI configuration or login cannot be used, and `cause` says why; a waker or a resume continues it once that is repaired. A run that was waiting on its child runs needs the resume. */
+    /** @description A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. With `ai_not_ready` the run's AI configuration or login cannot be used, and `cause` says why; a waker or a resume continues it once that is repaired. With `workflow_not_loadable` this version of Archon no longer loads the workflow the run started with, as after an upgrade that removed a form it uses; `cause` gives the load error, and the run can only be abandoned and its work started again. A run that was waiting on its child runs needs the resume. */
     AttentionQueueUnreadableItem: {
       /** @enum {string} */
       kind: 'unreadable';
@@ -13826,6 +13829,7 @@ export interface components {
         | 'checkout_unlinked'
         | 'ai_not_ready'
         | 'checkout_missing'
+        | 'workflow_not_loadable'
         | 'source_home_unknown';
       detail: string;
       cause?: string;
@@ -14141,6 +14145,7 @@ export interface components {
           | 'max_iterations'
           | 'child_limit'
           | 'child_cancelled'
+          | 'workflow_not_loadable'
           | null;
         resumeHost?: string;
         childLimits?: {
@@ -14302,6 +14307,7 @@ export interface components {
           | 'max_iterations'
           | 'child_limit'
           | 'child_cancelled'
+          | 'workflow_not_loadable'
           | null;
         resumeHost?: string;
         childLimits?: {
@@ -15708,6 +15714,7 @@ export interface components {
               | 'checkout_unlinked'
               | 'ai_not_ready'
               | 'checkout_missing'
+              | 'workflow_not_loadable'
               | 'source_home_unknown';
             message: string;
           }
@@ -18050,6 +18057,16 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'workflow_not_loadable';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+        }
+      | {
+          /** @enum {string} */
           code: 'source_unavailable';
           message: string;
           /**
@@ -18371,6 +18388,16 @@ export interface components {
                    * @enum {boolean}
                    */
                   final: false;
+                }
+              | {
+                  /** @enum {string} */
+                  code: 'workflow_not_loadable';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
                 }
               | {
                   /** @enum {string} */
@@ -19925,12 +19952,12 @@ export interface components {
                 id: string;
                 /** @enum {string} */
                 kind: 'loop';
+                command?: string;
                 composed?: {
                   nodeId: string;
                   workflow: string;
                   includes: string[];
                 };
-                command?: string;
               }
             | {
                 id: string;
@@ -29422,6 +29449,7 @@ export interface components {
         | 'max_iterations'
         | 'child_limit'
         | 'child_cancelled'
+        | 'workflow_not_loadable'
         | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
@@ -29614,6 +29642,7 @@ export interface components {
         | 'max_iterations'
         | 'child_limit'
         | 'child_cancelled'
+        | 'workflow_not_loadable'
         | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;
@@ -30668,6 +30697,7 @@ export interface components {
         | 'max_iterations'
         | 'child_limit'
         | 'child_cancelled'
+        | 'workflow_not_loadable'
         | null;
       /** @description The outcome to show for the run: `succeeded` or `failed` for the boolean form, or a named outcome. A run completed by an Archon from before `completed_outcome` shows its `outcome`. Null for a run that did not complete or declared no outcome. Derived from the run row. */
       displayed_outcome: string | null;

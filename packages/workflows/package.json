@@ -58,6 +58,7 @@
     "./start-commands": "./src/start-commands.ts",
     "./recorded-starts": "./src/recorded-starts.ts",
     "./trigger-commands": "./src/trigger-commands.ts",
+    "./captured-workflow-load": "./src/captured-workflow-load.ts",
     "./failed-run-resume": "./src/failed-run-resume.ts",
     "./failed-run-way-on": "./src/failed-run-way-on.ts",
     "./run-failed-text": "./src/run-failed-text.ts",

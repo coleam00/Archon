@@ -59,6 +59,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   z.object(refused('checkout_unlinked', false)),
   z.object(refused('checkout_unverified', false)),
   z.object(refused('ai_not_ready', false)),
+  z.object(refused('workflow_not_loadable', true)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({ ...refused('other_home', true), host: z.string().optional() }),
   z.object(refused('source_home_unknown', true)),
@@ -150,6 +151,11 @@ export const runResumeStateRefusals = {
     meaning:
       "The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.",
   },
+  workflow_not_loadable: {
+    kind: 'conflict',
+    meaning:
+      'The run started from a workflow file this version of Archon no longer loads, as after an upgrade that removed a form it uses. The run is unchanged. message gives the load error; abandon the run, change the workflow and start it again.',
+  },
   source_unavailable: {
     kind: 'conflict',
     meaning:
@@ -208,6 +214,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
       };
     case 'awaiting_answer':
     case 'run_files_retired':
+    case 'workflow_not_loadable':
     case 'source_home_unknown':
       return { code: refusal.kind, message, final: true };
     case 'live_owner':

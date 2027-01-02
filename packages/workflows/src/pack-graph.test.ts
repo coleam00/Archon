@@ -598,10 +598,10 @@ describe('a pack graph', () => {
       {
         id: 'rounds',
         depends_on: ['start'],
-        loop_group: loop([
+        loop: loop([
           { id: 'build', bash: 'true' },
           { id: 'pr', include: 'pr', depends_on: ['build'] },
-          { id: 'inner', depends_on: ['pr'], loop_group: loop([{ id: 'check', bash: 'true' }]) },
+          { id: 'inner', depends_on: ['pr'], loop: loop([{ id: 'check', bash: 'true' }]) },
         ]),
       },
     ]);
@@ -633,7 +633,7 @@ describe('a pack graph', () => {
       {
         id: 'rounds',
         depends_on: ['first'],
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'pr', include: 'pr' }],
@@ -662,7 +662,7 @@ describe('a pack graph', () => {
       { id: 'child', depends_on: ['pause'], workflow: 'other' },
       {
         id: 'rounds',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'body', bash: 'true' }],

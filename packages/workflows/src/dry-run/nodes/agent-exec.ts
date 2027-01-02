@@ -87,7 +87,7 @@ async function resolveAgentText(
       ? resolveNodeBindings(node.id, nodeWith, bindingShellContext(ctx, outputs))
       : undefined;
   const inputs = withBoundInputs(ctx.inputs, nodeBindings);
-  return resolveText(sourceText, ctx, outputs, 'prompt', '', inputs);
+  return resolveText(sourceText, ctx, outputs, 'prompt', inputs);
 }
 
 function hydrateStub(

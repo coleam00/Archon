@@ -543,26 +543,4 @@ nodes:
     const wf = result.workflow!;
     expect((wf.nodes[0] as DagNode).agents).toBeUndefined();
   });
-
-  it('refuses agents on loop nodes (no provider starts the roles a loop declares)', () => {
-    const yaml = `
-name: loop-agents
-description: test
-nodes:
-  - id: iterate
-    loop:
-      prompt: "Do the work"
-      until_bash: "true"
-      max_iterations: 2
-    agents:
-      helper:
-        description: "d"
-        prompt: "p"
-`;
-    const result = parseWorkflow(yaml, 'loop-agents.yaml');
-    expect(result.error).not.toBeNull();
-    expect(result.error!.error).toContain(
-      "Node 'iterate': 'agents' is not supported on loop nodes"
-    );
-  });
 });

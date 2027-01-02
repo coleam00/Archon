@@ -9,10 +9,11 @@ import {
   type AgentNode,
   type DagNode,
   type LoopGroupNode,
-  type LoopNode,
   type ResolvedWorkflow,
+  isLoopGroupNode,
   isNodeContextResume,
   isOutputFormatEnforced,
+  loopSessionNode,
   namedResumeProblem,
   sessionCapabilityProblem,
 } from '../schemas';
@@ -39,8 +40,8 @@ export { providerInvocation, type ProviderInvocation };
 
 /** One node that can reach a provider, and what resolving its provider gave. */
 export interface ProviderInvokingNode {
-  /** The node: an agent, loop or loop_group. */
-  node: AgentNode | LoopNode | LoopGroupNode;
+  /** The node: an agent or a loop. */
+  node: AgentNode | LoopGroupNode;
   /**
    * The `persist_sessions` default the node runs with: the workflow's at top level and
    * in a composed fan-out body, false inside a loop_group body, which the executor runs
@@ -274,7 +275,10 @@ export interface NamedResumeProblem {
   message: string;
 }
 
-/** A node in a resume scope, with the top-level node it runs under (itself at top level). */
+/**
+ * A node in a resume scope, with the top-level node it runs under (itself at top level). For a
+ * source that is a loop, `node` is the one inside it whose session the loop leaves.
+ */
 interface ResumeParty {
   node: DagNode;
   root: DagNode;
@@ -323,10 +327,17 @@ function collectResumePairs(
       pairs.push({
         consumer: { ...party, node: party.node },
         sourceId,
-        source: scope.get(sourceId),
+        source: sessionParty(scope.get(sourceId)),
       });
     }
   }
+}
+
+/** The party whose provider a source's session is on; none for a loop that leaves no session. */
+function sessionParty(source: ResumeParty | undefined): ResumeParty | undefined {
+  if (source === undefined || !isLoopGroupNode(source.node)) return source;
+  const node = loopSessionNode(source.node);
+  return node && { ...source, node };
 }
 
 /** The nodes a group or composed fan-out runs in its own scope. */
@@ -380,13 +391,13 @@ function runStartResumeProviders(
   const runs = (party: ResumeParty): boolean => runsThisPass(party.root, continuation);
   return {
     consumer: ({ consumer }) => (runs(consumer) ? resolved.get(consumer.node) : undefined),
-    source: ({ source }) => {
+    source: ({ source, sourceId }) => {
       if (source === undefined) return [];
       const fate = continuation?.plan.get(source.root.id) ?? 'run';
       // A body node's session lives under its group's export key, not its own id.
       const recorded =
-        fate !== 'run' && source.root === source.node
-          ? continuation?.nodeSessionHandles.get(source.node.id)?.provider
+        fate !== 'run' && source.root.id === sourceId
+          ? continuation?.nodeSessionHandles.get(sourceId)?.provider
           : undefined;
       const current = dispatches(fate) ? resolved.get(source.node) : undefined;
       return [recorded, current].filter(provider => provider !== undefined);

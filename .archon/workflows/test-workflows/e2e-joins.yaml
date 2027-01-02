@@ -6,7 +6,7 @@ description: |
   Covers the gaps `e2e-deterministic` leaves: `trigger_rule: all_done` and
   `none_failed_min_one_success` against a SKIPPED upstream (skips are the cheap way
   to make joins interesting without failing the run), `always_run`, `output_type`
-  sidecars, and a `loop_group` terminating on `until_bash` rather than a signal.
+  sidecars, and a `loop` terminating on `until_bash`.
 
   Ends `completed`. Any assertion failure fails a bash node, so a red run means a
   real regression. The deliberately-failing counterpart is `e2e-fanout-allsuccess`,
@@ -58,13 +58,10 @@ nodes:
     always_run: true
     bash: echo 'after-skip-ran'
 
-  # loop_group terminating on until_bash exit 0 rather than an `until:` signal.
-  # No `until:` at all (#2563): this body is pure bash and emits no model text, so a
-  # prose signal could never fire — declaring one would be dead config, and a live
-  # matcher over output the author does not control.
+  # A loop whose body is pure bash, terminating on until_bash exit 0.
   - id: countdown
     depends_on: [seed]
-    loop_group:
+    loop:
       max_iterations: 5
       until_bash: 'test "$(wc -l < ./.e2e-joins-counter 2>/dev/null || echo 0)" -ge 3'
       nodes:

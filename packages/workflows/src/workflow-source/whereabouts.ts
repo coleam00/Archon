@@ -24,6 +24,13 @@ export type RunSourceWhereabouts =
   | { kind: 'home_unknown'; path: string };
 
 /**
+ * Whether another Archon home stored this source, so only that home says what becomes of its runs:
+ * it may have other files than this one can see, and another Archon version.
+ */
+export const isOtherHomesSource = ({ home_id: home }: WorkflowSourceMetadata): boolean =>
+  home !== undefined && home !== readStoreId();
+
+/**
  * Where the stored workflow files of `run` are, as this home can tell. The home is compared
  * before any file is looked at: another home's files can be readable here, as on a shared disk,
  * and the run is still that home's to continue.
@@ -34,12 +41,11 @@ export async function locateRunSource(
 ): Promise<RunSourceWhereabouts> {
   const state = readWorkflowSourceState(run.metadata);
   if (state.kind !== 'recorded') return { kind: 'here' };
-  const { home_id: home } = state.record;
-  if (home !== undefined && home !== readStoreId())
+  if (isOtherHomesSource(state.record))
     return { kind: 'other_home', host: readExecutionOwner(run.metadata)?.host };
   const error = await missingEntry(state.record);
   if (error === undefined) return { kind: 'here' };
-  return home === undefined && store.canBeShared()
+  return state.record.home_id === undefined && store.canBeShared()
     ? { kind: 'home_unknown', path: error.path }
     : { kind: 'gone', error };
 }

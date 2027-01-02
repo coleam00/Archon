@@ -98,6 +98,17 @@ export type ContinuationAdmission =
   /** `error` is what was thrown, when the refusal came from one, for diagnostics. */
   | { kind: 'refused'; refusal: ResumeRefusal; error?: unknown }
   | { kind: 'unavailable'; reason: string; sourceError?: runSource.WorkflowSourceIntegrityError };
+
+/** What a run whose workflow cannot be resolved gets: a refusal when this version rejects it. */
+function withoutWorkflow(
+  found: Extract<Awaited<ReturnType<typeof resolveRunWorkflow>>, { ok: false }>
+): ContinuationAdmission {
+  const { message: reason, sourceError, loadError: error } = found;
+  return error
+    ? { kind: 'refused', refusal: resumeRefusalOf(error), error }
+    : { kind: 'unavailable', reason, sourceError };
+}
+
 export type ContinuationContext =
   | {
       kind: 'ready';
@@ -230,8 +241,7 @@ export async function resumeRunContinuation(
     project.sourceCwd ?? cwd,
     context.platform
   );
-  if (!source.ok)
-    return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
+  if (!source.ok) return withoutWorkflow(source);
   return resumeWithLiveOwner(
     host,
     {
@@ -430,6 +440,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'checkout_unlinked':
     case 'ai_not_ready':
     case 'checkout_missing':
+    case 'workflow_not_loadable':
     case 'source_home_unknown':
       return { kind: refusal.kind, message: refusal.message };
     case 'other_home':
