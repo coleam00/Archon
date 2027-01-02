@@ -554,10 +554,11 @@ function selectSession(
   // that created it, so the cursor is threaded only into nodes that resolve to the
   // SAME provider. On a provider change the node starts fresh instead of failing
   // (Claude) or silently cold-falling-back (Codex) on a foreign session id.
-  const cursor = ctx.lastSequentialSession;
-  if (cursor === undefined || !inheritsSequentialSession(node, isParallelLayer)) {
+  const last = ctx.lastSequentialSession;
+  if (last === undefined || !inheritsSequentialSession(node, last.producer, isParallelLayer)) {
     return FRESH_SESSION;
   }
+  const { cursor } = last;
   if (cursor.provider === provider) {
     return {
       resumeSessionId: cursor.sessionId,

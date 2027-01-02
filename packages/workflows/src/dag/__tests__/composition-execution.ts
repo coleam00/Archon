@@ -636,6 +636,116 @@ export function registerRuntimeBoundariesTests() {
       expect(mockSendQueryDag.mock.calls[2][2]).toBe('session-2');
     });
 
+    /** The session each AI call resumed, as `prompt <- session`, in call order. */
+    function resumedSessions(): string[] {
+      return mockSendQueryDag.mock.calls.map(
+        ([prompt, , resumed]) => `${prompt} <- ${resumed ?? 'new'}`
+      );
+    }
+
+    const skippedLead = [
+      { id: 'pick', bash: 'echo no' },
+      { id: 'maybe', prompt: 'maybe', depends_on: ['pick'], when: "$pick.output == 'yes'" },
+    ];
+
+    it.each<{ name: string; nodes: unknown[]; standalone: string[]; composed: string[] }>([
+      {
+        name: 'skipped by when:',
+        nodes: [
+          ...skippedLead,
+          { id: 'ask', prompt: 'ask', depends_on: ['maybe'], trigger_rule: 'all_done' },
+          { id: 'ask2', prompt: 'ask2', depends_on: ['ask'] },
+        ],
+        standalone: ['ask <- new', 'ask2 <- session-1'],
+        composed: ['caller <- new', 'ask <- new', 'ask2 <- session-2'],
+      },
+      {
+        name: 'that failed',
+        nodes: [
+          { id: 'bad', prompt: 'bad' },
+          { id: 'ask', prompt: 'ask', depends_on: ['bad'], trigger_rule: 'all_done' },
+        ],
+        standalone: ['bad <- new', 'ask <- new'],
+        composed: ['caller <- new', 'bad <- new', 'ask <- new'],
+      },
+    ])(
+      "a block's first AI node that runs after one $name starts fresh, standalone and composed (#5786)",
+      async ({ nodes, standalone, composed }) => {
+        let sessionCount = 0;
+        mockSendQueryDag.mockImplementation(async function* (prompt: string) {
+          sessionCount += 1;
+          const failure = prompt === 'bad' ? { isError: true, errors: ['boom'] } : {};
+          yield { type: 'agent_message_chunk', text: 'response' };
+          yield { type: 'result', sessionId: `session-${sessionCount}`, ...failure };
+        });
+        const block = buildWf('late-start-blk', nodes);
+        const parent = buildWf('late-start-parent', [
+          { id: 'caller', prompt: 'caller' },
+          { id: 'inc', include: 'late-start-blk', depends_on: ['caller'] },
+        ]);
+
+        await runExpanded([block], 'late-start-blk');
+        expect(resumedSessions()).toEqual(standalone);
+
+        mockSendQueryDag.mockClear();
+        sessionCount = 0;
+        await runExpanded([block, parent], 'late-start-parent');
+        expect(resumedSessions()).toEqual(composed);
+      }
+    );
+
+    it("context: 'shared' after a skipped AI node continues the caller's thread", async () => {
+      const block = buildWf('skip-shared-blk', [
+        ...skippedLead,
+        {
+          id: 'ask',
+          prompt: 'ask',
+          depends_on: ['maybe'],
+          trigger_rule: 'all_done',
+          context: 'shared',
+        },
+      ]);
+      const parent = buildWf('skip-shared-parent', [
+        { id: 'caller', prompt: 'caller' },
+        { id: 'inc', include: 'skip-shared-blk', depends_on: ['caller'] },
+      ]);
+
+      await runExpanded([block, parent], 'skip-shared-parent');
+
+      expect(resumedSessions()).toEqual(['caller <- new', 'ask <- session-1']);
+    });
+
+    it('a block included in a loop body starts fresh each round; a loop inside a block continues', async () => {
+      const steps = [
+        { id: 'a', prompt: 'a' },
+        { id: 'b', prompt: 'b', depends_on: ['a'] },
+      ];
+      const twoRounds = (nodes: unknown[]): object => ({
+        id: 'rounds',
+        loop: { until_bash: 'false', max_iterations: 2, nodes },
+      });
+      const block = buildWf('steps-blk', steps);
+      const outerLoop = buildWf('outer-loop', [twoRounds([{ id: 'inc', include: 'steps-blk' }])]);
+      await runExpanded([block, outerLoop], 'outer-loop');
+      expect(resumedSessions()).toEqual([
+        'a <- new',
+        'b <- session-1',
+        'a <- new',
+        'b <- session-3',
+      ]);
+
+      mockSendQueryDag.mockClear();
+      const loopBlock = buildWf('loop-blk', [twoRounds(steps)]);
+      const parent = buildWf('loop-parent', [{ id: 'inc', include: 'loop-blk' }]);
+      await runExpanded([loopBlock, parent], 'loop-parent');
+      expect(resumedSessions()).toEqual([
+        'a <- new',
+        'b <- session-5',
+        'a <- session-6',
+        'b <- session-7',
+      ]);
+    });
+
     it("AC8 — a composed block's declared inputs reach a NAMED script as INPUTS_* env vars", async () => {
       // The acceptance case the task exists for: a named script file is opaque, so the
       // load-time `$INPUTS` macro can never reach inside it. Env delivery is its only channel.

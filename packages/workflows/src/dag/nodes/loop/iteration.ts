@@ -120,7 +120,7 @@ async function runRound(
   // before handling the terminal wait below: its pause persists this
   // cursor, and a cursor from before the paused iteration would resume without
   // that iteration's turns (#3532).
-  state.lastSequentialSession = body.iterCtx.lastSequentialSession;
+  state.lastSequentialSession = body.iterCtx.lastSequentialSession?.cursor;
 
   const halted =
     (await failedBody(run, state, i, body)) ??
@@ -302,7 +302,9 @@ function bodyIteration(run: LoopRun, state: LoopState, i: number): BodyRun {
     // processed iteration must continue the restored pre-pause session.
     ...bodySessionContext(ctx, node, resume),
     lastSequentialSession:
-      node.loop.fresh_context || i === 1 ? undefined : state.lastSequentialSession,
+      node.loop.fresh_context || i === 1 || state.lastSequentialSession === undefined
+        ? undefined
+        : { cursor: state.lastSequentialSession, producer: undefined },
     getReportedBoundaryErrors: ctx.getReportedBoundaryErrors,
     warnedProviderConflicts: ctx.warnedProviderConflicts,
     totalCostUsd: undefined,

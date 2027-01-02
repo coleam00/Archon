@@ -64,7 +64,13 @@ export interface WorkflowLevelOptions {
   workflowTier?: TierName;
 }
 
-export type SequentialSessionCursor = SessionCursor;
+/** The session the next sequential node may continue, and the node of this walk that left it. */
+export interface SequentialSession {
+  cursor: SessionCursor;
+  /** Undefined when the session comes from the loop's round before. */
+  producer: DagNode | undefined;
+}
+
 /**
  * How an attempt starts from the session it resumes. A named resume forks its starting point
  * (`source-fork`), or continues it in place on the one attempt that took it
@@ -293,7 +299,7 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * those nodes replay their failure instead of running again. Undefined on a retry.
    */
   replayedFailures?: ReadonlyMap<string, PriorFailedNode>;
-  nodeSessionHandles?: Map<string, SequentialSessionCursor>;
+  nodeSessionHandles?: Map<string, SessionCursor>;
   /** Nodes whose completed session a later named resume may fork; see `collectForkableSessionNodes`. */
   forkableSessionNodeIds?: ReadonlySet<string>;
   /**
@@ -303,9 +309,9 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   resumeEntryLineages?: ReadonlyMap<string, ResumeLineage>;
   bodySessionCursors?: Map<string, SessionCursor>;
   bodySessionCursorAncestry?: Map<string, Map<string, SessionCursor>>;
-  /** Sequential-session threading cursor (mutated by runLayers). Provider-tagged so the
+  /** Sequential-session threading (mutated by runLayers). Its cursor is provider-tagged so the
    *  session is only threaded into nodes that resolve to the SAME provider (#1992). */
-  lastSequentialSession: SequentialSessionCursor | undefined;
+  lastSequentialSession: SequentialSession | undefined;
   /**
    * Session id to the turn this pass saw the session end on, for sessions no attempt has
    * continued in place since. Set for the top-level walk only, so a loop body and a

@@ -7,6 +7,7 @@ import type {
   DagNode,
   NodeOutput,
   ResolvedWorkflow,
+  SessionCursor,
   WorkflowRun,
   WorkflowRunNodeSession,
 } from '../schemas';
@@ -21,14 +22,14 @@ import {
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
 import { exportCheckpointKey, exportableSources, exportedSessionKey } from './resume-lineage';
-import type { PersistScope, SequentialSessionCursor } from './run-context';
+import type { PersistScope } from './run-context';
 
 export interface RestoredRunState {
   nodeOutputs: Map<string, NodeOutput>;
   persistScope: PersistScope | undefined;
   itemScope: PersistScope | undefined;
   forkableSessionNodeIds: ReadonlySet<string>;
-  nodeSessionHandles: Map<string, SequentialSessionCursor>;
+  nodeSessionHandles: Map<string, SessionCursor>;
 }
 
 export function restoreRunState(
@@ -40,7 +41,7 @@ export function restoreRunState(
 ): RestoredRunState {
   const nodeOutputs = priorNodeOutputs(workflow, workflowRun, priorCompletedNodes);
   const forkableSessionNodeIds = collectForkableSessionNodes(workflow.nodes);
-  const nodeSessionHandles = new Map<string, SequentialSessionCursor>();
+  const nodeSessionHandles = new Map<string, SessionCursor>();
   for (const row of priorNodeSessions ?? []) {
     // The completed-output snapshot is the authority for which nodes actually
     // survived the previous pass. Never resurrect a handle without its completion.
@@ -220,7 +221,7 @@ function restorableExports(
   return exports;
 }
 
-function handleOf(row: WorkflowRunNodeSession): SequentialSessionCursor {
+function handleOf(row: WorkflowRunNodeSession): SessionCursor {
   return {
     sessionId: row.provider_session_id,
     provider: row.provider,

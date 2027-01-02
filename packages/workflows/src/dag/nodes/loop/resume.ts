@@ -14,7 +14,7 @@ import {
 } from '../../../schemas';
 import { isWorkflowWaitContext, isLoopNode, isNodeContextSame } from '../../../schemas';
 import { isAttentionExpiry } from '../../../schemas/run-wait';
-import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
+import type { RunLayersContext } from '../../run-context';
 import {
   exportableSources,
   exportedSessionKey,
@@ -493,7 +493,7 @@ export function initialLoopState(
  * restored WITH the session id (#1992) — a pause that lacks it restores fresh, so an
  * untagged cursor is never threaded into a different provider.
  */
-function resumedSequentialSession(resume: LoopResume): SequentialSessionCursor | undefined {
+function resumedSequentialSession(resume: LoopResume): SessionCursor | undefined {
   if (resume.interruptedRound !== undefined) return resume.interruptedRound.session;
   const { loopOwnedWaitMeta } = resume;
   const resumedLoopSessionId = loopOwnedWaitMeta?.sessionId;

@@ -21,7 +21,7 @@ import {
 import type { ModelAliasPreset, TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
-import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
+import type { RunLayersContext } from '../../run-context';
 
 export type LoopResult = NodeExecutionResult &
   (
@@ -64,7 +64,7 @@ export interface InterruptedIteration {
    */
   checked: boolean;
   /** The conversation an operator's pause kept; a failure or kill keeps none. */
-  session?: SequentialSessionCursor;
+  session?: SessionCursor;
   rounds: BodyRounds;
 }
 
@@ -144,7 +144,7 @@ export interface LoopState {
    * fresh_context is true or on iteration 1. runLayers mutates the iteration's copy in
    * place each call.
    */
-  lastSequentialSession: SequentialSessionCursor | undefined;
+  lastSequentialSession: SessionCursor | undefined;
 }
 
 /**

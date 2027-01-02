@@ -368,22 +368,35 @@ export function namedStart(
 }
 
 /**
- * Whether an agent node that names no session of its own continues the one of the agent node
+ * Whether an agent node that names no session of its own continues the one `producer` left
  * before it. Parallel layers always start fresh, and so does `context: fresh`.
  *
- * The first AI node of a composed workflow starts fresh too (#1764, #5740). Standalone, no
- * session exists before that node; composed, it would silently pick up the session of
- * whatever the parent ran before it, so the same file would behave differently depending on
- * who composed it. `context: 'shared'` opts out, for an author who wants the parent's thread
- * to continue into the block.
+ * A node of an included workflow continues only a session its own block made, so the block
+ * continues the same sessions whoever composed it (#1764, #5740, #5786). Nodes of an include
+ * nested in the block count as its own. A session from a loop's round before has no producer:
+ * a block included in the loop's body starts fresh each round. When the whole loop was written
+ * inside the block (`loopDepth`), its rounds share the block and continue as in any loop.
+ * `context: 'shared'` opts out, for an author who wants the caller's thread to continue into
+ * the block.
  */
-export function inheritsSequentialSession(node: DagNode, isParallelLayer: boolean): boolean {
+export function inheritsSequentialSession(
+  node: DagNode,
+  producer: DagNode | undefined,
+  isParallelLayer: boolean
+): boolean {
   if (!isAgentNode(node) || isParallelLayer) return false;
   const { context } = node;
   if (context === 'fresh' || isNodeContextSame(context) || isNodeContextResume(context)) {
     return false;
   }
-  return context === 'shared' || readComposedMeta(node)?.blockSessionStart !== true;
+  if (context === 'shared') return true;
+  const block = readComposedMeta(node)?.boundaries.at(-1);
+  if (block === undefined || block.loopDepth !== undefined) return true;
+  if (producer === undefined) return false;
+  const { includeId } = block.boundary;
+  return (readComposedMeta(producer)?.boundaries ?? []).some(
+    ({ boundary }) => boundary.includeId === includeId
+  );
 }
 
 /**
@@ -422,7 +435,7 @@ export function isOnlyConsumer(
       source => names.has(source) && !(source === sourceId && takesTurns)
     );
   };
-  return !nodes.some(mayStartThere) && !sequentiallyInherited(layers, start.id, nodeId);
+  return !nodes.some(mayStartThere) && !sequentiallyInherited(layers, start, nodeId);
 }
 
 function resumedSources(node: DagNode): readonly string[] {
@@ -431,20 +444,20 @@ function resumedSources(node: DagNode): readonly string[] {
 }
 
 /**
- * Whether a node between `startId` and `nodeId` could continue `startId`'s session as the one
+ * Whether a node between `start` and `nodeId` could continue `start`'s session as the one
  * before it. A parallel layer ends the sequence.
  */
 function sequentiallyInherited(
   layers: readonly (readonly DagNode[])[],
-  startId: string,
+  start: DagNode,
   nodeId: string
 ): boolean {
   const layerOf = (id: string): number => layers.findIndex(l => l.some(node => node.id === id));
-  const first = layerOf(startId);
+  const first = layerOf(start.id);
   if ((layers[first]?.length ?? 0) > 1) return false;
   for (const layer of layers.slice(first + 1, layerOf(nodeId))) {
     if (layer.length > 1) return false;
-    if (layer.some(node => inheritsSequentialSession(node, false))) return true;
+    if (layer.some(node => inheritsSequentialSession(node, start, false))) return true;
   }
   return false;
 }

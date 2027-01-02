@@ -10,6 +10,7 @@ import {
   type DagNode,
   type LoopNode,
   type ResolvedWorkflow,
+  type SessionCursor,
   isLoopNode,
   isNodeContextResume,
   isOutputFormatEnforced,
@@ -28,7 +29,6 @@ import {
 } from '../node-model-resolution';
 import { type ProviderInvocation, providerInvocation } from './provider-invocation';
 import { spendCeilingCapabilityProblem } from '../run-budget';
-import type { SequentialSessionCursor } from './run-context';
 import { dispatches, type ReplayPlan } from './replay-plan';
 import {
   type ScopedCapability,
@@ -408,7 +408,7 @@ function runStartResumeProviders(
 /** What a continued run starts from: the replay plan, and the sessions earlier passes recorded. */
 export interface RunContinuation {
   plan: ReplayPlan;
-  nodeSessionHandles: ReadonlyMap<string, SequentialSessionCursor>;
+  nodeSessionHandles: ReadonlyMap<string, SessionCursor>;
 }
 
 /** True when a top-level node can dispatch this pass; without a continuation every node can. */
