@@ -182,6 +182,8 @@ const workflowWaitAttentionFields = {
   revision: z.number().int().positive().optional(),
   loopQuestionReferences: z.record(z.string(), z.string()).optional(),
   reaskedFrom: z.string().min(1).optional(), // occurrence whose answer was discarded as stale
+  // A resume that does steps again leaves the question open (`resumeTransition`); gone once it pauses.
+  staysOpen: z.literal(true).optional(),
 } as const;
 /**
  * A `workflow:` node whose sub-run is unfinished, or a `fan_out` node holding unfinished

@@ -27,7 +27,7 @@ const timeOfDaySchema = z
   .regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, 'must be a time as "HH:MM", such as "08:00"');
 
 /** An offset such as `+01:00` is no zone: it would ignore the clock changes. */
-function isTimeZoneName(name: string): boolean {
+export function isTimeZoneName(name: string): boolean {
   if (/^[+-]/.test(name)) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: name });

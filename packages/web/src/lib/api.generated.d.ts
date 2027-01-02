@@ -4279,7 +4279,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues */
+    /** Resume a failed, paused or ownerless running run, by run id or by item, and do the finished steps named in rerun again; answers once it continues */
     post: {
       parameters: {
         query?: never;
@@ -4304,6 +4304,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `rerun_refused`: rerun names a step, which step gives, that cannot be done again; message says why. The run is unchanged and can still be resumed without that step.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -5000,7 +5001,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End the processes an ended run left running, all that attention lists for it or some of them */
+    /** End the processes an ended run left running, all that Archon found or some of them */
     post: {
       parameters: {
         query?: never;
@@ -8412,6 +8413,78 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/install/health': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether this install is healthy, and its version: checks of provider logins, stored credentials, the database, holds and adapters. Each check has a status and a message that says what to do. A check that needs a folder or shell of the caller answers not_checked, which is not a pass, and no project is checked. It starts no run, and like a run it refreshes a stored login that has expired. It can take up to a minute */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -12273,6 +12346,7 @@ export interface components {
       | 'workflow_cancelled'
       | 'workflow_resumed'
       | 'workflow_unpaused'
+      | 'workflow_rerun_requested'
       | 'workflow.run_adopted'
       | 'workflow.checkout_shared'
       | 'node_started'
@@ -13370,6 +13444,8 @@ export interface components {
             [key: string]: string;
           };
           reaskedFrom?: string;
+          /** @enum {boolean} */
+          staysOpen?: true;
         }
       | {
           /** @enum {string} */
@@ -13598,6 +13674,8 @@ export interface components {
             [key: string]: string;
           };
           reaskedFrom?: string;
+          /** @enum {boolean} */
+          staysOpen?: true;
         };
     RunStopReason: {
       /** @enum {string} */
@@ -18271,6 +18349,17 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'rerun_refused';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+          step: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /**
@@ -18605,6 +18694,17 @@ export interface components {
                 }
               | {
                   /** @enum {string} */
+                  code: 'rerun_refused';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
+                  step: string;
+                }
+              | {
+                  /** @enum {string} */
                   code: 'not_continuable_here';
                   message: string;
                   /**
@@ -18624,6 +18724,10 @@ export interface components {
     RunResumeInput:
       | {
           run: string;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
@@ -18635,6 +18739,10 @@ export interface components {
            * @enum {boolean}
            */
           all?: true;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         };
     RunRestartResult: {
       runs: {
@@ -19795,7 +19903,7 @@ export interface components {
         };
     RunEndProcessesInput: {
       run: string;
-      /** @description Only these processes, by the ids attention lists; all of them when left out */
+      /** @description Only these processes, by the ids attention lists. When left out, all that Archon found for the run, also those attention does not show yet because the run ended a short time ago */
       processes?: string[];
     };
     RunGetResult: components['schemas']['RunDocument'] | components['schemas']['WaitingStart'];
@@ -21111,6 +21219,35 @@ export interface components {
         };
         node: string | null;
         at: string;
+      }[];
+      /** @description Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked */
+      reruns: {
+        steps: string[];
+        reason: string | null;
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
       }[];
       operatorMessages: {
         messageId: string;
@@ -25072,6 +25209,39 @@ export interface components {
           message: string;
         };
     DatabaseRecreateTablesInput: Record<string, never>;
+    InstallHealthResult: {
+      /** @description False exactly when a row has status fail */
+      healthy: boolean;
+      /** @description The version of the Archon that answered */
+      version: string;
+      checks: {
+        label: string;
+        /**
+         * @description warn: the install works, but something is wrong or worth knowing. skip: there is nothing to check, or the check could not find out. not_checked: the check needs the folder or shell of the caller and this call has none
+         * @enum {string}
+         */
+        status: 'pass' | 'warn' | 'fail' | 'skip' | 'not_checked';
+        /** @description What was found, and what to do when the check knows */
+        message: string;
+        /** @description The id of the check; one check can have several rows */
+        check: string;
+      }[];
+    };
+    InstallHealthRefusalError: {
+      error: string;
+      refusal: components['schemas']['InstallHealthRefusal'];
+    };
+    InstallHealthRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        };
     HoldSetResult: {
       hold: {
         id: string;
@@ -31083,6 +31253,8 @@ export interface components {
        * @enum {string}
        */
       cost_scope?: 'own' | 'total';
+      /** @description An operator request to do finished steps again, in one line: the steps, who asked, through which surface, when and why. For display: `data` holds the fields. Present only on `workflow_rerun_requested` rows. */
+      rerun_text?: string;
       /** @description An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row. */
       operator_message?: string;
     };
@@ -32300,6 +32472,7 @@ export interface components {
           state: 'not_checked';
           /** @enum {string} */
           source: 'archon' | 'native';
+          evidence?: string;
         };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];

@@ -17,6 +17,7 @@ import {
   type AttentionAnswerOperationResult,
   type AttentionAnswerRequest,
 } from './workflow/answer';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import {
   abandonResumableRunsForConversation,
   abandonWorkflow,
@@ -76,7 +77,7 @@ export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;
   listWorkflowRuns: IWorkflowStore['listWorkflowRuns'];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'];
-  resumeWorkflow: (runId: string, actor: RunActor) => Promise<WorkflowRun>;
+  resumeWorkflow: (runId: string, actor: RunActor, rerun?: RerunRequest) => Promise<WorkflowRun>;
   abandonWorkflow: (
     runId: string,
     actor: RunActor
@@ -114,7 +115,7 @@ export function createWorkflowOperations(deps: WorkflowOperationsDeps): Workflow
     findWorkflowRunsByIdPrefix: (prefix, codebaseId) =>
       deps.store.findWorkflowRunsByIdPrefix(prefix, codebaseId),
     assertRunActionAllowed: ctx.assertMayAct,
-    resumeWorkflow: (runId, actor) => resumeWorkflow(ctx, runId, actor),
+    resumeWorkflow: (runId, actor, rerun) => resumeWorkflow(ctx, runId, actor, rerun),
     abandonWorkflow: (runId, actor) => abandonWorkflow(ctx, runId, actor),
     cancelWorkflow: (runId, actor) => cancelWorkflow(ctx, runId, actor),
     pauseWorkflow: (runId, actor, via) => pauseWorkflow(ctx, runId, actor, via),

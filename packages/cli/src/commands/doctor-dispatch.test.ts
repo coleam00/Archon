@@ -6,35 +6,11 @@ import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
-import type { DoctorReport } from './doctor';
+import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { runDoctor } from '../routes/commands';
+import { doctorCommand, type DoctorDocument } from './doctor';
 
-mock.module('@archon/core', () => ({
-  // No bundled workflows: this test is about dispatch, not workflow selection.
-  loadConfig: async () => ({
-    assistant: 'fixture',
-    assistants: { fixture: {} },
-    defaults: { loadDefaultWorkflows: false, loadDefaultCommands: false },
-  }),
-  pool: { query: async () => [] },
-  getDatabaseType: () => 'sqlite',
-  getSchemaVersion: async () => null,
-  loadGitHubAppConfig: () => null,
-  // No stored AI credentials: every vendor runs on its native login.
-  listCredentials: async () => [],
-  getCredentialStatus: async () => null,
-  selectCredential: async (vendor: string) => ({ state: 'native', vendor }),
-}));
-mock.module('@archon/core/config/config-inspect', () => ({
-  inspectConfig: async () => ({ config: { assistant: 'fixture' }, files: [], errors: [] }),
-}));
-mock.module('@archon/core/db/codebases', () => ({
-  findCodebaseByDefaultCwd: async () => null,
-  findCodebaseByPathPrefix: async () => null,
-  // Credential selection reads a run's codebase through this module.
-  getCodebase: async () => null,
-}));
-const { doctorCommand } = await import('./doctor');
-const { runDoctor } = await import('../routes/commands');
 const nativeEnv = process.env;
 
 test('normal doctor dispatch renders registered diagnostics and fails on their failure', async () => {
@@ -72,6 +48,12 @@ test('normal doctor dispatch renders registered diagnostics and fails on their f
       },
     }),
   });
+  // No bundled workflows: this test is about dispatch, not workflow selection.
+  mkdirSync(join(root, '.archon'));
+  writeFileSync(join(root, '.archon/config.yaml'), 'defaults:\n  loadDefaultWorkflows: false\n');
+  writeFileSync(join(root, 'config.yaml'), 'defaultAssistant: fixture\n');
+  setPlatformPolicies([]);
+  resetDatabase();
   try {
     process.chdir(root);
     // git stays reachable: the folder-project check runs it, and Windows has no default
@@ -97,6 +79,7 @@ test('normal doctor dispatch renders registered diagnostics and fails on their f
     );
     expect(output.mock.calls.flat().join('\n')).toContain('1 check(s) failed');
   } finally {
+    await closeDatabase();
     clearRegistry();
     output.mockRestore();
     for (const key of Object.keys(process.env)) if (!(key in savedEnv)) delete process.env[key];
@@ -153,7 +136,7 @@ test('archon doctor --cwd reports what doctor run inside the directory reports',
     expect(inside.report).toContain('✗ Forge config: ');
     const document = doctor(shell, '../home', '--cwd', project, '--json');
     expect(document.exitCode).toBe(inside.exitCode);
-    const { ok, directory, checks } = JSON.parse(document.report) as DoctorReport;
+    const { ok, directory, checks } = JSON.parse(document.report) as DoctorDocument;
     expect({ ok, directory }).toEqual({ ok: false, directory: project });
     for (const { label, message } of checks)
       expect(inside.report).toContain(`${label}: ${message}`);

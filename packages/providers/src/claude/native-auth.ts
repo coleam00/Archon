@@ -24,6 +24,17 @@ const nativeHelperSettingsSchema = z.object({
   }),
 });
 
+/**
+ * A claude.ai login, or a token Claude Code was given. It reports an expired or revoked one as
+ * it reports a working one: only a model request asks Anthropic.
+ */
+const UNVERIFIED_LOGIN: CredentialStatus = {
+  state: 'not_checked',
+  source: 'native',
+  evidence:
+    'A login is present, but only a model request shows whether Anthropic still accepts it.',
+};
+
 async function checkNativeKeyHelper(
   session: ReturnType<typeof query>,
   request: Parameters<IAgentProvider['checkCredential']>[0],
@@ -38,8 +49,10 @@ async function checkNativeKeyHelper(
     await session.request({ subtype: 'get_settings' })
   ).response.effective;
   const env = { ...subprocessEnv, ...settings.env };
-  if (env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY || env.ANTHROPIC_AUTH_TOKEN)
-    return { state: 'usable', source: 'native' };
+  // Either wins over the helper. Claude Code may name the token itself as its source instead of
+  // the helper; a token gets the same answer both ways.
+  if (env.ANTHROPIC_AUTH_TOKEN) return UNVERIFIED_LOGIN;
+  if (env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY) return { state: 'usable', source: 'native' };
   return await new Promise<CredentialStatus>((resolve, reject) => {
     const onResult = (error: ExecFileException | null, stdout: string): void => {
       if (request.signal.aborted) {
@@ -160,23 +173,22 @@ async function withControlSession<T>(
 /**
  * Which credential Claude's account info reports: a cloud backend (Bedrock, Vertex and
  * the like, which resolve credentials outside Claude's first-party account store), an
- * `apiKeyHelper`, another credential, or none.
+ * `apiKeyHelper`, an API key, a login (a claude.ai subscription or a token), or none.
  */
 function accountCredential(
   account: Awaited<ReturnType<ClaudeSession['accountInfo']>>
-): 'cloud' | 'apiKeyHelper' | 'present' | 'none' {
+): 'cloud' | 'apiKeyHelper' | 'apiKey' | 'login' | 'none' {
   if (account.apiProvider && account.apiProvider !== 'firstParty') return 'cloud';
   if (account.apiKeySource === 'apiKeyHelper' || account.tokenSource === 'apiKeyHelper')
     return 'apiKeyHelper';
-  const sources = [account.tokenSource, account.apiKeySource].filter(Boolean);
+  const found = (source: string | undefined): boolean => Boolean(source) && source !== 'none';
+  if (found(account.tokenSource)) return 'login';
+  if (found(account.apiKeySource)) return 'apiKey';
   // A claude.ai subscription login reports the account but no credential source, while a
   // logged-out CLI reports tokenSource 'none' and no account. A reported source decides;
   // without one, the account identity does.
-  const present =
-    sources.length > 0
-      ? sources.some(source => source !== 'none')
-      : Boolean(account.email || account.subscriptionType);
-  return present ? 'present' : 'none';
+  const sourceReported = Boolean(account.tokenSource || account.apiKeySource);
+  return !sourceReported && (account.email || account.subscriptionType) ? 'login' : 'none';
 }
 
 function redactedMessage(error: unknown, env: NodeJS.ProcessEnv): string {
@@ -205,8 +217,10 @@ export async function checkClaudeNativeAuth(
           if (!env) throw new Error('Claude SDK did not expose its subprocess environment');
           return await checkNativeKeyHelper(session, request, env);
         }
-        case 'present':
+        case 'apiKey':
           return { state: 'usable', source: 'native' };
+        case 'login':
+          return UNVERIFIED_LOGIN;
         case 'none':
           return { state: 'not_connected', source: 'native' };
       }

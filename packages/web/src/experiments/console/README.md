@@ -50,6 +50,10 @@ The chat at `/console/chat` belongs to no project: it answers across projects, a
 starting a run from it leaves it there, while the run belongs to the project it names.
 Only `/setproject` moves it into a project, whose chat then lists it.
 
+When the project of the open chat changes, the page follows the chat to its new address once
+the turn ends, and keeps unsent text. `/setproject` and `/detach-project` change it, and so
+does a run started on another project from a project's chat.
+
 On authenticated installations, the console requests only the signed-in user's
 conversations and sends the active identity with each turn. Solo
 installations operate without an identity.

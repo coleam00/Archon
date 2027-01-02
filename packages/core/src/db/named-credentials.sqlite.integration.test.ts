@@ -197,6 +197,8 @@ describe('OAuth reads', () => {
         state: 'usable',
         credential: { kind: 'oauth', oauthApiKey: 'setup-token' },
       });
+      // Nothing was asked of the vendor, so its status is no pass.
+      expect(await store.getCredentialStatus(id)).toMatchObject({ state: 'not_checked' });
       expect(await storedBlob(id)).toEqual(before);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {

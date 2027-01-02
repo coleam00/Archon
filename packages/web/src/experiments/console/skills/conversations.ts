@@ -21,6 +21,8 @@ import { toConversationSummary, type ConversationSummary } from '../primitives/c
  *     identity resolves, which it always does where conversations are private (web
  *     auth, or a proxy setting ARCHON_WEB_AUTH_HEADER); with no identity (solo
  *     installs) nothing narrows.
+ *   - getConversation:    GET /api/conversations/:id. One chat as the server has it now,
+ *     with the project it belongs to.
  *   - sendMessage:        POST /api/conversations/:id/message. JSON, or
  *     multipart when files are attached.
  *   - cancelConversation: POST /api/conversations/:id/cancel. Stops the reply the
@@ -47,6 +49,15 @@ export async function listConversations(projectId?: string): Promise<Conversatio
     query: { ...scope, platform: 'web', mine: 'true' },
   });
   return raw.map(toConversationSummary);
+}
+
+export async function getConversation(
+  conversationPlatformId: string
+): Promise<ConversationSummary> {
+  const raw = await requestJson('/api/conversations/{id}', 'get', {
+    params: { id: conversationPlatformId },
+  });
+  return toConversationSummary(raw);
 }
 
 type SendMessageJson =

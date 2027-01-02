@@ -1,6 +1,7 @@
 import type { IWorkflowPlatform } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import type { ResumeClaimCursor, WorkflowEventCursor } from './store';
+import type { RerunRequest } from './schemas/run-rerun';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ResolvedWorkflow, WorkflowRun, WorkflowExecutionResult } from './schemas';
 import type { AttentionLabels } from './schemas/wait-node';
@@ -80,6 +81,11 @@ export interface WorkflowResumeInput extends WorkflowEngineCallBase {
    * caller opened for it (`leasedResumeCursor`).
    */
   cursor?: ResumeClaimCursor;
+  /**
+   * Finished steps an operator asks to do again, with everything that depends on them. Refused
+   * with `RerunRefusedError` before the run is claimed when that would not repeat the work.
+   */
+  rerun?: RerunRequest;
   options?: WorkflowResumeOptions;
   /**
    * Runs after committed admission; rejection fails the admitted run.
