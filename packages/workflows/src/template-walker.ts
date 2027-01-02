@@ -381,25 +381,27 @@ function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitt
     emit.slot(fanOutName, 'fan_out.items', fanOut.items, value => (fanOut.items = value));
 }
 
+/**
+ * The composed inputs, and each include's open setting values: refs of the same scope and form,
+ * so they share a slot name.
+ */
 function walkComposedInputs(node: AuthoredDagNode, emit: SlotEmitter): void {
-  const inputs = readComposedMeta(node)?.inputs;
-  if (inputs === undefined) return;
-  for (const [name, value] of Object.entries(inputs)) {
-    if (typeof value === 'string')
-      emit.slot(
-        'composed.inputs.*',
-        `composed.inputs.${name}`,
-        value,
-        next => (inputs[name] = next)
+  const composed = readComposedMeta(node);
+  const visit = (path: string, value: JsonValue, replace: (value: JsonValue) => void): void => {
+    if (typeof value === 'string') emit.slot('composed.inputs.*', path, value, replace);
+    else if (isBindingDirectiveShape(value)) emit.directive(path, value);
+    emit.valueSlot('composed.inputs.*', path, value, replace);
+  };
+  const inputs = composed?.inputs ?? {};
+  for (const [name, value] of Object.entries(inputs))
+    visit(`composed.inputs.${name}`, value, next => (inputs[name] = next));
+  for (const { boundary, settings } of composed?.boundaries ?? [])
+    for (const [name, setting] of Object.entries(settings ?? {}))
+      visit(
+        `composed.settings.${boundary.includeId}.${name}`,
+        setting.value,
+        next => (setting.value = next)
       );
-    else if (isBindingDirectiveShape(value)) emit.directive(`composed.inputs.${name}`, value);
-    emit.valueSlot(
-      'composed.inputs.*',
-      `composed.inputs.${name}`,
-      value,
-      next => (inputs[name] = next)
-    );
-  }
 }
 
 export function visitNodeTemplateSlots(

@@ -182,32 +182,35 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       killIfAlive(leftover);
     }
   });
+});
 
-  test('the tree ends when its owner dies', async () => {
-    // The owner is the subject: a separate process that is killed without any cleanup.
-    const owner = spawn(
-      process.execPath,
-      [
-        '-e',
-        `const { spawnOwnedTree } = await import(${JSON.stringify(require.resolve('./owned-tree'))});
-         const tree = spawnOwnedTree('/bin/sh', ['-c', 'sleep 30 >/dev/null 2>&1 & echo $!; sleep 30'], { stdio: ['ignore', 'pipe', 'ignore'] });
-         tree.child.stdout.on('data', data => process.stdout.write(String(tree.child.pid) + ' ' + String(data)));
-         setInterval(() => {}, 1000);`,
-      ],
-      { stdio: ['ignore', 'pipe', 'inherit'] }
-    );
-    let pids: number[] = [];
-    try {
-      const [data] = (await once(owner.stdout!, 'data')) as [Buffer];
-      pids = String(data).trim().split(/\s+/).map(Number);
-      expect(pids.some(processHasExited)).toBe(false);
-      owner.kill('SIGKILL');
-      await until('the owned tree to end', () => pids.every(processHasExited));
-    } finally {
-      owner.kill('SIGKILL');
-      for (const pid of pids) killIfAlive(pid);
-    }
-  });
+test('the tree ends when its owner dies', async () => {
+  // The owner is the subject: a separate process that is killed without any cleanup.
+  const idle = `setInterval(() => {}, 1000);`;
+  const command = `const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(idle)}], { stdio: 'ignore' }); console.log(process.pid + ' ' + c.pid); ${idle}`;
+  const owner = spawn(
+    process.execPath,
+    [
+      '-e',
+      `const { spawnOwnedTree } = await import(${JSON.stringify(require.resolve('./owned-tree'))});
+       const tree = spawnOwnedTree(process.execPath, ['-e', ${JSON.stringify(command)}], { stdio: ['ignore', 'pipe', 'inherit'], windowsJob: true });
+       tree.child.stdout.on('data', data => process.stdout.write(String(data)));
+       ${idle}`,
+    ],
+    { stdio: ['ignore', 'pipe', 'inherit'] }
+  );
+  let pids: number[] = [];
+  try {
+    const [data] = (await once(owner.stdout, 'data')) as [Buffer];
+    pids = String(data).trim().split(/\s+/).map(Number);
+    expect(pids).toHaveLength(2);
+    expect(pids.some(processHasExited)).toBe(false);
+    owner.kill('SIGKILL');
+    await until('the owned tree to end', () => pids.every(processHasExited));
+  } finally {
+    owner.kill('SIGKILL');
+    for (const pid of pids) killIfAlive(pid);
+  }
 });
 
 describe.skipIf(process.platform === 'win32')('the environment of an owned command', () => {
@@ -227,32 +230,50 @@ describe.skipIf(process.platform === 'win32')('the environment of an owned comma
 });
 
 describe.skipIf(process.platform !== 'win32')('a Windows tree held in a job', () => {
-  test('names a process whose own parent and whose root both exited', async () => {
-    // The root waits for its owner, as a provider host does, then starts a child that starts a
-    // grandchild and exits. Only the job still connects the grandchild to the root.
-    const sleeper = `setInterval(() => {}, 1000)`;
-    const child = `const g = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { stdio: 'ignore', detached: true }); g.unref(); require('fs').writeSync(1, g.pid + '\\n'); process.exit(0)`;
-    const root = `process.stdin.once('data', () => { const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: ['ignore', 'inherit', 'inherit'] }); c.on('exit', () => process.exit(0)); })`;
+  const sleeper = `setInterval(() => {}, 1000)`;
+  // The root waits for its owner, as a provider host does, then starts a child that starts a
+  // grandchild and exits. Only the job still connects the grandchild to the root.
+  const middle = `const g = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(sleeper)}], { stdio: 'ignore', detached: true }); g.unref(); require('fs').writeSync(1, g.pid + '\\n'); process.exit(0)`;
+  const root = `process.stdin.once('data', () => { const c = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(middle)}], { stdio: ['ignore', 'inherit', 'inherit'] }); c.on('exit', () => process.exit(0)); })`;
+
+  /** A tree whose root and middle process exited, and the grandchild they left. */
+  async function orphaned(): Promise<{ tree: OwnedTree; grandchild: number }> {
     const tree = spawnOwnedTree(process.execPath, ['-e', root], {
       stdio: ['pipe', 'pipe', 'inherit'],
       windowsJob: true,
     });
-    let grandchild: number | undefined;
+    const exited = once(tree.child, 'exit');
+    const pid = firstPid(tree);
+    tree.child.stdin.write('go\n');
+    const grandchild = await pid;
+    await exited;
+    return { tree, grandchild };
+  }
+
+  test('names and ends a process whose own parent and whose root both exited', async () => {
+    const { tree, grandchild } = await orphaned();
     try {
-      const exited = once(tree.child, 'exit');
-      const pid = firstPid(tree);
-      tree.child.stdin?.write('go\n');
-      grandchild = await pid;
-      await exited;
       expect(await tree.members()).toEqual([{ pid: grandchild }]);
-      process.kill(grandchild, 'SIGKILL');
-      // A job lists a process until its teardown ends.
-      const deadline = Date.now() + 5000;
-      while ((await tree.members()).length > 0 && Date.now() < deadline) await Bun.sleep(20);
+      expect(await tree.stop()).toBe(true);
       expect(await tree.members()).toEqual([]);
+      // A process that is ending still answers to its PID for a moment.
+      await until('the grandchild to end', () => processHasExited(grandchild));
     } finally {
       killIfAlive(grandchild);
       tree.release();
+    }
+  });
+
+  test('release leaves what is still running alone', async () => {
+    const { tree, grandchild } = await orphaned();
+    try {
+      tree.release();
+      // Closing a kill-on-close job ends its members within milliseconds.
+      await Bun.sleep(500);
+      expect(processHasExited(grandchild)).toBe(false);
+      await expect(tree.stop()).rejects.toThrow('no longer owned');
+    } finally {
+      killIfAlive(grandchild);
     }
   });
 });

@@ -89,7 +89,7 @@ async function startingWebChat(
  */
 export function serverContinueRun(
   platforms: RunDeliveryPlatforms,
-  webAdapter: Pick<WebAdapter, 'sendNotice'>
+  webAdapter: Pick<WebAdapter, 'sendMessage'>
 ): RunOperationDeps['continueRun'] {
   return async (run, actor) => {
     const host = createSqlWorkflowHost();
@@ -110,7 +110,10 @@ export function serverContinueRun(
     if (webChat !== undefined) {
       // The run continues whether or not its chat can be told.
       await webAdapter
-        .sendNotice(webChat, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`)
+        .sendMessage(webChat, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`, {
+          category: 'workflow_dispatch_status',
+          segment: 'new',
+        })
         .catch((err: unknown) => {
           log.warn({ err, runId: run.id }, 'workflow_run_resume_notice_failed');
         });

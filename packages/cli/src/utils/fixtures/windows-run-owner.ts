@@ -2,12 +2,16 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { getArchonConfigPath } from '@archon/paths';
+import { publishArchonCliCommand } from '@archon/paths/cli-command';
+import { ProcessAgentProvider } from '@archon/core/providers/process-provider';
+import { serveProvider } from '@archon/provider-contract/plugin';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import { probeRunOwner, startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
 import { claimDetachedRunProcessOwner } from '../detached-run-control';
 import { spawnAdmitted } from '../spawn-admitted';
+import { descriptor } from '../../../../core/src/providers/fixtures/process-provider-data';
 
 /*
  * A real detached run owner for the Windows stop tests. Every process it starts carries
@@ -27,6 +31,8 @@ import { spawnAdmitted } from '../spawn-admitted';
  *   the job broker. Its run id is saved in `<dir>/child-run-id`.
  * - `nested-answer`: pause that run at an approval, answer it by its ref, then continue it
  *   with `resume --run`, which hands it to a detached owner of its own.
+ * - `agent`: own no run, as a server does not. Run one turn of a provider (`agent-plugin`) whose
+ *   agent starts the `nested` workflow, and be ready once the turn ended.
  */
 
 const [runId, dir, mode] = process.argv.slice(2);
@@ -37,6 +43,8 @@ const modes = [
   'spawner',
   'nested',
   'nested-answer',
+  'agent',
+  'agent-plugin',
   'relay',
   'relay-answer',
 ];
@@ -51,6 +59,32 @@ function writeReady(): void {
   const readyPath = join(dir, 'ready');
   writeFileSync(`${readyPath}.tmp`, String(process.pid));
   renameSync(`${readyPath}.tmp`, readyPath);
+}
+
+/** The `nested-child` workflow in `<dir>`, whose node writes `<dir>/child-ready` and holds. */
+function writeNestedWorkflow(approval: boolean): void {
+  const workflows = join(dir, '.archon', 'workflows');
+  mkdirSync(workflows, { recursive: true });
+  mkdirSync(join(dir, 'home'));
+  writeFileSync(getArchonConfigPath(join(dir, 'home')), 'store: files\n');
+  const readyPath = join(dir, 'child-ready');
+  const script = `import { writeFileSync, renameSync } from 'node:fs'; writeFileSync(${JSON.stringify(`${readyPath}.tmp`)}, String(process.pid)); renameSync(${JSON.stringify(`${readyPath}.tmp`)}, ${JSON.stringify(readyPath)}); setInterval(() => {}, 1000);`;
+  // The survivor query needs the directory on argv; inline source travels over stdin.
+  const scripts = join(dir, '.archon', 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  writeFileSync(join(scripts, 'hold.ts'), script);
+  writeFileSync(
+    join(workflows, 'nested-child.yaml'),
+    `name: nested-child
+description: Nested detached owner fixture
+worktree:
+  enabled: false
+nodes:
+${approval ? '  - id: review\n    wait:\n      attention: Continue?\n      form: approval\n' : ''}  - id: hold
+${approval ? '    depends_on: [review]\n' : ''}    runtime: bun
+    script: hold
+`
+  );
 }
 
 /** Run the real CLI with `args` and `--json` from `<dir>`; returns its stdout. */
@@ -101,7 +135,32 @@ async function runCli(args: string[]): Promise<string> {
   return ack.runId;
 }
 
-if (mode === 'relay' || mode === 'relay-answer') {
+if (mode === 'agent') {
+  publishArchonCliCommand();
+  writeNestedWorkflow(false);
+  const plugin: [string, ...string[]] = [process.execPath, import.meta.path, runId, dir];
+  const provider = new ProcessAgentProvider(descriptor, [...plugin, 'agent-plugin'], 'source');
+  for await (const _chunk of provider.sendQuery('start a run', dir)) continue;
+  writeReady();
+  setInterval(() => undefined, 1_000);
+} else if (mode === 'agent-plugin') {
+  await serveProvider({
+    descriptor,
+    create: () => ({
+      getType: () => descriptor.id,
+      getCapabilities: () => descriptor.capabilities,
+      checkCredential: async () => ({ state: 'usable', source: 'native' }),
+      listModels: async () => ({ state: 'unsupported' }),
+      async *sendQuery() {
+        const shell = Bun.spawn([process.execPath, import.meta.path, runId, dir, 'relay'], {
+          stdio: ['ignore', 'ignore', 'inherit'],
+        });
+        if ((await shell.exited) !== 0) throw new Error('The agent could not start the run');
+        yield { type: 'settled' as const };
+      },
+    }),
+  });
+} else if (mode === 'relay' || mode === 'relay-answer') {
   await cli(['project', 'add', '--path', dir, '--folder', '--name', 'nested']);
   const childRunId = await runCli([
     ...['run', '--workflow', 'nested-child', '--project', 'nested', '--no-follow'],
@@ -196,28 +255,7 @@ if (mode === 'relay' || mode === 'relay-answer') {
     loop();
     writeReady();
   } else if (mode === 'nested' || mode === 'nested-answer') {
-    const workflows = join(dir, '.archon', 'workflows');
-    mkdirSync(workflows, { recursive: true });
-    mkdirSync(join(dir, 'home'));
-    writeFileSync(getArchonConfigPath(join(dir, 'home')), 'store: files\n');
-    const readyPath = join(dir, 'child-ready');
-    const script = `import { writeFileSync, renameSync } from 'node:fs'; writeFileSync(${JSON.stringify(`${readyPath}.tmp`)}, String(process.pid)); renameSync(${JSON.stringify(`${readyPath}.tmp`)}, ${JSON.stringify(readyPath)}); setInterval(() => {}, 1000);`;
-    // The survivor query needs the directory on argv; inline source travels over stdin.
-    const scripts = join(dir, '.archon', 'scripts');
-    mkdirSync(scripts, { recursive: true });
-    writeFileSync(join(scripts, 'hold.ts'), script);
-    writeFileSync(
-      join(workflows, 'nested-child.yaml'),
-      `name: nested-child
-description: Nested detached owner fixture
-worktree:
-  enabled: false
-nodes:
-${mode === 'nested-answer' ? '  - id: review\n    wait:\n      attention: Continue?\n      form: approval\n' : ''}  - id: hold
-${mode === 'nested-answer' ? '    depends_on: [review]\n' : ''}    runtime: bun
-    script: hold
-`
-    );
+    writeNestedWorkflow(mode === 'nested-answer');
     const relay = spawn(
       process.execPath,
       [import.meta.path, runId, dir, mode === 'nested-answer' ? 'relay-answer' : 'relay'],

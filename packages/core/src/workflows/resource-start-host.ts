@@ -290,7 +290,7 @@ async function prepareBinding(
             selected,
             preparedWorkflowSourceRecord(source, workflow),
             identity,
-            startInputsMetadata(inputs, given),
+            startInputsMetadata(inputs, given, true),
             preparedAi,
             chosen
           ),

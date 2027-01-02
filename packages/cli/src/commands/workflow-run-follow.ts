@@ -47,7 +47,7 @@ import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-st
 import { inspectStartCommand, withdrawCommand } from '@archon/workflows/start-commands';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { followWakeEnv } from '../utils/follow-wake';
-import { spawnDetachedCli } from '../utils/run-job-escape';
+import { startTriggerExecutor } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import { callerWait, type CallerWait } from './caller-wait';
@@ -226,11 +226,14 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
     const attempt = `${key} ${due ? 'due' : 'released'} ${retryAt}`;
     if (woken.has(attempt) || !(await listed(run))) return false;
     woken.add(attempt);
-    await spawnDetachedCli(
-      [...archonCliInvocation(), 'workflow', 'wake'],
-      cwd,
-      { ...detachedChildEnv(false), ...followWakeEnv },
-      join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`)
+    await startTriggerExecutor(
+      {
+        command: { kind: 'wake' },
+        cwd,
+        env: { ...detachedChildEnv(false), ...followWakeEnv },
+        log: join(getArchonHome(), 'logs', `follow-wake-${run.id}.log`),
+      },
+      archonCliInvocation()
     );
     return false;
   };

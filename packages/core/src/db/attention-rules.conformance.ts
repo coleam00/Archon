@@ -51,8 +51,8 @@ interface At {
   refuseOne(): Promise<string>;
   /** Fire the rule by hand, which is told of nothing. */
   fireByHand(): Promise<void>;
-  /** A run that says it runs while no process holds it: listed as `owner_lost`. */
-  loseOwner(): Promise<string>;
+  /** A run, on item `item` if given, that says it runs while no process holds it: listed as `owner_lost`. */
+  loseOwner(item?: string): Promise<string>;
   /** An operator's retry of a refused start: the retry's receipt. */
   retry(receiptId: string): Promise<string>;
   /** A run of some workflow on item `item` that ends leaving one question. */
@@ -141,11 +141,12 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
             const { file, config } = rule;
             await fireBinding(host, { file, config, eventInputs: undefined, caller: null });
           },
-          loseOwner: async () => {
+          loseOwner: async item => {
             const run = await store.createWorkflowRun({
               workflow_name: 'plan',
               user_message: '',
               codebase_id: CONFORMANCE_CODEBASE_ID,
+              item_key: item,
             });
             await store.claimPendingWorkflowRun(run.id);
             return run.id;
@@ -196,10 +197,16 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
               codebase_id,
               item_key: item,
             });
-            await store.claimPendingWorkflowRun(run.id);
-            await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
-              asks: [ask(`What about ${item}?`)],
-            });
+            // Alive while it runs, as a real run is: a look in between must not find its owner lost.
+            const owner = await startRunLiveOwner(run.id);
+            try {
+              await store.claimPendingWorkflowRun(run.id);
+              await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
+                asks: [ask(`What about ${item}?`)],
+              });
+            } finally {
+              await owner.close();
+            }
           },
         };
         await body(at);
@@ -582,8 +589,31 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
   );
 
   attentionRule(
+    'a run that ends while the list is read is told of once, by the question it left',
+    async ({ harness: { store }, addRule, look, told, loseOwner }) => {
+      await addRule();
+      await look();
+      const ending = await loseOwner('one');
+      // The list reads this after it judged the unfinished runs and before it reads the asks.
+      const drains = store.listFailedHostDrains.bind(store);
+      const reading = spyOn(store, 'listFailedHostDrains').mockImplementationOnce(async () => {
+        await store.completeWorkflowRun(ending, { duration_ms: 1 }, undefined, {
+          asks: [ask('What now?')],
+        });
+        return drains();
+      });
+      try {
+        expect((await look()).started).toMatchObject([{ changes: 1 }]);
+      } finally {
+        reading.mockRestore();
+      }
+      expect(await told()).toMatchObject([{ kind: 'ask', item: 'one' }]);
+    }
+  );
+
+  attentionRule(
     'a process that follows it looks when attention moved and when its gap ends',
-    async ({ harness: { store }, addRule, rules, runIt, leaveAsk }) => {
+    async ({ harness: { store }, addRule, rules, told, runIt, leaveAsk }) => {
       await addRule(1);
       const following = await rules(store.subscribeAttention);
       const never = new AbortController();
@@ -602,6 +632,7 @@ export function describeSqlAttentionRuleConformance(makeHarness: () => Promise<H
         const first = nextStart();
         await leaveAsk('one');
         expect(await first).toMatchObject([{ changes: 1 }]);
+        expect(await told()).toMatchObject([{ kind: 'ask', item: 'one' }]);
         // The run ends and a question opens inside the gap: nothing moves when the gap ends.
         await store.completeWorkflowRun(await runIt(), { duration_ms: 1 });
         await leaveAsk('two');

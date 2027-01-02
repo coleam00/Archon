@@ -170,7 +170,9 @@ The allowed edges live in `PACKAGE_LAYERING` ([`scripts/check-package-edges.ts`]
 - **Retried agent attempt.** Between two attempts of an agent node, also inside a `loop:`, [`workflows/src/dag/attempt-checkout.ts`](../packages/workflows/src/dag/attempt-checkout.ts) decides whether the checkout is put back and records what happened;
   [`git/src/checkout-state.ts`](../packages/git/src/checkout-state.ts) notes, saves and restores it.
   Whether the attempt's processes are gone comes from the provider call's owned tree ([`paths/src/owned-tree.ts`](../packages/paths/src/owned-tree.ts)), through `onProcesses`.
-- **Leftover processes.** What an agent's shell detaches is in no process group Archon stops.
+- **Started process trees.** `spawnOwnedTree` ([`paths/src/owned-tree.ts`](../packages/paths/src/owned-tree.ts)) starts and ends providers, plugins and workflow commands with all their children.
+  On Windows a job object holds each provider and plugin; a detached run leaves that job through a broker ([`paths/src/run-job-broker.ts`](../packages/paths/src/run-job-broker.ts) starts it, [`cli/src/utils/run-job-escape.ts`](../packages/cli/src/utils/run-job-escape.ts) serves it).
+- **Leftover processes.** On macOS and Linux, what an agent's shell detaches is in no process group Archon stops.
   [`core/src/services/leftover-processes.ts`](../packages/core/src/services/leftover-processes.ts) owns which processes an ended run left, by the run id they inherited and Archon's own records.
   It searches the process table ([`paths/src/process-table.ts`](../packages/paths/src/process-table.ts)) at every run end and in a waker's pass, and attention reads only the listing it stored, naming a process once it has outlived its run by a fixed time.
   The host's attention observer reads the same listing and wakes waiters when what it says changes.
