@@ -122,6 +122,39 @@ test('missing targets reject only their binding and whole-document pointers pres
     },
   });
 });
+const onItem = { ...binding, item: { field: 'count', prefix: 'mail-' } };
+const counting = (count: unknown) => signed(JSON.stringify({ order: { count } }));
+test.each([
+  ['issue-42', 'mail-issue-42'],
+  [4711, 'mail-4711'],
+])('the item value %p names an item under the prefix of the rule', async (value, itemKey) => {
+  expect(await receive(counting(value), [onItem])).toMatchObject({
+    acceptance: { outcome: 'matched', bindings: [{ itemKey, eventInputs: { count: value } }] },
+  });
+});
+test.each([
+  [null, 'missing'],
+  ['', 'unusable'],
+  [true, 'unusable'],
+  ['a b', 'unusable'],
+  ['a\u0007b', 'unusable'],
+  ['a'.repeat(200), 'unusable'],
+])('the item value %p starts nothing and is refused on no item', async (value, problem) => {
+  const result = await receive(counting(value), [onItem]);
+  if (result.status !== 'received') throw Error('Expected receipt');
+  expect(result.acceptance).toMatchObject({
+    outcome: 'unmatched',
+    evaluatedBindings: [{ status: 'rejected', fault: { kind: 'item', field: 'count', problem } }],
+  });
+  expect(result.acceptance.evaluatedBindings?.[0]).not.toHaveProperty('itemKey');
+});
+test.each([
+  ['binding.item.prefix', { field: 'count' }],
+  ['binding.item.field', { field: '/order/count', prefix: 'mail-' }],
+])('a rule whose item is refused at %s does not load', async (path, item) => {
+  const { bindings } = await create([{ ...binding, item }]);
+  expect(bindings).toMatchObject([{ refused: [{ path }] }]);
+});
 test('records authenticated malformed JSON', async () => {
   expect(await receive(signed('{invalid'))).toMatchObject({
     status: 'received',
