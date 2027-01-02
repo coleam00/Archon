@@ -157,6 +157,19 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       });
 
       await store.setItemPriority({ projectKey, key: 'task' });
+      // One read for many items gives each its own sources.
+      await store.recordItemTitle({ projectKey, key: 'plain', title: 'No priority' });
+      const epicId = await itemId(store, 'epic');
+      const taskId = await itemId(store, 'task');
+      const plainId = await itemId(store, 'plain');
+      const task = { id: taskId, projectKey, key: 'task', title: null };
+      expect(await store.listItemPriorities([wo.id, epicId, taskId, plainId])).toEqual(
+        new Map([
+          [wo.id, { own: true, inheritedFrom: [task] }],
+          [epicId, { own: false, inheritedFrom: [task, wo] }],
+          [taskId, { own: true, inheritedFrom: [wo] }],
+        ])
+      );
       // Clearing a member's own priority leaves what its work order gives it.
       expect(await store.withdrawItemPriority({ projectKey, key: 'task' })).toEqual({
         priority: { own: false, inheritedFrom: [wo] },

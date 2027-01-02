@@ -26,7 +26,7 @@ import { startHoldersSql } from '../isolation-env-users';
 import { runFailuresSql, stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
 import { itemScopedReads } from '../item-scoped-reads.test-fixture';
-import { itemPrioritySql } from '../item-priorities';
+import { itemPrioritiesSql } from '../item-priorities';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
@@ -811,7 +811,7 @@ describe('item run index', () => {
 
     // One item's priority is read from its own ancestors, not from every priority row.
     const priority = (
-      raw_query(path, `EXPLAIN QUERY PLAN ${itemPrioritySql()}`) as { detail: string }[]
+      raw_query(path, `EXPLAIN QUERY PLAN ${itemPrioritiesSql('$1')}`) as { detail: string }[]
     )
       .map(row => row.detail)
       .join('\n');
