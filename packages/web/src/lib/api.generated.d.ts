@@ -17020,6 +17020,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -17053,6 +17054,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -17079,6 +17081,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -17102,6 +17105,7 @@ export interface components {
             binding: string;
             version?: string;
             digest?: string;
+            copy?: string;
             applied?: boolean;
             byHand?: boolean;
           } | null;
@@ -31387,7 +31391,7 @@ export interface components {
       entries: {
         binding: string;
         /** @enum {string} */
-        kind: 'timer' | 'event' | 'fire';
+        kind: 'timer' | 'clock' | 'event' | 'fire';
         stage: string;
       }[];
       document: {

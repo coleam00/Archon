@@ -360,6 +360,36 @@ describe('item mapping', () => {
     expect(problems(eight, { item: { field: 'number' } })).toEqual(['item']);
   });
 
+  test("what the install chose wins over the file's clock, field by field", async () => {
+    const { triggerConfigSchema } = await import('./schemas/resource-start');
+    const read = (start: object) =>
+      triggerConfigSchema.safeParse({
+        version: 1,
+        sourceInstanceId: 'source',
+        binding: {
+          bindingId: 'b',
+          bindingRevision: null,
+          hostId: 'h',
+          runAsUserId: 'u',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/repo', workflowName: 'w', inputs: {}, isolation: { kind: 'default' } },
+        },
+        ...start,
+      });
+    const clock = { at: '08:00', days: 'weekdays', input: 'scheduled_for' };
+    const settings = { at: '07:30', timeZone: 'Europe/Stockholm' };
+    const { data } = read({ clock, settings });
+    expect(data?.clock).toEqual({ ...clock, ...settings, days: 'weekdays' });
+    expect(data).not.toHaveProperty('settings');
+
+    const problems = (start: object) =>
+      read(start).error?.issues.map(({ path }) => path.join('.')) ?? [];
+    expect(problems({ clock })).toEqual(['clock.timeZone']);
+    expect(problems({ settings })).toEqual(['settings']);
+    expect(problems({ clock, settings: { ...settings, input: 'other' } })).toEqual(['settings']);
+  });
+
   test('attention names its gap, and stands with no other form or item', async () => {
     const { triggerConfigSchema } = await import('./schemas/resource-start');
     const problems = (attention: unknown, beside: object = {}) =>

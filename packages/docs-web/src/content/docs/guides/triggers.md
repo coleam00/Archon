@@ -9,7 +9,7 @@ sidebar:
   order: 22
 ---
 
-A rule says "when X happens, start this workflow on this item". Rules are JSON files on your install, not workflow YAML, because they name your machine, your checkout and the user whose credentials a run spends. Most of them you never write: a workflow pack declares its rules and one command registers them.
+A rule says "when X happens, start this workflow on this item". Rules are JSON files on your install, because they name your machine, your checkout and the user whose credentials a run spends. Most of them you never write: a workflow pack declares its rules and one command registers them.
 
 ## Where rules live
 
@@ -39,7 +39,7 @@ archon trigger check
 archon event list          # which watcher runs, and when each label was last read
 ```
 
-- The label rules start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
+- Label rules, and rules with a [time of day](/guides/workflow-packs/#set-the-time-of-a-rule), start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
 - Without `--labellers`, anyone who may label an issue in the repository can start the pack's label rules.
 - Run it once per repository, and again after every pack update. It adds and replaces rules, removes those the pack dropped, and keeps files you edited and your labellers.
 - **A rule you removed stays off.** The output lists it as left out, with the command that brings it back. A rule the pack gained is added, marked `(new in the pack)`: read the dry run first.
@@ -114,9 +114,10 @@ archon event list                         # the next and the last time of every 
 - `days` is `"daily"`, `"weekdays"`, a list such as `["monday", "thursday"]`, or a day of the month: `{ "monthDay": 1 }` to `28`, or `{ "monthDay": "last" }`.
 - `timeZone` is an IANA name such as `UTC` or `Europe/Stockholm`, not an offset.
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
-- **A missed time starts once, late.** The work starts when a waker does. Of several missed times only the last one starts. A workflow for which that matters reads `input` and decides.
-- **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
-- **Moving a rule from `schedule` to `clock` does not remove its timer.** It keeps firing the file until you remove it, as the `fix` of `archon trigger check` says.
+- **A missed time starts once, late,** when a waker runs again. Of several only the last one starts. A workflow for which that is too late reads `input` and ends.
+- **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also restoring a backup, and drops a time that has not started yet.
+- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` handles [moves both ways](/guides/workflow-packs/#set-the-time-of-a-rule).
+- **To change the time,** run `archon trigger set <binding-id> --at 07:30`, with `--days` or `--time-zone` too. A pack's rule [keeps your choice](/guides/workflow-packs/#set-the-time-of-a-rule).
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
@@ -219,7 +220,7 @@ archon trigger remove report-failed-build       # by binding id
 
 - The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. A fire by hand with `--binding` or `--rule`, or from inside a run, does not count as the timer's: on no item, each of its failures is an entry that you close yourself.
 - To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
-- Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
+- Missed ticks are not replayed. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.
 - Windows takes whole minutes, so `intervalSeconds` must be a multiple of 60.
 - A tick knows only `ARCHON_HOME`, the working directory, the `PATH` recorded at install, and what `~/.archon/.env` holds. Put other variables in that file. After a changed `PATH` or interval, remove the timer and install it again.

@@ -129,6 +129,7 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `asks_settled` | The questions a run left are all answered or withdrawn | `plan-after-answers` |
 | `event` and `wake` | An event arrives that an item waits for | `land-after-checks` |
 | `schedule` | A timer ticks | none |
+| `clock` | A [time of day](/guides/workflow-packs/#start-at-a-time-of-day) comes | none |
 | None of these | Something fires it, or `archon item order` when it has `order` | none |
 
 `resource`, `capacity` and `overlap` limit [how many run at once](/guides/starts/#limit-how-many-run-at-once). `sdlc-land` has one slot, so each change is judged against a branch that already holds the one before it.

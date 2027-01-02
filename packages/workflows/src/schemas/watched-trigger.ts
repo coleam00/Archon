@@ -2,12 +2,14 @@
  * The forms of a trigger file that the process that watches events starts by itself: `clock` and
  * `attention`, and what neither stands beside.
  */
-import type { z } from 'zod';
+import { z } from 'zod';
 import { attentionTriggerSchema } from './attention-trigger';
-import { clockTriggerSchema } from './clock-trigger';
+import { type ClockTrigger, clockSettingsSchema, clockTriggerSchema } from './clock-trigger';
 
 export const watchedTriggerShape = {
-  clock: clockTriggerSchema.optional(),
+  /** As the file's author wrote it: a pack leaves the zone to `settings` (`withChosenClock`). */
+  clock: clockTriggerSchema.partial({ timeZone: true }).optional(),
+  settings: clockSettingsSchema.optional(),
   attention: attentionTriggerSchema.optional(),
 };
 
@@ -45,4 +47,31 @@ export function refineWatched(
     refuse('item', item);
     refuse('order', order);
   }
+}
+
+/**
+ * The file with the one clock it runs on: `clock` with the install's `settings` over it. Every
+ * reader of a trigger file gets this one, so none of them merges the two.
+ */
+export function withChosenClock<
+  Config extends Pick<z.infer<z.ZodObject<typeof watchedTriggerShape>>, 'clock' | 'settings'>,
+>(
+  config: Config,
+  context: z.RefinementCtx
+): Omit<Config, 'clock' | 'settings'> & { clock?: ClockTrigger } {
+  const { clock, settings, ...rest } = config;
+  if (clock === undefined) {
+    if (settings !== undefined)
+      context.addIssue({
+        code: 'custom',
+        message: 'settings holds what this install chose for a clock, and the file has none',
+        path: ['settings'],
+      });
+    return rest;
+  }
+  const chosen = clockTriggerSchema.safeParse({ ...clock, ...settings });
+  if (chosen.success) return { ...rest, clock: chosen.data };
+  for (const { message, path } of chosen.error.issues)
+    context.addIssue({ code: 'custom', message, path: ['clock', ...path] });
+  return z.NEVER;
 }
