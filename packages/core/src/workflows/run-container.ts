@@ -175,8 +175,9 @@ export async function prepareRunContainer(
 
 /**
  * Record on a still-pending run the container created for it, before the engine gets either: a
- * run that fails before its claim is then known as a container run, so no resume continues it
- * on the host, and a later process can find the container. Resolves with the run as recorded,
+ * run that fails between this record and its claim is then known as a container run, so no
+ * resume continues it on the host, and a later process can find the container. A start that
+ * fails before its container exists leaves no such record. Resolves with the run as recorded,
  * or unchanged when it has no container. Throws when the run is no longer pending, so call it
  * once whoever releases the container on a failed start knows about it.
  */
