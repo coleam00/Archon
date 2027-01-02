@@ -595,8 +595,7 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary:
-        'End the processes an ended run left running, all that attention lists for it or some of them',
+      summary: 'End the processes an ended run left running, all that Archon found or some of them',
       failure: "Failed to end the run's processes",
     },
   },

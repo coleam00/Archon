@@ -3,9 +3,10 @@
  * attention item. Archon ends none of them by itself, since the id that links a process to its
  * run is inherited and proves no ownership (`services/leftover-processes.ts`).
  *
- * It signals only what the operator could read before deciding: a process that was listed for
- * this run, that still is the one listed (by its start, not its PID alone), and that the rule
- * still finds. Each is signalled by its own PID, never a group, so nothing unlisted ends with it.
+ * It signals only a process that the stored listing names for this run, that still is the one
+ * listed (by its start, not its PID alone), and that the rule still finds. Attention shows the
+ * listed ones once they have outlived the run for a while; this does not wait for that. Each is
+ * signalled by its own PID, never a group, so nothing unlisted ends with it.
  */
 import { isPidRunning, isSameProcess } from '@archon/paths/process-table';
 import { isTerminalRunStatus } from '@archon/workflows/schemas/run-status';

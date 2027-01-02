@@ -1,9 +1,10 @@
 // @archon-test-isolated
 /**
  * A process an agent detaches from its shell, from the agent's turn to the operator's command:
- * the run ends, attention names the process, the command ends it, and the entry is gone.
+ * the run ends, attention names the process once it has stayed, the command ends it, and the entry
+ * is gone.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -20,6 +21,7 @@ import { setPlatformPolicies } from '../platforms/registry';
 import { attentionQueueSource } from '../operations/attention-queue';
 import { createSqlWorkflowHost } from '../workflows/sql-host';
 import { createWorkflowDeps } from '../workflows/store-adapter';
+import { LEFTOVER_STAYS_MS } from './leftover-processes';
 
 const savedHome = process.env.ARCHON_HOME;
 let home: string;
@@ -110,6 +112,8 @@ test.skipIf(!processTableSupported)(
       const [pausedPid, endedPid] = started;
       expect(started).toHaveLength(2);
 
+      expect(await left()).toEqual([]);
+      setSystemTime(Date.now() + 2 * LEFTOVER_STAYS_MS);
       // The paused run's process is its own; only the ended run's is listed.
       const items = await left();
       expect(items.map(({ found }) => found)).toMatchObject([
@@ -125,6 +129,7 @@ test.skipIf(!processTableSupported)(
       expect(await left()).toEqual([]);
       expect(() => process.kill(Number(pausedPid), 0)).not.toThrow();
     } finally {
+      setSystemTime();
       for (const pid of started)
         try {
           process.kill(pid, 'SIGKILL');

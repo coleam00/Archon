@@ -15,6 +15,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   currentLeftovers,
   findLeftovers,
+  LEFTOVER_STAYS_MS,
   leftoverProcessesPath,
   readLeftovers,
   searchLeftovers,
@@ -26,12 +27,14 @@ const OTHER_ENDED = '22222222-2222-4222-8222-222222222222';
 const LIVE = '33333333-3333-4333-8333-333333333333';
 const BOXED = '44444444-4444-4444-8444-444444444444';
 const UNKNOWN = '55555555-5555-4555-8555-555555555555';
+/** Long enough ago that attention names what still runs. */
+const ENDED_AT = new Date('2026-01-01T00:00:00.000Z');
 
 const run = (
   id: string,
   status: WorkflowRun['status'],
   metadata: WorkflowRun['metadata'] = {}
-): WorkflowRun => ({ id, status, metadata }) as WorkflowRun;
+): WorkflowRun => ({ id, status, metadata, completed_at: ENDED_AT }) as WorkflowRun;
 
 const RUNS = [
   run(ENDED, 'completed'),
@@ -138,6 +141,18 @@ describe.skipIf(!processTableSupported)('the stored listing', () => {
     ]);
     expect(left[0]?.processes).toHaveLength(1);
     expect(await Bun.file(leftoverProcessesPath()).text()).not.toContain('hunter2');
+  });
+
+  test('names a process once it has outlived its run for the set time, and a failed search at once', async () => {
+    await searchLeftovers(store(), () => [own()]);
+    await searchLeftovers(store(), () => {
+      throw new Error('no table today');
+    });
+    const after = (ms: number) => readLeftovers(store(), new Date(ENDED_AT.getTime() + ms));
+    const early = await after(LEFTOVER_STAYS_MS - 1);
+    expect(early.left).toEqual([]);
+    expect(early.failure?.reason).toContain('no table today');
+    expect((await after(LEFTOVER_STAYS_MS)).left).toMatchObject([{ run: { id: ENDED } }]);
   });
 
   test('a search that fails keeps what was listed and says why, until one succeeds', async () => {
