@@ -87,7 +87,7 @@ test.skipIf(!processTableSupported)(
   async () => {
     const root = track(await mkdtemp(join(tmpdir(), 'spawn-admitted-')));
     process.env.ARCHON_HOME = root;
-    const first = '11111111-1111-4111-8111-111111111111';
+    const first = crypto.randomUUID();
     const saved = {
       WORKFLOW_ID: process.env.WORKFLOW_ID,
       ARCHON_NODE_EXECUTION: process.env.ARCHON_NODE_EXECUTION,
