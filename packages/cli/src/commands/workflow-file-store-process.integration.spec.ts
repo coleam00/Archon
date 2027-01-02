@@ -267,6 +267,11 @@ test.each([
     env: {},
     message: 'concurrency.providers',
   },
+  {
+    config: 'store: files\nconcurrency:\n  items:\n    build: 2\n',
+    env: {},
+    message: 'concurrency.items',
+  },
 ])(
   'file composition refuses $message before SQL',
   async ({ config, env, message }) => {

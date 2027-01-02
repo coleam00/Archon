@@ -411,11 +411,11 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue in the order it is admitted (--resource <name> for one), then each provider\nattempt holding concurrency.providers capacity, with its id and owner"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nits queue in the order it is admitted and the items in work under its items limit\n(--resource <name> for one), then each provider attempt holding concurrency.providers capacity, with its id and owner"
     ),
     operationEntry(
       'capacitySet',
-      'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
+      'Set in the install config how many runs a resource admits at once (--limit) or how many items\nmay be in work on it (--items), then drain, so queued starts that now fit start; lowering a\nnumber ends no running run'
     ),
     operationEntry(
       'capacityRelease',

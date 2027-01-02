@@ -12,11 +12,13 @@ import {
   decideHostStarts,
   drainableStarts,
   drainDecision,
+  itemsLimitedStarts,
   runHeldStarts,
   usageLimitedStarts,
 } from '@archon/workflows/host-start-decision';
 import type { HostQueueDrain, HostStartVerdict } from '@archon/workflows/host-start-decision';
 import type {
+  ItemsLimitedStart,
   QueuedStart,
   ResourceSlotOccupancy,
   RunHeldStart,
@@ -163,6 +165,18 @@ export async function readRunHeldStarts(
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<RunHeldStart[]> {
   return runHeldStarts(await nextDrainVerdicts(query, facts, readOnly));
+}
+
+/**
+ * The queued starts the items limit of their resource holds now (`itemsLimitedStarts`), as their
+ * next drain decides them.
+ */
+export async function readItemsLimitedStarts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<ItemsLimitedStart[]> {
+  return itemsLimitedStarts(await nextDrainVerdicts(query, facts, readOnly));
 }
 
 /**

@@ -434,6 +434,7 @@ export function runGetConformance(host: ConformanceHost): void {
         blocker: { kind: 'run', id: holder, runStatus: 'pending' },
         holds: [],
         usageLimit: null,
+        itemsLimit: null,
       });
       await host.store.cancelWorkflowRun(holder);
       await host.deps.drainQueuedStarts();

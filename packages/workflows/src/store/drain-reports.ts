@@ -4,6 +4,7 @@
  */
 import type { UsageLimit } from '../provider-usage-limits';
 import type { StartBlocker } from '../resource-start-store';
+import type { ItemsLimit } from '../schemas/items-limit';
 
 /**
  * A queued start that a provider's usage limit holds now, as the next drain of its host
@@ -22,16 +23,28 @@ export interface UsageLimitedStart {
   usageLimit: UsageLimit;
 }
 
+/** A queued start that the items limit of its resource holds now, with that limit. */
+export type ItemsLimitedStart = ItemsLimit & { requestId: string; resource: string };
+
+/** The items limit that holds queued start `requestId`, from the store's report; null for none. */
+export function itemsLimitOf(
+  limited: readonly ItemsLimitedStart[],
+  requestId: string
+): ItemsLimit | null {
+  const held = limited.find(start => start.requestId === requestId);
+  return held === undefined ? null : { limit: held.limit, inWork: held.inWork };
+}
+
 /**
  * A queued start that waits for runs now, as the next drain of its host decides it
  * (`decideHostStarts`): what they hold, and every run whose end it waits for. For the run limit
  * those are the roots of the run trees that count against it, and the starts that drain admits
- * first.
+ * first. For the items limit it is the newest run of each item that counts.
  */
 export interface RunHeldStart {
   requestId: string;
   resource: string;
-  holds: Exclude<StartBlocker['holds'], 'turn'> | 'run-limit';
+  holds: Exclude<StartBlocker['holds'], 'turn'> | 'items-limit' | 'run-limit';
   runs: readonly string[];
 }
 
@@ -43,6 +56,11 @@ export interface IDrainReportStore {
    * those on that item.
    */
   listUsageLimitedStarts(itemId?: string): Promise<UsageLimitedStart[]>;
+  /**
+   * The queued starts the items limit of their resource holds now, in no particular order, as the
+   * next drain decides them. None without such a limit, and in a store that keeps no items.
+   */
+  listItemsLimitedStarts(): Promise<ItemsLimitedStart[]>;
   /**
    * The queued starts that wait for a run now, in no particular order, as the next drain decides
    * them, each with the runs it waits for. The blocker a request stores is only what it queued

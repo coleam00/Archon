@@ -5,6 +5,7 @@
  */
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { itemHolder, itemHolders } from '@archon/workflows/item-hold';
+import type { ResourceSlotOccupancy } from '@archon/workflows/resource-start-store';
 import { decideStart, type RunLimitFact, type StartFacts } from '@archon/workflows/start-admission';
 import {
   StartHeldError,
@@ -107,7 +108,8 @@ export async function runLimitFact(
 }
 
 /**
- * The run limit as a new start of `hostId` on `resource` meets it: `runLimitFact`, and while
+ * The run limit as a new start of `hostId` meets it on `known`, its resource as the caller read it
+ * under the slot's lock: `runLimitFact`, and while
  * the limit has room, the host's queued starts its own decision admits on other resources
  * (`ahead`), which go first.
  */
@@ -115,12 +117,12 @@ export async function newStartRunLimitFact(
   query: TransactionQuery,
   facts: AdmissionFacts,
   hostId: string,
-  resource: string
+  known: { resource: string; slot: ResourceSlotOccupancy }
 ): Promise<RunLimitFact | undefined> {
   const fact = await runLimitFact(query, facts.config);
   if (fact === undefined || 'unreadable' in fact || fact.trees.length >= fact.limit) return fact;
-  const ahead = (await readHostDecision(query, facts, hostId, fact)).flatMap(verdict =>
-    verdict.verdict === 'admit' && verdict.resource !== resource ? [verdict.start] : []
+  const ahead = (await readHostDecision(query, facts, hostId, fact, { known })).flatMap(verdict =>
+    verdict.verdict === 'admit' && verdict.resource !== known.resource ? [verdict.start] : []
   );
   return { ...fact, ahead };
 }

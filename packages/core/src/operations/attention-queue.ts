@@ -399,7 +399,7 @@ type NoWakerStore = Pick<
  * The starts a drain of this install's hosts would move now, while nothing running makes one:
  * none while a run is live, since its end drains every one of those hosts. A queued request is
  * one only when admission says its next drain admits it (`listDrainableStarts`), so a start
- * that waits for a hold, a usage limit, the run limit or an unfinished run, a paused one
+ * that waits for a hold, a usage limit, the run limit, an items limit or an unfinished run, a paused one
  * included, is left out: no waker could start it. A binding start not yet prepared is moved by
  * any drain unless a hold keeps it. What `drain_failed` lists is left out, so a start is listed
  * once: each on a host whose last drain failed, and one that says why it was not prepared.

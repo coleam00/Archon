@@ -2,7 +2,10 @@
  * The one decision whether a start may run now. A store reads the facts under its locks and
  * asks `decideStart`, so the order of what holds a start is written only here:
  *
- * holds → item → request of the same host ahead in queue order → checkout → resource → usage limit → run limit
+ * holds → item → items limit → request of the same host ahead in queue order → checkout → resource → usage limit → run limit
+ *
+ * The items limit comes before the queue: a start it holds could not run however empty the queue
+ * and the slot are, and says so rather than name what it happens to queue behind.
  *
  * A fact that does not apply to a caller is absent, and its step is skipped. Refusals that
  * belong to one path (a run no longer pending, retired files, a released or moved checkout, a
@@ -14,8 +17,10 @@
 import { checkoutHolder } from './checkout-keys';
 import {
   compareCapacityWaiters,
+  itemsLimitHolder,
   queuedItemHolder,
   runnableQueue,
+  type HeldByItemsLimit,
   type QueuedStart,
   type ResourceBlocker,
   type ResourceSlotOccupancy,
@@ -81,12 +86,13 @@ export interface StartFacts {
 }
 
 /**
- * What holds a start, typed by the step that held it. Only `{ kind, id }` is ever stored: a
- * usage limit stores the run that waits for it (`storedBlocker`).
+ * What holds a start, typed by the step that held it. Only `{ kind, id }` is ever stored
+ * (`storedBlocker`).
  */
 export type StartHeldBy =
   | { holds: 'hold'; by: readonly Hold[] }
   | StartBlocker
+  | HeldByItemsLimit
   | { holds: 'usage-limit'; usageLimit: UsageLimit }
   | {
       holds: 'run-limit';
@@ -99,7 +105,7 @@ export type StartHeldBy =
 /** What holds a queued start decided in its host's queue order: a run, never its turn or a hold. */
 export type QueuedStartHeldBy =
   | { kind: 'run'; id: string; holds: Exclude<StartBlocker['holds'], 'turn'> }
-  | Extract<StartHeldBy, { holds: 'usage-limit' | 'run-limit' }>;
+  | Extract<StartHeldBy, { holds: 'items-limit' | 'usage-limit' | 'run-limit' }>;
 
 /** What keeps the start described by `facts` from running now, or null when it may run. */
 export function decideStart(
@@ -120,7 +126,12 @@ export function decideStart(facts: StartFacts): StartHeldBy | null {
     readStartProviders(start.launch);
     if (start.slot.queueError) throw start.slot.queueError;
   }
-  const held = itemTurnOrCheckout(facts, start) ?? slotHolder(facts, start);
+  const held =
+    itemStep(facts, start) ??
+    // A new start only: a claim or a resume is work underway.
+    (start && itemsLimitHolder(start.slot, start)) ??
+    turnOrCheckout(facts, start) ??
+    slotHolder(facts, start);
   if (held) return held;
   // A new start only: a resume or a claim already has its run, and keeps its place.
   const usageLimit = start && usageLimitHolder(start.slot.usageLimits, start.launch);
@@ -129,19 +140,21 @@ export function decideStart(facts: StartFacts): StartHeldBy | null {
 }
 
 /**
- * The item, turn and checkout steps. A live run of the same workflow on the start's item holds
- * it whatever the capacity or queue: one item is worked by one run of a workflow at a time. A
- * queued request of the same host that could run and is ahead of it in queue order goes first even
+ * The item step. A live run of the same workflow on the start's item holds it whatever the
+ * capacity or queue: one item is worked by one run of a workflow at a time.
+ */
+function itemStep(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
+  const item = facts.itemHolder ?? (start && queuedItemHolder(start.slot.heldItems, start));
+  return item === undefined ? null : { kind: 'run', id: item, holds: 'item' };
+}
+
+/**
+ * The turn and checkout steps. A queued request of the same host that could run and is ahead of it in queue order goes first even
  * when a slot is free: that host is acting now. Every queued request is older than a new start, so
  * one of its own rank or a lower one is ahead, and it passes the rest. A request of another host
  * waits only for that host to drain it, so it holds nothing here.
  */
-function itemTurnOrCheckout(
-  facts: StartFacts,
-  start: ResourceFacts | undefined
-): StartBlocker | null {
-  const item = facts.itemHolder ?? (start && queuedItemHolder(start.slot.heldItems, start));
-  if (item !== undefined) return { kind: 'run', id: item, holds: 'item' };
+function turnOrCheckout(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
   if (start && !start.queued) {
     const { slot, hostId } = start;
     const ahead = runnableQueue(slot).find(
@@ -233,7 +246,8 @@ function runLimitHold(fact: RunLimitFact, resource: ResourceFacts | undefined): 
 
 /**
  * The blocker a queued or skipped request stores for `held`: the run or request that holds it,
- * for a usage limit the paused run that waits for it.
+ * for a usage limit the paused run that waits for it, for the items limit the newest run of the
+ * oldest item that counts.
  * A full run limit names its oldest counted tree. A binding checks the holds before it asks, so
  * a hold never reaches a stored request.
  */
@@ -241,18 +255,22 @@ export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null 
   if (held === null) return null;
   if (held.holds === 'hold') throw new Error('A hold is not a stored blocker');
   if (held.holds === 'usage-limit') return { kind: 'run', id: held.usageLimit.runId };
+  if (held.holds === 'items-limit') return { kind: 'run', id: held.runs[0] };
   return held.holds === 'run-limit' ? held.blocker : { kind: held.kind, id: held.id };
 }
 
 /**
  * The status a held binding start's request records under its binding's `overlap`. `skip`
- * refuses the start, except when a provider's usage limit is what holds it: that clears by
+ * refuses the start, with two exceptions. A provider's usage limit clears by
  * itself at a recorded reset, so the request queues in its place and the first drain after the
- * reset decides it again, rather than waiting for a fire that may not come.
+ * reset decides it again, rather than waiting for a fire that may not come. Nor does the items
+ * limit skip it: the start overlaps no run, and an order dropped for the work of other items
+ * would be lost.
  */
 export function heldRequestStatus(
   held: StartHeldBy,
   overlap: ResourceStartIntent['overlap']
 ): 'queued' | 'skipped' {
-  return overlap === 'skip' && held.holds !== 'usage-limit' ? 'skipped' : 'queued';
+  const waitsOut = held.holds === 'usage-limit' || held.holds === 'items-limit';
+  return overlap === 'skip' && !waitsOut ? 'skipped' : 'queued';
 }

@@ -6,7 +6,7 @@ import { FileStoreUnsupportedError, readReplacedFile } from '@archon/workflows/f
 import type { WorkflowStoreKind } from '@archon/workflows/store';
 import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
-import { loadRunLimit } from './concurrency-config';
+import { loadItemLimits, loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 
 function refuseDatabaseUrl(): void {
@@ -62,6 +62,9 @@ export async function otherStoreHistory(kind: ArchonStoreKind): Promise<string |
   return others.filter(Boolean).join(' and ') || undefined;
 }
 
+/** What the file store, which keeps no items, refuses `concurrency.items` as. */
+export const ITEMS_LIMIT_FEATURE = 'concurrency.items (how many items may be in work)';
+
 export async function assertFileStoreConfiguration(): Promise<void> {
   refuseDatabaseUrl();
   // Per-user GitHub routes a run through the user's stored token and scrubs the bot token.
@@ -74,4 +77,5 @@ export async function assertFileStoreConfiguration(): Promise<void> {
     throw new FileStoreUnsupportedError('concurrency.providers (provider attempt slots)');
   if ((await loadRunLimit()) !== undefined)
     throw new FileStoreUnsupportedError('concurrency.runs (the install run limit)');
+  if ((await loadItemLimits()).size) throw new FileStoreUnsupportedError(ITEMS_LIMIT_FEATURE);
 }

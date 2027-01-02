@@ -268,7 +268,7 @@ async function readGlobalConfigForUpdate(
 }
 
 /**
- * Apply a `tiers`, `aliases`, `concurrency.providers` or `concurrency.resources` patch per key: `null`
+ * Apply a `tiers`, `aliases` or per-name `concurrency` patch per key: `null`
  * unsets, a value sets, an absent key keeps the existing entry as-is. Collapses
  * to `undefined` when nothing is left, so no empty block is serialized.
  */
@@ -290,12 +290,14 @@ function mergeBindingPatch<T>(
 }
 
 /**
- * A per-key patch for `concurrency.providers` or `concurrency.resources`: `null` unsets a
- * number, and a key the patch does not name keeps its number.
+ * A per-key patch for one of the `concurrency` maps (`ConcurrencyMap`): `null` unsets a number, and a key the patch does not name keeps its number.
  */
 type ConcurrencyNumbersPatch = Record<string, number | null>;
 
 type ConcurrencyConfig = NonNullable<GlobalConfig['concurrency']>;
+
+/** The `concurrency` settings that hold a number per name. */
+type ConcurrencyMap = 'providers' | 'resources' | 'items';
 
 /** Per provider: an absent field is kept, a `null` field removed (see `mergeAssistantsUpdate`). */
 type AssistantsPatch = Record<string, Record<string, unknown> | undefined>;
@@ -306,10 +308,8 @@ type GlobalConfigUpdates = Partial<
   assistants?: AssistantsPatch;
   tiers?: TiersPatch;
   aliases?: AliasesPatch;
-  concurrency?: Omit<ConcurrencyConfig, 'providers' | 'resources'> & {
-    providers?: ConcurrencyNumbersPatch;
-    resources?: ConcurrencyNumbersPatch;
-  };
+  concurrency?: Omit<ConcurrencyConfig, ConcurrencyMap> &
+    Partial<Record<ConcurrencyMap, ConcurrencyNumbersPatch>>;
 };
 
 /**
@@ -405,15 +405,14 @@ function applyGlobalConfigUpdates(
   }
 
   if (updates.concurrency) {
-    const { providers, resources, ...rest } = updates.concurrency;
+    const { providers, resources, items, ...rest } = updates.concurrency;
     merged.concurrency = { ...current.concurrency, ...rest };
-    // Per-key, like tiers: setting one provider's cap or one resource's capacity must not
+    // Per-key, like tiers: setting one provider's cap or one resource's number must not
     // drop another's.
-    if (providers) {
-      merged.concurrency.providers = mergeBindingPatch(current.concurrency?.providers, providers);
-    }
-    if (resources) {
-      merged.concurrency.resources = mergeBindingPatch(current.concurrency?.resources, resources);
+    const patches = { providers, resources, items };
+    for (const map of ['providers', 'resources', 'items'] satisfies ConcurrencyMap[]) {
+      const patch = patches[map];
+      if (patch) merged.concurrency[map] = mergeBindingPatch(current.concurrency?.[map], patch);
     }
   }
 

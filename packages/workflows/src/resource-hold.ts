@@ -2,7 +2,8 @@
  * A run of a workflow that declares `resource:` takes a slot on it before it is claimed,
  * however the run was started. A start waits here for its slot, and at its claim for its item
  * and its checkout (`waitForTurn`). While a hold keeps it, a hand start waits for the hold to go at
- * whichever of the two comes first, and while the run limit is full, for a run to end.
+ * whichever of the two comes first, and while the run limit is full, for a run to end. One that would
+ * begin a new item waits while its resource's items limit is full.
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
 import { tellOperator } from '@archon/paths/operator-warning';
@@ -27,10 +28,12 @@ import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
+import { observesItemMetadata } from './schemas/item-role';
+import { describeItemsLimit } from './schemas/items-limit';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
 import { runStopRequest } from './schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
-import { StartHeldError, RunLimitError } from './store/errors';
+import { ItemsLimitError, StartHeldError, RunLimitError } from './store/errors';
 import { describeHolds, type Hold } from './schemas/hold';
 import { requireTerminalStatusWrite, TerminalStatusWriteError } from './terminal-status-write';
 
@@ -48,7 +51,7 @@ const WAIT_POLL_MS = 1000;
  */
 export interface StartHold {
   waiting: string;
-  wait: Pick<StartWait, 'kind' | 'heldBy'>;
+  wait: Omit<StartWait, 'since'>;
   log: Record<string, unknown>;
 }
 
@@ -128,6 +131,15 @@ export function runLimitHold(runLimit: RunLimit): StartHold {
     waiting: `the run limit (${at}). The run starts when a run ends.`,
     wait: { kind: 'run_limit' },
     log: { runLimit: runLimit.limit, liveRuns: runLimit.live },
+  };
+}
+
+/** The hold of a start that would begin one item more than the items limit of `resource` allows. */
+function itemsLimitHold({ itemsLimit, resource }: ItemsLimitError): StartHold {
+  return {
+    waiting: `${describeItemsLimit(itemsLimit, resource)}. The run starts when one of them ends or comes to rest.`,
+    wait: { kind: 'items_limit', itemsLimit },
+    log: { resource, ...itemsLimit },
   };
 }
 
@@ -332,7 +344,10 @@ export async function holdWorkflowResource(
       workflow_name: workflow.name,
       codebase_id: workflowRun.codebase_id,
       user_message: '',
-      metadata: { [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false },
+      metadata: {
+        [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+        ...observesItemMetadata(workflow),
+      },
       working_path: cwd,
     },
     execution: { cwd, conversationId, isolation: { kind: 'in-place' } },
@@ -358,6 +373,7 @@ export async function holdWorkflowResource(
       } catch (error) {
         if (error instanceof StartHeldError) lastHeld = heldByHolds(error.holds);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
+        else if (error instanceof ItemsLimitError) lastHeld = itemsLimitHold(error);
         else {
           const ended = { platform, conversationId, workflowRun, resource, error, refuse };
           return { done: await endResourceWait(deps, ended) };

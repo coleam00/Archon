@@ -1,17 +1,22 @@
 /**
  * The capacity operations: list how many runs each resource admits at once, with its live
- * holders, the paused runs waiting for it and its queued starts, beside the provider attempts
- * holding capacity; set that number for one resource; and release one provider attempt. Each is
+ * holders, the paused runs waiting for it, its queued starts and the items in work under its items
+ * limit, beside the provider attempts holding capacity; set either number for one resource; and release one provider attempt. Each is
  * the implementation of its declaration in `./operator-declarations`; the operator table holds
  * them.
  *
- * A resource's number lives in the install config (`concurrency.resources.<resource>`) and
- * nowhere else: a set writes it there and then drains, so a start waiting on the resource is
+ * A resource's numbers live in the install config (`concurrency.resources.<resource>` and
+ * `concurrency.items.<resource>`) and nowhere else: a set writes it there and then drains, so a start waiting on the resource is
  * admitted as soon as the new number leaves room, instead of at the next run end or wake pass.
- * Lowering it never stops a run; admission only admits less until the holders fall under it.
+ * Lowering one never stops a run; admission only admits less until the holders fall under it.
  */
-import { compareCodeUnits, type IResourceStartStore } from '@archon/workflows/resource-start-store';
 import {
+  admissionCapacity,
+  compareCodeUnits,
+  type IResourceStartStore,
+} from '@archon/workflows/resource-start-store';
+import {
+  DEFAULT_RESOURCE_CAPACITY,
   declaredCapacitySchema,
   resourceNameSchema,
 } from '@archon/workflows/schemas/resource-name';
@@ -22,10 +27,10 @@ import {
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
 import { z } from 'zod';
-import { loadResourceCapacities } from '../config/concurrency-config';
+import { loadAdmissionConfig } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
-import { loadStoreSelection } from '../config/store-selection';
+import { ITEMS_LIMIT_FEATURE, loadStoreSelection } from '../config/store-selection';
 import { listProviderAttemptHolders, releaseProviderAttemptHolder } from '../db/provider-attempts';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
@@ -90,16 +95,21 @@ async function listCapacity(
     )),
   ];
   const listed = new Set(slots.map(slot => slot.resource));
-  for (const [name, limit] of await loadResourceCapacities())
-    if (!listed.has(name) && (resource === undefined || name === resource))
-      slots.push({
-        resource: name,
-        limit,
-        source: 'install_config',
-        holders: [],
-        waiters: [],
-        queued: [],
-      });
+  const config = await loadAdmissionConfig();
+  const capacities = config.resourceCapacities();
+  const itemLimits = config.itemLimits();
+  for (const name of new Set([...capacities.keys(), ...itemLimits.keys()])) {
+    if (listed.has(name) || (resource !== undefined && name !== resource)) continue;
+    const items = itemLimits.get(name);
+    slots.push({
+      resource: name,
+      ...admissionCapacity(capacities.get(name), DEFAULT_RESOURCE_CAPACITY),
+      holders: [],
+      waiters: [],
+      queued: [],
+      items: items === undefined ? null : { limit: items, inWork: [] },
+    });
+  }
   return slots.sort((a, b) => compareCodeUnits(a.resource, b.resource));
 }
 
@@ -145,7 +155,7 @@ export const listCapacityResultSchema = z.object({
 
 /**
  * Each resource's limit and where it comes from, its live holders, the paused runs waiting for
- * it and its queued starts, and the provider attempts holding capacity, whose ids
+ * it, its queued starts and the items in work under its items limit, and the provider attempts holding capacity, whose ids
  * `capacityRelease` takes.
  */
 const capacityList = operation(operatorDeclarations.capacityList, {
@@ -167,14 +177,27 @@ const capacityList = operation(operatorDeclarations.capacityList, {
   },
 });
 
-export const setCapacityInputSchema = z.strictObject({
-  resource: resourceNameSchema,
-  limit: declaredCapacitySchema,
-});
+export const setCapacityInputSchema = z
+  .strictObject({
+    resource: resourceNameSchema,
+    /** How many runs it admits at once. */
+    limit: declaredCapacitySchema.optional(),
+    /** How many items may be in work on it at the same time. */
+    items: declaredCapacitySchema.optional(),
+    /** Remove that number, so any number of items may be in work. */
+    clearItems: z.literal(true).optional(),
+  })
+  .refine(input => input.limit !== undefined || input.items !== undefined || input.clearItems, {
+    message: 'Name what to set: limit, items or clearItems.',
+  })
+  .refine(input => input.items === undefined || input.clearItems === undefined, {
+    message: 'Set the items limit with items, or remove it with clearItems: one of the two.',
+  });
 
 /**
- * A set's result: the number now in the install config and the one it replaced (null when
- * none was set), the hosts the set drained, the starts that drain refused, those it put back to be
+ * A set's result: `limit`, the number of runs now in the install config, and `previous`, the one it
+ * replaced (null when none was set), both null when the call set no number of runs; `items`, the same
+ * of the items limit, null when the call did not touch it, its `limit` null once removed; the hosts the set drained, the starts that drain refused, those it put back to be
  * prepared again, the drains that failed, and the slot read after the drain. A failed host is in
  * `failures`, never in `drainedHosts`. A start still in `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
  * neither list, for that host's own drain: `undrainedHosts` lists those hosts. `slot` is null
@@ -182,8 +205,11 @@ export const setCapacityInputSchema = z.strictObject({
  */
 export const setCapacityResultSchema = z.object({
   resource: z.string(),
-  limit: z.number().int(),
+  limit: z.number().int().nullable(),
   previous: z.number().int().nullable(),
+  items: z
+    .object({ limit: z.number().int().nullable(), previous: z.number().int().nullable() })
+    .nullable(),
   drainedHosts: z.array(z.string()),
   refusedStarts: z.array(queuedStartRefusedSchema),
   retryingStarts: z.array(queuedStartRetryingSchema),
@@ -192,16 +218,29 @@ export const setCapacityResultSchema = z.object({
   undrainedHosts: z.array(z.string()),
 });
 
-/** Set how many runs a resource admits at once, in the install config, then drain. */
+/** Set how many runs a resource admits at once, or how many items may be in work there, then drain. */
 const capacitySet = operation(operatorDeclarations.capacitySet, {
   input: setCapacityInputSchema,
   result: setCapacityResultSchema,
   refusals: { set: capacityRefusals, codes: ['config_refused'] },
-  run: async (deps, { resource, limit }) => {
-    let previous: number | null;
+  run: async (deps, { resource, limit, items, clearItems }) => {
+    const itemsLimit = clearItems ? null : items;
+    // Refused before the write: the file store does not start with the key in its config.
+    if (itemsLimit !== undefined && (await loadStoreSelection()) === 'files')
+      throw new FileStoreUnsupportedError(ITEMS_LIMIT_FEATURE);
+    let before: { limit: number | null; items: number | null };
     try {
-      previous = (await loadResourceCapacities()).get(resource) ?? null;
-      await updateGlobalConfig({ concurrency: { resources: { [resource]: limit } } });
+      const config = await loadAdmissionConfig();
+      before = {
+        limit: config.resourceCapacities().get(resource) ?? null,
+        items: config.itemLimits().get(resource) ?? null,
+      };
+      await updateGlobalConfig({
+        concurrency: {
+          ...(limit === undefined ? {} : { resources: { [resource]: limit } }),
+          ...(itemsLimit === undefined ? {} : { items: { [resource]: itemsLimit } }),
+        },
+      });
     } catch (error) {
       return configRefused(error);
     }
@@ -211,8 +250,9 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
       ok: true,
       result: {
         resource,
-        limit,
-        previous,
+        limit: limit ?? null,
+        previous: limit === undefined ? null : before.limit,
+        items: itemsLimit === undefined ? null : { limit: itemsLimit, previous: before.items },
         drainedHosts: drained.hostIds,
         refusedStarts: drained.refusedStarts,
         retryingStarts: drained.retryingStarts,

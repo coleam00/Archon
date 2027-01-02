@@ -4,12 +4,14 @@
  * id its run will have and no run yet.
  */
 import { slotOf } from '@archon/workflows/capacity-wait';
-import type {
-  HeldStart,
-  ResourceStartRequestInspection,
+import {
+  itemsLimitOf,
+  type HeldStart,
+  type ResourceStartRequestInspection,
 } from '@archon/workflows/resource-start-store';
 import { listedProjectSchema, type ListedProject } from '@archon/workflows/run-fields';
 import { holdSchema, type Hold } from '@archon/workflows/schemas/hold';
+import { itemsLimitSchema, type ItemsLimit } from '@archon/workflows/schemas/items-limit';
 import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import {
   resourceSlotInspectionSchema,
@@ -23,7 +25,11 @@ import { waitLines } from './waiting-start-text';
 
 /** The store reads that say what a start waits for. */
 export type WaitingStartStoreRead =
-  'listResourceSlots' | 'listHeldStarts' | 'listHolds' | 'listUsageLimitedStarts';
+  | 'listResourceSlots'
+  | 'listHeldStarts'
+  | 'listHolds'
+  | 'listUsageLimitedStarts'
+  | 'listItemsLimitedStarts';
 type WaitingStartStore = Pick<IWorkflowStore, WaitingStartStoreRead>;
 
 const startUsageLimitSchema = z.object({
@@ -64,6 +70,8 @@ export interface QueuedStart {
    */
   runHolds: readonly Hold[];
   usageLimit: StartUsageLimit | null;
+  /** The items limit of its resource, while that holds it in its next drain; else null. */
+  itemsLimit: ItemsLimit | null;
 }
 
 const startFields = {
@@ -102,6 +110,8 @@ export const waitingStartSchema = z
       runHolds: z.array(holdSchema),
       /** The provider's usage limit that holds it; null when none does. */
       usageLimit: startUsageLimitSchema.nullable(),
+      /** The items limit of its resource, while that holds it; else null. */
+      itemsLimit: itemsLimitSchema.nullable(),
     }),
     z.object({
       ...startFields,
@@ -131,7 +141,7 @@ export type WaitingStartRead<Id extends string | null = string | null> =
   ({ kind: 'queued' } & QueuedStart) | ({ kind: 'pending' } & HeldUnpreparedStart<Id>);
 
 /**
- * Reads the holds, slots and usage limits that can keep `starts`, once for all of them, as
+ * Reads the holds, slots, usage limits and items limits that can keep `starts`, once for all of them, as
  * admission sees them now. The answer gives each of these starts with what keeps it.
  */
 export async function readWaits(
@@ -144,11 +154,12 @@ export async function readWaits(
   const held = starts.length === 0 ? [] : await store.listHeldStarts();
   const queue =
     resources.size === 0
-      ? { slots: [], holds: [], limited: [] }
+      ? { slots: [], holds: [], limited: [], itemsLimited: [] }
       : {
           slots: await store.listResourceSlots({ resources: [...resources] }),
           holds: (await store.listHolds()).holds,
           limited: await store.listUsageLimitedStarts(),
+          itemsLimited: await store.listItemsLimitedStarts(),
         };
   const holdsOn = (isIt: (start: HeldStart) => boolean): readonly Hold[] =>
     held.find(isIt)?.holds ?? [];
@@ -172,6 +183,7 @@ export async function readWaits(
         candidate => candidate.kind === 'queued' && candidate.requestId === request.id
       ),
       usageLimit: startUsageLimit(queue.limited, request.id),
+      itemsLimit: itemsLimitOf(queue.itemsLimited, request.id),
     };
   };
 }
@@ -209,7 +221,7 @@ export function waitingStartDocument<Id extends string | null>(
       holds: [...start.holds],
     };
   }
-  const { request, slot, holds, runHolds, usageLimit } = start;
+  const { request, slot, holds, runHolds, usageLimit, itemsLimit } = start;
   const { blocker } = request;
   return {
     kind: 'start',
@@ -225,5 +237,6 @@ export function waitingStartDocument<Id extends string | null>(
     holds: [...holds],
     runHolds: [...runHolds],
     usageLimit,
+    itemsLimit,
   };
 }

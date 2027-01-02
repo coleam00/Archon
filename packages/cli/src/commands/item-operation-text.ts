@@ -29,14 +29,20 @@ const START_WAITS_FOR: Record<NonNullable<StartWait['waitsFor']>, string> = {
   install_hold: 'the install hold',
   hold: 'a hold',
   run_limit: 'the run limit',
+  items_limit: 'the items limit',
 };
 type StartWait = Extract<ItemWaitsOn, { on: 'start' }>;
 
 /** A start on the item that has not begun, and what it is known to wait for. */
-function waitingStartText({ state, id, workflow, ahead, waitsFor }: StartWait): string {
+function waitingStartText(start: StartWait): string {
+  const { state, id, workflow, ahead, waitsFor, itemsLimit } = start;
   const behind = ahead === undefined || ahead === 0 ? '' : `, ${String(ahead)} ahead`;
   const on = waitsFor === undefined ? '' : `, waits for ${START_WAITS_FOR[waitsFor]}`;
-  return `${state} start of ${workflow ?? '(workflow unreadable)'} ${id}${behind}${on}`;
+  const number =
+    itemsLimit === undefined
+      ? ''
+      : ` (${String(itemsLimit.inWork)} of ${String(itemsLimit.limit)} items in work)`;
+  return `${state} start of ${workflow ?? '(workflow unreadable)'} ${id}${behind}${on}${number}`;
 }
 
 /** One thing an item waits on, with the ref or id a next command takes. */

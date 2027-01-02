@@ -65,6 +65,8 @@ export const concurrencyConfigSchema = z
     providers: z.record(z.string(), positiveInt),
     /** Capacity per resource name; wins over a capacity a start declares. */
     resources: z.record(z.string(), positiveInt),
+    /** Items that may be in work at the same time, per resource name. */
+    items: z.record(z.string(), positiveInt),
     /** Run trees the install executes at once. */
     runs: positiveInt,
   })

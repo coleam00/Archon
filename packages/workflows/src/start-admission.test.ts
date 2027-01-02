@@ -1,11 +1,18 @@
 import { expect, test } from 'bun:test';
 import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
 import { itemHoldKey } from './item-hold';
+import { observesItemMetadata } from './schemas/item-role';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
-import { decideStart, resumeRunHolder, storedBlocker, type StartFacts } from './start-admission';
+import {
+  decideStart,
+  heldRequestStatus,
+  resumeRunHolder,
+  storedBlocker,
+  type StartFacts,
+} from './start-admission';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -194,4 +201,58 @@ test('a waiting run is kept out by an earlier one only when that leaves it no ro
   expect(holder(1, ['h'], b)).toEqual({ kind: 'run', id: 'h' });
   // It never gave its own slot back.
   expect(holder(1, ['b'], b)).toBeNull();
+});
+
+test('the items limit holds only a start that would begin one item more', () => {
+  const inWork = new Map([['counted', 'counted-run']]);
+  const slot: ResourceSlotOccupancy = {
+    capacity: 1,
+    reusableCheckouts: [],
+    holders: [],
+    waiters: [],
+    queue: [],
+    heldCheckouts: new Map(),
+    foreignHeldCheckouts: new Map(),
+    heldItems: new Map(),
+    usageLimits: NO_USAGE_LIMITS,
+    itemsInWork: { limit: 1, items: inWork },
+  };
+  const begin = (itemId: string | null, rank: QueueRank = 'new', metadata = {}) => {
+    const start = launch('start', { kind: 'worktree' });
+    Object.assign(start.run.metadata, metadata);
+    const resource = { slot, launch: start, hostId: 'host', itemId, rank: queueRankNumber(rank) };
+    return decideStart({ resource });
+  };
+  const held = begin('other');
+  expect(held).toEqual({
+    holds: 'items-limit',
+    itemsLimit: { limit: 1, inWork: 1 },
+    runs: ['counted-run'],
+  });
+  // An order is never dropped for the work of other items.
+  expect(held && heldRequestStatus(held, 'skip')).toBe('queued');
+  expect(storedBlocker(held)).toEqual({ kind: 'run', id: 'counted-run' });
+
+  expect(begin('other', 'priority')).toBeNull();
+  expect(begin('other', 'underway')).toBeNull();
+  expect(begin('counted')).toBeNull();
+  expect(begin(null)).toBeNull();
+  expect(begin('other', 'new', observesItemMetadata({ observes: true }))).toBeNull();
+
+  // Held at the head of the queue, it keeps back neither a later start nor a failed run's resume.
+  slot.queue = [
+    {
+      id: 'waiting',
+      hostId: 'host',
+      itemId: 'other',
+      rank: queueRankNumber('new'),
+      launch: launch('waiting', { kind: 'worktree' }),
+    },
+  ];
+  const resume = { slot, run: { id: 'failed', status: 'failed' as const, metadata: {} } };
+  expect(begin(null)).toBeNull();
+  expect(decideStart({ resume })).toBeNull();
+  inWork.clear();
+  expect(begin(null)).toMatchObject({ holds: 'turn', id: 'waiting' });
+  expect(decideStart({ resume })).toMatchObject({ holds: 'slot', id: 'waiting' });
 });

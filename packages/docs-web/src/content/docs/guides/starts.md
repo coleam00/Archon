@@ -147,14 +147,15 @@ The limit comes from the first of these that is set:
 
 Removing `capacity` from a rule therefore does not lower the limit. Set the new number. Lowering a limit ends no run; it only keeps new ones out until enough have finished.
 
-Two things can keep a start waiting while a slot is free:
+Three things can keep a start waiting while a slot is free:
 
 - **The item.** Only one run of a workflow works on an item at a time, also while that run is paused.
 - **The checkout.** Two runs that change files never share a worktree.
+- **The items limit.** When one is set on the resource and is full, a [new item](/reference/capacity/#limit-the-items-in-work) waits.
 
 A run that pauses at a question, a time or an event gives its slot back and keeps its item and checkout. When it is ready again, it takes a slot before queued new starts. `archon capacity list` shows such runs as waiting to continue. A container run and a parent waiting for a sub-run ([useful around a question](/guides/waits/#keep-others-out-while-an-operator-decides)) keep their slot while they are paused, and so does a run you paused with `workflow pause`.
 
-`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that waits only for a provider's usage limit is kept under both.
+`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that waits only for a provider's usage limit, or for the [items limit](/reference/capacity/#limit-the-items-in-work), is kept under both.
 
 Queued starts on an item with priority go first, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To give an item priority: `archon item priority-set --project <project> --item <key>`.
 

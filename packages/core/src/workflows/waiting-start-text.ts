@@ -8,8 +8,10 @@
  * How a full slot, its holders and their run holds are worded is shared with a paused run that
  * waits for one (`capacity-wait-text` in the CLI).
  */
+import { shellQuote } from '@archon/paths/shell-word';
 import { fullSlotRuns } from '@archon/workflows/capacity-wait';
 import { describeHold, withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import { describeItemsLimit } from '@archon/workflows/schemas/items-limit';
 import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import type { HeldUnpreparedStart, QueuedStart, WaitingStartRead } from './waiting-start-read';
@@ -27,12 +29,17 @@ export function fullSlotLines(slot: ResourceSlotInspection | null): string[] {
 }
 
 /**
- * What it queued behind, unless the full slot's holders already name it: a run that holds its
+ * What it queued behind, unless the full slot's holders already name it or the items limit is what
+ * holds it: a run that holds its
  * checkout or item or fills the run limit, or a start ahead. An ended run is named too: whether
  * it still keeps anything is admission's to decide (`holdsCheckout`), not this text's.
  */
-function queuedBehindLines({ request, slot }: QueuedStart): string[] {
+function queuedBehindLines({ request, slot, itemsLimit }: QueuedStart): string[] {
   const { blocker, blockerRunStatus } = request;
+  if (itemsLimit !== null)
+    return [
+      `Waiting for ${describeItemsLimit(itemsLimit, request.resource)}. It starts once one of them ends or comes to rest; archon capacity list --resource ${shellQuote(request.resource)} names them.`,
+    ];
   if (blocker === null || fullSlotRuns(slot).includes(blocker.id)) return [];
   if (blocker.kind === 'request') return [`It queued behind queued start ${blocker.id}.`];
   const status = blockerRunStatus === null ? '' : `, which is ${blockerRunStatus}`;
