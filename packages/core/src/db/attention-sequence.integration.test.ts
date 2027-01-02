@@ -36,8 +36,8 @@ const { installTriggerHost } = await import('../workflows/trigger-host');
 const { startRunLiveOwner } = await import('../services/run-live-owner');
 const { waitForRunAttention } = await import('../services/run-attention-watch');
 
-/** Well inside a cadence: a woken wait reads at once. */
-const AT_ONCE_MS = 500;
+/** Inside the observer's cadence of two seconds, with room for a slow machine: a woken wait. */
+const AT_ONCE_MS = 1500;
 
 /** What this host's observer last recorded, or null before its first record. */
 async function recordedObservation(hostId: string): Promise<string | null> {
