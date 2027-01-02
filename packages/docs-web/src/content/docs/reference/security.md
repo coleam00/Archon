@@ -15,7 +15,7 @@ An agent in a run can read, write and execute whatever your operating system use
 
 - **A worktree is not a sandbox.** It separates files, so that runs do not overwrite each other. Commands still run on your machine, with its network and logins.
 - **A tool list is not a sandbox either.** `allowed_tools` and `denied_tools` remove tools. An agent that keeps a shell can still reach the network and any file. On Pi they do not cover the tools of extensions.
-- **Real limits:** Claude's own `sandbox:` option on a node, or a machine or user account of its own for Archon.
+- **Real limits:** a machine or user account of its own for Archon. Claude's own `sandbox:` option on a node limits less: it confines the shell commands Claude runs, not its Read, Edit and Write tools, and not `bash:` or `script:` steps. Without `allowUnsandboxedCommands: false`, a command it blocks can run again outside it, with no prompt, since Archon runs Claude without permission prompts. See [Claude's sandboxing](https://code.claude.com/docs/en/sandboxing).
 - **A [container run](/guides/container-isolation/)** of a folder project keeps a well-behaved agent's changes out of your files. It is not always a limit for a hostile one, and on a Mac it can [reach an Archon server without web login](/guides/container-isolation/#what-it-does-not-protect-against).
 
 Before you run a workflow on a repository you do not trust, read what it brings along: `.archon/`, `.claude/` (its settings can define hooks), `.codex/`, `.pi/`, and the setup commands in its config. All of it runs as you. So does a plugin or pack you install.

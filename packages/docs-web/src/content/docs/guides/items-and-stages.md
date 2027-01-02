@@ -35,7 +35,7 @@ An item is a key in a project, such as `issue-42`. Archon gives the key no meani
 archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42
 ```
 
-Every run that a rule starts from there on stays on that item. Only one run of a workflow works on an item at a time.
+Every run a rule starts from there stays on that item. Only one run of a workflow works on an item at once.
 
 ```bash
 archon item list --project my-app                    # where each open item stands
@@ -46,14 +46,14 @@ archon item get --project my-app --item issue-42     # one item: runs, questions
 |---|---|
 | `running`, `queued` | A run is at work, or a start waits for its slot |
 | `waiting` | It waits for an answer, an event, or an item it depends on |
-| `failed` | Its last run failed |
+| `failed` | Attention lists a failed run of it |
 | `stopped` | Nothing moves it. Someone must decide what is next |
 | `done` | Its change merged, an outcome finished it, or all its parts are done |
-| `resting` | An operator ended it, or its work goes on in its parts |
+| `resting` | An operator ended it or abandoned its failure, or its work goes on in parts |
 
-`archon workflow items` lists the items of the last 30 days with all that happened on them. `item list` leaves out `done` and `resting` unless you pass `--state`, and shows priority, the item's own or its work order's.
+`archon workflow items` lists the items of the last 30 days with all that happened. `item list` leaves out `done` and `resting` unless you pass `--state`, and shows priority, the item's own or its work order's.
 
-These reads and `archon workflow runs` name the item's pull request: its address and number, and whether Archon recorded its merge. They never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
+These reads and `archon workflow runs` name the item's pull request: address, number, and whether Archon recorded its merge. They never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
 
 ## A stage ends with an outcome
 

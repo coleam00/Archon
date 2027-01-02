@@ -42,7 +42,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Pending, prepared again at a time | Its preparation failed without a known reason. The start says what failed, and when it is prepared again | Nothing: [Archon tries it again](#a-start-whose-preparation-failed) |
 | Queued for the items limit | As many items are in work on its resource as it allows | It can start once the number in work is below the limit: items end, or come to rest. `archon capacity list` [names them](/reference/capacity/#limit-the-items-in-work) |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
-| Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
+| Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire again, with a new delivery id if the first had one. An event's start goes [by hand or as a new event](#retry-a-refused-start). Or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
 | Admitted, but nothing runs it | The process that should run it died | Check that the process is gone, then `archon start execute <start-id> --host <host-id>` |
 | Nothing recorded | No watcher runs, the label was there before the first read, someone not in `labellers` added it, or no rule matched | `archon event list`, then [event sources](/guides/event-sources/) or [triggers](/guides/triggers/) |
