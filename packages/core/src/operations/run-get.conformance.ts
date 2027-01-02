@@ -130,6 +130,23 @@ export function runGetConformance(host: ConformanceHost): void {
       return item;
     }
 
+    test('a run shows which steps an operator asked to do again, why, and who asked', async () => {
+      const id = await failed();
+      const request = {
+        steps: ['checks'],
+        reason: 'CI was flaky',
+        requested: {
+          at: ago(1),
+          via: 'cli',
+          by: { declared: 'ops' },
+          byProof: 'declared' as const,
+          fromRun: null,
+        },
+      };
+      await host.store.resumeWorkflowRun(id, undefined, undefined, { request, steps: [] });
+      expect((await get(id)).reruns).toEqual([request]);
+    });
+
     test('a failed run names the step it failed at, why, and the steps it never reached', async () => {
       const read = await get(await failed({ metadata: { inputs: { issue: '12' } } }));
       expect(read).toMatchObject({

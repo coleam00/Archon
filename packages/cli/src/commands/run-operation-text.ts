@@ -12,10 +12,10 @@ import type {
   RunCancelRefusal,
   RunPauseRefusal,
   RunPauseRequested,
-  RunResumed,
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunResumed } from '@archon/core/operations/run-resume-contract';
 import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
 import type { RunSteered, RunSteerRefusal } from '@archon/core/operations/run-steer-operation';
 import type {

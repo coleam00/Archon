@@ -382,6 +382,9 @@ const EVENT_MAPPERS = {
   workflow_resumed: workflowLifecycle(data =>
     readString(data, 'error') ? 'Workflow resumed (prior error cleared)' : 'Workflow resumed'
   ),
+  // Rendered as `text`, NOT `system`: it explains why finished steps ran a second time.
+  workflow_rerun_requested: (raw, base): RunEvent =>
+    textEvent(base, `Doing again: ${raw.rerun_text ?? 'finished steps'}`),
   operator_paused: workflowLifecycle(() => 'Paused by an operator'),
   container_created: containerEvent('Container created'),
   container_stopped: containerEvent('Container stopped (paused)'),

@@ -512,9 +512,9 @@ export function createTransactionView(
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);
     },
-    resumeWorkflowRun: async (id, cursor, use) => {
+    resumeWorkflowRun: async (id, cursor, use, rerun) => {
       const build = await archonBuild();
-      return resumeRun(resumableRun(id, cursor), build, record, use?.workingPath);
+      return resumeRun(resumableRun(id, cursor), build, record, use?.workingPath, rerun);
     },
     setToolCallAttention: async (id, streamId, calls) => {
       const snapshot = toolCallAttentionArraySchema.parse(calls);

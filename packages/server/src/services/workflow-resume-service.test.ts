@@ -569,11 +569,17 @@ describe('workflow continuation scanner', () => {
 
     expect(mockResumeWorkflow).toHaveBeenCalledWith(selected.id);
     expect(mockResolveRunWorkflow.mock.calls[0]?.[1]).toBe(refreshed);
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
-      mutatesCheckout: true,
-      workingPath: REFRESHED_WORKTREE,
-      spellings: [REFRESHED_WORKTREE],
-    });
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(
+      expect.anything(),
+      refreshed,
+      undefined,
+      {
+        mutatesCheckout: true,
+        workingPath: REFRESHED_WORKTREE,
+        spellings: [REFRESHED_WORKTREE],
+      },
+      undefined
+    );
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');
