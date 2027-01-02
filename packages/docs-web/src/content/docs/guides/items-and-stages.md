@@ -46,10 +46,10 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 |---|---|
 | `running`, `queued` | A run is at work, or a start waits for its slot |
 | `waiting` | It waits for an answer, an event, or an item it depends on |
-| `failed` | Its last run failed |
+| `failed` | Attention lists a failed run of it, which a later run may have followed ([when that closes](/getting-started/operate/#when-a-failure-on-an-item-closes)) |
 | `stopped` | Nothing moves it. Someone must decide what is next |
 | `done` | Its change merged, an outcome finished it, or all its parts are done |
-| `resting` | An operator ended it, or its work goes on in its parts |
+| `resting` | Nothing runs, waits or is listed for it: an operator ended it or abandoned its failure, or its work goes on in its parts |
 
 `archon workflow items` lists the items of the last 30 days with all that happened on them. `item list` leaves out `done` and `resting` unless you ask for them with `--state`.
 

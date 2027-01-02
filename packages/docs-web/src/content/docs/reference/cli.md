@@ -44,7 +44,7 @@ The exit code says what happened:
 
 - This holds for every command, with two exceptions: [`state`](/reference/state/) and [`forge`](/reference/forge/) print answers of their own when a call does not work, and give 2 a meaning of their own.
 - `--help` lists each `code` with its meaning. Some refusals carry more fields, such as `candidates` when a project's name is not unique. Some commands also print fields beside `refusal`, such as the `runId` you passed.
-- The exit code is the same without `--json`.
+- The exit code is the same without `--json`, except for `workflow run`: with `--json`, as with `--no-follow`, it exits 0 once the start is recorded, whatever the run does later. `archon workflow wait <run-id>` gives the run's result.
 - A word or a flag that the command does not read is refused before the command does anything, with exit 1. This holds for `state` and `forge` too.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
 - `archon doctor` also checks the folder you are in. `archon home doctor` is what a remote agent reads with `installHealth`: it marks the checks of a folder `not_checked`.

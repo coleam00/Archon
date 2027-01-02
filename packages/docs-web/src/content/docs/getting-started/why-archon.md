@@ -23,7 +23,7 @@ A coding agent may skip the plan or the tests. Archon puts the process in a file
 - A **start** is one piece of work that is owed. It is admitted, waits, or is refused with a reason.
 - A **rule** says "when X happens, start Y on Z": on a timer, on a label, or when another run ends. Commands and files call it a *trigger* or a *binding*. A **hold** keeps starts back.
 - **Attention** is the list of everything that needs you: a question from a run, a stopped item, a refused start.
-- A **pack** is a set of workflows that belong together, installed from GitHub.
+- A **pack** is a set of workflows that belong together, installed from GitHub or from a folder on this machine.
 - An **operator** is whoever runs Archon: you, or an agent acting for you.
 - A **forge** is where the code lives, such as GitHub. Archon reaches it through a plugin.
 

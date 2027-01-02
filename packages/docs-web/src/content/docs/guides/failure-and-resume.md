@@ -75,7 +75,7 @@ git branch -D archon/recovered/<run>-<node>-<id>   # delete it
 
 Archon never pushes or deletes such a branch. It can hold files that were not committed before, so look before you push one.
 
-A branch the interrupted try made itself stays too. In a worktree Archon made for the run and that no other run uses, the next try is told the names of the local branches that appeared since the first try started, so it can look at one before it reuses the name. Worktrees share branches and Archon cannot tell who made one, so it neither moves nor deletes them.
+A branch the interrupted try made itself stays too. In a worktree Archon made for the run and that no other run uses, the next try is told the names of the local branches that appeared since the first try started, except one checked out in another worktree, so it can look at one before it reuses the name. Worktrees share branches and Archon cannot tell who made one, so it neither moves nor deletes them.
 
 The checkout stays as the interrupted try left it, and the same places say why, when:
 
