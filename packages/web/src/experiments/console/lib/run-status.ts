@@ -49,9 +49,30 @@ export function workflowEnding(
 }
 
 /**
- * The label every surface uses to name the state of a run it has read. A sub-run listed on its
- * parent's page (`StepSubRuns`) is not read: only its stored status is known, so it shows the plain
- * `statusLabel`, and its own page can say more.
+ * What a run's label is made from. An item read lists a run with fewer of these facts than a
+ * `Run` has (`itemRunState`); the label then says only what the facts it has support.
+ */
+export type RunStateFacts = Pick<Run, 'status'> &
+  Partial<
+    Pick<
+      Run,
+      | 'stopReason'
+      | 'cancelledByNode'
+      | 'waitingToStart'
+      | 'awaitingExecution'
+      | 'ownerObservation'
+      | 'quietElsewhere'
+      | 'toolCallAttention'
+      | 'stopping'
+      | 'attention'
+      | 'wait'
+    >
+  > & { operatorPause?: Pick<NonNullable<Run['operatorPause']>, 'state'> | null };
+
+/**
+ * The label every surface uses to name the state of a run it has read, one an item read lists
+ * included. A sub-run listed on its parent's page (`StepSubRuns`) is not read: only its stored
+ * status is known, so it shows the plain `statusLabel`, and its own page can say more.
  *
  * A run a signal stopped is labelled `Interrupted` rather than `Failed` (#3479): it did
  * not break, and it is still resumable, so `Failed` sends the operator hunting for a bug
@@ -67,11 +88,11 @@ export function workflowEnding(
  * to be byte-identical to be correct.
  *
  * Because this is the ONE label function, a new label is added here and nowhere else: a
- * surface that shows a `Run` calls it and keeps no words of its own. One that needs to know
+ * surface that shows a run calls it and keeps no words of its own. One that needs to know
  * whether the label is only the plain status compares it with `statusLabel[run.status]`
  * and never names a particular label.
  */
-export function runStatusLabel(run: Run): string {
+export function runStatusLabel(run: RunStateFacts): string {
   if (run.status === 'running') return runningStatusLabel(run);
   if (run.status === 'failed') {
     const stopReason = run.stopReason;
@@ -82,7 +103,7 @@ export function runStatusLabel(run: Run): string {
   return run.status === 'paused' ? pausedStatusLabel(run) : statusLabel[run.status];
 }
 
-function pausedStatusLabel(run: Run): string {
+function pausedStatusLabel(run: RunStateFacts): string {
   if (run.stopping === true)
     return run.ownerObservation === 'unreachable'
       ? 'Paused · owner not answering'
@@ -148,7 +169,7 @@ export function runTone(
 
 // An owner that is gone outranks a requested stop or pause, because no process is left to carry
 // it out. A stop outranks a stall it ends, and a stall an unknown owner and a requested pause.
-function runningStatusLabel(run: Run): string {
+function runningStatusLabel(run: RunStateFacts): string {
   if (run.waitingToStart === true) return isBeingSetUp(run) ? 'Being set up' : statusLabel.pending;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.stopping === true) return 'Running · stopping';

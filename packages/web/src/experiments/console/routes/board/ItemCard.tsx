@@ -30,6 +30,7 @@ import {
   howItEnded,
   needsDecision,
   queuedWait,
+  runLabel,
   runToOpen,
   stalledRunId,
   startHolderId,
@@ -84,7 +85,7 @@ export function ItemCard({
     stage,
     run === undefined
       ? undefined
-      : `${run.outcome === null ? run.status : words(run, run.outcome)} · ${relativeTime(run.completedAt ?? run.startedAt)}`,
+      : `${run.outcome === null ? runLabel(run) : words(run, run.outcome)} · ${relativeTime(run.completedAt ?? run.startedAt)}`,
     changeSizeText(read),
     read.merged === null ? undefined : 'merged',
   ].filter(part => part !== undefined);

@@ -522,7 +522,7 @@ test("a card in a column of several stages names its stage by the pack's label, 
   const column = page.querySelector('[data-stage="Plan and build"]');
   const meta = column?.querySelector('[data-item="issue-1"] [data-card-meta]')?.textContent;
   // The label is display only: the column keeps its key, and the meta line's status follows.
-  expect(meta).toMatch(/^Build · running · /);
+  expect(meta).toMatch(/^Build · Running · /);
   expect(meta).not.toContain('stage-build');
 });
 

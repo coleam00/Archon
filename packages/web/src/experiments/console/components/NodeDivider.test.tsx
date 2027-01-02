@@ -15,7 +15,7 @@ const render = (
       <NodeDivider
         nodeId="fan"
         nodeName="fan"
-        status="completed"
+        look="completed"
         durationMs={null}
         timestamp="2026-10-02T10:00:00.000Z"
         costUsd={costUsd}
@@ -97,7 +97,7 @@ describe('NodeDivider fan-out qualifier', () => {
           <NodeDivider
             nodeId="fan"
             nodeName="fan"
-            status="completed"
+            look="completed"
             durationMs={null}
             timestamp="2026-10-02T10:00:00.000Z"
             fanOutOutcome={fanOutOutcome}
@@ -137,7 +137,7 @@ describe('NodeDivider failure', () => {
         <NodeDivider
           nodeId="check"
           nodeName="check"
-          status="failed"
+          look="failed"
           durationMs={null}
           timestamp="2026-10-02T10:00:00.000Z"
           error="output did not meet its schema"

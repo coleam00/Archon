@@ -33,10 +33,12 @@ function Graph({
   nodes = [],
   loopRounds = [],
   waitingStep = null,
+  ended = false,
 }: {
   nodes?: RunNodeState[];
   loopRounds?: LoopRound[];
   waitingStep?: WaitingStep | null;
+  ended?: boolean;
 }): ReactElement {
   const [round, setRound] = useState<RoundPath | null>(null);
   const [openBoxes, setOpenBoxes] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -49,6 +51,7 @@ function Graph({
       round={round}
       onRoundChange={setRound}
       waitingStep={waitingStep}
+      ended={ended}
       openBoxes={openBoxes}
       onToggleBox={(key, open) => setOpenBoxes(boxes => new Map(boxes).set(key, open))}
       live={false}
@@ -170,4 +173,42 @@ test('a loop opens in place at its current round, and an earlier round shows its
     'rounds.pr__open · bash · failed',
     'rounds.ask · wait · completed',
   ]);
+});
+
+test('on a run that has ended, what the engine still reports as running reads as not finished', async () => {
+  set(K.runGraph('run-1', null), [
+    { ...top, id: 'plan', kind: 'prompt' },
+    { ...top, id: 'hold', kind: 'bash' },
+    { ...top, id: 'rounds', kind: 'loop_group' },
+    { ...top, id: 'rounds.fix', kind: 'prompt', loopGroup: 'rounds' },
+  ] satisfies WorkflowGraphNode[]);
+  const mounted = await mount(
+    <Graph
+      ended
+      nodes={[
+        { node_id: 'plan', state: 'completed' },
+        { node_id: 'hold', state: 'running' },
+        { node_id: 'rounds', state: 'running' },
+      ]}
+      loopRounds={[
+        {
+          loop_group_path: [{ groupId: 'rounds', iteration: 1 }],
+          nodes: [{ node_id: 'rounds.fix', state: 'running', started_at: '2026-10-05T10:00:00Z' }],
+        },
+      ]}
+    />
+  );
+  unmount = mounted.unmount;
+  const { container } = mounted;
+  const titles = (): (string | null)[] =>
+    [...container.querySelectorAll('button')].map(b => b.getAttribute('title'));
+  const closed = [
+    'plan · prompt · completed',
+    'hold · bash · not finished',
+    'rounds · loop · not finished',
+  ];
+  expect(titles()).toEqual(closed);
+  const loop = container.querySelector<HTMLButtonElement>('[data-step="rounds"]');
+  await act(async () => loop?.click());
+  expect(titles()).toEqual([...closed, 'rounds.fix · prompt · not finished']);
 });

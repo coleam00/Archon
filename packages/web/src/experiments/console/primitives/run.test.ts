@@ -675,28 +675,17 @@ test('running advisories are normalized through API metadata and disappear for t
   );
   expect(live.toolCallAttention).toEqual([call]);
   expect(runStatusLabel(live)).toBe('Running · stalled');
-  // Other activity of the run does not undo a stall: the attention list still holds it.
-  expect(runStatusLabel({ ...live, lastActivityAt: new Date(now).toISOString() })).toBe(
-    'Running · stalled'
-  );
   expect(runStatusLabel({ ...live, ownerObservation: 'unknown' })).toBe('Running · stalled');
   // The list shows a gone owner in place of the stall it left.
   expect(runStatusLabel({ ...live, ownerObservation: 'unreachable' })).toBe(
     'Running · owner not answering'
   );
   // No process is left to carry out a requested pause either.
-  const requested = {
-    by: null,
-    byProof: null,
-    via: 'cli',
-    at: new Date(now).toISOString(),
-    fromRun: null,
-  };
   expect(
     runStatusLabel({
       ...live,
       ownerObservation: 'unreachable',
-      operatorPause: { state: 'requested', requested, who: 'cli', pausedAt: null },
+      operatorPause: { state: 'requested' },
     })
   ).toBe('Running · owner not answering');
   expect(

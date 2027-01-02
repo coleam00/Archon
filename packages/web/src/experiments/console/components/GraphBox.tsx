@@ -1,16 +1,10 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { GraphStep, IncludeBox, LoopBox } from '../primitives/workflow-graph';
 import type { RoundPath } from '../primitives/event';
+import type { NodeLook } from '../lib/node-look';
 import { BOX_HEADER_H, type PlacedItem } from '../lib/graph-layout';
 import { CompactSelect } from './CompactSelect';
-import {
-  KIND_GLYPH,
-  kindWord,
-  statusBorder,
-  statusFill,
-  statusGlyphClass,
-  type NodeLook,
-} from './graph-status';
+import { KIND_GLYPH, kindWord, statusBorder, statusFill, statusGlyphClass } from './graph-status';
 
 /** A step's name inside its loop: its id without the `<loop>.` the drawn box already says. */
 export function nameInLoop({ id, loopGroup }: Pick<GraphStep, 'id' | 'loopGroup'>): string {
@@ -30,7 +24,7 @@ function roundText({ shown, limit }: LoopBox): string {
 /** An include shows no state, because the engine keeps none for one. */
 function boxLook(box: LoopBox | IncludeBox): NodeLook | null {
   if (box.waiting) return 'waiting';
-  return box.box === 'loop' ? box.node.status : null;
+  return box.box === 'loop' ? box.node.look : null;
 }
 
 /** What a box's header says. */

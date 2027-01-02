@@ -43,6 +43,7 @@ function renderLog(input: Partial<RunLogInput>, view: View = {}): string {
     round: null,
     selectedNodeId: null,
     waitingNodeId: null,
+    ended: false,
     ...input,
     knownPaths,
     showSystem,

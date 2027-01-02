@@ -17,14 +17,7 @@ import {
 } from '../lib/graph-layout';
 import { buildRunGraph } from '../lib/run-graph';
 import type { KnownPath } from '../lib/run-paths';
-import {
-  KIND_GLYPH,
-  kindWord,
-  lookOf,
-  statusBorder,
-  statusFill,
-  statusGlyphClass,
-} from './graph-status';
+import { KIND_GLYPH, kindWord, statusBorder, statusFill, statusGlyphClass } from './graph-status';
 import { GraphBox, nameInLoop } from './GraphBox';
 import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
@@ -41,6 +34,8 @@ interface RunGraphPanelProps {
   round: RoundPath | null;
   onRoundChange: (round: RoundPath | null) => void;
   waitingStep: WaitingStep | null;
+  /** The run has ended: a step the engine still reports as running is not finished. */
+  ended: boolean;
   /** The boxes the operator opened or closed, by key. */
   openBoxes: ReadonlyMap<string, boolean>;
   onToggleBox: (key: string, open: boolean) => void;
@@ -71,6 +66,7 @@ export function RunGraphPanel({
   round,
   onRoundChange,
   waitingStep,
+  ended,
   openBoxes,
   onToggleBox,
   live,
@@ -88,8 +84,8 @@ export function RunGraphPanel({
     () =>
       graphNodes === undefined
         ? null
-        : buildRunGraph({ graphNodes, nodes, loopRounds, round, waitingStep, openBoxes }),
-    [graphNodes, nodes, loopRounds, round, waitingStep, openBoxes]
+        : buildRunGraph({ graphNodes, nodes, loopRounds, round, waitingStep, ended, openBoxes }),
+    [graphNodes, nodes, loopRounds, round, waitingStep, ended, openBoxes]
   );
 
   return (
@@ -277,7 +273,7 @@ function stepTitle(
   { labelOf, plain }: Pick<GraphDrawing, 'labelOf' | 'plain'>
 ): string {
   const named = `${labelOf?.(step.id) ?? step.id} · ${kindWord(step.kind)}`;
-  return plain === true ? named : `${named} · ${lookOf(step)}`;
+  return plain === true ? named : `${named} · ${step.look}`;
 }
 
 interface GraphNodeProps {
@@ -293,7 +289,7 @@ function GraphNode({
   selected,
   drawing: { live, labelOf, detailed = false, plain = false, onStepSelect },
 }: GraphNodeProps): ReactElement {
-  const look = lookOf(step);
+  const { look } = step;
   const label = labelOf?.(step.id) ?? nameInLoop(step);
   const failed = look === 'failed';
   const dimmed = !plain && (look === 'pending' || look === 'skipped');

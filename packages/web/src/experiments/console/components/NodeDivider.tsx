@@ -9,6 +9,7 @@ import {
   formatClock,
   formatTokens,
 } from '../lib/format';
+import type { NodeLook } from '../lib/node-look';
 import { stepModelDetail } from '../lib/step-model';
 import { useStreamContext } from '../lib/stream-context';
 import type { CostScope } from '../primitives/event';
@@ -18,8 +19,8 @@ interface NodeDividerProps {
   /** `step_name` — the scroll-anchor target for the graph panel. */
   nodeId: string;
   nodeName: string;
-  /** The engine's state for the node. */
-  status: NodeRun['status'];
+  /** How the node reads (`nodeLook`). */
+  look: NodeLook;
   durationMs: number | null;
   timestamp: string;
   /** What the node's attempt ran on. */
@@ -50,8 +51,6 @@ interface NodeDividerProps {
   failureKind?: string | null;
   /** When true, surface skip reason / stop reason inline. */
   showDetail?: boolean;
-  /** The run is paused at this node; its engine state is still `running`. */
-  waiting?: boolean;
   /** The provider whose slot the running node waits for (`NodeRun.slotWait`). */
   slotWait?: string | null;
 }
@@ -114,20 +113,14 @@ function FanOutQualifier({ outcome }: { outcome: NodeRun['fanOutOutcome'] }): Re
   );
 }
 
-const STATUS_LABEL: Record<NodeDividerProps['status'], string> = {
-  pending: 'pending',
-  running: 'running',
-  completed: 'completed',
-  failed: 'failed',
-  skipped: 'skipped',
-};
-
-const STATUS_COLOR: Record<NodeDividerProps['status'], string> = {
+const LOOK_COLOR: Record<NodeLook, string> = {
   pending: 'text-text-tertiary',
   running: 'text-text-tertiary',
   completed: 'text-success',
   failed: 'text-error',
   skipped: 'text-text-tertiary',
+  waiting: 'text-warning',
+  'not finished': 'text-text-tertiary',
 };
 
 // Per-node spend, surfaced inline next to the status. Sub-cent costs keep
@@ -274,17 +267,10 @@ function ResultChips({ value }: { value: unknown }): ReactElement | null {
  *
  * The id targets a scrollIntoView from the graph panel.
  */
-/** The row's state: a paused run's wait, a wait for a provider slot, or the engine's state. */
-function statusLabel(status: NodeRun['status'], waiting: boolean, slotWait: string | null): string {
-  if (waiting) return 'waiting';
-  if (slotWait !== null) return `waiting for a ${slotWait} slot`;
-  return STATUS_LABEL[status];
-}
-
 export function NodeDivider({
   nodeId,
   nodeName,
-  status,
+  look,
   durationMs,
   timestamp,
   binding = null,
@@ -303,7 +289,6 @@ export function NodeDivider({
   error,
   failureKind,
   showDetail = false,
-  waiting = false,
   slotWait = null,
 }: NodeDividerProps): ReactElement {
   const { runStartedAt } = useStreamContext();
@@ -316,14 +301,14 @@ export function NodeDivider({
   const cost = formatNodeCost(costUsd, costScope, costPartial);
 
   const hasStopDetail =
-    status !== 'skipped' &&
+    look !== 'skipped' &&
     showDetail &&
     stopReason !== null &&
     stopReason !== undefined &&
     stopReason.length > 0;
 
   const hasSkipDetail =
-    status === 'skipped' &&
+    look === 'skipped' &&
     showDetail &&
     skipReason !== null &&
     skipReason !== undefined &&
@@ -356,10 +341,8 @@ export function NodeDivider({
           }}
           aria-hidden
         />
-        <span
-          className={`font-mono text-console-12 ${waiting ? 'text-warning' : STATUS_COLOR[status]}`}
-        >
-          {statusLabel(status, waiting, slotWait)}
+        <span className={`font-mono text-console-12 ${LOOK_COLOR[look]}`}>
+          {look === 'running' && slotWait !== null ? `waiting for a ${slotWait} slot` : look}
           {dur}
           {cost}
           {binding !== null ? <NodeModel binding={binding} /> : null}

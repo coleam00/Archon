@@ -29,6 +29,7 @@ import {
   type RunProviderEvents,
 } from './provider-events';
 import { toUtcMs } from './format';
+import { nodeLook, type NodeLook } from './node-look';
 import { narrowToRound } from './run-log-round';
 import type { SubRun } from '../skills/runs';
 import { stripWorktreeCd, type KnownPath } from './run-paths';
@@ -277,8 +278,8 @@ export interface LogSection {
   stepName: string;
   /** The engine's node; null for a step that recorded events under no node of that id. */
   node: NodeRun | null;
-  /** The run is paused at this node; the engine still reports it as running. */
-  waiting: boolean;
+  /** How the node reads (`nodeLook`); null when `node` is. */
+  look: NodeLook | null;
   turns: Turn[];
   toolCallCount: number;
   /** A call of this node starts with `cd <worktree> && `. */
@@ -337,6 +338,8 @@ export interface RunLogInput {
   showSystem: boolean;
   /** The node a paused run waits at. */
   waitingNodeId: string | null;
+  /** The run has ended. */
+  ended: boolean;
 }
 
 /** A node with nothing worth a section of its own: no sub-runs, and skipped or done in under 5 s. */
@@ -400,7 +403,13 @@ function section(
     key: `n:${stepName}`,
     stepName,
     node,
-    waiting: node !== null && node.nodeId === input.waitingNodeId && node.status === 'running',
+    look:
+      node === null
+        ? null
+        : nodeLook(node.status, {
+            waiting: node.nodeId === input.waitingNodeId && node.status === 'running',
+            ended: input.ended,
+          }),
     turns,
     toolCallCount,
     inWorktree,

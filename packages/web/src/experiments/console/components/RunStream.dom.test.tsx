@@ -105,6 +105,7 @@ const input: Omit<RunLogInput, 'filter'> = {
   selectedNodeId: null,
   showSystem: false,
   waitingNodeId: null,
+  ended: true,
 };
 
 async function mountLog(filter: LogFilter): Promise<HTMLElement> {

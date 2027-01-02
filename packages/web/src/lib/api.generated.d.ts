@@ -19931,6 +19931,24 @@ export interface components {
         nodeId: string;
         reason: string;
       } | null;
+      stopReason?: {
+        /** @enum {string} */
+        reason:
+          | 'no_nodes_completed'
+          | 'node_error'
+          | 'unhandled_error'
+          | 'evidence_missing'
+          | 'budget_refused'
+          | 'source_unavailable'
+          | 'not_finalized'
+          | 'process_terminated'
+          | 'launch_failed'
+          | 'run_not_created'
+          | 'outcome_unknown'
+          | 'checkout_off_branch';
+        /** @enum {string} */
+        signal?: 'SIGINT' | 'SIGTERM';
+      };
       project: {
         id: string;
         name: string;
@@ -21992,6 +22010,24 @@ export interface components {
         nodeId: string;
         reason: string;
       } | null;
+      stopReason?: {
+        /** @enum {string} */
+        reason:
+          | 'no_nodes_completed'
+          | 'node_error'
+          | 'unhandled_error'
+          | 'evidence_missing'
+          | 'budget_refused'
+          | 'source_unavailable'
+          | 'not_finalized'
+          | 'process_terminated'
+          | 'launch_failed'
+          | 'run_not_created'
+          | 'outcome_unknown'
+          | 'checkout_off_branch';
+        /** @enum {string} */
+        signal?: 'SIGINT' | 'SIGTERM';
+      };
       project: {
         id: string;
         name: string;
@@ -22202,6 +22238,24 @@ export interface components {
         nodeId: string;
         reason: string;
       } | null;
+      stopReason?: {
+        /** @enum {string} */
+        reason:
+          | 'no_nodes_completed'
+          | 'node_error'
+          | 'unhandled_error'
+          | 'evidence_missing'
+          | 'budget_refused'
+          | 'source_unavailable'
+          | 'not_finalized'
+          | 'process_terminated'
+          | 'launch_failed'
+          | 'run_not_created'
+          | 'outcome_unknown'
+          | 'checkout_off_branch';
+        /** @enum {string} */
+        signal?: 'SIGINT' | 'SIGTERM';
+      };
       project: {
         id: string;
         name: string;
@@ -23627,6 +23681,24 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+        stopReason?: {
+          /** @enum {string} */
+          reason:
+            | 'no_nodes_completed'
+            | 'node_error'
+            | 'unhandled_error'
+            | 'evidence_missing'
+            | 'budget_refused'
+            | 'source_unavailable'
+            | 'not_finalized'
+            | 'process_terminated'
+            | 'launch_failed'
+            | 'run_not_created'
+            | 'outcome_unknown'
+            | 'checkout_off_branch';
+          /** @enum {string} */
+          signal?: 'SIGINT' | 'SIGTERM';
+        };
       } | null;
       /** @description The item's current pull request, as Archon recorded it; a later run on the item may have opened it. `number` is null when none was recorded with it. `merged: false` means that no merge of it is recorded: the forge was not asked. Null when no pull request is recorded for the item. */
       pullRequest: {
@@ -27297,6 +27369,24 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+        stopReason?: {
+          /** @enum {string} */
+          reason:
+            | 'no_nodes_completed'
+            | 'node_error'
+            | 'unhandled_error'
+            | 'evidence_missing'
+            | 'budget_refused'
+            | 'source_unavailable'
+            | 'not_finalized'
+            | 'process_terminated'
+            | 'launch_failed'
+            | 'run_not_created'
+            | 'outcome_unknown'
+            | 'checkout_off_branch';
+          /** @enum {string} */
+          signal?: 'SIGINT' | 'SIGTERM';
+        };
         observes: boolean;
         cause:
           | {
@@ -28536,6 +28626,24 @@ export interface components {
           nodeId: string;
           reason: string;
         } | null;
+        stopReason?: {
+          /** @enum {string} */
+          reason:
+            | 'no_nodes_completed'
+            | 'node_error'
+            | 'unhandled_error'
+            | 'evidence_missing'
+            | 'budget_refused'
+            | 'source_unavailable'
+            | 'not_finalized'
+            | 'process_terminated'
+            | 'launch_failed'
+            | 'run_not_created'
+            | 'outcome_unknown'
+            | 'checkout_off_branch';
+          /** @enum {string} */
+          signal?: 'SIGINT' | 'SIGTERM';
+        };
         observes: boolean;
         cause:
           | {

@@ -121,8 +121,7 @@ function WorkflowGraph({
       dependsOn: node.dependsOn,
       kind: node.kind,
       loopGroup: node.loopGroup,
-      status: lit.has(node.id) ? 'running' : 'pending',
-      waiting: false,
+      look: lit.has(node.id) ? 'running' : 'pending',
       round: null,
     }));
   }, [stage, litKey]);
