@@ -40,7 +40,7 @@ import {
 import { outcomeValues } from '@archon/workflows/completed-outcome';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { maskedAcceptance } from '@archon/workflows/schemas/binding-refusal';
+import { maskedAcceptance, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import {
   type StartRefusalReason,
@@ -65,11 +65,9 @@ import { readItemAnswers, type ItemAnswers } from './item-answers';
 export {
   getTriggersPath,
   type OnBindingFile,
-  type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
   readOnBindings,
-  readTriggerFileHosts,
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
@@ -721,7 +719,7 @@ function startRefusal(
   if (checkout && 'refused' in checkout)
     return {
       reason: 'checkout_refused',
-      detail: `Checkout: ${checkout.refused}`,
+      detail: checkout.refused,
       mapped: mapped.inputs,
     };
   return undefined;
@@ -770,13 +768,16 @@ export function refusedAcceptance(
 
 /**
  * Why the hand-off refused `candidate`'s start. An input the binding maps that names nothing
- * is the binding's own fault: the file that made this start, why, and its fix (`binding`).
+ * is the binding's own fault: the file that made this start, why, and its fix (`binding`). Any
+ * other refusal records what failed as its `problem`. Never both: each says the same `detail`.
  */
 function handoffRefusal(candidate: OnBinding, reason: StartRefusalReason, detail: string) {
   return {
     workflow: candidate.binding.launch.workflowName,
     reason,
-    ...(reason === 'inputs_unmapped' ? { binding: bindingReport(candidate, detail) } : {}),
+    ...(reason === 'inputs_unmapped'
+      ? { binding: bindingReport(candidate, detail) }
+      : { problem: storedProblem(detail) }),
   };
 }
 

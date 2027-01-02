@@ -170,7 +170,7 @@ async function retryRecordedStart(
       refusedAcceptance(
         file,
         retry,
-        { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
+        { reason: 'checkout_refused', detail: checkout.refused },
         intent.eventInputs
       ),
       false

@@ -1,11 +1,9 @@
 /**
- * The operator operations as CLI commands. Each command parses its input flags, or the
- * operation's JSON input from `--data-file <path|->`, into the operation's input schema, calls
- * the operation every surface calls, and prints its result or its typed refusal. This module
- * owns only the transport: flags (a relative path flag resolved against the working directory),
- * the JSON envelope, the exit code of a refusal, and the host's own part (`OperationHost`): an
- * input default from where it runs. How each result reads as text is `OPERATOR_TEXT`'s, which has
- * every operation.
+ * The operator operations as CLI commands. Each command reads the operation's input
+ * (`./operation-input`), calls the operation every surface calls, and prints its result or its
+ * typed refusal. This module owns only the transport: the JSON envelope, the exit code of a
+ * refusal, and the host's own part (`OperationHost`): an input default from where it runs. How
+ * each result reads as text is `OPERATOR_TEXT`'s, which has every operation.
  */
 import { resolve } from 'node:path';
 import { bundledSourcePlugins } from '@archon/adapters/sources/bundled';
@@ -16,6 +14,7 @@ import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-re
 import * as envVars from '@archon/core/db/env-vars';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
+import { remoteWithoutSshPort } from '@archon/core/services/project-follow';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
@@ -29,9 +28,7 @@ import {
 import {
   depsOf,
   invokeOperation,
-  parseOperationInput,
   type AnyOperation,
-  type CliInputFlag,
   type InputOf,
   type OperationTable,
   type PermissionDeps,
@@ -64,13 +61,10 @@ import type { IWorkflowStore } from '@archon/workflows/store';
 import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calling-node';
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
-import { pairsValue, wholeNumber } from '../utils/command-flags';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
-import { fileText, readDataFile, UsageError } from '../utils/data-file';
+import { UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
 import { writeJsonLine } from '../utils/stdout';
-import { inputFlagName } from '../args';
-import { inputFlagSpec, missingFlags, operationUsage } from '../routes/operator-operations';
 import { operationExit, type CliExit, type OperationExit } from '../utils/exit-codes';
 import { printRefusal, type RefusalPrint } from '../utils/print-refusal';
 import {
@@ -103,7 +97,7 @@ import { ITEM_RECORD_OPERATION_TEXT } from './item-record-operation-text';
 import { ITEM_END_OPERATION_TEXT } from './item-end-operation-text';
 import { LINK_OPERATION_TEXT } from './link-operation-text';
 import { NODE_SESSION_OPERATION_TEXT } from './node-session-operation-text';
-import { withSecret } from './operation-secret';
+import { readInput } from './operation-input';
 import { refusalInFlagWords } from './refusal-in-flag-words';
 import { RULING_OPERATION_TEXT } from './ruling-operation-text';
 import { LANDING_OPERATION_TEXT } from './landing-operation-text';
@@ -232,86 +226,6 @@ export const OPERATOR_TEXT: Omit<OperationTexts<OperatorOperations>, 'runGet'> =
 
 const string = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
-
-/**
- * A flag's value as its input key takes it: a path flag's relative path resolved against
- * `cwd` (one starting with `~` is left for the operation to expand), and an integer flag's
- * text as a whole number, whose range is the operation's input schema's to say.
- */
-function flagValue(key: string, input: CliInputFlag, value: unknown, cwd: string): unknown {
-  if (typeof value !== 'string') return value;
-  if (input.kind === 'path') return value.startsWith('~') ? value : resolve(cwd, value);
-  return input.kind === 'integer' ? wholeNumber(inputFlagSpec(key, input), value) : value;
-}
-
-/** A document flag's file, read as YAML (JSON is YAML too); an empty file is an empty one. */
-async function documentValue(flag: string, path: string, cwd: string): Promise<unknown> {
-  const text = await fileText(path, cwd, `--${flag}`);
-  try {
-    return Bun.YAML.parse(text) ?? {};
-  } catch (error) {
-    throw new UsageError(`--${flag} is not YAML or JSON: ${(error as Error).message}`);
-  }
-}
-
-/** The value of input `key` from its flags, or undefined when none of them is given. */
-async function inputValue(
-  key: string,
-  input: CliInputFlag,
-  flags: OperationFlags,
-  cwd: string
-): Promise<unknown> {
-  const flag = inputFlagName(key, input);
-  const value = flags[flag];
-  const files = input.files !== undefined ? flags[input.files.flag] : undefined;
-  if (value === undefined && files === undefined) return undefined;
-  if (input.kind === 'pairs') return pairsValue(input, flag, value, files, cwd);
-  if (input.kind === 'document' && typeof value === 'string')
-    return documentValue(flag, value, cwd);
-  return flagValue(key, input, value, cwd);
-}
-
-/**
- * The input a call's flags gave. A flag left out is a usage error naming it, even beside a
- * malformed value. Any other input the schema refuses goes on to the operation, which answers
- * `input_invalid`.
- */
-function flagInput(operation: AnyOperation, raw: Record<string, unknown>): Record<string, unknown> {
-  const parsed = parseOperationInput(operation, raw);
-  const missing = parsed.ok ? undefined : missingFlags(operation.cli, parsed.missing);
-  if (missing === undefined) return raw;
-  throw new UsageError(`${missing}\n${operationUsage(operation.cli)}`);
-}
-
-/**
- * The operation's input: its input flags, each filling the key it is named for, and a secret
- * from standard input; or `--data-file`, which carries all of it, never both. This checks the
- * flags' syntax and that none is left out (`flagInput`); the operation's input schema validates
- * every value, and all of the JSON.
- */
-async function readInput(
-  operation: AnyOperation,
-  flags: OperationFlags,
-  cwd: string
-): Promise<unknown> {
-  const given: [string, unknown][] = [];
-  for (const [key, flag] of Object.entries(operation.cli.input)) {
-    const value = flag === undefined ? undefined : await inputValue(key, flag, flags, cwd);
-    if (value !== undefined) given.push([key, value]);
-  }
-  const dataFile = string(flags['data-file']);
-  if (dataFile === undefined)
-    return withSecret(operation.cli, flagInput(operation, Object.fromEntries(given)));
-  if (given.length > 0)
-    throw new UsageError('Pass the input as flags or with --data-file, not both.');
-  const source = await readDataFile(dataFile, cwd);
-  try {
-    return JSON.parse(source) as unknown;
-  } catch {
-    // The parser's message quotes a part of the text, and a node can pass its own output here.
-    throw new UsageError(`--data-file is not JSON: ${String(source.length)} characters read`);
-  }
-}
 
 /** Print a result, then follow it when the host does, and give the command's exit code. */
 async function finish<Op extends AnyOperation, N extends string>(
@@ -493,9 +407,10 @@ async function refuseQueuedStart(
 }
 
 /**
- * Project rename, move and removal, and project variables, use the SQL tables directly. On a file
- * store a removal would still delete the managed clone, a rename or move would find no row, and a
- * variable would reach no run, so that store refuses them before anything.
+ * Project rename and removal, and project variables, use the SQL tables directly. On a file store
+ * a removal would still delete the managed clone, a rename would find no row, and a variable would
+ * reach no run, so that store refuses them before anything. A move has its own rule there
+ * (`moveOnFileStore`).
  */
 function refuseOnFileStore(capability: string): () => Promise<never> {
   return async () => {
@@ -548,6 +463,22 @@ async function cliProjectEnvDeps(host: WorkflowHost): Promise<OperatorDeps['proj
 }
 
 /**
+ * A move on the file store, which cannot write a registration: refused when there is one to
+ * write, a path or a remote. Otherwise it changes nothing, and `projectMove` goes on to reconnect
+ * the project's worktrees.
+ */
+function moveOnFileStore(
+  codebases: WorkflowHost['records']['codebases']
+): OperatorDeps['projects']['moveProject'] {
+  return async (id, path) => {
+    const project = await codebases.getCodebase(id);
+    if (project?.default_cwd === path && (await remoteWithoutSshPort(project, path)) === null)
+      return {};
+    throw new FileStoreUnsupportedError('project move');
+  };
+}
+
+/**
  * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the GitHub App where this process brought it up, as `archon chat`
  * does, and with the ambient Git credentials otherwise.
@@ -558,7 +489,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
     codebases: host.records.codebases,
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
     isolation: host.records.isolation,
-    moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
+    moveProject: files ? moveOnFileStore(host.records.codebases) : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
     githubAppAuth: registeredGitHubAppAuth() ?? undefined,
   };

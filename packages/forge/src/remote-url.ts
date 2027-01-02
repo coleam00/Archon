@@ -41,6 +41,20 @@ export function remoteHost(remote: string | null): string | undefined {
   return parsed.port === undefined ? parsed.host : `${parsed.host}:${parsed.port}`;
 }
 
+/**
+ * The port an SSH remote writes, or undefined for any other remote. It is the port of the SSH
+ * server, not of the forge's web address: the default one names the same server as no port, and
+ * any other may be another forge on the same host.
+ */
+export function sshRemotePort(
+  remote: string
+): { host: string; port: number; isDefault: boolean } | undefined {
+  const parsed = forgeRemote(remote);
+  if (parsed?.form !== 'ssh' || parsed.port === undefined) return undefined;
+  const { host, port, endpoint } = parsed;
+  return { host, port, isDefault: endpoint === host };
+}
+
 /** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
 export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
   const parsed = forgeRemote(remote);
