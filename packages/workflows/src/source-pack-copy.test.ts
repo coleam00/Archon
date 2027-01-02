@@ -133,7 +133,7 @@ describe('an explicit source pack folder', () => {
 
     const { roots, workflows, errors } = await check(dir);
     const ignored = (folder: string) =>
-      `Git ignores ${join(dir, folder, 'scripts', 'look.ts')}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`;
+      `Git ignores ${join(dir, folder, 'scripts', 'look.ts').replaceAll('\\', '/')}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`;
     expect(errors.map(error => error.error)).toEqual([ignored('node')]);
     expect(await toolIssues(dir, roots, workflows)).toEqual([ignored('tool')]);
   });
