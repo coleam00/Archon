@@ -179,7 +179,7 @@ describe('MessagePersistence', () => {
     }
   );
 
-  test('periodic flush persists buffered text until stopped, and a second start adds no timer', async () => {
+  test('periodic flush persists the reply up to a running tool until stopped, and a second start adds no timer', async () => {
     jest.useFakeTimers();
     try {
       persistence.startPeriodicFlush();
@@ -187,17 +187,28 @@ describe('MessagePersistence', () => {
       const stored = Promise.withResolvers<void>();
       mockAddMessage.mockImplementationOnce(async () => stored.resolve());
       persistence.appendText('conv-1', 'first');
+      persistence.appendText('conv-1', 'running', { segment: 'new' });
+      persistence.appendToolCall('conv-1', { toolCallId: 't', name: 'bash', input: {} });
       jest.advanceTimersByTime(30_000);
       await stored.promise;
-      expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['first']);
+      persistence.appendToolResult('conv-1', 't', 'output', 5, { status: 'failed', exitCode: 1 });
+      await persistence.flush('conv-1', 'final');
 
       persistence.stopPeriodicFlush();
       persistence.appendText('conv-1', 'second');
       jest.advanceTimersByTime(30_000);
-      // The text is still buffered: a later save is the one that stores it.
-      expect(mockAddMessage).toHaveBeenCalledTimes(1);
+      // A timer still running would have taken 'second' out of the buffer, apart from the rest.
+      persistence.appendText('conv-1', ' half');
       await persistence.flush('conv-1', 'final');
-      expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['first', 'second']);
+
+      expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+        'first',
+        'running',
+        'second half',
+      ]);
+      expect(mockAddMessage.mock.calls[1]?.[3]).toMatchObject({
+        toolCalls: [{ output: 'output', status: 'failed', exitCode: 1 }],
+      });
     } finally {
       jest.useRealTimers();
     }
@@ -387,27 +398,6 @@ describe('MessagePersistence', () => {
       };
       expect(metadata?.toolCalls?.[0]).toMatchObject({ status: 'failed', exitCode: 1 });
     });
-  });
-
-  test.each([
-    ['the end of a turn', () => persistence.flush('conv-1', 'final')],
-    ['shutdown', () => persistence.flushAll('final')],
-  ] as const)('stores a tool call that never got a result at %s', async (_when, save) => {
-    persistence.appendText('conv-1', 'running tool');
-    persistence.appendToolCall('conv-1', { toolCallId: 'call-10', name: 'bash', input: {} });
-    await persistence.flush('conv-1', 'interim');
-    expect(mockAddMessage).not.toHaveBeenCalled();
-
-    await save();
-
-    expect(mockAddMessage.mock.calls).toEqual([
-      [
-        'db-uuid-1',
-        'assistant',
-        'running tool',
-        { toolCalls: [{ name: 'bash', input: {}, duration: expect.any(Number) }] },
-      ],
-    ]);
   });
 
   describe('flush — category persisted in metadata (#2576)', () => {

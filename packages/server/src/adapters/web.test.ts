@@ -55,6 +55,7 @@ function makeAdapter(persistence?: MessagePersistence): {
     emit: mock(async (_id: string, event: string) => {
       emitted.push(event);
     }),
+    stop: mock(() => {}),
   } as unknown as SSETransport;
 
   const mockPersistence = {
@@ -400,6 +401,29 @@ describe('a conversation saved while tools run', () => {
       toolCalls: running.map(({ output, exitCode }) => ({ output, status: 'failed', exitCode })),
     });
   });
+});
+
+test.each([
+  ['the end of the turn', (adapter: WebAdapter) => adapter.emitLockEvent('conv-1', false)],
+  ['shutdown', (adapter: WebAdapter) => adapter.stop()],
+] as const)('a tool call that never got a result is stored at %s', async (_when, end) => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const { adapter } = makeAdapter(new MessagePersistence(async () => {}));
+  await adapter.sendMessage('conv-1', 'Running.');
+  await adapter.sendStructuredEvent('conv-1', { type: 'tool_call', toolCallId: 'a', name: 'Bash' });
+
+  await end(adapter);
+
+  expect(mockAddMessage.mock.calls).toEqual([
+    [
+      'db-1',
+      'assistant',
+      'Running.',
+      { toolCalls: [{ name: 'Bash', input: {}, duration: expect.any(Number) }] },
+    ],
+  ]);
 });
 
 test('a start announced after the turn is stored, and said to be, with no further save', async () => {
