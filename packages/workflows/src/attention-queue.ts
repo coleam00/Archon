@@ -125,6 +125,7 @@ export type AttentionQueueItemWithoutRun =
           | 'no_waker'
           | 'unread_trigger_files'
           | 'overdue_clock'
+          | 'wake_job_failing'
           | 'event_sources'
           | 'container_leaked'
           | 'processes_left';

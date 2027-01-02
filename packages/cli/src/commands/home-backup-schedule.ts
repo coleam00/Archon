@@ -10,7 +10,6 @@
  */
 import { shellWord } from '@archon/paths/shell-word';
 import { createHash } from 'node:crypto';
-import { unlink } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { getArchonEnvPath, getArchonHome } from '@archon/paths';
 import { loadArchonEnv } from '@archon/paths/env-loader';
@@ -18,10 +17,9 @@ import { envPath } from '@archon/paths/env-path';
 import { envFileBackupSources, type HomeBackupSource } from '@archon/paths/home-backup';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import {
-  homeBackupScheduleRecordPath,
-  readHomeBackupScheduleRecord,
-  type HomeBackupScheduleRecord,
-} from '@archon/core/operations/home-backup-schedule-record';
+  homeBackupResultSchema,
+  type HomeBackupResult,
+} from '@archon/core/operations/schedule-result-record';
 import {
   inspectInstalledSchedule,
   installNativeSchedule,
@@ -42,12 +40,14 @@ import {
   type Values,
 } from './home-backup-job';
 import {
-  describeFailedStart,
+  describeLastRun,
   describeScheduleHealth,
+  lastRunOf,
   parseScheduleOperation,
   runScheduleCommand,
   type ScheduleOutcome,
 } from './schedule-command';
+import { installedJobResult, removeJobResult } from './schedule-result';
 import type { CliExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
 
@@ -189,28 +189,25 @@ export async function removeHomeBackupSchedule(
 ): Promise<ScheduleOutcome> {
   const target = homeBackupScheduleTarget();
   const removed = await removeNativeSchedule(target, scheduler);
-  await unlink(homeBackupScheduleRecordPath(target)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
+  await removeJobResult(target);
   return {
     result: { removed },
     text: removed ? 'Removed the home backup schedule.' : NOT_INSTALLED,
   };
 }
 
-/** The last run, in a sentence. */
-function lastResultText(record: HomeBackupScheduleRecord): string {
-  if (record.refusal)
-    return `Its last run, at ${record.at}, failed: ${record.refusal.code}: ${record.refusal.message}`;
-  if (record.error !== undefined) return `Its last run, at ${record.at}, failed: ${record.error}`;
+/** What the run did, or why it failed. */
+function resultText(record: HomeBackupResult): string {
+  if (record.refusal) return `${record.refusal.code}: ${record.refusal.message}`;
+  if (record.error !== undefined) return record.error;
   const removed = record.retention?.removed ?? [];
   const pruned = removed.length === 0 ? 'removed none' : `removed ${removed.join(', ')}`;
   const failed = (record.retention?.failed ?? [])
     .map(({ name, reason }) => `${name} (${reason})`)
     .join(', ');
   return (
-    `Its last run, at ${record.at}, backed up to ${record.backup?.path ?? record.to} and ${pruned}` +
-    (failed ? `, but could not remove ${failed}.` : '.')
+    `backed up to ${record.backup?.path ?? record.to} and ${pruned}` +
+    (failed ? `, but could not remove ${failed}` : '')
   );
 }
 
@@ -240,25 +237,6 @@ function installedSettings(
   }
 }
 
-/**
- * The installed timer's last result, for `status`: only a record its launch key (`key`) wrote,
- * so a record an earlier definition wrote reads as not run yet.
- */
-async function lastResult(
-  target: NativeScheduleTarget,
-  key: string | undefined
-): Promise<{ result: Record<string, unknown>; text: string }> {
-  const read = await readHomeBackupScheduleRecord(homeBackupScheduleRecordPath(target));
-  if (read.kind === 'unreadable')
-    return {
-      result: { lastResultUnreadable: read.reason },
-      text: `Its last-result record does not read: ${read.reason}`,
-    };
-  if (read.kind === 'none' || read.record.key !== key)
-    return { result: {}, text: 'It has not run yet.' };
-  return { result: { lastResult: read.record }, text: lastResultText(read.record) };
-}
-
 export async function homeBackupScheduleStatus(
   scheduler: NativeScheduleOptions = {}
 ): Promise<ScheduleOutcome> {
@@ -267,22 +245,28 @@ export async function homeBackupScheduleStatus(
   if (!inspected) return { result: { installed: false }, text: NOT_INSTALLED };
   const { status: installed } = inspected;
   const settings = installedSettings(inspected.job?.programArguments);
-  const last = await lastResult(target, inspected.job?.key);
+  const own = await installedJobResult(
+    target,
+    inspected.job?.key,
+    homeBackupResultSchema,
+    resultText
+  );
+  const lastRun = lastRunOf(installed, own.result);
   const result = {
     installed: true,
     ...installed,
     ...(settings ? { settings } : {}),
-    ...last.result,
+    lastRun,
+    ...own.shown,
   };
   const reinstall =
     settings && installed.intervalSeconds !== null
       ? homeBackupScheduleConfig(settings, installed.intervalSeconds).installCommand
       : 'archon home backup-schedule install with the same --to and --keep';
   const repair = `Remove it, then install it again: ${REMOVE_COMMAND}, then ${reinstall}.`;
-  const unhealthy =
-    describeScheduleHealth('home backup schedule', installed, repair) ??
-    describeFailedStart('home backup schedule', installed, repair);
-  if (unhealthy !== undefined) return { result, text: `${unhealthy} ${last.text}` };
+  const ran = describeLastRun(lastRun, own.result, installed, repair);
+  const unhealthy = describeScheduleHealth('home backup schedule', installed, repair);
+  if (unhealthy !== undefined) return { result, text: `${unhealthy} ${ran}` };
   const every =
     installed.intervalSeconds === null ? '' : ` every ${String(installed.intervalSeconds)}s`;
   const what = settings
@@ -290,7 +274,7 @@ export async function homeBackupScheduleStatus(
     : every && `, running${every}`;
   return {
     result,
-    text: `The home backup schedule is installed${what}: ${installed.path}. ${last.text} Output: ${installed.log}`,
+    text: `The home backup schedule is installed${what}: ${installed.path}. ${ran} Output: ${installed.log}`,
   };
 }
 

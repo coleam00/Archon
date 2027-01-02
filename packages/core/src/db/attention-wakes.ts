@@ -45,6 +45,8 @@ const ATTENTION_WAKES = {
   no_waker: ['probe', 'write'],
   unread_trigger_files: ['probe'],
   overdue_clock: ['probe', 'write'],
+  // The job's record is a file, and a watcher that is gone writes nothing.
+  wake_job_failing: ['probe'],
   event_sources: ['probe'],
   container_leaked: ['write'],
   processes_left: ['probe', 'write'],

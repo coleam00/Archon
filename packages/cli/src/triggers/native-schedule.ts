@@ -76,35 +76,41 @@ export type ScheduledExecutable =
   | { executable: null; executableMissing: false }
   | { executable: string; executableMissing: boolean };
 
-/** The job's last start failed before the job ran, as the scheduler reports it. */
-export interface StartFailure {
-  /** The scheduler's own words. */
-  reason: string;
-  /** The command that starts the job again. */
-  startAgain: string;
-}
+/**
+ * What the scheduler knows of the job's last start: the job runs now, its command never ran
+ * (`refused`), or it ran and ended (`exited`). It says nothing of what the job achieved: a job
+ * that exits 0 can still have failed at its work, which only its own record tells.
+ */
+export type LastStart =
+  | { state: 'running'; at?: string }
+  | {
+      state: 'refused';
+      reason: string;
+      /** The command that starts the job again, where that alone can help. */
+      startAgain?: string;
+      at?: string;
+    }
+  /** `code` is null for a job that was killed or stopped; `reason` then says how. */
+  | { state: 'exited'; code: number | null; reason?: string; at?: string };
 
 /** What the scheduler says about a job it has loaded. */
 export interface LoadedJob {
-  startFailure?: StartFailure;
+  /** Absent when the scheduler does not know, such as before the first start after a reboot. */
+  lastStart?: LastStart;
 }
 
-export type NativeScheduleStatus = ScheduledExecutable & {
-  /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
-  path: string;
-  /** The scheduler has the job loaded and will fire it. */
-  registered: boolean;
-  /**
-   * Present only when the scheduler reports that the job's last start failed. Absent means it
-   * reports no such thing, not that the last start worked.
-   */
-  startFailure?: StartFailure;
-  log: string;
-  /** The log's last write; `null` until the job has written to it. */
-  lastRunAt: string | null;
-  /** The interval the definition file holds; `null` when it is not a file Archon wrote. */
-  intervalSeconds: number | null;
-};
+export type NativeScheduleStatus = ScheduledExecutable &
+  LoadedJob & {
+    /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
+    path: string;
+    /** The scheduler has the job loaded and will fire it. */
+    registered: boolean;
+    log: string;
+    /** The log's last write; `null` until the job has written to it. */
+    lastRunAt: string | null;
+    /** The interval the definition file holds; `null` when it is not a file Archon wrote. */
+    intervalSeconds: number | null;
+  };
 
 /** Runs a scheduler command and returns its stdout; rejects when it exits non-zero. */
 export type RunCommand = (executable: string, args: readonly string[]) => Promise<string>;
@@ -605,7 +611,7 @@ export async function inspectInstalledSchedule(
     status: {
       path: paths[0],
       registered: loaded !== undefined,
-      ...(loaded?.startFailure ? { startFailure: loaded.startFailure } : {}),
+      ...(loaded?.lastStart ? { lastStart: loaded.lastStart } : {}),
       log,
       lastRunAt,
       intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,

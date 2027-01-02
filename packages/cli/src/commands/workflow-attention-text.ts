@@ -112,6 +112,7 @@ const withoutRunHeading: Record<AttentionQueueItemWithoutRun['kind'], [string, s
   // It records no time: nothing records when a file stopped reading.
   unread_trigger_files: ['unread trigger files', 'opened'],
   overdue_clock: ['clock time not started', 'due'],
+  wake_job_failing: ['wake job fails', 'began'],
   event_sources: ['event sources', 'opened'],
   container_leaked: ['container left behind', 'failed to remove'],
   processes_left: ['processes left behind', 'run ended'],

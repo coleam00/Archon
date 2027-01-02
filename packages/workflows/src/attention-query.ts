@@ -137,6 +137,7 @@ const INSTALL_KINDS: ReadonlySet<AttentionQueueItem['kind']> = new Set([
   'no_waker',
   'unread_trigger_files',
   'overdue_clock',
+  'wake_job_failing',
   'event_sources',
   'drain_failed',
   'unreadable_start',

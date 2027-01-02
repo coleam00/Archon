@@ -1,0 +1,76 @@
+# What `schedule status` says of each job's last run, on each system's own scheduler (#6088).
+#
+# scripts/schedule-results.ts installs the merged cleanup timer and the wake job on a scratch
+# home through launchd, systemd and Task Scheduler, and fails unless their status says, as text
+# and as JSON, that a run failed and why, that a later one succeeded, and that a job which cannot
+# start Archon failed. Unit tests read what each scheduler prints; only this asks the scheduler.
+#
+# It runs on dispatch and on pull requests that touch a file it runs through (the `paths:` list
+# below). test.yml also calls it wherever it runs the scheduled-only checks
+# (`run-scheduled-tests`), as it does windows-schedule-tick.yml: that daily run on dev is the
+# backstop of the `paths:` list, which is kept by hand.
+name: Schedule results
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    branches: [main, dev]
+    paths:
+      - .github/workflows/schedule-results.yml
+      - scripts/schedule-results.ts
+      - packages/cli/src/triggers/native-schedule*
+      - packages/cli/src/triggers/schedule-*
+      - packages/cli/src/triggers/windows-hidden-desktop*
+      - packages/cli/src/commands/schedule-*
+      - packages/cli/src/commands/isolation-cleanup-job*
+      - packages/cli/src/commands/isolation-schedule*
+      - packages/cli/src/commands/wake-job*
+      - packages/cli/src/commands/wake-schedule*
+      - packages/core/src/operations/schedule-result-record*
+      - packages/core/src/workflows/wake-last-pass*
+
+env:
+  BUN_VERSION: '1.5.0'
+
+# Keyed as windows-schedule-tick.yml's is, for the reason it gives.
+concurrency:
+  group: schedule-results-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  status:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      # On D: beside the checkout on Windows; see the install step in test.yml's `test-windows`.
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+        env:
+          BUN_INSTALL_CACHE_DIR: ${{ runner.temp }}/bun-install-cache
+
+      # A runner's step is no login session, so nothing has started its user manager.
+      - name: Start the systemd user manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          for _ in $(seq 20); do
+            XDG_RUNTIME_DIR="/run/user/$(id -u)" systemctl --user show-environment > /dev/null && exit 0
+            sleep 1
+          done
+          exit 1
+
+      - name: Read each job's last run from its status
+        run: bun scripts/schedule-results.ts

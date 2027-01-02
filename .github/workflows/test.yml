@@ -12,7 +12,9 @@
 #   - Once a day the schedule runs, for `dev`, the whole suite on Windows (`test-windows`,
 #     `test-scripts-windows`) and the scheduled-only checks (`scheduled-tests`,
 #     the test files marked `// @archon-test-scheduled`, on Linux, and `windows-schedule-tick`,
-#     the end-to-end Windows schedule tick from windows-schedule-tick.yml), and no other gated job.
+#     the end-to-end Windows schedule tick from windows-schedule-tick.yml, and
+#     `schedule-results`, each scheduler's own account of a job from schedule-results.yml), and no
+#     other gated job.
 #     It skips them when a completed scheduled run already covered the `dev` head; a success or a
 #     failure counts, a cancelled run does not. A failed scheduled run comments on the open issue
 #     titled "Scheduled test suite fails on dev", or opens it (`report-scheduled-failure`).
@@ -442,6 +444,14 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
     uses: ./.github/workflows/windows-schedule-tick.yml
 
+  # What `schedule status` says of a job's last run, on each system's scheduler; the workflow it
+  # calls says what it proves.
+  schedule-results:
+    name: Schedule results
+    needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-scheduled-tests == 'true' }}
+    uses: ./.github/workflows/schedule-results.yml
+
   file-store-primitives-macos:
     needs: [changes, static, test, test-scripts, schema-upgrade, postgres-parity]
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || !failure()) && needs.changes.outputs.run-macos == 'true' }}
@@ -773,6 +783,7 @@ jobs:
         test-scripts-windows,
         scheduled-tests,
         windows-schedule-tick,
+        schedule-results,
         file-store-primitives-macos,
         schema-upgrade,
         postgres-parity,

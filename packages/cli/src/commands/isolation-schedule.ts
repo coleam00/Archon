@@ -6,22 +6,29 @@ import { createHash } from 'node:crypto';
 import { getArchonHome } from '@archon/paths';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { envPath } from '@archon/paths/env-path';
+import {
+  isolationCleanupResultSchema,
+  type IsolationCleanupResult,
+} from '@archon/core/operations/schedule-result-record';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import {
-  inspectNativeSchedule,
+  inspectInstalledSchedule,
   installNativeSchedule,
   removeNativeSchedule,
   type NativeScheduleConfig,
 } from '../triggers/native-schedule';
 import {
-  describeFailedStart,
+  describeLastRun,
   describeScheduleHealth,
+  lastRunOf,
   parseScheduleOperation,
   runScheduleCommand,
   type ScheduleOperation,
   type ScheduleOutcome,
 } from './schedule-command';
+import { cleanupTotalsText } from './isolation-operation-text';
+import { installedJobResult, removeJobResult } from './schedule-result';
 import type { PlainExit } from '../utils/exit-codes';
 
 /** Six hours. */
@@ -40,14 +47,22 @@ export function isolationCleanupScheduleConfig(
   const identity = archonHomeIdentity(archonHome);
   return {
     id: `isolation-cleanup-${createHash('sha256').update(identity).digest('hex')}`,
-    programArguments: [...scheduledCliProgramArguments(), 'isolation', 'cleanup', '--merged'],
+    // The job (`isolation-cleanup-job.ts`), which records how each run ended.
+    programArguments: [
+      ...scheduledCliProgramArguments(),
+      'isolation',
+      'cleanup',
+      'schedule',
+      'run',
+    ],
     // The scheduler enters the directory as a path, so `x/../home` must already be resolved.
     workingDirectory: identity,
     archonHome,
     path: envPath(env) ?? '',
     schedule: { intervalSeconds, runAtLoad: true },
     output: 'log',
-    keyed: false,
+    // A run records its result with this key, so `status` reports only the installed timer's.
+    keyed: true,
     removeCommand: 'archon isolation cleanup schedule remove',
     installCommand: `archon isolation cleanup schedule install --interval ${String(intervalSeconds)}`,
   };
@@ -68,31 +83,48 @@ async function install(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
 
 async function remove(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const removed = await removeNativeSchedule(config);
+  await removeJobResult(config);
   return {
     result: { removed },
     text: removed ? 'Removed the merged cleanup timer.' : NOT_INSTALLED,
   };
 }
 
+/** What the run did, or why it failed. */
+function resultText({ error, totals, failures }: IsolationCleanupResult): string {
+  if (error !== undefined) return error;
+  const failed = failures.map(
+    failure =>
+      `${failure.project}${failure.branch === undefined ? '' : ` ${failure.branch}`}: ${failure.error}`
+  );
+  return [...(totals ? [cleanupTotalsText(totals)] : []), ...failed].join('; ');
+}
+
 async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
-  const installed = await inspectNativeSchedule(config);
-  if (!installed) return { result: { installed: false }, text: NOT_INSTALLED };
-  const result = { installed: true, ...installed };
+  const inspected = await inspectInstalledSchedule(config);
+  if (!inspected) return { result: { installed: false }, text: NOT_INSTALLED };
+  const { status: installed, job } = inspected;
+  const own = await installedJobResult(config, job?.key, isolationCleanupResultSchema, resultText);
+  const lastRun = lastRunOf(installed, own.result);
+  const result = { installed: true, ...installed, lastRun, ...own.shown };
   const reinstall =
     installed.intervalSeconds === null
       ? 'archon isolation cleanup schedule install'
       : `archon isolation cleanup schedule install --interval ${String(installed.intervalSeconds)}`;
   const repair = `Remove it, then install it again: ${config.removeCommand}, then ${reinstall}`;
-  const unhealthy =
-    describeScheduleHealth('merged cleanup timer', installed, repair) ??
-    describeFailedStart('merged cleanup timer', installed, repair);
-  if (unhealthy !== undefined) return { result, text: unhealthy };
+  const ran = describeLastRun(lastRun, own.result, installed, repair);
+  const unhealthy = describeScheduleHealth('merged cleanup timer', installed, repair);
+  if (unhealthy !== undefined) return { result, text: `${unhealthy}. ${ran}` };
   const every =
     installed.intervalSeconds === null ? '' : ` (every ${String(installed.intervalSeconds)}s)`;
-  const ran = installed.lastRunAt ? `Last ran ${installed.lastRunAt}` : 'It has not run yet';
+  // Its definition runs `isolation cleanup --merged`, which records nothing.
+  const unrecorded =
+    job !== undefined && job.key === undefined
+      ? ` An earlier release installed it, so it cannot record how its runs end. ${repair}.`
+      : '';
   return {
     result,
-    text: `The merged cleanup timer is installed${every}: ${installed.path}. ${ran} (output: ${installed.log}).`,
+    text: `The merged cleanup timer is installed${every}: ${installed.path}. ${ran}${unrecorded} Output: ${installed.log}`,
   };
 }
 

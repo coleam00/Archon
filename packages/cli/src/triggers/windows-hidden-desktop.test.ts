@@ -1,11 +1,12 @@
 // @archon-test-windows
 import { afterEach, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
+import { recordedLastStart, scheduleStartRecordPath } from './schedule-start-record';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const RUN_JOB_ESCAPE = join(import.meta.dir, '..', 'utils', 'run-job-escape.ts');
@@ -16,9 +17,10 @@ afterEach(async () => {
 });
 
 // The task's own second hop, as Task Scheduler runs it: the CLI with the launch flag starts
-// the wrapper through the native launcher, waits for it, and exits with its exit code.
+// the wrapper through the native launcher, waits for it, and exits with its exit code. Conhost
+// drops that code, so the launcher also records it, and why it could not run a wrapper.
 it.skipIf(process.platform !== 'win32')(
-  'a schedule launch runs the wrapper to its end and exits with its exit code',
+  'a schedule launch runs the wrapper to its end, and exits with and records its exit code',
   async () => {
     const directory = await mkdtemp(join(tmpdir(), 'archon-schedule-launch-'));
     tempRoots.push(directory);
@@ -26,15 +28,25 @@ it.skipIf(process.platform !== 'win32')(
     const ran = join(directory, 'ran.txt');
     await writeFile(wrapper, `@echo off\r\necho ran> "${ran}"\r\nexit /b 3\r\n`);
 
-    const result = spawnSync(process.execPath, [CLI_ENTRY, SCHEDULE_LAUNCH_FLAG, wrapper], {
-      cwd: directory,
-      env: { ...process.env, ARCHON_HOME: directory, ARCHON_TELEMETRY_DISABLED: '1' },
-      encoding: 'utf8',
-      timeout: 60_000,
-    });
+    const launch = () =>
+      spawnSync(process.execPath, [CLI_ENTRY, SCHEDULE_LAUNCH_FLAG, wrapper], {
+        cwd: directory,
+        env: { ...process.env, ARCHON_HOME: directory, ARCHON_TELEMETRY_DISABLED: '1' },
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+    const lastStart = () => recordedLastStart(scheduleStartRecordPath(wrapper));
 
-    expect(result.status).toBe(3);
+    expect(launch().status).toBe(3);
     expect((await readFile(ran, 'utf8')).trim()).toBe('ran');
+    expect(lastStart()).toMatchObject({ state: 'exited', code: 3 });
+
+    await unlink(wrapper);
+    expect(launch().status).toBe(1);
+    expect(lastStart()).toMatchObject({
+      state: 'refused',
+      reason: expect.stringContaining(wrapper),
+    });
   }
 );
 

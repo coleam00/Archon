@@ -23,9 +23,9 @@ export const worktreeHelp: HelpGroup = {
       spec: 'isolation cleanup schedule install|remove|status [--json]',
       description: 'Manage the OS timer that runs the merged cleanup',
       prints:
-        'what it did, or for status the timer, when it last ran and a start the scheduler refused;\nwith --json, { ok, action, ... } with the same facts',
+        'what it did, or for status the timer, how its last run ended and why it failed;\nwith --json, { ok, action, ... } with the same facts',
       deletes:
-        'with remove, the timer. Each timed run removes what isolation cleanup --merged removes',
+        'with remove, the timer and its last-result record. Each timed run removes what\nisolation cleanup --merged removes',
       scopedFlags: [
         {
           spec: 'install --interval <seconds>',

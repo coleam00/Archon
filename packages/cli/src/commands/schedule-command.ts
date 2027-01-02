@@ -1,9 +1,11 @@
 /**
  * What the commands that manage one of this install's native schedules share: the operation
- * words, the output envelope and exit codes, and the text for a job the scheduler cannot run.
+ * words, the output envelope and exit codes, how a job's last run ended, and the text for a job
+ * the scheduler cannot run.
  * The trigger timers and the wake job keep envelopes of their own.
  */
 import {
+  type LastStart,
   type NativeScheduleStatus,
   type ScheduledExecutable,
   ScheduleDiffersError,
@@ -95,23 +97,108 @@ export function describeScheduleHealth(
   return undefined;
 }
 
+/** How the last run of a scheduled job ended, as every schedule status reports it. */
+export type LastRun =
+  | { outcome: 'succeeded'; at: string }
+  | { outcome: 'failed'; reason: string; at?: string }
+  | { outcome: 'running'; at?: string }
+  | { outcome: 'unknown'; reason: string };
+
+/** What the job itself recorded of its last run, or why nothing it recorded says. */
+export type JobResult =
+  { recorded: true; ok: boolean; at: string; text: string } | { recorded: false; reason: string };
+
+type ScheduledStart = ScheduledExecutable & Pick<NativeScheduleStatus, 'registered' | 'lastStart'>;
+
 /**
- * That the scheduler could not start the job `noun` names the last time it tried, and how to
- * start it again; undefined when it reports no failed start. `repair` is for when that does not
- * help or the failure returns: on macOS, each update can stop the next start of a job an earlier
- * release installed, until it is installed again. Kept out of `describeScheduleHealth`, which
- * `archon update` refuses over for the wake job: a refused start there is over within seconds,
- * when the scheduler starts that job again.
+ * What the scheduler alone decides of the last run: that the job cannot run or is not loaded, or
+ * that its last start failed. Undefined when its own result must say. `cleanExits` are the exit
+ * codes that are no failure. `result` is the job's own: a job that exited with a code may have
+ * recorded why, so its reason leads; the scheduler's word stays beside it, since the record can
+ * be from an earlier run.
  */
-export function describeFailedStart(
-  noun: string,
-  { startFailure }: Pick<NativeScheduleStatus, 'startFailure'>,
+export function schedulerVerdict(
+  status: ScheduledStart,
+  result: JobResult,
+  cleanExits: readonly number[] = [0]
+): LastRun | undefined {
+  if (status.executableMissing)
+    return { outcome: 'failed', reason: `${status.executable} no longer exists` };
+  if (!status.registered)
+    return { outcome: 'unknown', reason: 'the scheduler has not loaded the job' };
+  const start = status.lastStart;
+  if (start === undefined || start.state === 'running') return undefined;
+  const at = start.at === undefined ? {} : { at: start.at };
+  if (start.state === 'refused')
+    return {
+      outcome: 'failed',
+      reason: `the scheduler could not start it: ${start.reason}`,
+      ...at,
+    };
+  if (start.code === null)
+    return { outcome: 'failed', reason: start.reason ?? 'it was stopped', ...at };
+  if (cleanExits.includes(start.code)) return undefined;
+  const exited = `exit code ${String(start.code)}`;
+  return result.recorded && !result.ok
+    ? { outcome: 'failed', reason: `${result.text} (${exited})`, at: start.at ?? result.at }
+    : { outcome: 'failed', reason: exited, ...at };
+}
+
+/**
+ * How the last run ended of a job that runs and ends. A success needs the job's own record: a
+ * job that exited 0 can have failed at part of its work, or have recorded nothing.
+ */
+export function lastRunOf(status: ScheduledStart, result: JobResult): LastRun {
+  const verdict = schedulerVerdict(status, result);
+  if (verdict !== undefined) return verdict;
+  if (status.lastStart?.state === 'running')
+    return {
+      outcome: 'running',
+      ...(status.lastStart.at === undefined ? {} : { at: status.lastStart.at }),
+    };
+  if (!result.recorded) return { outcome: 'unknown', reason: result.reason };
+  const { ok, at, text } = result;
+  return ok ? { outcome: 'succeeded', at } : { outcome: 'failed', reason: text, at };
+}
+
+const sentence = (text: string): string => (text.endsWith('.') ? text : `${text}.`);
+
+/** What the job last recorded, for a `LastRun` that does not rest on it. */
+function earlierResult(result: JobResult): string {
+  if (!result.recorded) return '';
+  const { ok, at, text } = result;
+  return ` The last result it recorded, at ${at}: ${ok ? 'succeeded' : 'failed'}: ${sentence(text)}`;
+}
+
+/**
+ * How to start a job again that the scheduler refused to start. `repair` is for when that does
+ * not help or the refusal returns: on macOS, each update can stop the next start of a job an
+ * earlier release installed, until it is installed again.
+ */
+function startAgainText(lastStart: LastStart | undefined, repair: string): string {
+  if (lastStart?.state !== 'refused' || lastStart.startAgain === undefined) return '';
+  return ` This can follow an update that replaced the executable. Start it again with \`${lastStart.startAgain}\`. If status still says this afterwards, or says it again after another update: ${repair}`;
+}
+
+/** `lastRun` in words, with the job's own result when it rests on another fact. */
+export function describeLastRun(
+  lastRun: LastRun,
+  result: JobResult,
+  { lastStart }: Pick<NativeScheduleStatus, 'lastStart'>,
   repair: string
-): string | undefined {
-  if (!startFailure) return undefined;
-  return (
-    `The ${noun} is installed, but the scheduler could not start its job the last time it tried (${startFailure.reason}). ` +
-    'This can follow an update that replaced the executable. ' +
-    `Start it again with \`${startFailure.startAgain}\`. If status still says this afterwards, or says it again after another update: ${repair}`
-  );
+): string {
+  switch (lastRun.outcome) {
+    case 'succeeded':
+      return `Its last run, at ${lastRun.at}, succeeded${result.recorded ? `: ${sentence(result.text)}` : '.'}`;
+    case 'running':
+      return `It is running now${lastRun.at === undefined ? '' : `, since ${lastRun.at}`}.${earlierResult(result)}`;
+    case 'unknown':
+      return `How its last run ended is unknown: ${sentence(lastRun.reason)}${earlierResult(result)}`;
+    case 'failed': {
+      const at = lastRun.at === undefined ? '' : `, at ${lastRun.at},`;
+      // An earlier failure adds nothing to this one.
+      const before = result.recorded && result.ok ? earlierResult(result) : '';
+      return `Its last run${at} failed: ${sentence(lastRun.reason)}${before}${startAgainText(lastStart, repair)}`;
+    }
+  }
 }

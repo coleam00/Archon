@@ -36,7 +36,7 @@ archon workflow attention --wait --all --json --after <cursor> --timeout 240   #
 - 240 seconds is the longest wait, and the default. When nothing changed in that time, the wait ends without changes and the cursor stays good.
 - Keep only the last cursor. It does not expire, and a new process can go on from it. At worst you get an entry again.
 
-This also lists `no_waker` and the other entries that no run event announces, which the stream does not. If you do not need every change in between, choose it over the stream.
+This also lists `no_waker`, `wake_job_failing` and the other entries that no run event announces, which the stream does not. If you do not need every change in between, choose it over the stream.
 
 ## Follow the full protocol
 
@@ -89,7 +89,7 @@ To find out why it is `not_reading`, read the log. For HTTP that is the server's
 - When reads fail, the log has the store's error.
 - When it has `workflow.attention_watch_not_reading` and no read error, the reads hang. Check whether the database is locked or unreachable.
 
-So while a watch runs, its silence means that nothing in its scope needs you, except for what the stream never shows, such as `no_waker`. A watch that ended says nothing: start it again.
+So while a watch runs, its silence means that nothing in its scope needs you, except for what the stream never shows, such as `no_waker` and `wake_job_failing`. A watch that ended says nothing: start it again.
 
 A CLI watch ends by itself a few seconds after the program that reads it is gone. On Windows it notices only when it writes its next line.
 

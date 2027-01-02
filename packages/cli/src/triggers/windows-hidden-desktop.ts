@@ -1,7 +1,8 @@
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
+import { recordScheduleStart, scheduleStartRecordPath } from './schedule-start-record';
 
 /*
  * The second hop of a Windows schedule tick: run the job's `.cmd` wrapper on a desktop
@@ -160,24 +161,40 @@ export function launchOnHiddenDesktop(wrapper: string): number {
 }
 
 /**
- * The task's entry point. This process's output goes to a console with no window and is
- * lost, so a failure is appended to the job's log, where `schedule status` and the operator
- * look. The exit code goes to conhost, which does not pass it on, so Task Scheduler's last
- * result never shows it: the log is the only record of a launcher failure.
+ * The task's entry point. Nobody sees this process's output, and conhost does not pass its exit
+ * code on to Task Scheduler, so each start is recorded (`schedule-start-record.ts`), where
+ * `schedule status` reads how it ended. A start that cannot be recorded still runs, and says so
+ * in the job's log.
  */
 export function runScheduleLaunch(wrapper: string | undefined): number {
   if (wrapper === undefined || !wrapper.endsWith('.cmd')) {
     process.stderr.write(`Usage: archon ${SCHEDULE_LAUNCH_FLAG} <wrapper.cmd>\n`);
     return 2;
   }
+  const recording = <T>(record: () => T): T | undefined => {
+    try {
+      return record();
+    } catch (error) {
+      appendFileSync(
+        `${wrapper.slice(0, -'.cmd'.length)}.log`,
+        `${new Date().toISOString()} archon schedule launcher: this start is not recorded: ${messageOf(error)}\n`
+      );
+      return undefined;
+    }
+  };
+  const recordEnd = recording(() => recordScheduleStart(scheduleStartRecordPath(wrapper)));
   try {
-    return launchOnHiddenDesktop(wrapper);
+    // cmd.exe would exit 1 for it, as for a command that failed.
+    if (!existsSync(wrapper)) throw new Error(`${wrapper} does not exist`);
+    const exitCode = launchOnHiddenDesktop(wrapper);
+    recording(() => recordEnd?.({ exitCode }));
+    return exitCode;
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    appendFileSync(
-      `${wrapper.slice(0, -'.cmd'.length)}.log`,
-      `${new Date().toISOString()} archon schedule launcher: ${message}\n`
-    );
+    recording(() => recordEnd?.({ error: messageOf(error) }));
     return 1;
   }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

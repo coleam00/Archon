@@ -54,7 +54,6 @@ import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { operationOf, operationUsage } from './routes/operator-operations';
-import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
 import { captureCli } from './test-support/command';
@@ -1207,7 +1206,7 @@ describe('isolation list and cleanup as operator operations', () => {
     return { accepted: refusal === undefined, operation, refusal };
   }
 
-  // A timer installed by 0.19 carries this argv; reinstalling it is not required.
+  // A timer that a release up to 0.21 installed carries this argv, and goes on cleaning.
   const INSTALLED_TIMER_ARGV = ['isolation', 'cleanup', '--merged'];
 
   /** `archon <argv>` through `runCli`, on a scratch home of its own. */
@@ -1229,10 +1228,6 @@ describe('isolation list and cleanup as operator operations', () => {
         { projects: [], totals: { cleaned: 0, skipped: 0, failed: 0, notChecked: 0 } },
         operationTextStore()
       )
-    );
-    // A timer installed now carries the same argv.
-    expect(isolationCleanupScheduleConfig().programArguments.slice(-3)).toEqual(
-      INSTALLED_TIMER_ARGV
     );
   });
 

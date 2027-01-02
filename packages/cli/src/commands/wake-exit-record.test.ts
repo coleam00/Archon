@@ -90,6 +90,7 @@ function followed(root: string, lastPass: string): FollowedWakeJob {
     key: 'key',
     installation: undefined,
     revision: undefined,
+    restartSeconds: 5,
   };
 }
 
@@ -142,7 +143,7 @@ test('an outage whose error alternates logs each distinct error once', async () 
   expect(warned.map(failure => failure.code)).toEqual(['ENOSPC', 'EACCES']);
 });
 
-test('the next watcher keeps the exit of the one before it', async () => {
+test('the next watcher keeps the exit of the one before it, and since when the job fails until a wake pass succeeds', async () => {
   const root = fresh();
   const lastPass = join(root, 'kept.last-pass.json');
   // A healthy record first, as a watcher that passed leaves it.
@@ -153,9 +154,17 @@ test('the next watcher keeps the exit of the one before it', async () => {
   expect(await watcher(root, lastPass, 'thrown')).toBe(1);
   const before = await read(lastPass);
   expect(before.ok).toBe(true);
+  const since = before.lastExit?.at;
+  expect(before.failing).toMatchObject({ since, reason: before.lastExit?.reason });
   const record = lastPassRecorder(followed(root, lastPass));
+  // Only a wake pass says whether the job works again.
+  await record('retention', true, []);
+  expect((await read(lastPass)).failing).toEqual(before.failing);
+  await record('wake', false, ['database unavailable']);
+  expect((await read(lastPass)).failing).toMatchObject({ since, reason: 'database unavailable' });
   await record('wake', true, []);
   const next = await read(lastPass);
+  expect(next.failing).toBeUndefined();
   expect(next.pid).toBe(process.pid);
   expect(next.lastExit).toEqual(before.lastExit);
   expect(next.lastExit?.code).toBe(1);

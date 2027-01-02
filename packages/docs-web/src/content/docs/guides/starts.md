@@ -125,6 +125,7 @@ archon workflow wake --watch            # in a terminal you leave open; installs
 Without one, `archon workflow attention` shows `no_waker`. The same process polls [event sources](/guides/event-sources/); there it is called a watcher.
 
 - Restart `archon serve`, and any `wake --watch` you started by hand, after an update or a change to an `.env` file. The installed job restarts itself after both.
+- `archon workflow wake schedule status` says how the installed job's last run ended, and why it failed (in JSON, `lastRun`). While the job keeps failing, attention lists `wake_job_failing`.
 - The installed job keeps the `PATH` of the shell that installed it. After a change to it, run `archon workflow wake schedule remove` and then `install` again.
 - On macOS and Windows the job runs only while you are logged in. On Linux it needs a session, or `loginctl enable-linger`.
 - A container run is never continued by a waker. Continue it with `archon workflow resume --run <run-id>`.

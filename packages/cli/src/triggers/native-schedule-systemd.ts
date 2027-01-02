@@ -5,6 +5,7 @@ import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LastStart,
   type NativeScheduleOptions,
   type RunCommand,
   type ScheduleBackend,
@@ -96,6 +97,43 @@ export function readSystemdService(service: string): InstalledJob | undefined {
   };
 }
 
+const SERVICE_PROPERTIES = [
+  'ActiveState',
+  'Result',
+  'ExecMainCode',
+  'ExecMainStatus',
+  'ExecMainExitTimestampMonotonic',
+];
+/** `ExecMainCode`'s values (`CLD_KILLED`, `CLD_DUMPED`): a signal ended the process. */
+const ENDED_BY_SIGNAL = ['2', '3'];
+/** systemd's own exit statuses for a command it could not set up or run, such as 203 (EXEC). */
+const SETUP_STATUS = { first: 200, last: 243 };
+
+/** What `systemctl show` says about the service's last start; undefined when it never started. */
+function lastStart(shown: string): LastStart | undefined {
+  const value = new Map(
+    shown.split('\n').map(line => {
+      const at = line.indexOf('=');
+      return [line.slice(0, at), line.slice(at + 1)];
+    })
+  );
+  // A `oneshot` service is activating for as long as its command runs.
+  if (value.get('ActiveState') === 'activating') return { state: 'running' };
+  const result = value.get('Result');
+  const status = value.get('ExecMainStatus');
+  if (result === undefined || status === undefined) return undefined;
+  if (value.get('ExecMainExitTimestampMonotonic') === '0')
+    return result === 'success'
+      ? undefined
+      : { state: 'refused', reason: `systemd could not start its command (${result})` };
+  if (ENDED_BY_SIGNAL.includes(value.get('ExecMainCode') ?? ''))
+    return { state: 'exited', code: null, reason: `signal ${status} (${result})` };
+  const code = Number(status);
+  return code >= SETUP_STATUS.first && code <= SETUP_STATUS.last
+    ? { state: 'refused', reason: `systemd could not run its command (status ${status})` }
+    : { state: 'exited', code };
+}
+
 function userUnitDirectory(): string {
   const configHome = process.env.XDG_CONFIG_HOME;
   return join(
@@ -140,11 +178,22 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
       ];
     },
     probe: () => systemctl('show-environment'),
-    loaded: label =>
-      systemctl('is-active', '--quiet', timer(label)).then(
-        () => ({}),
-        () => undefined
-      ),
+    loaded: async label => {
+      const active = await systemctl('is-active', '--quiet', timer(label)).then(
+        () => true,
+        () => false
+      );
+      if (!active) return undefined;
+      // The timer is loaded whether or not systemd then tells how its service last ended.
+      const shown = await run(SYSTEMCTL, [
+        '--user',
+        'show',
+        `${label}.service`,
+        `--property=${SERVICE_PROPERTIES.join(',')}`,
+      ]).catch(() => '');
+      const started = lastStart(shown);
+      return started === undefined ? {} : { lastStart: started };
+    },
     register: async job => {
       await systemctl('daemon-reload');
       await systemctl('enable', '--now', timer(job.label));

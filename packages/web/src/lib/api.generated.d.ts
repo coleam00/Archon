@@ -13777,6 +13777,7 @@ export interface components {
       | components['schemas']['AttentionQueueNoWakerItem']
       | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
       | components['schemas']['AttentionQueueOverdueClockItem']
+      | components['schemas']['AttentionQueueWakeJobFailingItem']
       | components['schemas']['AttentionQueueEventSourcesItem']
       | components['schemas']['AttentionQueueContainerLeakedItem']
       | components['schemas']['AttentionQueueProcessesLeftItem'];
@@ -15025,6 +15026,35 @@ export interface components {
       watched: boolean;
       startWith: string[];
     };
+    /** @description The installed wake job has failed for five minutes or more, or its watcher is gone and the scheduler started none in its place, while no other waker is known to pass. Paused work may not continue. It closes once a wake pass succeeds or the job is removed. */
+    AttentionQueueWakeJobFailingItem: {
+      /** @enum {string} */
+      kind: 'wake_job_failing';
+      ref: string;
+      project: {
+        key: string;
+        codebaseId: string | null;
+        name: string;
+      } | null;
+      item?: {
+        id: string;
+        projectKey: string;
+        key: string;
+        title?: string | null;
+      };
+      priority: boolean;
+      revision: number;
+      labels: {
+        [key: string]: string;
+      };
+      /** Format: date-time */
+      pausedAt: string | null;
+      /** @enum {string} */
+      state: 'failing' | 'stopped';
+      since: string;
+      cause: string | null;
+      showWith: string;
+    };
     /** @description Event source and binding files that do not load, or an old sources file the install still names. It closes once each file loads or is removed, or the old file is moved. */
     AttentionQueueEventSourcesItem: {
       /** @enum {string} */
@@ -15233,6 +15263,7 @@ export interface components {
             | components['schemas']['AttentionQueueNoWakerItem']
             | components['schemas']['AttentionQueueUnreadTriggerFilesItem']
             | components['schemas']['AttentionQueueOverdueClockItem']
+            | components['schemas']['AttentionQueueWakeJobFailingItem']
             | components['schemas']['AttentionQueueEventSourcesItem']
             | components['schemas']['AttentionQueueContainerLeakedItem']
             | components['schemas']['AttentionQueueProcessesLeftItem'];
@@ -23719,6 +23750,7 @@ export interface components {
               | 'no_waker'
               | 'unread_trigger_files'
               | 'overdue_clock'
+              | 'wake_job_failing'
               | 'event_sources'
               | 'container_leaked'
               | 'processes_left';
@@ -31953,6 +31985,12 @@ export interface components {
           path: string;
           error: string;
         };
+        failing?: {
+          since: string;
+          at: string;
+          reason: string;
+        };
+        restartSeconds?: number;
         sources?: string;
         key?: string;
         installation?: string;

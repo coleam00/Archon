@@ -15,7 +15,7 @@ Everything an install owns is in its home, `~/.archon` unless `ARCHON_HOME` says
 archon home backup --to /backups/archon              # an absolute folder outside the home
 archon home backups --from /backups/archon           # what is there, and whether it is complete
 archon home backup-schedule install --to /backups/archon --keep 7    # daily, keeps the newest 7
-archon home backup-schedule status                   # last run, why it failed, and a start the scheduler refused
+archon home backup-schedule status                   # how its last run ended, and why it failed
 ```
 
 | Copied | Left out |

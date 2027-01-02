@@ -519,6 +519,7 @@ test('schedule installs on Windows with a one-minute default and status reports 
       executable: null,
       executableMissing: false,
       passesHere: null,
+      lastRun: { outcome: 'unknown', reason: expect.any(String) },
     });
   }));
 

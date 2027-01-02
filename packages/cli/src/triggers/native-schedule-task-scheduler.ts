@@ -4,10 +4,12 @@
  * the command. The task starts the wrapper through archon's schedule launcher, which keeps
  * every window the tick opens off the operator's screen (`windows-hidden-desktop.ts`).
  */
+import { unlink } from 'node:fs/promises';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
+import { recordedLastStart, scheduleStartRecordPath } from './schedule-start-record';
 import {
   installedLabels,
   readInstalled,
@@ -181,9 +183,14 @@ export function taskSchedulerBackend(
   archonHome: string,
   options: NativeScheduleOptions
 ): ScheduleBackend {
+  const startRecord = (label: string): string =>
+    scheduleStartRecordPath(wrapperPath(archonHome, label));
   const loaded = (label: string): Promise<LoadedJob | undefined> =>
     run(SCHTASKS, ['/Query', '/TN', taskName(label)]).then(
-      () => ({}),
+      () => {
+        const started = recordedLastStart(startRecord(label));
+        return started === undefined ? {} : { lastStart: started };
+      },
       () => undefined
     );
   const deleteTask = async (label: string): Promise<void> => {
@@ -243,6 +250,10 @@ export function taskSchedulerBackend(
     },
     unregister: async label => {
       if (await loaded(label)) await deleteTask(label);
+      // A job installed again under this label has not started yet.
+      await unlink(startRecord(label)).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+      });
     },
     installed: async () =>
       readInstalled(

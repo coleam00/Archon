@@ -12,6 +12,7 @@
  * latest watcher that ended with a failure, kept by the watchers after it: the job discards
  * their output and starts the next one within seconds. `lastRecordFailure` is the latest run
  * of writes of this record the watcher could not make, carried into the next one it makes.
+ * `failing` is since when no wake pass has succeeded, across watchers.
  */
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -90,6 +91,18 @@ export const wakeLastPassSchema = z.object({
     .object({ since: z.string(), at: z.string(), path: z.string(), error: z.string() })
     .optional(),
   /**
+   * Since when no wake pass has succeeded, the latest failure and its reason: a failed wake pass,
+   * or a watcher that exited with a failure. Each watcher keeps it, and a wake pass that succeeds
+   * removes it. A failure of another part does not set it. Absent from a record an older binary
+   * wrote.
+   */
+  failing: z.object({ since: z.string(), at: z.string(), reason: z.string() }).optional(),
+  /**
+   * How soon the scheduler starts the watcher again once it ended, in seconds, from the job's
+   * definition. Absent from a record an older binary wrote.
+   */
+  restartSeconds: z.number().optional(),
+  /**
    * The hand-written sources file the watcher loaded. Only an older binary writes it: it shows
    * that such a watcher still runs on that file (`oldSourcesUses`).
    */
@@ -151,10 +164,19 @@ export async function readWakeLastPass(path = wakeLastPassPath()): Promise<WakeL
 
 export type WakeLastExit = NonNullable<WakeLastPass['lastExit']>;
 
+/** `failing` after one more failure at `at`: it keeps since when no wake pass has succeeded. */
+export function wakeStillFailing(
+  failing: WakeLastPass['failing'],
+  at: string,
+  reason: string
+): NonNullable<WakeLastPass['failing']> {
+  return { since: failing?.since ?? at, at, reason };
+}
+
 /**
- * Adds `lastExit` to the record at `path`, synchronously, because it runs as the process
- * exits. A record that is missing or does not read is replaced by one that holds only the
- * exit, as a failed pass with no parts. Creates the record's directory when it is missing.
+ * Adds `lastExit`, which is a failure, to the record at `path`, synchronously, because it runs
+ * as the process exits. A record that is missing or does not read is replaced by one that holds
+ * only the exit, as a failed pass with no parts. Creates the record's directory when it is missing.
  */
 export function recordWakeLastExit(path: string, lastExit: WakeLastExit): void {
   let pass: WakeLastPass | undefined;
@@ -163,9 +185,13 @@ export function recordWakeLastExit(path: string, lastExit: WakeLastExit): void {
   } catch {
     pass = undefined;
   }
-  const record: WakeLastPass = pass
-    ? { ...pass, lastExit }
-    : { at: lastExit.at, pid: lastExit.pid, host: lastExit.host, ok: false, parts: {}, lastExit };
+  const failing = wakeStillFailing(pass?.failing, lastExit.at, lastExit.reason);
+  const { at, pid, host } = lastExit;
+  const record: WakeLastPass = {
+    ...(pass ?? { at, pid, host, ok: false, parts: {} }),
+    lastExit,
+    failing,
+  };
   mkdirSync(dirname(path), { recursive: true });
   replaceFile(path, `${JSON.stringify(record)}\n`);
 }
@@ -308,4 +334,81 @@ function watchUnproven({ at, host, pid }: WakeLastPass, now: Date): WatchUnprove
 /** Whether a watch/serve record proves its writer passes: recent, on this host, and not gone. */
 function watchPasses(pass: WakeLastPass, now: Date): boolean {
   return watchUnproven(pass, now) === 'recent' && !isPidProvablyGone(pass.pid);
+}
+
+/** The failed exit that the installed job's record shows after its latest pass, if any. */
+function exitSincePass({ at, lastExit }: WakeLastPass): WakeLastExit | undefined {
+  return lastExit !== undefined && Date.parse(lastExit.at) >= Date.parse(at) ? lastExit : undefined;
+}
+
+/** Whether the watcher `pass` shows last is provably gone; its pid proves that on its own host only. */
+function watcherGone(pass: WakeLastPass): boolean {
+  const { host, pid } = exitSincePass(pass) ?? pass;
+  return host === currentProcessOwner.host && isPidProvablyGone(pid);
+}
+
+/**
+ * How the installed job's watcher stands, from its record: `failed` when a watcher exited with a
+ * failure and none has passed since (`exit`), or the latest pass failed; `stopped` when that pass
+ * succeeded and its watcher is provably gone, so the next one is due; else `passed`.
+ */
+export type WakeJobState =
+  | { state: 'failed'; at: string; exit?: WakeLastExit }
+  | { state: 'stopped' | 'passed'; at: string };
+
+export function wakeJobState(pass: WakeLastPass): WakeJobState {
+  const exit = exitSincePass(pass);
+  if (exit !== undefined) return { state: 'failed', at: exit.at, exit };
+  const { at, ok } = pass;
+  if (!ok) return { state: 'failed', at };
+  return { state: watcherGone(pass) ? 'stopped' : 'passed', at };
+}
+
+/** How long the wake job fails, or has no watcher, before someone must look. */
+const WAKE_JOB_FAILING_AFTER_MS = 5 * 60_000;
+
+/** A wake job that keeps failing (`wakeJobFailure`). */
+export type WakeJobFailure =
+  | { state: 'failing'; since: string; cause: string }
+  /** No watcher passes, and the scheduler started none in its place. */
+  | { state: 'stopped'; since: string; cause: null };
+
+/**
+ * Whether the installed wake job keeps failing, from its record: the one rule, for the operator's
+ * attention list. Undefined while it does not, when no job's record reads, and while another
+ * waker is proven to pass (`wakerStanding`).
+ *
+ * `stopped` is how a job that cannot start Archon shows without asking a scheduler: the last
+ * watcher is gone, and the time in which the scheduler starts the next one has passed twice.
+ * `failing` counts from the first failure to the latest, so one that the next pass clears is
+ * never listed.
+ */
+export async function wakeJobFailure(
+  now: Date,
+  archonHome = getArchonHome()
+): Promise<WakeJobFailure | undefined> {
+  const read = await readWakeLastPass(
+    wakeLastPassPath({ id: wakeJobId(archonHomeIdentity(archonHome)), archonHome })
+  );
+  if (read.kind !== 'read') return undefined;
+  const failure = keepsFailing(read.pass, now);
+  if (failure === undefined) return undefined;
+  return (await wakerStanding(now, archonHome)).standing === 'present' ? undefined : failure;
+}
+
+function keepsFailing(pass: WakeLastPass, now: Date): WakeJobFailure | undefined {
+  const { at } = exitSincePass(pass) ?? pass;
+  const startedBy = 2 * (pass.restartSeconds ?? 0) * 1000;
+  if (
+    now.getTime() - Date.parse(at) > Math.max(WAKE_JOB_FAILING_AFTER_MS, startedBy) &&
+    watcherGone(pass)
+  )
+    return { state: 'stopped', since: at, cause: null };
+  const { failing } = pass;
+  if (
+    failing === undefined ||
+    Date.parse(failing.at) - Date.parse(failing.since) < WAKE_JOB_FAILING_AFTER_MS
+  )
+    return undefined;
+  return { state: 'failing', since: failing.since, cause: failing.reason };
 }

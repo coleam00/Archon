@@ -153,7 +153,8 @@ job on every platform, and that run is the complete verification of a merge. On 
 to `dev` runs only the Windows set (`windows-set`, see "How a test joins the Windows set"
 below); a push to `main` also runs the whole suite there. Once a day a scheduled run runs, for
 `dev`, the whole suite on Windows and the scheduled-only checks (the scheduled-only test files
-on Linux, see "How a test joins the scheduled set" below, and the Windows schedule tick), and
+on Linux, see "How a test joins the scheduled set" below, the Windows schedule tick, and the
+schedule results on each system), and
 no other job a change selects, when `dev` has a commit no completed scheduled run covered; a scheduled run that succeeded or failed counts, a cancelled one
 does not. A failed scheduled run comments on the open issue titled "Scheduled test suite fails
 on dev", or opens it, with the failed jobs and the failing tests their logs name. These jobs wait
@@ -164,7 +165,7 @@ for the push:
 | `windows-set` | nothing narrower than the list below |
 | `file-store-primitives-macos` | the process table reader (`packages/paths/src/process-table.ts`) or one of the two tests the job runs for it |
 | `test-windows`, `test-scripts-windows` (the whole suite on Windows) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
-| `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
+| `scheduled-tests` (the scheduled-only test files), `windows-schedule-tick` (the Windows schedule tick), `schedule-results` (what `schedule status` says on each system's scheduler) | nothing narrower than the list below; a push runs them only on `main`, and the daily schedule on `dev` |
 | `docker-build` | `Dockerfile`, `.dockerignore`, `docker-entrypoint.sh`, or a script the image build or its tests run |
 | `serve-binary` | `scripts/build-binaries.sh`, `scripts/smoke-release-binaries.ts`, or a smoke script it runs |
 
@@ -207,6 +208,11 @@ every job, and on a dispatch. That daily run catches a change to a
 file the hand-kept `paths:` list misses, and a failure there reaches the scheduled failure issue.
 It builds `archon.exe`, installs a one-node bash workflow on a timer and starts the binding one
 hop further from the terminal each time, up to `schtasks /Run`; its step summary names the first hop whose run failed.
+
+`schedule-results.yml` runs on the same occasions, with a `paths:` list of its own. On Linux, macOS
+and Windows it installs the merged cleanup timer and the wake job on the system's scheduler, and
+checks that their `schedule status` tells a run that failed, one that succeeded and a job that
+cannot start Archon.
 
 A change touching only prose or files no check reads skips the test, service and binary jobs.
 `scripts/should-run-test-suite.ts` decides which files those are: Markdown and the docs site

@@ -8,7 +8,7 @@ merged cleanup timer and trigger timers can miss one run too.
 from an earlier release keeps the problem until you install it again.
 `archon home backup-schedule status` and `archon isolation cleanup schedule status` now say when
 launchd refused the last start, and print the command that starts the job again. With `--json`,
-and in `archon trigger schedule status`, it is the field `startFailure`.
+and in `archon trigger schedule status`, it is the field `lastStart` with the state `refused`.
 
 **What to do.** On macOS, once after this update, remove each timer you have and install it again
 with the same settings. Later updates need no step.

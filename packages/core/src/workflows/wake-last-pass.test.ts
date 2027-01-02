@@ -8,7 +8,9 @@ import {
   readWakeLastPass,
   recordWakeLastExit,
   recordWakePass,
+  wakeJobFailure,
   wakeJobId,
+  wakeJobState,
   wakeLastPassPath,
   wakerStanding,
   wakerPassPath,
@@ -254,5 +256,60 @@ describe('whether a waker passes', () => {
       standing: 'unknown',
       reason: 'other_host',
     });
+  });
+
+  test('the wake job keeps failing once its failures span five minutes, or its gone watcher was not replaced', async () => {
+    gone(GONE_PID);
+    const at = '2026-12-02T11:59:58.000Z';
+    const failing = (since: string) => ({ since, at, reason: 'database unavailable' });
+    const long = { state: 'failing', since: '2026-12-02T11:54:58.000Z' };
+    const oldPass = '2026-12-02T11:54:00.000Z';
+    const stopped = { state: 'stopped', since: oldPass };
+    for (const [record, expected] of [
+      [pass(at, process.pid), undefined],
+      [
+        { ...pass(at, process.pid, hostname(), false), failing: failing(long.since) },
+        { ...long, cause: 'database unavailable' },
+      ],
+      // One millisecond short of five minutes.
+      [{ ...pass(at, process.pid), failing: failing('2026-12-02T11:54:58.001Z') }, undefined],
+      [pass(oldPass), stopped],
+      // A watcher that failed its last pass is as gone as one that did not.
+      [pass(oldPass, GONE_PID, hostname(), false), stopped],
+      [{ ...pass(oldPass), restartSeconds: 179 }, stopped],
+      // Its next start may still be to come.
+      [{ ...pass(oldPass), restartSeconds: 180 }, undefined],
+      [pass('2026-12-02T11:55:00.000Z'), undefined],
+      [pass(oldPass, process.pid), undefined],
+      [pass(oldPass, GONE_PID, 'another-host'), undefined],
+      [
+        {
+          ...pass(at, process.pid),
+          lastExit: { at: oldPass, pid: GONE_PID, code: 1, reason: 'store closed' },
+        },
+        undefined,
+      ],
+    ] as const) {
+      const { archonHome, job } = await home();
+      await writeWakeLastPass(job, record);
+      const found = await wakeJobFailure(now, archonHome);
+      if (expected === undefined) expect(found).toBeUndefined();
+      else expect(found).toMatchObject(expected);
+    }
+  });
+
+  test('a record stands as its latest pass or a later failed exit', () => {
+    gone(GONE_PID);
+    const at = '2026-12-02T12:00:00.000Z';
+    const exit = (when: string) => ({ at: when, pid: GONE_PID, code: 1, reason: 'store closed' });
+    expect(wakeJobState(pass(at, process.pid)).state).toBe('passed');
+    expect(wakeJobState(pass(at)).state).toBe('stopped');
+    expect(wakeJobState(pass(at, process.pid, hostname(), false))).toEqual({ state: 'failed', at });
+    expect(
+      wakeJobState({ ...pass(at, process.pid), lastExit: exit('2026-12-02T12:00:01.000Z') })
+    ).toMatchObject({ state: 'failed', exit: { reason: 'store closed' } });
+    expect(
+      wakeJobState({ ...pass(at, process.pid), lastExit: exit('2026-12-02T11:59:59.000Z') }).state
+    ).toBe('passed');
   });
 });

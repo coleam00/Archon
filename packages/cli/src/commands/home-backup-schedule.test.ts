@@ -5,9 +5,10 @@ import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  homeBackupScheduleRecordPath,
-  writeHomeBackupScheduleRecord,
-} from '@archon/core/operations/home-backup-schedule-record';
+  scheduleResultPath,
+  writeScheduleResult,
+  type HomeBackupResult,
+} from '@archon/core/operations/schedule-result-record';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   inspectInstalledSchedule,
@@ -158,7 +159,7 @@ describe('run', () => {
   test('without a schedule id it refuses with the usage and records nothing', async () => {
     await expect(runHomeBackupSchedule({ to, keep: '1' })).rejects.toThrow('--schedule-id');
     expect(existsSync(to)).toBe(false);
-    expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
+    expect(existsSync(scheduleResultPath(homeBackupScheduleTarget()))).toBe(false);
   });
 
   test('a schedule id that is not a native schedule id is refused before anything is written', async () => {
@@ -189,22 +190,23 @@ describe('run', () => {
 
 describe('status', () => {
   const at = '2026-12-11T03:00:00.000Z';
-  const record = homeBackupScheduleRecordPath;
+  const record = scheduleResultPath;
+  const write = (path: string, result: HomeBackupResult) => writeScheduleResult(path, result);
 
   test('says when the job has not run, and what its last run did or why it failed', async () => {
     await installHomeBackupSchedule(settings(), scheduler);
     const target = homeBackupScheduleTarget();
     const text = async () => (await homeBackupScheduleStatus(scheduler)).text;
     expect(await text()).toContain(`backing up every 86400s to ${to} and keeping its newest 3`);
-    expect(await text()).toContain('It has not run yet.');
     expect(await homeBackupScheduleStatus(scheduler)).toMatchObject({
       result: {
+        lastRun: { outcome: 'unknown' },
         settings: { to, keep: 3, insideHome: false, scheduleId: homeBackupScheduleTarget().id },
       },
     });
 
     const key = (await inspectInstalledSchedule(target, scheduler))?.job?.key ?? '';
-    await writeHomeBackupScheduleRecord(record(target), {
+    await write(record(target), {
       key,
       at,
       ok: true,
@@ -214,10 +216,10 @@ describe('status', () => {
       retention: { removed: ['archon-backup-old'], failed: [] },
     });
     expect(await text()).toContain(
-      `Its last run, at ${at}, backed up to ${join(to, 'archon-backup-new')} and removed archon-backup-old.`
+      `Its last run, at ${at}, succeeded: backed up to ${join(to, 'archon-backup-new')} and removed archon-backup-old.`
     );
 
-    await writeHomeBackupScheduleRecord(record(target), {
+    await write(record(target), {
       key,
       at,
       ok: false,
@@ -228,23 +230,31 @@ describe('status', () => {
     expect(await text()).toContain(`Its last run, at ${at}, failed: copy_failed: quick_check`);
     const json = await homeBackupScheduleStatus(scheduler);
     expect(json).toMatchObject({
-      result: { installed: true, registered: true, lastResult: { ok: false } },
+      result: {
+        installed: true,
+        registered: true,
+        lastResult: { ok: false },
+        lastRun: { outcome: 'failed', at, reason: expect.stringContaining('copy_failed') },
+      },
     });
 
     // A run another definition's key, or a hand-set one, recorded is not this timer's result.
-    await writeHomeBackupScheduleRecord(record(target), {
+    await write(record(target), {
       key: `${key}x`,
       at,
       ok: true,
       to,
       keep: 1,
     });
-    expect(await text()).toContain('It has not run yet.');
     const shown = await homeBackupScheduleStatus(scheduler);
+    expect(shown.result).toMatchObject({ lastRun: { outcome: 'unknown' } });
     expect('lastResult' in shown.result).toBe(false);
 
     await writeFile(record(target), '{"at": 1}');
-    expect(await text()).toContain('Its last-result record does not read');
+    expect((await homeBackupScheduleStatus(scheduler)).result).toMatchObject({
+      lastRun: { outcome: 'unknown' },
+      lastResultUnreadable: expect.any(String),
+    });
   });
 
   test.skipIf(process.platform === 'win32')(
@@ -253,9 +263,9 @@ describe('status', () => {
       await installHomeBackupSchedule(settings(), scheduler);
       const target = homeBackupScheduleTarget();
       const key = (await inspectInstalledSchedule(target, scheduler))?.job?.key ?? '';
-      await writeHomeBackupScheduleRecord(record(target), { key, at, ok: true, to, keep: 3 });
+      await write(record(target), { key, at, ok: true, to, keep: 3 });
       const healthy = await homeBackupScheduleStatus(scheduler);
-      expect(healthy.result).not.toHaveProperty('startFailure');
+      expect(healthy.result).toMatchObject({ lastRun: { outcome: 'succeeded', at } });
 
       const refused = await homeBackupScheduleStatus({
         ...scheduler,
@@ -265,19 +275,18 @@ describe('status', () => {
       const startAgain = `/bin/launchctl kickstart gui/501/com.archon.trigger.${target.id}`;
       expect(refused.result).toEqual({
         ...healthy.result,
-        startFailure: { reason: 'OS_REASON_CODESIGNING', startAgain },
+        lastStart: { state: 'refused', reason: 'OS_REASON_CODESIGNING', startAgain },
+        lastRun: { outcome: 'failed', reason: expect.stringContaining('OS_REASON_CODESIGNING') },
       });
-      expect(refused.text).toContain('could not start its job the last time it tried');
       expect(refused.text).toContain(`\`${startAgain}\``);
-      expect(refused.text).toContain(`Its last run, at ${at}, backed up`);
-      expect(refused.text).not.toContain('The home backup schedule is installed, backing up');
+      expect(refused.text).toContain(`The last result it recorded, at ${at}: succeeded`);
     }
   );
 
   test('remove deletes the definition and the record', async () => {
     await installHomeBackupSchedule(settings(), scheduler);
     const target = homeBackupScheduleTarget();
-    await writeHomeBackupScheduleRecord(record(target), { key: 'k', at, ok: true, to, keep: 3 });
+    await write(record(target), { key: 'k', at, ok: true, to, keep: 3 });
     expect(await removeHomeBackupSchedule(scheduler)).toMatchObject({
       result: { removed: true },
     });
