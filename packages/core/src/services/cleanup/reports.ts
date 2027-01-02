@@ -5,7 +5,7 @@
  * mocks a sweep's module still loads these.
  */
 import { workflowRunStatusSchema } from '@archon/workflows/schemas/run-status';
-import { RUN_FILES_KEPT_REASONS } from '@archon/workflows/store';
+import { RUN_FILES_KEPT_REASONS, type RunEventRetention } from '@archon/workflows/store';
 import { z } from 'zod';
 
 export const failedRunReleaseReasonSchema = z.enum(['merged', 'PR closed', 'stale']);
@@ -235,3 +235,10 @@ export const retentionReportSchema = z.object({
   ]),
 });
 export type RetentionReport = z.infer<typeof retentionReportSchema>;
+
+/** Convert a store event-retention result into the public cleanup report shape. */
+export function eventRetentionReport(counted: RunEventRetention): RetentionReport['events'] {
+  return counted.kind === 'append_only'
+    ? { kept: 'append_only_store' }
+    : { removed: counted.events };
+}

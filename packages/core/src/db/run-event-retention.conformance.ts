@@ -9,7 +9,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { expect, test } from 'bun:test';
-import { WorkflowRunCleanupPartialError, type IWorkflowStore } from '@archon/workflows/store';
+import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType } from './connection';
@@ -731,16 +731,31 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
     }
   });
 
-  test('deleteOldWorkflowRuns preserves committed runs when archive purge fails mid-cleanup', async () => {
+  test('deleteOldWorkflowRuns with limit deletes one run batch at a time before archive purge', async () => {
     const harness = await makeHarness();
     try {
       const { store, db } = harness;
-      const old = await running(store);
-      await store.createWorkflowEvent({ workflow_run_id: old, event_type: 'workflow_started' });
-      await endLongAgo(harness, old);
-      const expectedEvents = (await store.listWorkflowEvents(old)).length;
+      const first = await running(store);
+      const second = await running(store);
+      await store.createWorkflowEvent({ workflow_run_id: first, event_type: 'workflow_started' });
+      await store.createWorkflowEvent({ workflow_run_id: second, event_type: 'workflow_started' });
+      await endLongAgo(harness, first);
+      await endLongAgo(harness, second);
+      const expectedEvents =
+        (await store.listWorkflowEvents(first)).length +
+        (await store.listWorkflowEvents(second)).length;
       expect(expectedEvents).toBeGreaterThan(0);
 
+      // Step 1: bounded single-batch delete removes one run and defers archive purge.
+      const batch1 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
+      expect(batch1.runs).toHaveLength(1);
+      expect(batch1.events).toEqual({ kind: 'events', events: 0 });
+      const batch2 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
+      expect(batch2.runs).toHaveLength(1);
+      expect(new Set([batch1.runs[0]?.id, batch2.runs[0]?.id])).toEqual(new Set([first, second]));
+      expect((await store.deleteOldWorkflowRuns(7, { limit: 1 })).runs).toEqual([]);
+
+      // Step 2: if archive purge fails, the committed run deletions remain and a retry clears them.
       if (getDatabaseType() === 'sqlite') {
         await db.query(`CREATE TRIGGER fail_archive_delete
           BEFORE DELETE ON remote_agent_workflow_event_archive
@@ -753,15 +768,12 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
           FOR EACH ROW EXECUTE FUNCTION fail_archive_delete_fn()`);
       }
 
-      const thrown = await rejection(store.deleteOldWorkflowRuns(7));
-      expect(thrown).toBeInstanceOf(WorkflowRunCleanupPartialError);
-      if (!(thrown instanceof WorkflowRunCleanupPartialError))
-        throw new Error('expected WorkflowRunCleanupPartialError');
-      expect(thrown.runs.map(run => run.id)).toEqual([old]);
-      expect(thrown.events).toEqual({ kind: 'events', events: 0 });
-      expect(await store.getWorkflowRun(old)).toBeNull();
+      await expect(store.deleteOrphanedArchivedEvents({ after: null, limit: 100 })).rejects.toThrow(
+        'archive delete blocked'
+      );
+      expect(await store.getWorkflowRun(first)).toBeNull();
+      expect(await store.getWorkflowRun(second)).toBeNull();
 
-      // Once the archive failure clears, retrying cleanup purges the leftover archived copies.
       if (getDatabaseType() === 'sqlite') {
         await db.query('DROP TRIGGER fail_archive_delete');
       } else {

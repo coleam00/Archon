@@ -63,11 +63,8 @@ import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { RunFailure, StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
-  DeletedWorkflowRun,
   FanOutCancelReason,
-  RunEventRetention,
-  RunEventRetentionBatch,
-  RunFilesRetention,
+  IRunRetentionStore,
   OperatorPauseRequest,
   SourceReleaseWrite,
   WorkflowCancellationEventDetails,
@@ -197,7 +194,8 @@ export interface IWorkflowStore
     IWorkflowEventFeed,
     IEndedRunStore,
     IRunListStore,
-    IAttentionClaimStore {
+    IAttentionClaimStore,
+    IRunRetentionStore {
   setToolCallAttention(
     runId: string,
     streamId: string,
@@ -470,29 +468,6 @@ export interface IWorkflowStore
    * With `runIds`, those it names.
    */
   listUnfinishedRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
-  deleteOldWorkflowRuns(
-    olderThanDays: number
-  ): Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }>;
-  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
-  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /** Event rows (live + archived + earlier leftovers) `deleteOldWorkflowRuns` would remove. Reads only. */
-  countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention>;
-  /** One bounded batch deleting archived event rows whose run is gone, preserving event order. */
-  deleteOrphanedArchivedEvents(batch: {
-    after: string | null;
-    limit: number;
-  }): Promise<RunEventRetentionBatch>;
-  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
-  listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
-  /** Record `files_retired_at` on eligible `runIds` under the lock; returns the ids stamped. */
-  retireRunFiles(runIds: readonly string[], olderThanDays: number): Promise<{ runIds: string[] }>;
-  /** Disposable provider event rows past retention across live and archive tables. Reads only. */
-  countRunEventsPastRetention(olderThanDays: number): Promise<RunEventRetention>;
-  /** One bounded batch of `countRunEventsPastRetention`; repeat with `next` until null. */
-  deleteRunEventsPastRetention(
-    olderThanDays: number,
-    batch: { after: string | null; limit: number }
-  ): Promise<RunEventRetentionBatch>;
   /** Event reads use explicit UTC offsets; batched reads preserve durable append order. */
   listWorkflowEvents(
     runId: string,

@@ -19,12 +19,11 @@ import {
   getWorkflowSourceStoreDirForRoot,
 } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  WorkflowRunCleanupPartialError,
-  type DeletedWorkflowRun,
-  type RunEventRetention,
-  type RunEventRetentionBatch,
-  type RunFilesRetention,
+import type {
+  DeletedWorkflowRun,
+  RunEventRetention,
+  RunEventRetentionBatch,
+  RunFilesRetention,
 } from '@archon/workflows/store';
 import { otherStoreHistory } from '../config/store-selection';
 import { invokeOperation } from './operation';
@@ -97,7 +96,14 @@ function fakeStore(
     events?: number;
     revisions?: number;
     withRow?: readonly string[];
-    deleteOld?: () => Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }>;
+    deleteOld?: (
+      days: number,
+      options?: { limit?: number }
+    ) => Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }>;
+    deleteOrphaned?: (batch: {
+      after: string | null;
+      limit: number;
+    }) => Promise<RunEventRetentionBatch>;
     prune?: () => Promise<{ count: number }>;
   } = {}
 ) {
@@ -115,13 +121,19 @@ function fakeStore(
     }),
     deleteOldWorkflowRuns:
       options.deleteOld ??
-      (async () => {
+      (async (_days: number, opts?: { limit?: number }) => {
         calls.push('delete');
-        const runs = old;
-        const removedEvents = oldEvents;
-        old = [];
+        const limit = opts?.limit;
+        const runs = limit === undefined ? old : old.slice(0, limit);
+        old = limit === undefined ? [] : old.slice(limit);
+        return { runs, events: { kind: 'events' as const, events: 0 } };
+      }),
+    deleteOrphanedArchivedEvents:
+      options.deleteOrphaned ??
+      (async (): Promise<RunEventRetentionBatch> => {
+        const removed = oldEvents;
         oldEvents = 0;
-        return { runs, events: { kind: 'events' as const, events: removedEvents } };
+        return { kind: 'events', events: removed, next: null };
       }),
     countPrunableStateRevisions: async () => ({ count: revisions }),
     pruneStateRevisions:
@@ -250,18 +262,55 @@ test('runDeleteOld refuses removal_incomplete with the deleted runs when pruning
   ).not.toHaveProperty('stateRevisions');
 });
 
-test('runDeleteOld removes committed runs files and refuses removal_incomplete on partial store failure', async () => {
-  const committedFiles = await writeRunFiles(id(1));
-  const untouchedFiles = await writeRunFiles(id(2));
+test('runDeleteOld removes each batch files before the next batch and refuses removal_incomplete when a later batch fails', async () => {
+  const batchOneRuns = Array.from({ length: 50 }, (_, index) => owner(id(index + 1)));
+  const firstRunFiles = await writeRunFiles(id(1));
+  const untouchedFiles = await writeRunFiles(id(51));
+  let firstBatchFilesRemovedBeforeSecondBatch = false;
+  let attempt = 0;
   const { store, calls } = fakeStore({
-    old: [owner(id(1)), owner(id(2))],
+    old: [...batchOneRuns, owner(id(51))],
     deleteOld: async () => {
       calls.push('delete');
-      throw new WorkflowRunCleanupPartialError(
-        [owner(id(1))],
-        { kind: 'events', events: 4 },
-        'Failed to clean up old workflow runs: disk full'
-      );
+      attempt += 1;
+      if (attempt === 1) {
+        return { runs: batchOneRuns, events: { kind: 'events', events: 0 } };
+      }
+      firstBatchFilesRemovedBeforeSecondBatch = firstRunFiles.every(path => !existsSync(path));
+      throw new Error('Failed to clean up old workflow runs: disk full');
+    },
+  });
+
+  const outcome = await call('runDeleteOld', store, { days: 7, yes: true });
+  if (outcome.ok) throw new Error('expected a refusal');
+  expect(calls).toEqual(['delete', 'delete']);
+  expect(firstBatchFilesRemovedBeforeSecondBatch).toBe(true);
+  expect(outcome.refusal).toMatchObject({
+    code: 'removal_incomplete',
+    message:
+      'Deleted 50 run(s) older than 7 days, but cleanup did not finish: Failed to clean up old workflow runs: disk full. The runs stay deleted.',
+    result: {
+      days: 7,
+      events: { removed: 0 },
+    },
+  });
+  if (outcome.refusal.code !== 'removal_incomplete') throw new Error('expected removal_incomplete');
+  expect(outcome.refusal.result.runs).toHaveLength(50);
+  expect(outcome.refusal.result).not.toHaveProperty('stateRevisions');
+  expect(outcome.refusal.result.files.removedBytes).toBeGreaterThan(2048);
+  for (const path of firstRunFiles) expect(existsSync(path)).toBe(false);
+  for (const path of untouchedFiles) expect(existsSync(path)).toBe(true);
+});
+
+test('runDeleteOld refuses removal_incomplete when archive purge fails after earlier batches committed', async () => {
+  const committedFiles = await writeRunFiles(id(1));
+  let archiveBatch = 0;
+  const { store, calls } = fakeStore({
+    old: [owner(id(1))],
+    deleteOrphaned: async () => {
+      archiveBatch += 1;
+      if (archiveBatch === 1) return { kind: 'events', events: 4, next: 'archive:4' };
+      throw new Error('Failed to clean up archived events of deleted workflow runs: disk full');
     },
   });
 
@@ -271,7 +320,7 @@ test('runDeleteOld removes committed runs files and refuses removal_incomplete o
   expect(outcome.refusal).toMatchObject({
     code: 'removal_incomplete',
     message:
-      'Deleted 1 run(s) older than 7 days, but cleanup did not finish: Failed to clean up old workflow runs: disk full. The runs stay deleted.',
+      'Deleted 1 run(s) older than 7 days, but cleanup did not finish: Failed to clean up archived events of deleted workflow runs: disk full. The runs stay deleted.',
     result: {
       days: 7,
       runs: [{ id: id(1), codebaseId: null }],
@@ -282,7 +331,6 @@ test('runDeleteOld removes committed runs files and refuses removal_incomplete o
   expect(outcome.refusal.result).not.toHaveProperty('stateRevisions');
   expect(outcome.refusal.result.files.removedBytes).toBeGreaterThan(2048);
   for (const path of committedFiles) expect(existsSync(path)).toBe(false);
-  for (const path of untouchedFiles) expect(existsSync(path)).toBe(true);
 });
 
 test('runDeleteOld rethrows when deleteOldWorkflowRuns fails before committing anything', async () => {

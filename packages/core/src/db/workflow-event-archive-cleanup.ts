@@ -5,14 +5,57 @@
  * high-water mark before removing any archive row.
  */
 import type { RunEventRetentionBatch } from '@archon/workflows/store';
+import { takeAdvisoryXactLock } from './adapters/transaction-notes';
 import { getDatabase, getDatabaseType } from './connection';
 import type { TransactionQuery as Query } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { storeFailure } from './workflow-run-shared';
 
-const DELETE_CHUNK = 500;
+/** Chunk size for SQL `IN (...)` deletes across run-cleanup and event-retention paths. */
+export const DELETE_CHUNK = 500;
 export const ORPHAN_ARCHIVE_BATCH = 2000;
 const ORPHAN_ARCHIVE_POSITION = /^(archive|unordered):(0|[1-9][0-9]*)$/;
+const PG_SEQ_BEHIND = '$1 > s.last_value OR ($1 = s.last_value AND NOT s.is_called)';
+
+type EventOrderTable = 'remote_agent_workflow_events' | 'remote_agent_workflow_event_archive';
+
+/** Upper `event_order` bound of the next `limit` rows strictly after `from`, or null when done. */
+export async function nextEventOrderWindow(
+  query: Query,
+  table: EventOrderTable,
+  from: string,
+  limit: number
+): Promise<string | null> {
+  const window = await query<{ last: string | number | null }>(
+    `SELECT MAX(event_order) AS last FROM (
+       SELECT event_order FROM ${table}
+        WHERE event_order > $1
+        ORDER BY event_order LIMIT $2) examined`,
+    [from, limit]
+  );
+  const last = window.rows[0]?.last;
+  return last === null || last === undefined ? null : String(last);
+}
+
+/** Delete archived rows by `event_order` in chunks of `DELETE_CHUNK` and return rows deleted. */
+export async function deleteArchivedEventOrders(
+  query: Query,
+  orders: readonly string[]
+): Promise<number> {
+  let deleted = 0;
+  for (let start = 0; start < orders.length; start += DELETE_CHUNK) {
+    const chunk = orders.slice(start, start + DELETE_CHUNK);
+    const params: unknown[] = [];
+    deleted += (
+      await query(
+        `DELETE FROM remote_agent_workflow_event_archive
+          WHERE event_order IN (${sqlInList(params, chunk)})`,
+        params
+      )
+    ).rowCount;
+  }
+  return deleted;
+}
 
 /**
  * Keep the event-order high-water mark at least `maxOrder` before removing archive rows:
@@ -23,33 +66,27 @@ const ORPHAN_ARCHIVE_POSITION = /^(archive|unordered):(0|[1-9][0-9]*)$/;
 async function preserveEventOrderHighWater(query: Query, maxOrder: string | null): Promise<void> {
   if (maxOrder === null) return;
   if (getDatabaseType() === 'postgresql') {
-    const [head, seq] = await Promise.all([
-      query<{ value: string | number }>(
-        'SELECT value FROM remote_agent_workflow_event_sequence WHERE id = 1'
-      ),
-      query<{ last_value: string | number; is_called: boolean }>(
-        'SELECT last_value, is_called FROM remote_agent_workflow_events_event_order_seq'
-      ),
-    ]);
-    const target = BigInt(maxOrder);
-    const currentValue = BigInt(head.rows[0]?.value ?? 0);
-    const currentSeq = BigInt(seq.rows[0]?.last_value ?? 0);
-    const seqCalled = Boolean(seq.rows[0]?.is_called);
-    if (currentValue < target || currentSeq < target || (currentSeq === target && !seqCalled)) {
-      await query('SELECT pg_advisory_xact_lock(3334)');
-      await query(
-        `UPDATE remote_agent_workflow_event_sequence
-            SET value = GREATEST(value, $1)
-          WHERE id = 1 AND value < $1`,
-        [maxOrder]
-      );
-      await query(
-        `SELECT setval('remote_agent_workflow_events_event_order_seq', $1)
-           FROM remote_agent_workflow_events_event_order_seq s
-          WHERE $1 > s.last_value OR ($1 = s.last_value AND NOT s.is_called)`,
-        [maxOrder]
-      );
-    }
+    const check = await query<{ needs_repair: boolean }>(
+      `SELECT (h.value < $1 OR ${PG_SEQ_BEHIND}) AS needs_repair
+         FROM remote_agent_workflow_event_sequence h,
+              remote_agent_workflow_events_event_order_seq s
+        WHERE h.id = 1`,
+      [maxOrder]
+    );
+    if (!check.rows[0]?.needs_repair) return;
+    await takeAdvisoryXactLock(query, 3334, 'exclusive');
+    await query(
+      `UPDATE remote_agent_workflow_event_sequence
+          SET value = $1
+        WHERE id = 1 AND value < $1`,
+      [maxOrder]
+    );
+    await query(
+      `SELECT setval('remote_agent_workflow_events_event_order_seq', $1)
+         FROM remote_agent_workflow_events_event_order_seq s
+        WHERE ${PG_SEQ_BEHIND}`,
+      [maxOrder]
+    );
     return;
   }
   await query(
@@ -62,9 +99,10 @@ async function preserveEventOrderHighWater(query: Query, maxOrder: string | null
 
 /**
  * One bounded batch removing archived event copies whose run no longer exists in
- * `remote_agent_workflow_runs`. Examines at most `limit` rows per short transaction so
- * concurrent writers do not wait long, leaves the archive trigger intact, and advances the
- * event-order sequence before removing any row whose order exceeds it.
+ * `remote_agent_workflow_runs`. Examines at most `limit` ordered rows (or selects at most
+ * `limit` legacy NULL-order rows) per short transaction so concurrent writers do not wait
+ * long, leaves the archive trigger intact, and advances the event-order sequence before
+ * removing any row whose order exceeds it.
  */
 export async function deleteOrphanedArchivedEvents({
   after,
@@ -114,16 +152,13 @@ export async function deleteOrphanedArchivedEvents({
         };
       }
 
-      const window = await query<{ last: string | number | null }>(
-        `SELECT MAX(event_order) AS last FROM (
-           SELECT event_order FROM remote_agent_workflow_event_archive
-            WHERE event_order > $1
-            ORDER BY event_order LIMIT $2) examined`,
-        [from, limit]
+      const last = await nextEventOrderWindow(
+        query,
+        'remote_agent_workflow_event_archive',
+        from,
+        limit
       );
-      const last = window.rows[0]?.last;
-      if (last === null || last === undefined)
-        return { kind: 'events', events: 0, next: 'unordered:0' };
+      if (last === null) return { kind: 'events', events: 0, next: 'unordered:0' };
 
       const rows = await query<{ event_order: string | number }>(
         `SELECT a.event_order
@@ -140,19 +175,8 @@ export async function deleteOrphanedArchivedEvents({
       const maxOrder = orders.at(-1) ?? null;
       await preserveEventOrderHighWater(query, maxOrder);
 
-      let deleted = 0;
-      for (let start = 0; start < orders.length; start += DELETE_CHUNK) {
-        const chunk = orders.slice(start, start + DELETE_CHUNK);
-        const params: unknown[] = [];
-        deleted += (
-          await query(
-            `DELETE FROM remote_agent_workflow_event_archive
-              WHERE event_order IN (${sqlInList(params, chunk)})`,
-            params
-          )
-        ).rowCount;
-      }
-      return { kind: 'events', events: deleted, next: `archive:${String(last)}` };
+      const deleted = await deleteArchivedEventOrders(query, orders);
+      return { kind: 'events', events: deleted, next: `archive:${last}` };
     });
   } catch (error) {
     throw storeFailure(
@@ -164,16 +188,13 @@ export async function deleteOrphanedArchivedEvents({
 }
 
 /** Purge every orphaned archive row across bounded short transactions and return the total removed. */
-export async function purgeOrphanedArchivedEvents(
-  onBatch?: (removed: number) => void
-): Promise<number> {
+export async function purgeOrphanedArchivedEvents(): Promise<number> {
   let removedEvents = 0;
   let after: string | null = null;
   do {
     const purged = await deleteOrphanedArchivedEvents({ after, limit: ORPHAN_ARCHIVE_BATCH });
     if (purged.kind !== 'events') break;
     removedEvents += purged.events;
-    onBatch?.(purged.events);
     after = purged.next;
   } while (after !== null);
   return removedEvents;

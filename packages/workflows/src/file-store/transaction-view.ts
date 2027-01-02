@@ -554,8 +554,12 @@ export function createTransactionView(
       record(input);
       return { persisted: true };
     },
-    deleteOldWorkflowRuns: async days => {
-      const removed = oldRuns(runs, await heldRuns(), days);
+    deleteOldWorkflowRuns: async (days, options) => {
+      if (options?.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 1)) {
+        throw new Error(`Invalid limit: ${String(options.limit)} (must be a positive integer)`);
+      }
+      const all = oldRuns(runs, await heldRuns(), days);
+      const removed = options?.limit === undefined ? all : all.slice(0, options.limit);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));
