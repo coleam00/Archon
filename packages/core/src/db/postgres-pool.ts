@@ -1,4 +1,5 @@
 /// <reference lib="esnext.temporal" />
+import { isTimeZoneName } from '@archon/workflows/schemas/clock-trigger';
 import type { ClientBase, Pool, PoolClient } from 'pg';
 
 /**
@@ -40,20 +41,18 @@ const TIMESTAMP_TYPE = 1114;
 export async function readZonelessInSessionZone(client: ClientBase): Promise<void> {
   const { rows } = await client.query<{ TimeZone: string }>('SHOW TimeZone');
   const zone = rows[0].TimeZone;
-  const read = (value: string): Date =>
-    new Date(Temporal.PlainDateTime.from(value).toZonedDateTime(zone).epochMilliseconds);
-  try {
-    // Temporal takes `+02:00` as east of Greenwich, PostgreSQL as west.
-    if (/^[+-]/.test(zone)) throw new RangeError('PostgreSQL reads the sign of an offset as POSIX');
-    read('2000-01-01 00:00:00');
-  } catch (cause) {
+  // Temporal would take an offset such as `+02:00`, but as east of Greenwich; PostgreSQL means west.
+  if (!isTimeZoneName(zone)) {
     throw new Error(
       `Archon cannot read times in the PostgreSQL session time zone "${zone}": it needs a named ` +
         'zone, such as Etc/UTC or Europe/Helsinki. Run ' +
         "ALTER ROLE <role> SET timezone = '<name>'; for the role in DATABASE_URL, with the zone " +
-        `whose clock "${zone}" follows today, so that stored times keep their meaning.`,
-      { cause }
+        `whose clock "${zone}" follows today, so that stored times keep their meaning. ` +
+        "Mind the sign: PostgreSQL's +02:00 is two hours west of Greenwich, which is Etc/GMT+2, " +
+        'and <+02>-02 is two hours east, which is Etc/GMT-2.'
     );
   }
+  const read = (value: string): Date =>
+    new Date(Temporal.PlainDateTime.from(value).toZonedDateTime(zone).epochMilliseconds);
   client.setTypeParser(TIMESTAMP_TYPE, read);
 }
