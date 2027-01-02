@@ -900,7 +900,7 @@ test('a release binary loads the installed GitHub plugin and nothing from source
     await githubMetadata(homeWithUnusableInstalledGithubPlugin(), { sourcePlugins: [] })
   ).toMatchObject({
     ok: false,
-    error: { kind: 'process_failed', message: 'discovery:github: metadata handshake failed' },
+    error: { kind: 'process_failed', message: expect.stringContaining('discovery:github') },
   });
 });
 

@@ -4,11 +4,13 @@ import { delimiter, resolve } from 'node:path';
 import { envPath } from '@archon/paths/env-path';
 import type { ForgeError, PluginMetadata } from './operations';
 import { pluginNameSchema } from '@archon/paths/plugin-command';
+import { describePluginCheckFailure, type PluginCheckFailure } from '@archon/paths/plugin-process';
 import { pluginMetadataSchema } from './operations';
 import { isDefaultPortClaim, referenceClaim, type RepoRef } from './identity';
 import {
   normalizeHost,
   parseForgePluginConfig,
+  shownKey,
   type ForgeHostPlugin,
   type ForgePluginConfig,
 } from './plugin-config';
@@ -25,7 +27,7 @@ export type PluginOrigin = 'scanned' | 'configured' | 'source';
 export interface PluginCandidate extends PluginArgv {
   source: string;
   origin: PluginOrigin;
-  expectedName?: string;
+  expectedName: string;
 }
 
 /** A plugin the host runs from its own source tree instead of an installed executable. */
@@ -33,7 +35,8 @@ export interface SourcePlugin extends PluginArgv {
   name: string;
 }
 
-export interface DiscoveredPlugin extends PluginCandidate {
+/** A candidate that answered; its name is the one in `metadata`, which matched the expected one. */
+export interface DiscoveredPlugin extends Omit<PluginCandidate, 'expectedName'> {
   metadata: PluginMetadata;
 }
 
@@ -173,32 +176,77 @@ export function unboundClaim(discovery: PluginDiscovery, repo: RepoRef): ForgeEr
   };
 }
 
+/** A plugin whose metadata handshake failed, and how. */
+export interface FailedPlugin {
+  candidate: PluginCandidate;
+  failure: PluginCheckFailure;
+}
+
 export class PluginDiscoveryError extends Error {
+  /** The plugins that failed; empty when the failure belongs to no single plugin. */
+  readonly failed: readonly FailedPlugin[];
+
   constructor(
     readonly kind: 'duplicate_host' | 'process_failed' | 'invalid_response',
     message: string,
-    options?: ErrorOptions
+    options: ErrorOptions & { failed?: readonly FailedPlugin[] } = {}
   ) {
     super(message, options);
     this.name = 'PluginDiscoveryError';
+    this.failed = options.failed ?? [];
   }
+}
+
+/**
+ * The error for one plugin that failed. `detail` is Archon's own text: what the plugin printed
+ * can hold a credential and is never part of it.
+ */
+function pluginFailure(
+  kind: 'process_failed' | 'invalid_response',
+  candidate: PluginCandidate,
+  failure: PluginCheckFailure,
+  detail?: string,
+  options?: ErrorOptions
+): PluginDiscoveryError {
+  return new PluginDiscoveryError(
+    kind,
+    `forge plugin ${candidate.expectedName} (${candidate.source}) ${describePluginCheckFailure(failure)}${detail === undefined ? '' : `: ${detail}`}`,
+    { ...options, failed: [{ candidate, failure }] }
+  );
+}
+
+/** One error that names every plugin in `errors`, which holds at least one. */
+function joinedFailure(errors: readonly PluginDiscoveryError[]): PluginDiscoveryError {
+  const [first] = errors;
+  if (errors.length === 1) return first;
+  return new PluginDiscoveryError(first.kind, errors.map(error => error.message).join('; '), {
+    cause: first.cause,
+    failed: errors.flatMap(error => error.failed),
+  });
 }
 
 type CandidateInspection =
   | { kind: 'ready'; candidate: PluginCandidate }
-  | { kind: 'unavailable'; candidate: PluginCandidate; error: PluginDiscoveryError };
+  | {
+      kind: 'unavailable';
+      candidate: PluginCandidate;
+      operation: 'stat' | 'access';
+      error: unknown;
+    };
 
-function inspectionFailure(
-  candidate: PluginCandidate,
-  operation: 'stat' | 'access',
-  error: unknown
-): PluginDiscoveryError {
+function inspectionFailure({
+  candidate,
+  operation,
+  error,
+}: Extract<CandidateInspection, { kind: 'unavailable' }>): PluginDiscoveryError {
   const code =
     typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : undefined;
   const message = error instanceof Error ? error.message : String(error);
-  return new PluginDiscoveryError(
+  return pluginFailure(
     'process_failed',
-    `${candidate.source}: ${operation} failed for ${candidate.command}${code ? ` (${code})` : ''}: ${message}`,
+    candidate,
+    { kind: 'did_not_start' },
+    `${operation} failed for ${candidate.command}${code ? ` (${code})` : ''}: ${message}`,
     { cause: error }
   );
 }
@@ -283,7 +331,7 @@ async function scannedCandidate(
     if (!details.isFile()) return undefined;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      return { kind: 'unavailable', candidate, error: inspectionFailure(candidate, 'stat', error) };
+      return { kind: 'unavailable', candidate, operation: 'stat', error };
     }
     // Retain a broken link as an unavailable candidate, so selecting it
     // cannot silently turn into an unclaimed (no-forge) result.
@@ -294,11 +342,7 @@ async function scannedCandidate(
       await access(command, constants.X_OK);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EACCES' || (mode & 0o111) !== 0) {
-        return {
-          kind: 'unavailable',
-          candidate,
-          error: inspectionFailure(candidate, 'access', error),
-        };
+        return { kind: 'unavailable', candidate, operation: 'access', error };
       }
       process.stderr.write(`Skipping forge plugin ${entry}: file is not executable\n`);
       return undefined;
@@ -320,7 +364,7 @@ function configuredCandidates(
   for (const [host, value] of Object.entries(config.hosts)) {
     if (typeof value !== 'string' && value.command) {
       candidates.push({
-        source: `config:${host}`,
+        source: `config:${shownKey(host)}`,
         origin: 'configured',
         command: value.command,
         args: value.args,
@@ -336,38 +380,40 @@ async function readMetadata(
   env: NodeJS.ProcessEnv,
   options: { timeoutMs?: number; maxOutputBytes?: number }
 ): Promise<PluginMetadata> {
-  if (inspection.kind === 'unavailable') throw inspection.error;
+  if (inspection.kind === 'unavailable') throw inspectionFailure(inspection);
   const { candidate } = inspection;
   const outcome = await runPluginProcess(candidate, ['metadata'], {
     env,
     timeoutMs: options.timeoutMs ?? 10_000,
     maxOutputBytes: options.maxOutputBytes,
   });
-  if (outcome.spawnError || outcome.timedOut || outcome.outputExceeded || outcome.exitCode !== 0) {
-    throw new PluginDiscoveryError(
+  const processFailed = (
+    kind: 'did_not_start' | 'ended_early' | 'timed_out'
+  ): PluginDiscoveryError => pluginFailure('process_failed', candidate, { kind });
+  if (outcome.timedOut) throw processFailed('timed_out');
+  if (outcome.outputExceeded)
+    throw pluginFailure(
       'process_failed',
-      `${candidate.source}: metadata handshake failed`
+      candidate,
+      { kind: 'invalid_answer' },
+      'metadata is too long'
     );
-  }
+  if (!outcome.launched) throw processFailed('did_not_start');
+  if (outcome.spawnError || outcome.exitCode !== 0 || outcome.stdout.trim() === '')
+    throw processFailed('ended_early');
+  const invalidAnswer = (detail: string): PluginDiscoveryError =>
+    pluginFailure('invalid_response', candidate, { kind: 'invalid_answer' }, detail);
   let raw: unknown;
   try {
     raw = JSON.parse(outcome.stdout) as unknown;
   } catch {
-    throw new PluginDiscoveryError('invalid_response', `${candidate.source}: metadata is not JSON`);
+    throw invalidAnswer('metadata is not JSON');
   }
   const parsed = pluginMetadataSchema.safeParse(raw);
-  if (!parsed.success || parsed.data.protocol !== 1) {
-    throw new PluginDiscoveryError(
-      'invalid_response',
-      `${candidate.source}: incompatible plugin metadata`
-    );
-  }
-  if (candidate.expectedName && parsed.data.name !== candidate.expectedName) {
-    throw new PluginDiscoveryError(
-      'invalid_response',
-      `${candidate.source}: metadata name does not match configuration`
-    );
-  }
+  if (!parsed.success || parsed.data.protocol !== 1)
+    throw invalidAnswer('incompatible plugin metadata');
+  if (parsed.data.name !== candidate.expectedName)
+    throw invalidAnswer('metadata name does not match configuration');
   return parsed.data;
 }
 
@@ -449,7 +495,7 @@ function withSourcePlugins(
   const source = (options.sourcePlugins ?? []).filter(plugin => !configuredNames.has(plugin.name));
   const sourceNames = new Set(source.map(plugin => plugin.name));
   const kept = scanned.filter(({ candidate }) => {
-    if (!sourceNames.has(candidate.expectedName ?? '')) return true;
+    if (!sourceNames.has(candidate.expectedName)) return true;
     process.stderr.write(
       `Skipping forge plugin ${candidate.command}: this checkout runs ${candidate.expectedName} from source\n`
     );
@@ -499,25 +545,32 @@ async function discoverCandidateMetadata(
   const selectedNames = new Set(
     Object.values(config.hosts).map(value => (typeof value === 'string' ? value : value.plugin))
   );
-  for (const inspection of candidates) {
-    const { candidate } = inspection;
-    let metadata: PluginMetadata;
-    try {
-      metadata = await readMetadata(inspection, env, options);
-    } catch (error) {
-      if (
-        !(error instanceof PluginDiscoveryError) ||
-        // A plugin the operator or this checkout named fails discovery when its handshake
-        // fails; only an opportunistically scanned file is skipped.
-        candidate.origin !== 'scanned' ||
-        (candidate.expectedName && selectedNames.has(candidate.expectedName))
-      )
-        throw error;
-      unavailable.push(error);
-      if (candidate.expectedName) unavailableNames.add(candidate.expectedName);
-      process.stderr.write(`Skipping forge plugin ${candidate.command}: ${error.message}\n`);
+  const fatal: PluginDiscoveryError[] = [];
+  // All at once, so plugins that hang cost one time limit together and not one each.
+  const answers = await Promise.allSettled(
+    candidates.map(inspection => readMetadata(inspection, env, options))
+  );
+  for (const [index, answer] of answers.entries()) {
+    const { candidate } = candidates[index];
+    if (answer.status === 'fulfilled') {
+      plugins.push({ ...candidate, metadata: answer.value });
       continue;
     }
+    const error: unknown = answer.reason;
+    if (!(error instanceof PluginDiscoveryError)) throw error;
+    // A plugin the operator or this checkout named fails discovery when its handshake
+    // fails; only an opportunistically scanned file is skipped.
+    if (candidate.origin !== 'scanned' || selectedNames.has(candidate.expectedName)) {
+      fatal.push(error);
+      continue;
+    }
+    unavailable.push(error);
+    unavailableNames.add(candidate.expectedName);
+    process.stderr.write(`Skipping forge plugin ${candidate.command}: ${error.message}\n`);
+  }
+  if (fatal.length > 0) throw joinedFailure(fatal);
+
+  for (const { metadata } of plugins) {
     if (names.has(metadata.name)) {
       throw new PluginDiscoveryError(
         'duplicate_host',
@@ -525,7 +578,6 @@ async function discoverCandidateMetadata(
       );
     }
     names.add(metadata.name);
-    plugins.push({ ...candidate, metadata });
   }
 
   const failedDuplicate = [...unavailableNames].find(name => names.has(name));
@@ -549,7 +601,7 @@ function bindPluginHosts(
     if (existing && existing !== plugin)
       throw new PluginDiscoveryError(
         'duplicate_host',
-        `duplicate forge plugin claim for ${normalized}`
+        `duplicate forge plugin claim for ${shownKey(normalized)}`
       );
     byHost.set(normalized, plugin);
   };

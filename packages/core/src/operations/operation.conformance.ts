@@ -449,7 +449,7 @@ export function runOperatorConformance(
             users: records.users,
             getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
           }),
-          forgeAccess: () => Promise.reject(new Error('No fixture project has a remote.')),
+          forgeCredentialEnv: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,

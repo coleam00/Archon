@@ -1,6 +1,5 @@
 import { loadStoreSelection } from '@archon/core/config/store-selection';
 import type { DoctorHost } from '@archon/core/doctor/run';
-import { hostForgeAccess } from '@archon/core/services/project-forge-access';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   createCliCommandHost,
@@ -16,10 +15,7 @@ export const cliDoctorHost: DoctorHost = {
     const { codebases, users } = records;
     return { codebases, users, getUserAiPrefs: deps.getUserAiPrefs };
   },
-  forgeAccess: async () => ({
-    ...hostForgeAccess(),
-    credentialEnv: await createProjectCredentialEnv(),
-  }),
+  forgeCredentialEnv: createProjectCredentialEnv,
 };
 
 /**
