@@ -77,8 +77,8 @@ Read the `IIsolationProvider` interface in `packages/isolation/src/types.ts`, th
 
 ### 8. Understand the Factory and the Store
 
-Read `packages/isolation/src/factory.ts`: `configureIsolation()`, `getIsolationProvider()` and
-`checkWorktreeStartable()`, called from `packages/core/src/workflows/` (starts) and
+Read `packages/isolation/src/factory.ts`: `configureIsolation()` and
+`getIsolationProvider()`, called from `packages/core/src/workflows/` (starts) and
 `packages/core/src/services/cleanup/` (removal).
 
 Read `packages/isolation/src/store.ts`: the `IIsolationStore` interface (database abstraction

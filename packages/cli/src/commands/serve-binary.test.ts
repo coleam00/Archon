@@ -81,6 +81,8 @@ describe('binary server download and launch', () => {
       '4567',
       '--web-dist',
       join(binaryRoot, 'web-dist', 'dev'),
+      '--log-level',
+      'info',
     ]);
     expect(consoleLogSpy.mock.calls.flat().join(' ')).toContain(
       `vdev (${serverBytes.length} bytes)`

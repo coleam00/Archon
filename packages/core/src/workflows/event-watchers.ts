@@ -8,6 +8,7 @@
  * Older and newer binaries read the same record, so a key or a value one does not know is
  * dropped or kept as text, never refused.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { mkdir, readdir, rm } from 'node:fs/promises';
 import { uptime } from 'node:os';
 import { join } from 'node:path';
@@ -39,6 +40,17 @@ const bindingReadsSchema = z.object({
 /** When a watcher last read for a binding, and the last time that failed. */
 export type EventBindingReads = z.infer<typeof bindingReadsSchema>;
 
+/**
+ * The address on which a watcher takes signed deliveries that only ring: where it listens, or
+ * why it does not. Never the key in its path.
+ */
+export const webhookAddressSchema = z.object({
+  /** Its scheme, host and port on this machine. */
+  url: z.string().optional(),
+  problem: triggerFileReportSchema.optional(),
+});
+export type WebhookAddressState = z.infer<typeof webhookAddressSchema>;
+
 export const eventWatcherSchema = z.object({
   host: z.string(),
   pid: z.number(),
@@ -64,6 +76,8 @@ export const eventWatcherSchema = z.object({
   /** What it says of an install that still names the old sources file. */
   notices: z.array(triggerFileReportSchema),
   bindings: z.array(bindingReadsSchema),
+  /** Absent from a watcher without one, and from a record an older binary wrote. */
+  webhookAddress: webhookAddressSchema.optional(),
 });
 export type EventWatcher = z.infer<typeof eventWatcherSchema>;
 
@@ -123,8 +137,10 @@ export async function readEventWatchers(
     names = (await readdir(directory)).filter(name => name.endsWith('.json')).sort();
   } catch (error) {
     // Diagnostics: a directory that cannot be listed must not fail the reads that show them.
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       log.warn({ err: error as Error, directory }, 'event_watcher_records_unreadable');
+      tellOperator(`What watches for events could not be read: ${(error as Error).message}`);
+    }
     return [];
   }
   const records = await Promise.all(
@@ -136,6 +152,9 @@ export async function readEventWatchers(
         return [{ path, watcher: eventWatcherSchema.parse(JSON.parse(text)) }];
       } catch (error) {
         log.warn({ err: error as Error, path }, 'event_watcher_record_unreadable');
+        tellOperator(
+          `What watches for events could not be read in full, ${path}: ${(error as Error).message}`
+        );
         return [];
       }
     })
@@ -182,12 +201,13 @@ export interface EventWatcherRecorder {
  * This process's watcher record. Its first pass removes this host's records of watchers that
  * ended, taking over when each last read. A record that cannot be written never fails a pass:
  * it is logged, once per distinct error. `notices` are what the process says of an old sources
- * file, fixed when it starts.
+ * file, fixed when it starts; `webhookAddress` is asked at each pass.
  */
 export function eventWatcherRecorder(
   kind: EventWatcherKind,
   notices: readonly TriggerFileReport[],
-  directory = eventWatchersPath()
+  directory = eventWatchersPath(),
+  webhookAddress: () => WebhookAddressState | undefined = () => undefined
 ): EventWatcherRecorder {
   const path = join(directory, `${currentProcessOwner.instance}.json`);
   const startedAt = new Date().toISOString();
@@ -259,6 +279,7 @@ export function eventWatcherRecorder(
       files: set.files.map(file => ({ ...file })),
       notices: [...notices],
       bindings: [],
+      webhookAddress: webhookAddress(),
     });
     recorded = set;
   };

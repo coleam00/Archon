@@ -88,7 +88,7 @@ Files that Git ignores always stay as they were left, and so does everything out
 
 ## A usage limit pauses the run
 
-When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time.
+When a Claude or Codex subscription runs out and the provider says when it resets, the run does not fail. It pauses until then and runs the node again. The same happens when a rate limit outlasts the retries. `archon workflow attention` lists the run as `usage_limit`, with the time. To see past waits too, and how long they took, [list them](/reference/cost-and-tokens/#how-long-work-waited-for-a-limit).
 
 Something must wake the run at that time: `archon serve`, or `archon workflow wake`. A command that still follows the run does it too. A run in a container fails instead of waiting.
 
@@ -122,7 +122,7 @@ For one Claude node, use `maxBudgetUsd` on the node.
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
 - A `loop_group` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a group that ran out of them [cannot be resumed](/guides/loop-nodes/#resume-a-failed-loop). A `loop` starts again at round one, unless an operator [paused](/guides/loop-nodes/#pause-a-loop) it.
 - Files that nodes changed in the worktree are still there.
-- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move` and then `git worktree repair <worktree path>` in the new folder. If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
+- A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move`, which [reconnects its worktrees](/reference/troubleshooting/#the-checkout-was-moved-or-deleted). If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.
 - A run whose directory does not exist on this machine is not resumed either, and stays as it was. It may be on another machine, or on a disk that is not mounted. If a wake pass found a paused run like that, `archon workflow attention` lists it with the path. Put the directory back, and a later wake continues the run. If it is gone for good, end the run with `archon workflow abandon --run <run-id>` and start it again with `archon workflow restart --run <run-id>`.
 - When a failed run cannot be resumed, `archon workflow get`, `archon workflow attention` and the run's page in the console say why and what to do instead. The page has a **Restart** button when a restart is the way on.

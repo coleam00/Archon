@@ -4,7 +4,7 @@
  * again, follows the file's start config: rebuilt when it is prepared, or taken from its
  * queue and prepared again, or refused on its item when the file no longer starts it.
  */
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -78,6 +78,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setSystemTime();
   await closeDatabase();
   if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = originalArchonHome;
@@ -1437,4 +1438,74 @@ test('a reason the store does not take is reported as unrecorded, without the fa
     ).catch((caught: unknown) => caught)
   );
   expect(unrecordedFaults([error])).toEqual([new Error('disk full')]);
+});
+
+/** A drain of 'host' by a process of its own; with `fault`, preparing any start fails with it. */
+async function passOfNewProcess({ started }: Setup, fault?: string): Promise<void> {
+  const host = createSqlWorkflowHost();
+  const store = fault
+    ? {
+        ...host.deps.store,
+        completeStartBindingPreparation: async () => {
+          throw new Error(fault);
+        },
+      }
+    : host.deps.store;
+  await drainResourceStartHost({
+    ...host,
+    deps: { ...host.deps, store },
+    hostId: 'host',
+    startAdmitted: async id => {
+      started.push(id);
+      return null;
+    },
+  });
+}
+
+/** One pending start of stage-b. */
+async function onePending(setupped: Setup): Promise<string> {
+  await stage(['issue']);
+  await trigger(afterA({ issue: { input: 'issue' } }));
+  return endA(setupped, 'one');
+}
+
+test('a start whose preparation failed once is started by a later process, at its time, and never listed', async () => {
+  const setupped = await setup();
+  const receiptId = await onePending(setupped);
+
+  await passOfNewProcess(setupped, 'the fetch failed');
+  const put = await bindingIn(setupped, receiptId);
+  expect(put).toMatchObject({
+    status: 'pending',
+    error: 'the fetch failed',
+    retry: { attempts: 1 },
+  });
+  expect(await listedHosts(setupped)).toEqual([]);
+  await passOfNewProcess(setupped);
+  expect(setupped.started).toEqual([]);
+
+  setSystemTime(new Date(put?.retry?.at ?? ''));
+  await passOfNewProcess(setupped);
+  expect(setupped.started).toEqual([put?.startId ?? '']);
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({ error: null, retry: null });
+});
+
+test('a start whose preparation goes on failing is refused once with the last reason, and can be retried', async () => {
+  const setupped = await setup();
+  const receiptId = await onePending(setupped);
+
+  for (const attempt of [1, 2, 3]) {
+    await passOfNewProcess(setupped, `fault ${String(attempt)}`);
+    const { status, retry } = (await bindingIn(setupped, receiptId)) ?? {};
+    expect({ status, attempts: retry?.attempts }).toEqual({ status: 'pending', attempts: attempt });
+    setSystemTime(new Date(retry?.at ?? ''));
+  }
+  await expect(passOfNewProcess(setupped, 'fault 4')).rejects.toThrow();
+  expect(await bindingIn(setupped, receiptId)).toMatchObject({
+    status: 'rejected',
+    refusal: { reason: 'launch_preparation_failed', problem: 'fault 4' },
+  });
+  expect(
+    await retryRefusedStart(setupped.host, keptMessageRetry(setupped.host, {}), receiptId)
+  ).toMatchObject({ kind: 'retried' });
 });

@@ -36,6 +36,8 @@ function start(receiptId: string, hostId: string, holds: Hold[]): HeldStart {
     cwd: null,
     itemKey: null,
     receivedAt: NOW,
+    problem: null,
+    retry: null,
     holds,
   };
 }
@@ -91,7 +93,12 @@ describe('who a hold records as its setter', () => {
           listHeldStarts: async () => [],
         },
       },
-      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+      drainQueuedStarts: async () => ({
+        hostIds: [],
+        refusedStarts: [],
+        retryingStarts: [],
+        failures: [],
+      }),
     };
   }
 
@@ -155,6 +162,7 @@ describe('a withdrawal drains the queued starts after the write', () => {
         return {
           hostIds: ['h1'],
           refusedStarts: [],
+          retryingStarts: [],
           failures: [{ hostId: 'h2', error: 'the queue did not read' }],
         };
       },
@@ -176,6 +184,7 @@ describe('a withdrawal drains the queued starts after the write', () => {
         waitingHosts: ['h1', 'h2', 'h3'],
         drainedHosts: ['h1'],
         refusedStarts: [],
+        retryingStarts: [],
         failures: [{ hostId: 'h2', error: 'the queue did not read' }],
         undrainedHosts: ['h3'],
       },

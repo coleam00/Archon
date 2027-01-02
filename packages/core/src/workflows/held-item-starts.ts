@@ -2,6 +2,7 @@
  * Which item each held binding start names, for the store adapter's held-start reads. Its own
  * module so a test reaches it without the adapter's database and provider imports.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import type { ItemNamingHeldStart } from '@archon/workflows/schemas/item-held-start';
 import { CheckoutCodebaseAmbiguousError } from '../services/codebase-checkout-resolver';
@@ -28,6 +29,9 @@ export function heldStartProjectKey(projectKeyOf: ProjectKeyOf): ProjectKeyOf {
     } catch (error) {
       if (!(error instanceof CheckoutCodebaseAmbiguousError)) throw error;
       getLog().warn({ err: error, cwd: place.cwd }, 'held_start.project_ambiguous');
+      tellOperator(
+        `A waiting start belongs to no single project, so it is left out: ${error.message}`
+      );
       return null;
     }
   };
@@ -66,7 +70,18 @@ export function heldStartReads(sources: HeldStartSources): {
     for (const start of await sources.listWaiting(naming)) {
       const { startId, receiptId, bindingId, hostId, workflow, receivedAt, itemKey, cwd } = start;
       if (itemKey === null) continue;
-      const fields = { startId, receiptId, bindingId, hostId, workflow, receivedAt, itemKey };
+      const { problem, retry } = start;
+      const listed = {
+        startId,
+        receiptId,
+        bindingId,
+        hostId,
+        workflow,
+        receivedAt,
+        problem,
+        retry,
+      };
+      const fields = { ...listed, itemKey };
       let projectKey: string | null;
       try {
         projectKey = await projectKeyOf(start);

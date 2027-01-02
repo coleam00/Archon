@@ -10,7 +10,75 @@ sidebar:
 
 **We do not recommend an Archon server that is open to the internet**, because a run can do anything its user can. For yourself, your phone and your team, use a private network such as [Tailscale](https://tailscale.com/). Slack, polling GitHub and agents on the same machine need no public address either.
 
-Only GitHub webhooks and hosted AI clients such as claude.ai need one. If you open the server anyway, do all of this page: turn on a login, choose the way in, and follow the rules for the proxy.
+To hear from GitHub within seconds, open only the [webhook address](#the-webhook-address). Just [GitHub comments](/adapters/github/), events that start work [from the delivery alone](/guides/event-sources/#which-events-need-a-webhook) and hosted AI clients such as claude.ai need the server itself. If you open it anyway, follow the steps from [Add a login first](#1-add-a-login-first) on.
+
+## The webhook address
+
+The process that polls GitHub for you can also listen on one path of its own. A signed delivery there makes it read GitHub at once. It can do nothing else: what starts is decided by what Archon then reads with its own login. The console, the API and `/mcp` are not on this port.
+
+1. Set up a [source that polls](/guides/event-sources/#start-work-when-someone-adds-a-label) and its [webhook secret](/guides/event-sources/#receive-github-webhooks). Keep the polling on: it finds what a lost delivery missed.
+2. Add to `~/.archon/.env`:
+
+   ```ini
+   ARCHON_WEBHOOK_PORT=3091
+   ARCHON_WEBHOOK_KEY=<openssl rand -hex 32>
+   ```
+
+3. Run `archon workflow wake schedule install`. If the job is installed, it restarts itself. Restart a `wake --watch` you started by hand. Use one of the two: only one process can listen on the port.
+4. Run `archon event list`. Under the watcher it says where it listens, or why it does not.
+5. Let the internet reach **only `/webhooks/<key>/<sourceInstanceId>` on port 3091**, in one of the ways below. Never point this name at port 3090.
+6. In the repository's webhook settings on GitHub, enter `https://<your-host>/webhooks/<key>/<sourceInstanceId>`, the content type `application/json`, the secret, and the events from the table.
+
+**Tailscale Funnel**, without a domain:
+
+```bash
+tailscale funnel --bg 3091
+```
+
+**A named Cloudflare Tunnel**, in its configuration file:
+
+```yaml
+ingress:
+  - hostname: hooks.example.com
+    path: ^/webhooks/
+    service: http://127.0.0.1:3091
+  - service: http_status:404
+```
+
+**Caddy**:
+
+```text
+hooks.example.com {
+	handle /webhooks/* {
+		reverse_proxy 127.0.0.1:3091
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+| Arrives this way | GitHub event to tick |
+|---|---|
+| A label is added | Issues, Pull requests |
+| An issue is opened | Issues |
+| The checks an item waits for | Check runs, Statuses |
+| The review an item waits for | Pull request reviews |
+
+**These do not arrive this way:** comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for, and Standard Webhooks. They need `archon serve`. `archon event list` names each of your bindings whose events the address does not take.
+
+To check it, add the label on GitHub. The webhook's recent deliveries show 200, and `archon event list` shows a new last read within seconds. From outside, `curl -i https://hooks.example.com/api/health` must give 404.
+
+Every refusal is the same 404. In GitHub's recent deliveries it means one of these:
+
+- The key, the source id or the secret is wrong.
+- The source names no webhook secret. `archon event list` says so under its rules, with the fix.
+- No rule of the source starts from something in the table, so there is nothing to read.
+- The body is over 2 MiB, or took longer than 5 seconds.
+
+400 means that the content type is not `application/json`.
+
+**The signature protects you, not the key.** The key lets Archon refuse strangers before it reads what they send. If it leaks, for example through a proxy's access log, set a new one and change the URL on GitHub.
 
 ## 1. Add a login first
 
@@ -63,7 +131,7 @@ Forward to Archon's port: 3090, or 3000 in Docker. Keep the path as it is, and s
 
 | Path | What the proxy must do |
 |---|---|
-| `/webhooks/*` | No login. Pass the body and headers unchanged, since they are signed |
+| `/webhooks/*` on Archon's port | No login. Pass the body and headers unchanged, since they are signed |
 | `/api/health` | No login |
 | `/api/stream/*` | No buffering. Timeouts above 60 seconds. Same login as the API |
 | `/api/auth/*` | No login of the proxy when Archon's own is used |

@@ -43,6 +43,8 @@ import { VALIDATE_CHECKS } from './validate';
  * (see `lintPlan`), and the `validate.ts` checks by id for the ratchet, the type-check and the
  * root script tests.
  *
+ * `--static` runs only lint and the ratchet, for a machine where the tests are left to CI.
+ *
  * A failed type-check ends the run before the slow tests. After it every step runs, whatever
  * failed before, and the output ends with the steps and the tests that failed.
  */
@@ -321,22 +323,28 @@ export function changedFiles(
   return { mergeBase, files: [...files].sort() };
 }
 
-export function parseArguments(argv: readonly string[]): { base: string; list: boolean } {
+export function parseArguments(argv: readonly string[]): {
+  base: string;
+  list: boolean;
+  staticOnly: boolean;
+} {
   let base = 'origin/dev';
   let list = false;
+  let staticOnly = false;
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index];
     if (argument === '--list') list = true;
+    else if (argument === '--static') staticOnly = true;
     else if (argument === '--base' && argv[index + 1] !== undefined) base = argv[++index];
     else if (argument.startsWith('--base=') && argument.length > '--base='.length) {
       base = argument.slice('--base='.length);
     } else {
       throw new Error(
-        `unsupported argument: ${argument}\nUsage: bun run check:changed [--base <ref>] [--list]`
+        `unsupported argument: ${argument}\nUsage: bun run check:changed [--base <ref>] [--static] [--list]`
       );
     }
   }
-  return { base, list };
+  return { base, list, staticOnly };
 }
 
 const LEFT_TO_CI =
@@ -448,8 +456,9 @@ function validateSteps(id: string, label: string, extra: readonly string[] = [])
   return check.commands.map(args => command(label, [...args, ...extra]));
 }
 
-function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
-  const tail = [
+/** Lint for the change's scope, then the ratchet: all that `--static` runs. */
+export function staticSteps(lint: LintPlan, base: string): Step[] {
+  return [
     ...lint.steps
       .filter(step => step.run !== 'skipped')
       .map(step =>
@@ -457,6 +466,10 @@ function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
       ),
     ...validateSteps('ratchet', `ratchet against ${base}`, ['--base', base]),
   ];
+}
+
+function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
+  const tail = staticSteps(lint, base);
   if (scope.kind === 'everything') {
     return [
       ...validateSteps('type-check', 'type-check (every project)').map(
@@ -500,7 +513,7 @@ export async function runSteps(
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const { base, list } = parseArguments(argv);
+  const { base, list, staticOnly } = parseArguments(argv);
   const { mergeBase, files } = changedFiles(base);
   console.log(
     `Scoped check against ${base} (merge base ${mergeBase.slice(0, 10)}). This is not a full pass; CI runs the full validation.`
@@ -522,9 +535,15 @@ async function main(argv: readonly string[]): Promise<number> {
   if (list) return 0;
 
   const code = await withScratchArchonHome(env =>
-    withTestResults(results => runSteps(steps(scope, lint, base), env, results))
+    withTestResults(results =>
+      runSteps(staticOnly ? staticSteps(lint, base) : steps(scope, lint, base), env, results)
+    )
   );
   if (code !== 0) return code;
+  if (staticOnly) {
+    console.log('\nlint and the ratchet passed. No type-check and no test ran.');
+    return 0;
+  }
   const checked =
     scope.kind === 'everything'
       ? 'every package and root project'

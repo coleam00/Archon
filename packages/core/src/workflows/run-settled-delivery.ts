@@ -3,6 +3,7 @@
  * which conversation records execution, which (if any) receives the terminal result card,
  * and how that result or failure card is posted.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -94,6 +95,9 @@ async function surfaceEnd(
     });
   } catch (error) {
     log.warn({ err: error as Error, runId: run.id }, 'run_delivery.result_surface_failed');
+    tellOperator(
+      `The result of run ${run.id} was not delivered to its conversation: ${(error as Error).message}`
+    );
   }
 }
 

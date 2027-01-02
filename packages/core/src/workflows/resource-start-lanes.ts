@@ -14,11 +14,11 @@ import {
 } from '@archon/git';
 import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
-  checkWorktreeStartable,
   dockerPreflight,
   getIsolationProvider,
   IsolationFailure,
   readWorktreeBaseBranch,
+  refuseMissingStartPoint,
   refuseUnappliedStartPoint,
   recordWorktreeAdoption,
   type IsolationRequest,
@@ -42,6 +42,7 @@ import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflow
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
+import { explainWorktreeLink } from '../services/worktree-link';
 import { askingWorktreeGone } from './asks-settled';
 import type { WorkflowHost } from './host-store';
 import {
@@ -50,6 +51,7 @@ import {
   type RegisteredWorktreeInput,
 } from './registered-worktree';
 import { readRemoteAs, type RemoteReadIdentity } from './remote-read';
+import { StartRefusedError } from './start-refused-error';
 import { ensureIsolationConfigured } from './worktree-setup';
 import {
   containerRunOptions,
@@ -98,7 +100,7 @@ export async function bindingIsolation(
 ): Promise<PreparedWorkflowLaunch['execution']['isolation']> {
   const override = intent.startOverrides?.container;
   if (codebase.kind !== 'folder' && override === true)
-    throw new Error(
+    throw new StartRefusedError(
       `Container isolation is for folder projects; project '${codebase.name}' is a git project.`
     );
   // A config that does not load may carry the container policy, so it fails the start.
@@ -158,16 +160,18 @@ function resolveBindingIsolation(
 ): PreparedWorkflowLaunch['execution']['isolation'] {
   const pinned = workflow.worktree?.enabled;
   if (requested.kind === 'in-place' && pinned === true) {
-    throw new Error(`Workflow '${workflow.name}' requires worktree isolation.`);
+    throw new StartRefusedError(`Workflow '${workflow.name}' requires worktree isolation.`);
   }
   if (requested.kind === 'worktree' && pinned === false) {
-    throw new Error(`Workflow '${workflow.name}' requires in-place execution.`);
+    throw new StartRefusedError(`Workflow '${workflow.name}' requires in-place execution.`);
   }
   const wantsWorktree =
     requested.kind === 'worktree' ||
     (requested.kind === 'default' && codebase.kind !== 'folder' && pinned !== false);
   if (codebase.kind === 'folder' && (wantsWorktree || pinned === true)) {
-    throw new Error(`Folder project '${codebase.name}' does not support worktree isolation.`);
+    throw new StartRefusedError(
+      `Folder project '${codebase.name}' does not support worktree isolation.`
+    );
   }
   if (wantsWorktree)
     return { ...(requested.kind === 'worktree' ? requested : {}), kind: 'worktree' };
@@ -184,18 +188,23 @@ export function assertWorktreeStart(
   what: string
 ): void {
   if (codebase.kind === 'folder')
-    throw new Error(`Folder project '${codebase.name}' has no git checkout to start on ${what}.`);
+    throw new StartRefusedError(
+      `Folder project '${codebase.name}' has no git checkout to start on ${what}.`
+    );
   if (workflow.worktree?.enabled === false)
-    throw new Error(`Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`);
+    throw new StartRefusedError(
+      `Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`
+    );
 }
 
 /**
  * Refuse, before admission, a lane that is already known to fail, so it never takes a slot
  * or records a run: a container this host cannot run (no reachable Docker daemon, or no
- * runner image), or a worktree that cannot be cut. A named branch may reuse a checkout at
- * execution, so its cut is not checked; admission decides that checkout. With a remote the
- * base is not checked: creation fetches it, and the item's landing branch can replace it
- * when the run starts (`landingLane`).
+ * runner image), or a worktree whose start point names no commit, whether its branch is
+ * reused or cut. The remote and the base are settled already: the definitions read, which
+ * comes first, refused the start if either could not be used (`resolveDefinitionsBase`).
+ * Left to the run is what can change while it waits, such as who holds its branch, and its
+ * setup commands.
  */
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
@@ -204,10 +213,8 @@ export async function assertLaneStartable(
 ): Promise<void> {
   if (lane.kind === 'container')
     return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
-  if (lane.kind !== 'worktree' || lane.branch) return;
-  ensureIsolationConfigured();
-  // Before admission there is no capture yet; the base is checked under the checkout's config.
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}, codebase.default_cwd));
+  if (lane.kind === 'worktree' && lane.fromBranch)
+    await refuseMissingStartPoint(toRepoPath(codebase.default_cwd), lane.fromBranch);
 }
 
 /**
@@ -232,7 +239,9 @@ async function reusableBranchWorktree(
     await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
   );
   const worktreePath = toWorktreePath(existing.working_path);
-  const actualBranch = await getCurrentBranchStrict(worktreePath);
+  const actualBranch = await getCurrentBranchStrict(worktreePath).catch(async (error: unknown) => {
+    throw await explainWorktreeLink(error, worktreePath, codebase);
+  });
   if (actualBranch !== branch) {
     throw new IsolationFailure(
       'adoption_refused',

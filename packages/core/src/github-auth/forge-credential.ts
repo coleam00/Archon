@@ -1,4 +1,5 @@
 /** The GitHub App as a credential of forge calls a host makes outside a run. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { parseGitHubHost, resolveGitHubHost } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { GitHubAppForHost } from '@archon/forge/dispatch';
@@ -30,16 +31,20 @@ function throwUnauthorized(response: ForgeResponse): void {
   throw new UnauthorizedCall(response, response.error);
 }
 
-/** Why no token could be had. An unexpected cause stays in the log. */
+/** Why no token could be had. An unexpected cause is only logged and told, which mask it. */
 function tokenFailure(error: unknown, path: string): ForgeError {
   // Not `no_credential`: its next step is a `gh` login, which is not what is missing.
   if (error instanceof AppNotInstalledError)
     return { kind: 'authorization', message: error.message };
   if (error instanceof GitHubError) return error.detail;
   getLog().error({ err: error, repository: path }, 'github_auth.forge_token_failed');
+  tellOperator(
+    `No installation token for ${path}: ${error instanceof Error ? error.message : String(error)}`
+  );
   return {
     kind: 'process_failed',
-    message: "could not get an installation token; Archon's log has the cause",
+    message:
+      'could not get an installation token; a server logs the cause, a command prints it as a warning',
   };
 }
 

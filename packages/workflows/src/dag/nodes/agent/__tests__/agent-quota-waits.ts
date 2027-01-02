@@ -300,7 +300,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
         waitingSince: expect.any(String),
         resumeAt: resetAt,
       },
-      { kind: 'started', stepName: 'investigate' }
+      {
+        kind: 'started',
+        stepName: 'investigate',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
     // The typed failure is recorded on the node, unchanged.
     const failed = persistedEvents(store).find(event => event.event_type === 'node_failed');
@@ -333,7 +337,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-write-failure-run',
       expect.objectContaining({ kind: 'quota', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'investigate' }
+      {
+        kind: 'started',
+        stepName: 'investigate',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
     expect(store.getWorkflowRunStatus).toHaveBeenCalledWith('credit-write-failure-run');
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
@@ -373,7 +381,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-wait-group-run',
       expect.objectContaining({ kind: 'quota', nodeId: 'refine', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'refine' }
+      {
+        kind: 'started',
+        stepName: 'refine',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
     expect(limitedOn(store, 'credit-wait-group-run', 'refine')).toEqual(onWork);
   });
@@ -412,7 +424,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-wait-nested-run',
       expect.objectContaining({ kind: 'quota', nodeId: 'outer', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'outer' }
+      {
+        kind: 'started',
+        stepName: 'outer',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
     expect(limitedOn(store, 'credit-wait-nested-run', 'outer')).toEqual(onWork);
   });
@@ -470,7 +486,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-wait-group-reader-run',
       expect.objectContaining({ kind: 'quota', nodeId: 'refine', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'refine' }
+      {
+        kind: 'started',
+        stepName: 'refine',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
   });
 
@@ -510,7 +530,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-wait-reader-run',
       expect.objectContaining({ kind: 'quota', nodeId: 'sweep', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'sweep' }
+      {
+        kind: 'started',
+        stepName: 'sweep',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
   });
 
@@ -565,7 +589,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'credit-wait-latest-run',
       expect.objectContaining({ kind: 'quota', nodeId: 'first', resumeAt: later }),
-      { kind: 'started', stepName: 'first' }
+      {
+        kind: 'started',
+        stepName: 'first',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
   });
 
@@ -713,7 +741,11 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'rate-wait-run',
         expect.objectContaining({ owner: 'node', nodeId: 'investigate', kind: 'quota' }),
-        { kind: 'started', stepName: 'investigate' }
+        {
+          kind: 'started',
+          stepName: 'investigate',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
       const wait = store.pauseWorkflowRunForWait.mock.calls[0]?.[1];
       const resumeAt = Date.parse(wait?.kind === 'quota' ? wait.resumeAt : '');

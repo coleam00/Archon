@@ -10,7 +10,7 @@
  */
 import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
-import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
+import { ConfiguredBaseBranchNotFoundError, toRepoPath } from '@archon/git';
 import { expandTilde } from '@archon/paths';
 import { projectKeyForCodebase, storageKeyToRecord } from '@archon/paths/archon-paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
@@ -31,6 +31,11 @@ import {
 import { ProjectFollowRefusedError, ProjectRemoteHeldError } from '../services/project-follow';
 import { uncheckedBaseBranchSchema, type Codebase } from '../schemas/codebase';
 import { listProjects } from '../services/project-list';
+import {
+  projectWorktreePaths,
+  reconnectProjectWorktrees,
+  unlinkedWorktreeSchema,
+} from '../services/worktree-link';
 import { storedCheckoutProblemSchema } from '../utils/codebase-path';
 import { shellWord } from '@archon/paths/shell-word';
 import type { IWorkflowHostStore } from '../workflows/host-store';
@@ -65,6 +70,8 @@ export interface ProjectOperationDeps {
     renameProject: (id: string, name: string, repository?: string) => Promise<RenamedCodebase>;
     /** `moveCodebase`, or a refusal to run it where the store cannot (the file store). */
     moveProject: (id: string, path: string) => Promise<MovedCodebase>;
+    /** The worktrees Archon records for a project: a move reconnects them to its new checkout. */
+    isolation: Pick<IWorkflowHostStore['isolation'], 'listByCodebase'>;
     /** `deleteProject`, or a refusal to run it where the store cannot (the file store). */
     deleteProject: typeof deleteProject;
     /** The GitHub App a clone authenticates with, where the host has one: the server, and `archon chat`. */
@@ -590,13 +597,17 @@ export const moveProjectResultSchema = z.object({
   }),
   /** The path it was registered at, as stored (an older version may have stored it relative). */
   previousPath: z.string(),
-  /** False when it already was at the path. */
+  /** False when it already was registered at the path. Its worktrees are reconnected either way. */
   moved: z.boolean(),
   /**
    * The recorded remote before and after, without credentials. Present only when it changed: the
    * checkout's remote was the recorded one without its SSH port.
    */
   remote: z.object({ from: z.string(), to: z.string() }).optional(),
+  /** The worktrees whose repository was gone, and that now belong to this checkout. */
+  reconnectedWorktrees: z.array(z.string()).optional(),
+  /** The worktrees that do not belong to this checkout and were left as they are, with what to do. */
+  unlinkedWorktrees: z.array(unlinkedWorktreeSchema).optional(),
 });
 
 /**
@@ -605,6 +616,11 @@ export const moveProjectResultSchema = z.object({
  * puts a second project on a checkout; the write (`moveCodebase`) keeps its storage and refuses
  * a move of its worktrees. It also repairs a row an older version stored with a relative path,
  * and, also when the path stays, records a checkout's remote that lost its SSH port.
+ *
+ * Git keeps the checkout's path in each linked worktree, so the move ends by reconnecting those
+ * whose repository is gone (`reconnectProjectWorktrees`), also when the project already is at the
+ * path: a project that an older version moved is mended by the same move. Links change only after
+ * the registration, so a refused move changes none, and one that stays broken is in the result.
  */
 const projectMove = operation(operatorDeclarations.projectMove, {
   input: moveProjectInputSchema,
@@ -652,6 +668,10 @@ const projectMove = operation(operatorDeclarations.projectMove, {
         });
       // The decision was made for the project's own kind, so the destination keeps it.
       const path = decision.kind === 'held' ? decision.path : decision.target.path;
+      const worktrees =
+        project.kind === 'folder'
+          ? []
+          : await projectWorktreePaths(projects.isolation, project.id, toRepoPath(path));
       const recorded = await projects.moveProject(project.id, path);
       return {
         ok: true,
@@ -660,6 +680,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
           previousPath: project.default_cwd,
           moved: path !== project.default_cwd,
           ...recorded,
+          ...(await reconnectProjectWorktrees(worktrees, { id: project.id, default_cwd: path })),
         },
       };
     } catch (error) {

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { dlopen, FFIType } from 'bun:ffi';
 import { createLogger } from '@archon/paths';
 
@@ -83,6 +84,9 @@ export function keepDesktopForDetachedChild(pid: number | undefined): void {
     createLogger('cli.windows-desktop-handoff').warn(
       { err: error as Error, pid },
       'cli.detached_child_desktop_handoff_failed'
+    );
+    tellOperator(
+      `The started process could not keep the schedule's desktop, so its programs may fail once this command ends: ${(error as Error).message}`
     );
   }
 }

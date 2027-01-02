@@ -156,7 +156,7 @@ export async function exitAfterTelemetryFlush(code: number): Promise<never> {
 }
 
 /** The launch options `archon serve` passes, plus options only in-process callers set. */
-export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion'> {
+export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion' | 'logLevel'> {
   /** Run in standalone web-only mode (no platform adapters or chat plugins). */
   skipPlatformAdapters?: boolean;
 }

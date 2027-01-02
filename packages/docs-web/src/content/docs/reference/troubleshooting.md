@@ -135,7 +135,11 @@ An install from an older version can hold both. `archon project list` and the co
 archon project move --project <id|name|key> --path <new-absolute-path>
 ```
 
-The project keeps its runs, items and state. After a folder moved, also [repair the worktree](/guides/failure-and-resume/#what-a-resume-runs-again) of each unfinished run that has one; until then the run is not resumed. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
+The project keeps its runs, items and state. The move also reconnects the project's worktrees to the new folder, and changes no file in them. The result names them in `reconnectedWorktrees`. If the project already has the new path but its worktrees are still broken, as after a move with an older version, run the same command again.
+
+`unlinkedWorktrees` names each worktree that was not reconnected, with the reason and what to do. A worktree that still works with another checkout, such as the original after you moved the project to a copy, is left alone. It also names a worktree whose own folder is not at the path Archon has for it, for example because it moved with the project. Put the folder back at that path, which `archon isolation list` shows, then repeat `archon project move` with the project's current path.
+
+If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
 The command also records a Git remote that [lost its SSH port](/reference/forge/#an-ssh-remote-with-a-port). Any other change of remote is not recorded.
 

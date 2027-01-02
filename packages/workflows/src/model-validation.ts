@@ -44,6 +44,7 @@ import {
   findPreset,
   findTierPreset,
   isTierName,
+  ModelBindingError,
   resolveTierWithFallback,
   TierResolutionError,
 } from './model-tiers';
@@ -85,7 +86,7 @@ const TIER_DEFAULTS = tierDefaults as Record<
 
 function assertAliasName(name: string): void {
   const error = aliasNameError(name);
-  if (error !== null) throw new Error(error);
+  if (error !== null) throw new ModelBindingError(error);
 }
 
 function assertValidEntry(name: string, entry: RawAliasEntry): void {
@@ -339,7 +340,7 @@ function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): Mode
   assertAliasName(name);
   const preset = findPreset(profile, name);
   if (!preset) {
-    throw new Error(
+    throw new ModelBindingError(
       `Alias '${name}' is not configured, so a bare model id has no provider to keep. Use <provider>/<model>, a tier, or another @alias.`
     );
   }
@@ -355,7 +356,7 @@ function normalizeRunOverridePreset(
     return normalizeStrictRunModelPreset(providers, preset);
   } catch (error) {
     if (!(error instanceof RunModelPresetValidationError)) throw error;
-    throw new Error(`Model override '${targetName}' ${error.message}.`);
+    throw new ModelBindingError(`Model override '${targetName}' ${error.message}.`);
   }
 }
 
@@ -366,12 +367,12 @@ function resolveRunOverrideSpec(
   rawSpec: string
 ): RawAliasEntry {
   const spec = rawSpec.trim();
-  if (spec.length === 0) throw new Error(`Model override '${targetName}' has an empty spec.`);
+  if (!spec) throw new ModelBindingError(`Model override '${targetName}' has an empty spec.`);
 
   if (isTierName(spec) || spec.startsWith('@')) {
     const resolved = resolveModelSpec(profile, spec);
     if (isLiteralSpec(resolved)) {
-      throw new Error(`Model override '${targetName}' could not resolve '${spec}'.`);
+      throw new ModelBindingError(`Model override '${targetName}' could not resolve '${spec}'.`);
     }
     return normalizeRunOverridePreset(providers, targetName, { ...resolved });
   }
@@ -389,7 +390,7 @@ function resolveRunOverrideSpec(
   const remainder = spec.slice(slash + 1);
   if (providers.get(prefix) || isMaintainedProvider(prefix)) {
     if (remainder.length === 0) {
-      throw new Error(`Model override '${targetName}' has an empty model id.`);
+      throw new ModelBindingError(`Model override '${targetName}' has an empty model id.`);
     }
     return normalizeRunOverridePreset(providers, targetName, {
       provider: prefix,
@@ -399,7 +400,7 @@ function resolveRunOverrideSpec(
 
   const owners = providers.list().filter(provider => provider.ownsUnprefixedModelRefs);
   if (owners.length > 1) {
-    throw new Error(
+    throw new ModelBindingError(
       `Model override '${targetName}' has ambiguous unprefixed model ownership: ${owners
         .map(provider => provider.id)
         .sort()
@@ -408,11 +409,11 @@ function resolveRunOverrideSpec(
   }
   const owner = owners[0];
   const invalid = `Model override '${targetName}' has invalid model '${spec}'. Expected <agent>/<model> or <vendor>/<model>.`;
-  if (!owner) throw new Error(invalid);
+  if (!owner) throw new ModelBindingError(invalid);
   try {
     parseProviderRunModel(owner, spec);
   } catch (cause) {
-    throw new Error(invalid, { cause });
+    throw new ModelBindingError(invalid, { cause });
   }
   return normalizeRunOverridePreset(providers, targetName, { provider: owner.id, model: spec });
 }

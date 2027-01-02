@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, resolveProjectStorageKey } from '@archon/paths';
@@ -110,6 +111,17 @@ type WorkflowGithubCodebase =
 export type UnselectedGitHubGit = 'inherit' | 'refuse';
 
 /**
+ * What {@link resolveRunGithubIdentity} decided. Only with `user: 'none'` does the work act as
+ * the App, so only then does it get a credential for Archon's git credential source, which
+ * answers with the App's token.
+ */
+export interface RunGithubIdentity {
+  user: UserGithubIdentity['kind'];
+  env: Record<string, string>;
+  protectedKeys: string[];
+}
+
+/**
  * The GitHub identity of a run, or of a chat turn on the same project (`withTurnGithubAccess` in
  * `@archon/core`): its user's token or scrub, else the App's installation token for
  * the project. The user comes first because either answer replaces the App token: an App that
@@ -122,11 +134,7 @@ export async function resolveRunGithubIdentity(
   userId: string | undefined,
   envVars: Record<string, string> | undefined,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
-): Promise<{
-  user: UserGithubIdentity['kind'];
-  env: Record<string, string>;
-  protectedKeys: string[];
-}> {
+): Promise<RunGithubIdentity> {
   const user = await resolveUserGithubEnvForWorkflow(deps, userId);
   const bot =
     user.kind === 'none'
@@ -147,13 +155,16 @@ export async function resolveWorkflowGithubEnvironment(
   environment: WorkflowEnvironment,
   options: { unselectedGitHubGit: UnselectedGitHubGit }
 ): Promise<WorkflowEnvironment> {
-  const identity = await resolveRunGithubIdentity(
-    deps,
-    codebase,
-    userId,
-    environment.envVars,
-    options
+  return withGithubIdentity(
+    environment,
+    await resolveRunGithubIdentity(deps, codebase, userId, environment.envVars, options)
   );
+}
+
+function withGithubIdentity(
+  environment: WorkflowEnvironment,
+  identity: Pick<RunGithubIdentity, 'env' | 'protectedKeys'>
+): WorkflowEnvironment {
   return {
     ...environment,
     envVars: { ...environment.envVars, ...identity.env },
@@ -323,6 +334,7 @@ export async function resolveUserGithubIdentity(
       userToken = await deps.getUserGithubToken(userId);
     } catch (err) {
       getLog().warn({ err: err as Error, userId }, 'workflow.user_github_token_resolve_failed');
+      tellOperator(`Your GitHub connection could not be read: ${(err as Error).message}`);
     }
   }
   return resolveGithubTokenOverrides(perUserEnabled, userId, userToken);
@@ -460,15 +472,17 @@ export async function layerRunCredentials(
 ): Promise<void> {
   const { prepared, executionUserId } = dispatch;
   const { config, dbEnvVars } = prepared;
-  Object.assign(
-    config,
-    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config, {
-      unselectedGitHubGit: 'inherit',
-    })
+  const identity = await resolveRunGithubIdentity(
+    deps,
+    run.codebaseId,
+    executionUserId,
+    config.envVars,
+    { unselectedGitHubGit: 'inherit' }
   );
+  Object.assign(config, withGithubIdentity(config, identity));
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
   const gitCredential = deps.githubApp?.()
-    ? await bindRunGitCredential(deps, run.runId)
+    ? await bindRunGitCredential(deps, run.runId, identity)
     : undefined;
   if (gitCredential !== undefined) {
     config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
@@ -514,7 +528,7 @@ export async function layerRunCredentials(
     ...new Set([
       ...effectiveDbCredentialValues(dbEnvVars, config.envVars),
       ...protectedValues,
-      ...(gitCredential === undefined ? [] : [gitCredential]),
+      ...(gitCredential ? [gitCredential] : []),
     ]),
   ];
 }
@@ -524,14 +538,20 @@ export async function layerRunCredentials(
  * (see `run-git-credential-binding.ts`), replacing the engine's that the run's processes
  * would otherwise inherit. Each dispatch and resume mints a new one, so processes left
  * from an earlier attempt are refused. Only the hash is stored, in the run's metadata.
+ * An execution that does not act as the App gets an empty one and stores no hash: empty, since
+ * leaving the key out would let its processes inherit the engine's.
  */
-async function bindRunGitCredential(deps: WorkflowDeps, runId: string): Promise<string> {
-  const credential = newGitCredential(runId);
+async function bindRunGitCredential(
+  deps: WorkflowDeps,
+  runId: string,
+  identity: Pick<RunGithubIdentity, 'user'>
+): Promise<string> {
+  const credential = identity.user === 'none' ? newGitCredential(runId) : null;
   const stored = await deps.store.updateWorkflowRunMetadataIfRunning(runId, {
-    [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(credential.secret),
+    [GIT_CREDENTIAL_HASH_METADATA_KEY]: credential && hashGitCredentialSecret(credential.secret),
   });
   if (!stored) throw new Error('Could not bind a git credential: the run is no longer running');
-  return formatGitCredential(credential);
+  return credential ? formatGitCredential(credential) : '';
 }
 
 /** Best-effort: the run started either way, and the warning is in the log too. */

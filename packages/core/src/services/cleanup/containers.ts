@@ -1,4 +1,5 @@
 // Container isolation environments (folder-project container backend).
+import { tellOperator } from '@archon/paths/operator-warning';
 import { ContainerBackend } from '@archon/isolation';
 import type { CheckoutHolder, ContainerBackendConfig, IIsolationStore } from '@archon/isolation';
 import {
@@ -62,6 +63,9 @@ export async function listContainerEnvironments(): Promise<readonly ContainerEnv
     } catch (err) {
       lookupFailed = true;
       getLog().warn({ err, envId: row.id }, 'container_env_list_lookup_failed');
+      tellOperator(
+        `The run of container environment ${row.id} could not be read: ${(err as Error).message}`
+      );
     }
     summaries.push({
       envId: row.id,

@@ -109,16 +109,15 @@ export const githubPluginMetadata = {
   token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
   remedies: {
     // Per-user GitHub empties the shared token and hides the host's `gh` login from a run
-    // whose user has not connected, so only connecting fixes that refusal. It comes first
-    // because a run's short reason shows only the start of the line. The text is the same in
-    // App and token mode, so it must not send an App install to a token variable: the server
-    // does not start with both (`selectGitHubAuthMode`).
+    // whose user has not connected, so only connecting fixes that refusal. Keep the text
+    // short: the reason of a long failure is mostly its end (`shortError`), and the error's
+    // message has to fit there with this text. The text is the same in App and token mode, so
+    // it must not send an App install to a token variable: the server does not start with
+    // both (`selectGitHubAuthMode`).
     no_credential:
-      'With per-user GitHub on, run `archon auth github` or use the Web UI Settings page to ' +
-      'connect your GitHub identity. Otherwise use `gh auth login`, or, only on an install ' +
-      "with no GitHub App, set `GH_TOKEN` or `GITHUB_TOKEN` in Archon's env file " +
-      '(`~/.archon/.env`, `ARCHON_HOME/.env` when configured, or `/.archon/.env` in Docker). ' +
-      "Archon's server does not start with either variable set beside GitHub App credentials.",
+      'With per-user GitHub on, run `archon auth github` or connect on the Web UI Settings page. ' +
+      'Otherwise use `gh auth login`, or, only on an install with no GitHub App, set `GH_TOKEN` ' +
+      "or `GITHUB_TOKEN` in Archon's env file.",
   },
 } satisfies PluginMetadata;
 

@@ -10,8 +10,8 @@ reason `checkout_unlinked`.
 When git could not check the link, for example because it timed out, the code is
 `checkout_unverified`: nothing needs repair, and a later wake tries again.
 
-**What to do.** After the project folder moved, run `archon project move` if you have not, and then
-`git worktree repair <worktree path>` in the new folder. If the project points at another clone,
+**What to do.** After the project folder moved, run `archon project move` with the new path, also if
+you already did with an older version: it reconnects the project's worktrees. If the project points at another clone,
 move it back with `archon project move`. A due wait then continues at a later wake; resume a failed
 run yourself. Or end the run with `archon workflow abandon --run <run-id>` and start it again with
 `archon workflow restart --run <run-id>`.

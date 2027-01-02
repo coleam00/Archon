@@ -77,6 +77,7 @@ const REFUSAL_STATUS = {
   project_ambiguous: 400,
   item_unreadable: 409,
   no_run: 409,
+  under_repair: 409,
   several_runs: 409,
   not_running: 409,
   nothing_stalled: 409,
