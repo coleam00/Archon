@@ -5,11 +5,14 @@
 import { tellOperator } from '@archon/paths/operator-warning';
 import { existsSync } from 'fs';
 import {
+  access,
   appendFile,
+  constants,
   lstat,
   mkdtemp,
   open,
   readFile,
+  readlink,
   realpath,
   rename,
   rm,
@@ -17,13 +20,13 @@ import {
   unlink,
 } from 'fs/promises';
 import { homedir } from 'os';
-import { dirname, join } from 'path';
+import { dirname, join, resolve } from 'path';
 import { createLogger } from '@archon/paths';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { withoutRepositorySelectors } from './archon-commit';
 import { GitFailure } from './errors';
 import { execFileAsync } from './exec';
-import { waitOutGitLocks } from './lock-wait';
+import { LOCK_WAIT_MS, waitOutGitLocks } from './lock-wait';
 import type { RepoPath } from './types';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -224,6 +227,63 @@ async function readGlobalSafeDirectories(
  * Returns whether this call added the entry. Only such an entry is the caller's to
  * remove with `removeSafeDirectory` once the folder is gone.
  */
+function globalGitConfigPath(): string {
+  const home = process.env.HOME || homedir();
+  const homeConfig = join(home, '.gitconfig');
+  const xdgConfig = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'git/config');
+  return (
+    process.env.GIT_CONFIG_GLOBAL ??
+    (existsSync(homeConfig) ? homeConfig : existsSync(xdgConfig) ? xdgConfig : homeConfig)
+  );
+}
+
+/** Resolve a symlink chain even when the final target file does not exist yet. */
+async function resolveTargetPath(filePath: string): Promise<string> {
+  let current = filePath;
+  for (let depth = 0; depth < 16; depth += 1) {
+    try {
+      const info = await lstat(current);
+      if (!info.isSymbolicLink()) return current;
+      current = resolve(dirname(current), await readlink(current));
+    } catch {
+      return current;
+    }
+  }
+  return current;
+}
+
+/**
+ * Whether a global config write failure may be another writer holding `config.lock`:
+ * an exclusive lock create that saw `EEXIST`, or a `git config` exit 255 when the lock
+ * file exists or its target directory is writable. Exit code 4 (cannot write config file,
+ * such as a bind-mounted `.gitconfig`) and exit 255 on an unwritable directory fail once.
+ */
+async function mayBeHeldConfigLock(error: unknown): Promise<boolean> {
+  if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return true;
+  if (!(error instanceof GitFailure && error.kind === 'unclassified' && error.code === 255)) {
+    return false;
+  }
+  const configPath = globalGitConfigPath();
+  if (!configPath) return false;
+  if (existsSync(`${configPath}.lock`)) return true;
+  try {
+    const resolved = await realpath(configPath);
+    if (existsSync(`${resolved}.lock`)) return true;
+    await access(dirname(resolved), constants.W_OK);
+    return true;
+  } catch (err) {
+    if (!isMissingPathError(err)) return false;
+    const target = await resolveTargetPath(configPath);
+    if (existsSync(`${target}.lock`)) return true;
+    try {
+      await access(await nearestExistingAncestor(target), constants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export async function addSafeDirectory(path: RepoPath, repository?: RepoPath): Promise<boolean> {
   if (
     (await gitAcceptsOwnership(path)) &&
@@ -232,10 +292,15 @@ export async function addSafeDirectory(path: RepoPath, repository?: RepoPath): P
     return false;
   }
   try {
-    return await waitOutGitLocks(() => grantSafeDirectory(path), {
-      event: 'add_safe_directory',
-      path,
-    });
+    return await waitOutGitLocks(
+      () => grantSafeDirectory(path),
+      {
+        event: 'add_safe_directory',
+        path,
+      },
+      LOCK_WAIT_MS,
+      mayBeHeldConfigLock
+    );
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, path }, 'add_safe_directory_failed');
@@ -257,12 +322,7 @@ async function grantSafeDirectory(path: RepoPath): Promise<boolean> {
     );
     return true;
   }
-  const home = process.env.HOME || homedir();
-  const homeConfig = join(home, '.gitconfig');
-  const xdgConfig = join(process.env.XDG_CONFIG_HOME || join(home, '.config'), 'git/config');
-  const target = await realpath(
-    process.env.GIT_CONFIG_GLOBAL ?? (existsSync(homeConfig) ? homeConfig : xdgConfig)
-  );
+  const target = await realpath(globalGitConfigPath());
   // Publish effective trust before removing duplicate grants in earlier sources.
   await editSafeDirectory(target, path, true);
   for (const source of new Set(grants.map(entry => entry.source))) {
@@ -291,7 +351,9 @@ export async function removeSafeDirectory(path: RepoPath): Promise<void> {
           if (!(error instanceof Error && 'code' in error && error.code === 5)) throw error;
         }
       },
-      { event: 'remove_safe_directory', path }
+      { event: 'remove_safe_directory', path },
+      LOCK_WAIT_MS,
+      mayBeHeldConfigLock
     );
   } catch (error) {
     const err = error as Error;

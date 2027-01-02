@@ -430,6 +430,69 @@ describe('git utilities', () => {
       );
     });
 
+    test('fails after one attempt and keeps git error when config write exits with code 4', async () => {
+      let writeCalls = 0;
+      const writeFailure = new git.GitFailure(
+        'unclassified',
+        'error: could not write config file /home/user/.gitconfig: Device or resource busy',
+        {
+          code: 4,
+          stderr:
+            'error: could not write config file /home/user/.gitconfig: Device or resource busy\n',
+        }
+      );
+      execSpy.mockImplementation(async (_file, args) => {
+        if (args.includes('rev-parse')) throw new Error('dubious ownership');
+        if (args.includes('--get-all')) return output();
+        if (args.includes('--replace-all')) {
+          writeCalls++;
+          throw writeFailure;
+        }
+        return output();
+      });
+
+      const failure = await git
+        .addSafeDirectory(repo('/workspace/repo'))
+        .catch((error: unknown) => error);
+      expect(writeCalls).toBe(1);
+      expect(failure).toBeInstanceOf(Error);
+      expect((failure as Error).cause).toBe(writeFailure);
+      expect((failure as Error).message).not.toContain('attempts');
+    });
+
+    test.skipIf(process.platform === 'win32' || process.geteuid?.() === 0)(
+      'fails after one attempt when the global config directory is not writable',
+      async () => {
+        execSpy.mockRestore();
+        const root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'git-safe-ro-'))));
+        const configDir = join(root, 'readonly');
+        const configPath = join(configDir, 'gitconfig');
+        await realMkdir(configDir);
+        await writeFile(configPath, '');
+        await chmod(configDir, 0o555);
+        const restoreEnvironment = saveEnvironment('GIT_CONFIG_GLOBAL');
+        process.env.GIT_CONFIG_GLOBAL = configPath;
+        const realExec = git.execFileAsync;
+        let writeCalls = 0;
+        execSpy = spyOn(git, 'execFileAsync').mockImplementation(async (file, args, options) => {
+          if (args.includes('--replace-all')) writeCalls++;
+          return realExec(file, args, options);
+        });
+        try {
+          const failure = await git
+            .addSafeDirectory(repo('/usr/share'))
+            .catch((error: unknown) => error);
+          expect(writeCalls).toBe(1);
+          expect(failure).toBeInstanceOf(Error);
+          expect((failure as Error).message).not.toContain('attempts');
+          expect((failure as Error).cause).toBeInstanceOf(git.GitFailure);
+        } finally {
+          await chmod(configDir, 0o755);
+          restoreEnvironment();
+        }
+      }
+    );
+
     // A checkout path that does not exist yet is probed with `git init` first.
     test.each([
       { check: 'checkout', checkoutExists: true, timesOut: 1 },
