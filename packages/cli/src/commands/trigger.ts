@@ -336,8 +336,8 @@ async function scheduleTrigger(
 }
 
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [file, ...rest] = args;
-  if (file === undefined || rest.length > 0) throw new WrongUse();
+  const [file] = args;
+  if (file === undefined) throw new WrongUse();
   const added = await addTriggerFile(host.deps.store, file);
   await recordByHand(file);
   await writeJsonLine({ added, ...(await addedRule(added)) });
@@ -362,8 +362,8 @@ async function setTrigger(
   args: string[],
   { at, days, timeZone }: ClockFlags
 ): Promise<void> {
-  const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0) throw new WrongUse();
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
   if (at === undefined && days === undefined && timeZone === undefined)
     throw new WrongUse('Pass what to set: --at, --days or --time-zone.');
   const chosen = clockSettingsOf({ at, days, timeZone });
@@ -371,8 +371,8 @@ async function setTrigger(
 }
 
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0) throw new WrongUse();
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
   await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 
