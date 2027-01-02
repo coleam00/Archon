@@ -10,6 +10,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { listNotifiedTerminalRuns } from '@archon/core/db/push-notice-runs';
 import { createWorkflowRun } from '@archon/core/db/workflows';
+import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import {
   getDagResumeSnapshot,
   insertWorkflowEvent,
@@ -29,7 +30,7 @@ import { WebAdapter } from '../adapters/web';
 import { SSETransport } from '../adapters/web/transport';
 import { MessagePersistence } from '../adapters/web/persistence';
 import { WorkflowEventBridge } from '../adapters/web/workflow-bridge';
-import { AttentionRouter } from './attention-router';
+import { AttentionRouter, type PushDestination } from './attention-router';
 import { loadVapidKeys, subscribeWebPush, WebPushDestination } from './web-push';
 
 let root: string;
@@ -730,4 +731,63 @@ test('a run from a chat thread is not pushed for its pause, which the thread sho
   owners.push(await startRunLiveOwner(runId));
   await router.scan();
   expect(payloads(sender)).toMatchObject([{ runId, kind: 'stalled' }]);
+});
+
+test('a browser gets one message per question a finished run left, and a chat channel none', async () => {
+  const store = createWorkflowStore();
+  const codebaseId = crypto.randomUUID();
+  await getDatabase().query(
+    `INSERT INTO remote_agent_codebases (id, name, default_cwd, ai_assistant_type)
+     VALUES ($1, 'widgets', $2, 'claude')`,
+    [codebaseId, root]
+  );
+  const leaveQuestions = async (workflow: string, questions: string[]): Promise<string> => {
+    const run = await createWorkflowRun({
+      workflow_name: workflow,
+      user_message: '',
+      item_key: 'issue-1',
+      codebase_id: codebaseId,
+      working_path: root,
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
+      asks: questions.map(question => ({
+        question,
+        context: 'private context',
+        options: [
+          { id: 'yes', does: 'd', cost: 'c' },
+          { id: 'no', does: 'd', cost: 'c' },
+        ],
+        recommendation: null,
+        artifacts: [],
+      })),
+    });
+    return run.id;
+  };
+  await leaveQuestions('before', ['private old question']);
+  await Bun.sleep(5);
+  const sender = mock<typeof sendNotification>(async () => sent);
+  const browsers = new WebPushDestination(new Set(), sender);
+  await subscribeWebPush(browsers, userId, subscription('one'));
+  const deliver = mock<PushDestination['deliver']>(async () => ({}));
+  const chat: PushDestination = {
+    id: 'chat',
+    takesStalls: false,
+    state: async () => 'active',
+    deliver,
+  };
+  const runId = await leaveQuestions('plan', ['private one', 'private two']);
+  const refs = (await store.listOpenItemAsks()).flatMap(ask =>
+    'id' in ask && ask.runId === runId ? [`ask:${ask.id}`] : []
+  );
+
+  for (let scan = 0; scan < 3; scan++)
+    await new AttentionRouter([browsers, chat], new Set()).scan();
+
+  const payload = { runId, workflowName: 'plan', kind: 'attention' };
+  expect(refs).toHaveLength(2);
+  expect(payloads(sender)).toEqual(refs.map(ask => ({ ...payload, ask })));
+  for (const message of payloads(sender))
+    expect(webPushPayloadSchema.safeParse(message).success).toBe(true);
+  expect(deliver).not.toHaveBeenCalled();
 });

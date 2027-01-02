@@ -1,4 +1,6 @@
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
+import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type {
   AttentionNoticeData,
   AttentionNoticeKind,
@@ -77,6 +79,30 @@ export function selectAttentionNotices(input: AttentionNoticeInput): {
   }
   return { pushes, baselines };
 }
+
+/**
+ * The questions of finished runs `destination` has not been sent, of those opened since it takes
+ * them. Each is recorded on its run under its ref (`askNoticeRow`).
+ */
+export function unsentAsks(
+  asks: readonly StoredItemAsk[],
+  ledger: readonly AttentionNoticeRecord[],
+  destination: string,
+  since: Date
+): StoredItemAsk[] {
+  const sent = new Set(
+    ledger.filter(row => row.data.destination === destination).map(row => row.data.key)
+  );
+  return asks.filter(
+    ask => Date.parse(ask.openedAt) >= since.getTime() && !sent.has(askItemRef(ask.id))
+  );
+}
+
+/** The ledger row of a sent question: its run had finished, so it earns no finish notice. */
+export const askNoticeRow = (ask: StoredItemAsk, destination: string): AttentionNoticeRecord => ({
+  runId: ask.runId,
+  data: { destination, key: askItemRef(ask.id), baseline: true, delivered: true },
+});
 
 /** The notice a paused run owes a destination that has not recorded its pause yet. */
 function pauseNotice(

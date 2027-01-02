@@ -847,6 +847,34 @@ test('an upgrade ends the failures the earlier rule had closed for good, once', 
   }
 });
 
+test('an upgrade gives a subscribed browser the time it takes questions from, once', async () => {
+  const path = await upgradeFixturePath();
+  const raw = new Database(path);
+  try {
+    raw.exec(
+      readFileSync(join(import.meta.dir, '../fixtures/sqlite-vintages/v0.21.0.sql'), 'utf8')
+    );
+    raw.run("INSERT INTO remote_agent_users (id) VALUES ('user')");
+    raw.run(`INSERT INTO remote_agent_web_push_subscriptions
+      (id, user_id, endpoint, p256dh, auth, created_at)
+      VALUES ('one', 'user', 'https://push.example/one', 'k', 'a', '2026-01-01 00:00:00')`);
+    const before = Date.now();
+    await new SqliteAdapter(path).close();
+    const since = () =>
+      raw.query('SELECT asks_since FROM remote_agent_web_push_subscriptions').get() as {
+        asks_since: string;
+      };
+    const first = since();
+    expect(Date.parse(first.asks_since)).toBeGreaterThanOrEqual(before);
+    // Another build's fingerprint makes the open apply every step again.
+    raw.run("UPDATE remote_agent_schema_version SET schema_fingerprint = 'other'");
+    await new SqliteAdapter(path).close();
+    expect(since()).toEqual(first);
+  } finally {
+    raw.close();
+  }
+});
+
 test('a run on an item whose metadata does not parse leaves the item indexes to be created', async () => {
   const path = await upgradeFixturePath();
   await new SqliteAdapter(path).close();

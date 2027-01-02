@@ -81,7 +81,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |
-| `no_waker` | Paused runs or questions are due, starts wait, or event, clock or attention rules exist, and nothing runs to handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
+| `no_waker` | Paused runs or questions are due, starts wait, or event, clock or attention rules exist, and nothing handles them | Start a [waker](/guides/starts/#who-starts-the-work) |
 | `undrained_start` | A start waits on a host this install does not serve | If another machine serves that host, leave it. Draining it here runs the work on this machine; withdrawing drops it |
 | `drain_failed` | A host could not start its waiting work | Fix the cause it names, then drain again. Do not start the work a second time |
 | `unreadable_start` | A damaged start blocks the ones behind it | Withdraw it, then drain the host |

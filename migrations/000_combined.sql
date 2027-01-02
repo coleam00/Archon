@@ -2115,6 +2115,13 @@ CREATE TABLE IF NOT EXISTS remote_agent_web_push_subscriptions (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- When this browser began to take the questions finished runs leave (#9232): one opened earlier
+-- is never sent to it. Subscribing sets it; NULL, from an older binary, reads as created_at. The
+-- default is there only while the column is added: it gives the rows of that moment the time of
+-- the update, so an update sends no old question.
+ALTER TABLE remote_agent_web_push_subscriptions ADD COLUMN IF NOT EXISTS asks_since TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE remote_agent_web_push_subscriptions ALTER COLUMN asks_since DROP DEFAULT;
+
 -- MCP clients' webhook subscriptions to events (`events/subscribe` on /mcp), one row per live
 -- subscription; the server deletes it when the subscription ends. Both secrets are encrypted
 -- with the key stored credentials use. token_kind and token_hash find the token that made or last

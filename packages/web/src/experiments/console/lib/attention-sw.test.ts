@@ -92,6 +92,24 @@ test('click opens the run with no console tab, or navigates and focuses an exist
   expect(open.openWindow).not.toHaveBeenCalled();
 });
 
+test('two questions of one finished run are two notifications, and a click opens Needs you', async () => {
+  const sw = worker([], 'https://archon.example/tools/archon/');
+  for (const ask of ['ask:1', 'ask:2'])
+    await sw.dispatch('push', {
+      data: {
+        json: () => ({ runId: 'run-1', workflowName: 'nightly', kind: 'attention', ask }),
+      },
+    });
+  const shown = sw.showNotification.mock.calls.map(([, options]) => options);
+  expect(shown.map(({ tag }) => tag)).toEqual(['ask:1', 'ask:2']);
+  await sw.dispatch('notificationclick', {
+    notification: { close: mock(() => {}), data: shown[0]?.data },
+  });
+  expect(sw.openWindow).toHaveBeenCalledWith(
+    'https://archon.example/tools/archon/console/needs-you'
+  );
+});
+
 test('click opens a new window when the open console tab is not controlled by the worker', async () => {
   const event = { notification: { close: mock(() => {}), data: { runId: 'run-1' } } };
   // Browsers reject navigate() on a tab the worker does not control.

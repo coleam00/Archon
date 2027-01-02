@@ -1051,7 +1051,8 @@ export class SqliteAdapter implements IDatabase {
         endpoint TEXT NOT NULL UNIQUE,
         p256dh TEXT NOT NULL,
         auth TEXT NOT NULL,
-        created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        created_at TEXT NOT NULL DEFAULT (datetime('now')),
+        asks_since TEXT
       );
 
       -- MCP clients' webhook subscriptions to events; see migrations/000_combined.sql.

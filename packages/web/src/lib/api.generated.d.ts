@@ -12420,6 +12420,7 @@ export interface components {
           workflowName: string;
           /** @enum {string} */
           kind: 'attention' | 'terminal';
+          ask?: string;
         }
       | {
           runId: string;

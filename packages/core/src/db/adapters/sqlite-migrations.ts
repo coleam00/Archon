@@ -259,6 +259,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_web_push_asks_since_column_failed',
+    apply: addWebPushAsksSinceColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_retries_receipt_column_failed',
     apply: addRetriesReceiptColumn,
   },
@@ -890,6 +896,15 @@ function addOwnerSeenAtColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_workflow_runs').has('owner_seen_at')) {
     db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN owner_seen_at TEXT');
   }
+}
+
+// From when a browser takes the questions finished runs leave; see migrations/000_combined.sql. A
+// row from before the column gets the time of the update, once: a later open finds the column.
+function addWebPushAsksSinceColumn(db: Database): void {
+  const table = 'remote_agent_web_push_subscriptions';
+  if (columnNames(db, table).has('asks_since')) return;
+  db.run(`ALTER TABLE ${table} ADD COLUMN asks_since TEXT`);
+  db.run(`UPDATE ${table} SET asks_since = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`);
 }
 
 // Why the install hold was set; see migrations/000_combined.sql.
