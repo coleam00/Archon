@@ -124,6 +124,7 @@ function packOptions({
     workflowSource: pathFrom(cwd, values['workflow-source']),
     only: text('only'),
     labellers: text('labellers'),
+    timeZone: text('time-zone'),
     source: text('source'),
     force: values.force === true,
     apply: values.apply === true,
@@ -287,6 +288,9 @@ export async function runTrigger({
       noItem: values['no-item'] === true,
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
+      at: typeof values.at === 'string' ? values.at : undefined,
+      days: typeof values.days === 'string' ? values.days : undefined,
+      timeZone: typeof values['time-zone'] === 'string' ? values['time-zone'] : undefined,
       requireBindings: values['require-bindings'] === true,
     },
     { forgeTrustedEnv }

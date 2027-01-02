@@ -101,15 +101,15 @@ function withNodeWords(raw: unknown, index: number, label: string, warnings: str
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   let node = raw as Record<string, unknown>;
   const id = nodeIdForMessages(raw, index);
-  const where = label === '' ? `Node '${id}'` : `${label} → loop_group node '${id}'`;
-  const group = node.loop_group;
-  if (group !== null && typeof group === 'object' && !Array.isArray(group)) {
-    const body = (group as Record<string, unknown>).nodes;
+  const where = label === '' ? `Node '${id}'` : `${label} → loop node '${id}'`;
+  const loop = node.loop;
+  if (loop !== null && typeof loop === 'object' && !Array.isArray(loop)) {
+    const body = (loop as Record<string, unknown>).nodes;
     if (Array.isArray(body))
       node = {
         ...node,
-        loop_group: {
-          ...group,
+        loop: {
+          ...loop,
           nodes: body.map((bodyNode: unknown, i) => withNodeWords(bodyNode, i, where, warnings)),
         },
       };

@@ -8,6 +8,7 @@
  * warning: an older and a newer binary may read the same file. Messages carry key paths,
  * never values, because config can hold secrets.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readFileSync } from 'fs';
 import { readFile } from 'fs/promises';
 import type { z } from '@hono/zod-openapi';
@@ -405,6 +406,8 @@ export function logConfigWarnings(
     },
     'config.keys_ignored'
   );
+  for (const warning of fresh)
+    tellOperator(`${configPath}: ${describeConfigWarning(warning, scope)}`);
 }
 
 /** Forget logged warnings (tests). */

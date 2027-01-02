@@ -120,7 +120,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       .map(call => String(call[1]))
       .join('\n');
     expect(sent).toContain(
-      "Loop-group node 'fixer' reached max iterations (2) without a passing 'until_bash' check and completed with its last output"
+      "Loop node 'fixer' reached max iterations (2) without a passing 'until_bash' check and completed with its last output"
     );
   });
 
@@ -356,7 +356,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     }
   );
 
-  it('#2803: loop_group until_bash fails when a direct whole-output producer was skipped', async () => {
+  it('#2803: loop until_bash fails when a direct whole-output producer was skipped', async () => {
     const store = createMockStore();
     const markerPath = join(testDir, 'group-required-ref-ran.marker');
     const workflow = workflowDefinitionSchema.parse({
@@ -365,7 +365,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       nodes: [
         {
           id: 'poll',
-          loop_group: {
+          loop: {
             until_bash: `printf ran > ${JSON.stringify(markerPath)}; test $probe.output != pending`,
             max_iterations: 1,
             nodes: [
@@ -396,7 +396,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       .map(([event]) => event)
       .find(event => event.event_type === 'node_failed' && event.step_name === 'poll');
     expect(failed?.data?.error).toContain(
-      "Node 'poll' field 'loop_group.until_bash' cannot resolve '$probe.output'"
+      "Node 'poll' field 'loop.until_bash' cannot resolve '$probe.output'"
     );
     expect(await Bun.file(markerPath).exists()).toBe(false);
   });
@@ -628,7 +628,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
           nodes: [
             dagNodeSchema.parse({
               id: 'grp',
-              loop_group: {
+              loop: {
                 until_bash: 'test $use.output = DONE',
                 max_iterations: 2,
                 nodes: [
@@ -1149,7 +1149,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     expect(written).not.toContain('draft v1');
   });
 
-  it('records iteration on node_failed for a failing loop_group body agent (#3080)', async () => {
+  it('records iteration on node_failed for a failing loop body agent (#3080)', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;

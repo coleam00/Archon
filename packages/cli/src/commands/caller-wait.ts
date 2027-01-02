@@ -5,6 +5,7 @@
  * and its parents are known here: a circle through a run that merely follows the caller is not
  * seen.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { CancelRefusedError } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { withdrawQueuedStart } from '@archon/core/workflows/queued-launch-source';
@@ -93,6 +94,9 @@ export function callerWait(
     } catch (error) {
       // A failed read says nothing about the wait: the follow goes on, and the next look asks again.
       getLog().warn({ err: error as Error, callingRunId }, 'cli.follow_caller_wait_read_failed');
+      tellOperator(
+        `Could not read whether this run waits on its caller, and will look again: ${(error as Error).message}`
+      );
       return undefined;
     }
   };

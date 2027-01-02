@@ -2,14 +2,15 @@ import { INPUTS_SCOPE } from '../reference-scopes';
 import type { AuthoredDagNode, AuthoredNode } from '../schemas';
 import {
   isAgentNode,
-  isLoopNode,
   isLoopGroupNode,
   definedOutputPaths,
   isWaitNode,
   isIncludeDirective,
   collectLoopBodyNodeIds,
+  outputContractNode,
 } from '../schemas';
 import { isBindingDirectiveShape } from '../schemas/node-bindings';
+import { isOutputFormatEnforced } from '../schemas/node-ignored-fields';
 import { attentionOptionSchema } from '../schemas/wait-node';
 import {
   parseWhenExpression,
@@ -32,7 +33,6 @@ import {
 import { retiredVariableProblem } from '../workflow-variables';
 import { visitNodeTemplateSlots, type TemplateSurface } from '../template-walker';
 import {
-  readCompiledLoopCommand,
   readComposedMeta,
   resolveIncludeOutputAliases,
   type IncludeCommandContent,
@@ -52,22 +52,16 @@ import { isRecord } from '@archon/paths/record';
  * Comparing a model's entire reply to an exact string is false the moment it writes a
  * sentence instead of a token — and the node is then skipped with no error. Both AI
  * producer kinds below are rejected, but for DIFFERENT reasons, so each gets its own
- * remedy. Each claim was verified by parsing a node through `dagNodeSchema`, not read off
- * the field lists:
+ * remedy:
  *
- *   'schema-capable' — `prompt:` / `command:` / `loop:`: `output_format` survives the
- *                      transform, and on a valid structured turn the executor REPLACES
- *                      the node's output text with the validated JSON document. So
- *                      declaring one is both the fix (compare a field) and the opt-out
- *                      (the whole output is then a document the author controls, not
- *                      prose). A `loop:` runs its own sendQuery, so the schema reaches
- *                      the provider and each iteration's payload is validated against it.
- *   'loop-group'     — `loop_group:`: `output_format` survives the transform here too,
- *                      but the group never calls the provider itself — its completion
- *                      returns `output: lastIterationOutput` with no `structuredOutput`
- *                      and no `declaredOutputPaths`, so the whole-output channel is still the
- *                      last iteration's raw text. Declaring a schema cannot make
- *                      `$group.output` a JSON document. This is the one asymmetry left.
+ *   'schema-capable' — `prompt:` / `command:`, or a loop whose output comes from one
+ *                      (`outputContractNode`): on a valid structured turn the executor
+ *                      REPLACES the node's output text with the validated JSON document.
+ *                      So declaring an `output_format` there is both the fix (compare a
+ *                      field) and the opt-out (the whole output is then a document the
+ *                      author controls, not prose).
+ *   'several'        — a loop whose body ends in several nodes: its output is whichever
+ *                      of them completed first with text, so no one schema describes it.
  *
  * Everything else keeps whole-output comparison: `bash:`/`script:` stdout is
  * author-controlled and exact by construction, an attention answer is what the answerer
@@ -77,10 +71,11 @@ import { isRecord } from '@archon/paths/record';
  * command file is an inline prompt that lives in another file, so excluding it would
  * leave the same hazard reachable by moving the prompt.
  */
-function freeFormAiProducerKind(node: AuthoredDagNode): 'schema-capable' | 'loop-group' | null {
-  if (isLoopGroupNode(node)) return 'loop-group';
-  if (!isLoopNode(node) && !isAgentNode(node)) return null;
-  return node.output_format === undefined ? 'schema-capable' : null;
+function freeFormAiProducerKind(node: AuthoredDagNode): 'schema-capable' | 'several' | null {
+  const producer = outputContractNode(node);
+  if (producer === undefined) return 'several';
+  if (isIncludeDirective(producer) || !isAgentNode(producer)) return null;
+  return producer.output_format === undefined ? 'schema-capable' : null;
 }
 
 /** The remedy clause for each rejected producer kind (see freeFormAiProducerKind). */
@@ -105,8 +100,10 @@ function referencedOptionsShapeError(
   if (ref?.field === undefined) return undefined;
   const producer = producerOf(ref.nodeId);
   if (producer === undefined || isIncludeDirective(producer)) return undefined;
-  let schema: unknown = producer.output_format;
-  if (schema === undefined) return undefined;
+  const contract = outputContractNode(producer);
+  if (contract === undefined || isIncludeDirective(contract)) return undefined;
+  let schema: unknown = contract.output_format;
+  if (schema === undefined || !isOutputFormatEnforced(contract)) return undefined;
   const path = ref.field.split('.');
   // Composed options are validated against the actual value when the wait runs.
   if (hasComposedOptions(schema, path)) return undefined;
@@ -124,7 +121,7 @@ function referencedOptionsShapeError(
       return optionRequired.includes(key) ? `${key}: ${type}` : `${key}?: ${type}`;
     })
     .join('; ');
-  return `'${options}' must be an array of objects declaring only { ${expected} } in '${ref.nodeId}'s output_format`;
+  return `'${options}' must be an array of objects declaring only { ${expected} } in '${contract.id}'s output_format`;
 }
 
 function isAttentionOptionsSchema(schema: unknown): boolean {
@@ -403,7 +400,7 @@ function templateReferenceSources(node: AuthoredNode, scope: DagScope): Template
           field: slot.path,
           text: slot.value,
           surface: slot.surface,
-          ...(slot.path === 'loop_group.until_bash' && isLoopGroupNode(node)
+          ...(slot.path === 'loop.until_bash' && isLoopGroupNode(node)
             ? { bodyNodes: node.loop_group.nodes }
             : {}),
         });
@@ -418,34 +415,19 @@ function templateReferenceSources(node: AuthoredNode, scope: DagScope): Template
 
 /**
  * The body of the command file `node` reads when it runs, with the same include-alias
- * rename the runtime applies. Undefined when the node reads no command file, an include
- * already compiled its loop command into `loop.compiled_prompt`, or discovery found no
- * readable, non-empty body: an empty command is refused by discovery
+ * rename the runtime applies. Undefined when the node reads no command file, or discovery
+ * found no readable, non-empty body: an empty command is refused by discovery
  * (`emptyCommandProblems`), a missing or unreadable one by the validator and the run.
  */
 function commandBodySource(
   node: AuthoredDagNode,
   scope: DagScope
 ): TemplateReferenceSource | undefined {
-  let field: string;
-  let name: string;
-  if (isAgentNode(node) && node.source.kind === 'command') {
-    field = 'command';
-    name = node.source.name;
-  } else if (
-    isLoopNode(node) &&
-    typeof node.loop.command === 'string' &&
-    readCompiledLoopCommand(node) === undefined
-  ) {
-    field = 'loop.command';
-    name = node.loop.command;
-  } else {
-    return undefined;
-  }
-  const command = scope.commandContents?.get(name);
+  if (!isAgentNode(node) || node.source.kind !== 'command') return undefined;
+  const command = scope.commandContents?.get(node.source.name);
   if (command?.kind !== 'found') return undefined;
   return {
-    field: `${field} ${command.path}`,
+    field: `command ${command.path}`,
     text: resolveIncludeOutputAliases(node, command.content),
     surface: 'prompt',
   };
@@ -529,7 +511,7 @@ function unknownPriorNodeError(
         : `'${outputRefText(alias, undefined, 'prior')}' (include returns '${ref.nodeId}')`;
     const candidates = similarNodeIds(ref.nodeId, allowed);
     const hint = candidates.length > 0 ? `. Did you mean '${candidates[0]}'?` : '';
-    return `Node '${nodeId}' field '${source.field}' references ${named}, which is not a node in an enclosing loop_group body${hint}`;
+    return `Node '${nodeId}' field '${source.field}' references ${named}, which is not a node in an enclosing loop body${hint}`;
   }
   return null;
 }
@@ -649,7 +631,7 @@ function unknownTemplateNodeError(
       !source.bodyNodes?.some(bodyNode => bodyNode.id === refNodeId)
     ) {
       if (source.bodyNodes !== undefined) {
-        return `Node '${nodeId}' field '${source.field}' references unknown node '$${refNodeId}.output'. Expected a node in the loop_group body or current/enclosing DAG scope`;
+        return `Node '${nodeId}' field '${source.field}' references unknown node '$${refNodeId}.output'. Expected a node in the loop body or current/enclosing DAG scope`;
       }
       return `Node '${nodeId}' field '${source.field}' references unknown node '$${refNodeId}.output'. In a composed workflow, pass caller data through declared 'inputs:' and caller 'with:' instead of referencing a caller node directly`;
     }
@@ -752,12 +734,13 @@ function wholeOutputComparisonError(
     if (!producer || isIncludeDirective(producer)) continue;
     const kind = freeFormAiProducerKind(producer);
     if (kind === null) continue;
+    const declarer = outputContractNode(producer)?.id ?? producerId;
     const problem = `Node '${nodeId}' field 'when' compares the whole output of AI node '${producerId}' to a literal ('${atom.expected}'). That output is free-form prose, so the comparison silently fails and '${nodeId}' is skipped.`;
     if (kind === 'schema-capable') {
-      return `${problem} Declare 'output_format' on '${producerId}' and compare a field (e.g. "$${producerId}.output.status ${atom.operator} '${atom.expected}'"), or produce the value from a 'bash:'/'script:' node`;
+      return `${problem} Declare 'output_format' on '${declarer}' and compare a field (e.g. "$${producerId}.output.status ${atom.operator} '${atom.expected}'"), or produce the value from a 'bash:'/'script:' node`;
     }
-    if (kind === 'loop-group') {
-      return `${problem} A 'loop_group:' node's output is the last iteration's raw text — unlike a 'prompt:' node, declaring 'output_format' does not replace it with the JSON document — so ${GATE_ON_A_SHELL_NODE}`;
+    if (kind === 'several') {
+      return `${problem} The nodes of '${producerId}' end in several, so no one 'output_format' describes its output; end them in one node that declares it, or ${GATE_ON_A_SHELL_NODE}`;
     }
     // Exhaustive: a new producer kind must state its own reason rather than inherit
     // whichever branch happened to be last. Silently handing an author the wrong

@@ -13,6 +13,7 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -31,6 +32,7 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
+import { keepRecordsOfRun } from '../output-policy';
 import { type WakeControl, wakeControl } from './wake-control';
 import { loadedEngine } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
@@ -75,6 +77,9 @@ async function admit(
         kind: 'ready',
         platform: new HeadlessPlatform(history.record, CLI_WORKFLOW_SURFACE),
         conversationId: freshRun.conversation_id ?? freshRun.id,
+        onAccepted: async () => {
+          keepRecordsOfRun();
+        },
       };
     },
     cursor,
@@ -294,6 +299,8 @@ async function observePass(
   json: boolean,
   errors: string[]
 ): Promise<boolean> {
+  // Asked on every pass, so a port that was taken is listened on once it is free.
+  observation.webhookAddress?.ensure();
   // First and apart from the sources: a failure here does not stop them.
   let ok = await oweOwnStarts(host.deps.store, observation, owed, json, errors);
   const reports = await observation.observer.pass(new Date());
@@ -360,8 +367,9 @@ async function reportObserved(
  * closed when its receipt is recorded, so a later pass never observes it again: a host
  * whose drain fails stays owed and is drained again on this loop's next pass. One whose
  * drain only refused starts is not owed: another drain does nothing for them, so each is
- * reported with what starts it again, and the pass is not ok. Each run a drain started is
- * reported too, whatever else the drain did.
+ * reported with what starts it again, and the pass is not ok. One that is put back to be prepared
+ * again is reported too, and the pass is ok: a later pass drains its host by itself. Each run a
+ * drain started is reported too, whatever else the drain did.
  *
  * `owed` only makes this quick. The host is one `installHosts` names, so any later wake pass or
  * run end on this install drains it, also after a restart. Each pass also owes the hosts of the
@@ -379,16 +387,17 @@ async function drainOwed(
   for (const hostId of [...owed]) {
     const drained = await drainHosts(host, [hostId], observation.dispatch);
     const { startedRuns } = drained;
-    const { refusedStarts, failures } = queuedStartDrainOf(drained);
+    const report = queuedStartDrainOf(drained);
+    const { refusedStarts, retryingStarts, failures } = report;
     if (failures.length === 0) owed.delete(hostId);
     const drainOk = failures.length === 0 && refusedStarts.length === 0;
-    if (drainOk && startedRuns.length === 0) continue;
+    if (drainOk && startedRuns.length === 0 && retryingStarts.length === 0) continue;
     ok = drainOk && ok;
     errors.push(
       ...refusedStarts.map(({ lines }) => lines.join('; ')),
       ...failures.map(({ error }) => `${drainFailed(hostId)}: ${error}`)
     );
-    await reportOwedDrain(hostId, startedRuns, refusedStarts, failures[0], json);
+    await reportOwedDrain(hostId, startedRuns, report, json);
   }
   return ok;
 }
@@ -396,14 +405,13 @@ async function drainOwed(
 const drainFailed = (hostId: string): string => `host '${hostId}' drain failed`;
 
 /**
- * Each run an owed host's drain started, each start it refused, then its failure: only that
- * names another drain. A drain that only started runs is ok.
+ * Each run an owed host's drain started, each start it refused or put back to be prepared
+ * again, then its failure. A drain that refused nothing and did not fail is ok.
  */
 async function reportOwedDrain(
   hostId: string,
   startedRuns: readonly StartedRun[],
-  refusedStarts: QueuedStartDrain['refusedStarts'],
-  failure: QueuedStartDrain['failures'][number] | undefined,
+  { refusedStarts, retryingStarts, failures: [failure] }: QueuedStartDrain,
   json: boolean
 ): Promise<void> {
   const hint = `The next wake pass on this install drains it again; archon trigger drain --host ${hostId} does it now.`;
@@ -415,12 +423,14 @@ async function reportOwedDrain(
       drain: hostId,
       startedRuns,
       refusedStarts,
+      retryingStarts,
       ...failed,
     });
     return;
   }
   printStartedRuns('observe', startedRuns);
-  for (const { lines } of refusedStarts) console.error(`observe: ${lines.join('\n  ')}`);
+  for (const { lines } of [...refusedStarts, ...retryingStarts])
+    console.error(`observe: ${lines.join('\n  ')}`);
   if (failure)
     console.error(`observe: ${drainFailed(hostId)}. ${hint}\n  The cause: ${failure.error}`);
 }
@@ -584,6 +594,7 @@ function handPassRecorder(
   return (ok, errors) =>
     recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
       createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+      tellOperator(`That this wake ran could not be recorded: ${errorMessage(error)}`);
     });
 }
 

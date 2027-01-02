@@ -4,12 +4,11 @@ import type {
   AuthoredNode,
   DagNode,
   LoopGroupNode,
-  LoopNode,
 } from '../schemas';
 import { readComposedFanOutBody } from '../compiled-command';
 
 /**
- * How a node can reach a provider. Agent and loop nodes invoke one; a loop_group scopes
+ * How a node can reach a provider. Agent nodes invoke one; a loop scopes
  * the provider its body inherits. Every other kind is execution or coordination and
  * never calls a provider.
  *
@@ -19,7 +18,7 @@ import { readComposedFanOutBody } from '../compiled-command';
  * kind never applies the field itself.
  */
 export type ProviderInvocation<Group extends AuthoredLoopGroupNode = LoopGroupNode> =
-  | { kind: 'invokes'; node: AgentNode | LoopNode }
+  | { kind: 'invokes'; node: AgentNode }
   | { kind: 'group'; node: Group }
   /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
   | { kind: 'composed'; body: readonly DagNode[] }
@@ -37,7 +36,6 @@ export function providerInvocation(node: AuthoredNode): ProviderInvocation<Autho
 export function providerInvocation(node: AuthoredNode): ProviderInvocation<AuthoredLoopGroupNode> {
   switch (node.kind) {
     case 'agent':
-    case 'loop':
       return { kind: 'invokes', node };
     case 'loop_group':
       return { kind: 'group', node };

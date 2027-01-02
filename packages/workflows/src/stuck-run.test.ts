@@ -27,6 +27,7 @@ const REASONS: Record<
   { moves: string[]; cause?: string; detail?: string; metadata?: Record<string, unknown> }
 > = {
   malformed_tool_call_attention: { moves: [ABANDON] },
+  workflow_not_loadable: { moves: [ABANDON] },
   removed_approval_gate: { moves: [ABANDON], cause: 'detail; this version cannot continue it' },
   wait_without_pause_id: { moves: [ABANDON], cause: 'detail; this version cannot continue it' },
   paused_without_wait: { moves: [RESUME, ABANDON] },

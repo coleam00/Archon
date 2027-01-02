@@ -16,12 +16,10 @@ import {
   newNodeInvocation,
   startNodeExecution,
 } from '@archon/workflows/node-execution';
-import {
-  serializeDeferredNodeUsage,
-  serializeNodeStateRecord,
-} from '@archon/workflows/node-record-serialization';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, setSystemTime } from 'bun:test';
+import { serializeDeferredNodeUsage } from '@archon/workflows/test-utils';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
@@ -816,11 +814,7 @@ describe('workflow get', () => {
     const started = startNodeExecution({
       runId: run.id,
       path: 'refine',
-      node: {
-        id: 'refine',
-        kind: 'loop',
-        loop: { prompt: 'work', until_bash: 'true', max_iterations: 2, fresh_context: false },
-      },
+      node: { id: 'refine', kind: 'agent', source: { kind: 'inline', prompt: 'work' } },
       invocation: newNodeInvocation(),
       provider: 'claude',
     });
@@ -830,7 +824,7 @@ describe('workflow get', () => {
       { status: 'suspended', point: 'wait' },
       { costUsd: 0.25, tokens: { input: 4, output: 2 } }
     );
-    // An interrupted loop leaves its spend in this row, as the loop node writes it.
+    // An interrupted node leaves its spend in this row.
     await store.persistWorkflowEvent(serializeDeferredNodeUsage(suspended));
     await store.pauseWorkflowRunForWait(
       run.id,

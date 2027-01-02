@@ -104,7 +104,7 @@ describe('run credential preflight', () => {
           id: 'group',
           provider: 'pi',
           model: 'openai/gpt',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'true',
             nodes: [
@@ -112,7 +112,7 @@ describe('run credential preflight', () => {
               {
                 id: 'nested',
                 provider: 'claude',
-                loop_group: {
+                loop: {
                   max_iterations: 2,
                   until_bash: 'true',
                   nodes: [{ id: 'leaf', prompt: 'd' }],
@@ -564,7 +564,8 @@ test('continuation retains launch AI values while native settings and environmen
   const resumed = await prepareRunAiConfiguration(deps, workflow, '/changed', {
     continuationRun: savedRun(metadata),
   });
-  expect(resumed.aiProfile).toEqual(launch.aiProfile);
+  // A record does not say which layer set a name.
+  expect(resumed.aiProfile).toEqual({ ...launch.aiProfile, setBy: undefined });
   expect(resumed.scope).toEqual(launch.scope);
   expect(resumed.config.assistant).toBe('claude');
   // Widen to the providers' own shapes: native settings ride beyond WorkflowConfig's view.
@@ -633,7 +634,7 @@ test('a recorded configuration with keys this binary does not know resumes and a
       { aiConfigurationRun: savedRun(metadata) },
     ]) {
       const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', options);
-      expect(prepared.aiProfile).toEqual(launch.aiProfile);
+      expect(prepared.aiProfile).toEqual({ ...launch.aiProfile, setBy: undefined });
       expect(prepared.scope).toEqual(launch.scope);
       expect(prepared.config.assistant).toBe(launch.config.assistant);
       expect(prepared.config.assistants).toEqual(launch.config.assistants);
@@ -1156,7 +1157,7 @@ test('an unset default permits deterministic nodes and explicitly selected AI no
     nodes: [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'true',
           nodes: [
@@ -1328,7 +1329,7 @@ describe('model effort preflight', () => {
         {
           id: 'group',
           model: 'large',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             until_bash: 'true',
             nodes: [{ id: 'body', prompt: 'b' }],

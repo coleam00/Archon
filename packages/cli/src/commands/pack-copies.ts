@@ -49,10 +49,31 @@ export async function refuseInstalledKeyForSourceFolder(
   );
 }
 
-export function loadedLine(packKey: string, copy: PackCopy, source: string): string {
+function loadedLine(packKey: string, copy: PackCopy, source: string): string {
   return `Pack '${packKey}' loaded from ${describeCopy(copy, source)}.`;
 }
 
-export function otherCopyLine(copy: PackCopy, source: string): string {
+function otherCopyLine(copy: PackCopy, source: string): string {
   return `Another copy is in reach: '${copy.key}' at ${describeCopy(copy, source)}.`;
+}
+
+/**
+ * Which copy of the pack was read, and every other copy in reach with how to choose it.
+ * A binding discovered from `--workflow-source` refuses an installed workflow, so with an
+ * explicit source the hint for an installed copy drops the flag.
+ */
+export function copyLines(
+  packKey: string,
+  { loaded, otherCopies }: { loaded: readonly PackCopy[]; otherCopies: readonly PackCopy[] },
+  source: string,
+  explicitSource: boolean
+): string[] {
+  const choose = (copy: PackCopy): string =>
+    copy.source === 'installed' && explicitSource
+      ? `Drop --workflow-source and name '${copy.key}' to use it.`
+      : `Name '${copy.key}' to use it.`;
+  return [
+    ...loaded.map(copy => loadedLine(packKey, copy, source)),
+    ...otherCopies.map(copy => `${otherCopyLine(copy, source)} ${choose(copy)}`),
+  ];
 }

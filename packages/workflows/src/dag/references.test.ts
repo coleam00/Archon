@@ -162,10 +162,10 @@ describe('substituteNodeOutputRefs', () => {
     expect(() =>
       substituteNodeOutputRefs('test $analze.output = ready', outputs, true, undefined, {
         consumerId: 'review-loop',
-        field: 'loop_group.until_bash',
+        field: 'loop.until_bash',
       })
     ).toThrow(
-      "Node 'review-loop' field 'loop_group.until_bash' cannot resolve '$analze.output': node 'analze' has not produced output at this point. Did you mean: 'analyze'?"
+      "Node 'review-loop' field 'loop.until_bash' cannot resolve '$analze.output': node 'analze' has not produced output at this point. Did you mean: 'analyze'?"
     );
   });
 
@@ -282,10 +282,10 @@ describe('substituteNodeOutputRefs', () => {
         new Map(),
         true,
         undefined,
-        { consumerId: 'review-loop', field: 'loop_group.until_bash' }
+        { consumerId: 'review-loop', field: 'loop.until_bash' }
       )
     ).toThrow(
-      "Node 'review-loop' field 'loop_group.until_bash' cannot resolve '$review.output.proposal.action'"
+      "Node 'review-loop' field 'loop.until_bash' cannot resolve '$review.output.proposal.action'"
     );
   });
 
@@ -335,7 +335,7 @@ describe('substituteNodeOutputRefs', () => {
     try {
       substituteNodeOutputRefs('test $analze.output.state = done', outputs, true, undefined, {
         consumerId: 'poll',
-        field: 'loop_group.until_bash',
+        field: 'loop.until_bash',
       });
     } catch (error) {
       caught = error;
@@ -344,7 +344,7 @@ describe('substituteNodeOutputRefs', () => {
     expect(caught).toBeInstanceOf(Error);
     const message = (caught as Error).message;
     expect(message).toContain(
-      "Node 'poll' field 'loop_group.until_bash' cannot resolve '$analze.output.state'"
+      "Node 'poll' field 'loop.until_bash' cannot resolve '$analze.output.state'"
     );
     expect(message).toContain(
       "references node 'analze', but no node with that id has produced output"

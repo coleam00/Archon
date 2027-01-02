@@ -27,6 +27,7 @@ import {
   registeredProjectSchema,
   type RegisteredProject,
 } from './registered-project';
+import { preparationRetrySchema } from './preparation-retry';
 import { startIdSchema } from './start-id';
 import { workflowItemSchema } from './workflow-run';
 
@@ -345,6 +346,10 @@ export const heldStartSchema = z.discriminatedUnion('kind', [
     cwd: z.string().nullable(),
     itemKey: z.string().nullable(),
     receivedAt: z.string(),
+    /** The fault that stopped its last preparation; null when none did. */
+    problem: z.string().nullable(),
+    /** When it is prepared again after that fault; null when no time is set. */
+    retry: preparationRetrySchema.nullable(),
   }),
   z.object({
     kind: z.literal('queued'),

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { commitOf, isAncestor } from './commits';
 import {
   CheckoutNotMovedError,
@@ -65,6 +66,9 @@ export async function fetchBranch(
         { err: inspectionError, repoPath, remote },
         'workspace.fetch_failure_inspection_failed'
       );
+      tellOperator(
+        `Git could not read remote '${remote}' of ${repoPath}: ${(inspectionError as Error).message}`
+      );
       return null;
     });
     if (inspection?.status === 'available' && !inspection.exists)
@@ -120,6 +124,9 @@ export async function listChildRepos(rootPath: string): Promise<string[]> {
     // log at warn (not debug) so it's visible, then return [] (callers treat
     // "no child repos" and "unreadable root" the same, but the log distinguishes).
     getLog().warn({ rootPath, err: error as Error }, 'git.child_repos_read_failed');
+    tellOperator(
+      `The repositories in ${rootPath} could not be listed: ${(error as Error).message}`
+    );
     return [];
   }
   // existsSync follows symlinks and matches both a `.git` directory (normal
@@ -314,6 +321,9 @@ async function hasTrackedModifications(workspacePath: RepoPath): Promise<boolean
   while (existsSync(lock)) {
     if (Date.now() > deadline) {
       getLog().warn({ workspacePath, lock }, 'workspace.index_lock_held');
+      tellOperator(
+        `Git's index lock is still held, so ${workspacePath} may read as modified: ${lock}`
+      );
       break;
     }
     await sleep(HEAD_MOVE_MS);
@@ -597,6 +607,9 @@ export async function syncRepository(
     const err = error as Error;
     if (error instanceof CheckoutNotMovedError) {
       getLog().warn({ err, repoPath, branch, remote }, 'sync_repository_checkout_not_moved');
+      tellOperator(
+        `${repoPath} was not brought up to date with ${remote}/${branch}: ${err.message}`
+      );
       return { ok: true, value: undefined };
     }
     getLog().error({ err, repoPath, branch, remote }, 'sync_repository_checkout_failed');

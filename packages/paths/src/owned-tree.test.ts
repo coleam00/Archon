@@ -244,7 +244,7 @@ describe.skipIf(process.platform !== 'win32')('a Windows tree held in a job', ()
       tree.child.stdin?.write('go\n');
       grandchild = await pid;
       await exited;
-      expect(await tree.members()).toEqual([grandchild]);
+      expect(await tree.members()).toEqual([{ pid: grandchild }]);
       process.kill(grandchild, 'SIGKILL');
       // A job lists a process until its teardown ends.
       const deadline = Date.now() + 5000;

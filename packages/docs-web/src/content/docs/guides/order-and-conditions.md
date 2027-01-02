@@ -82,7 +82,7 @@ when: "$INPUTS.mode != 'fast' && $check.output.ok == true"
 - The left side is a node's output or field, or an input. The right side is a text in quotes, a number, `true` or `false`. A reference on the right is plain text.
 - The operators are `==`, `!=`, `<`, `>`, `<=` and `>=`.
 - `&&` binds before `||`. There are no parentheses: write `a && (b || c)` as `a && b || a && c`.
-- In the body of a `loop_group`, `$LOOP_PREV.<id>.output.<field>` reads the round before.
+- Inside a `loop:`, `$LOOP_PREV.<id>.output.<field>` reads the round before.
 
 For anything more complex, compute a decision in a `script` node and compare that.
 
@@ -104,7 +104,7 @@ A condition on the whole output of an agent does not load:
 when: "$analyze.output == 'BUG'"
 ```
 
-The agent may write "This is a bug.", and the node would be skipped without an error. Give the agent an [`output_format`](/guides/results/) with an `enum` and compare the field. For a `loop_group`, compare a field of its last node, such as `$rounds.output.ready == true`. Whole output of a `bash` or `script` node is fine, because you control what it prints.
+The agent may write "This is a bug.", and the node would be skipped without an error. Give the agent an [`output_format`](/guides/results/) with an `enum` and compare the field. For a `loop:`, compare a field of the node that ends its round, such as `$rounds.output.ready == true`. Whole output of a `bash` or `script` node is fine, because you control what it prints.
 
 ## End a run early
 

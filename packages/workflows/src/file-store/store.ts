@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import {
@@ -274,6 +275,9 @@ export async function createFileWorkflowStore(
       return kept;
     } catch (error) {
       log.warn({ err: error }, 'file_store.continuation_slots_unreadable');
+      tellOperator(
+        `Which runs wait for a free slot could not be read: ${(error as Error).message}`
+      );
       return new Set();
     }
   }
@@ -429,6 +433,9 @@ export async function createFileWorkflowStore(
         await write([id], view => view.releaseWritebackClaim(id));
       } catch (err) {
         log.warn({ err, runId: id }, 'file_store.writeback_release_failed');
+        tellOperator(
+          `The claim on applying the changes of run ${id} could not be released: ${(err as Error).message}`
+        );
       }
     },
     setToolCallAttention: async (id, streamId, calls) => {
@@ -450,6 +457,9 @@ export async function createFileWorkflowStore(
           { err, runId: input.workflow_run_id, eventType: input.event_type },
           'file_store.event_dropped'
         );
+        tellOperator(
+          `A '${input.event_type}' event of run ${input.workflow_run_id} was not recorded: ${(err as Error).message}`
+        );
       }
     },
     persistWorkflowEvent: input =>
@@ -462,7 +472,7 @@ export async function createFileWorkflowStore(
       query(ids, view => view.listEventsForRuns(ids, types, options), true),
     listMetricRecords: metricQuery =>
       query('all', view => view.listMetricRecords(metricQuery), true),
-    listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
+    listWaitStarts: waits => query('all', view => view.listWaitStarts(waits), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
     listUsageHistories: (ids, types) =>

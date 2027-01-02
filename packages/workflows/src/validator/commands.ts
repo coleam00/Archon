@@ -1,6 +1,7 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getHomeCommandsPath } from '@archon/paths';
 import type { DagNode } from '../schemas';
-import { isAgentNode, isLoopNode } from '../schemas';
+import { isAgentNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
 import { findSimilar } from '../utils/fuzzy-match';
 import { parsePackagedResourceReference } from '../packaged-workflow';
@@ -29,6 +30,9 @@ export async function discoverAvailableCommands(roots: LiveWorkflowSourceRoots):
     getLog().warn(
       { err: unreadable.cause, path: getHomeCommandsPath() },
       'commands.home_discovery_failed'
+    );
+    tellOperator(
+      `The commands in ${getHomeCommandsPath()} could not be listed: ${(unreadable.cause as Error).message}`
     );
   }
   return commands.map(({ name }) => name).sort();
@@ -83,7 +87,7 @@ async function commandIssue(
 }
 
 /**
- * Command nodes and `loop.command` resolve to a command file. Returns false when the
+ * Command nodes resolve to a command file. Returns false when the
  * node's command name is invalid; the node's remaining checks are then skipped.
  */
 export async function validateCommandReferences(
@@ -91,10 +95,7 @@ export async function validateCommandReferences(
   node: DagNode
 ): Promise<boolean> {
   if (isAgentNode(node) && node.source.kind === 'command') {
-    return validateCommandReference(validation, node.id, 'command', node.source.name);
-  }
-  if (isLoopNode(node) && node.loop.command !== undefined) {
-    await validateCommandReference(validation, node.id, 'loop.command', node.loop.command);
+    return validateCommandReference(validation, node.id, node.source.name);
   }
   return true;
 }
@@ -103,14 +104,13 @@ export async function validateCommandReferences(
 async function validateCommandReference(
   validation: ResourceValidation,
   nodeId: string,
-  field: 'command' | 'loop.command',
   commandName: string
 ): Promise<boolean> {
   if (!isValidCommandName(commandName)) {
     validation.issues.push({
       level: 'error',
       nodeId,
-      field,
+      field: 'command',
       message: `Invalid command name '${commandName}' — must not contain '/', '\\', '..', or start with '.'`,
       hint: 'Use a simple name like "my-command" (without path separators or the .md extension)',
     });
@@ -123,10 +123,10 @@ async function validateCommandReference(
     async () => validation.availableCommands
   );
   if (issue !== undefined) {
-    const { kind, ...reported } = issue;
-    if (kind === 'not_found')
-      reportMissing(validation, commandName, { ...reported, nodeId, field });
-    else validation.issues.push({ ...reported, nodeId, field });
+    const { kind, ...missing } = issue;
+    const reported = { ...missing, nodeId, field: 'command' };
+    if (kind === 'not_found') reportMissing(validation, commandName, reported);
+    else validation.issues.push(reported);
   }
   return true;
 }

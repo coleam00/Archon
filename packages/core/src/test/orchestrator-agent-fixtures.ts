@@ -101,6 +101,7 @@ export function makeConfig(overrides: Partial<MergedConfig> = {}): MergedConfig 
     assistant: 'claude',
     assistants: { claude: {}, codex: {} },
     streaming: { telegram: 'stream', discord: 'batch', slack: 'batch' },
+    projectBindings: [],
     attentionNotices: [],
     concurrency: { maxConversations: 10 },
     workflows: {

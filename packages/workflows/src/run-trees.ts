@@ -1,6 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import type { OwnedTree } from '@archon/paths/owned-tree';
 import { awaitProcessGroupsGone } from '@archon/paths/plugin-process';
+import { describeProcess, type TreeProcess } from '@archon/paths/windows-process-tree';
 
 /** A process tree a host node started, as whoever ends it sees it. */
 export interface NodeTree {
@@ -187,8 +188,9 @@ async function stillListed(
   await Promise.all(
     [...failures].map(async ([entry, reason]) => {
       try {
-        const pids = await leftUntil(deadline, entry.tree);
-        if (pids.length > 0) running.set(entry, `${reason}: ${pids.join(', ')}`);
+        const left = await leftUntil(deadline, entry.tree);
+        if (left.length > 0)
+          running.set(entry, `${reason}: ${left.map(describeProcess).join(', ')}`);
       } catch (error) {
         running.set(entry, error instanceof Error ? error.message : String(error));
       }
@@ -198,14 +200,14 @@ async function stillListed(
 }
 
 /**
- * The pids of `tree` the process table still shows at `deadline`; none as soon as it shows none.
+ * The processes of `tree` the process table still shows at `deadline`; none as soon as it shows none.
  * A process on its way out stays in the table for a moment, so one read does not tell it from a
  * process that stays. Rejects at the first read that fails: such a table confirms nothing.
  */
-async function leftUntil(deadline: number, tree: OwnedTree | undefined): Promise<number[]> {
+async function leftUntil(deadline: number, tree: OwnedTree | undefined): Promise<TreeProcess[]> {
   while (true) {
-    const pids = (await tree?.members()) ?? [];
-    if (pids.length === 0 || Date.now() >= deadline) return pids;
+    const left = (await tree?.members()) ?? [];
+    if (left.length === 0 || Date.now() >= deadline) return left;
     await new Promise<void>(resolve => setTimeout(resolve, TREE_CONFIRM_POLL_MS));
   }
 }

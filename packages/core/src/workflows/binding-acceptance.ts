@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowHostStore } from './host-store';
-import type { OnBindingFile } from './trigger-files';
+import type { OnBindingFile, StartFile } from './trigger-files';
 import { missingDirectoryFix, runAsUserFix } from './trigger-fixes';
 
 /** Why a start of a binding is refused, and what repairs it. */
@@ -90,7 +90,7 @@ export function refusalText({ problem, fix }: BindingRefusal): string {
  * can be read for such a binding, so this also says when its run-as user is refused.
  */
 export async function missingCheckout(
-  file: Pick<OnBindingFile, 'file' | 'pack' | 'binding'>,
+  file: StartFile,
   isKnownUser: IsKnownUser
 ): Promise<BindingRefusal[] | null> {
   const { cwd } = file.binding.launch;

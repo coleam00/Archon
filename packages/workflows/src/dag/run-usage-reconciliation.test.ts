@@ -27,7 +27,7 @@ import { dagNodeSchema, type DagNode } from '../schemas';
 import type { RunChildWorkflowFn } from './child-run';
 import { runUsageMismatch, type RunUsageFigures } from './usage';
 
-type Shape = 'agent' | 'loop' | 'loop_group' | 'workflow';
+type Shape = 'agent' | 'loop_group' | 'workflow';
 type CompletionPath = 'natural' | 'pause' | 'resume';
 
 /** Σ of every spend the mocked provider and child run reported, paid failures included. */
@@ -86,18 +86,6 @@ function subjectNode(shape: Shape): DagNode {
         id: 'subject',
         kind: 'agent',
         source: { kind: 'inline', prompt: 'work' },
-        depends_on: [],
-      };
-    case 'loop':
-      return {
-        id: 'subject',
-        kind: 'loop',
-        loop: {
-          prompt: 'iterate',
-          until_bash,
-          max_iterations: 5,
-          fresh_context: false,
-        },
         depends_on: [],
       };
     case 'loop_group':
@@ -216,9 +204,6 @@ describe('usage reconciles across node shape × completion path', () => {
   // agent × natural and agent × resume are reconciled in run-layers-usage.test.ts.
   const cells: [Shape, CompletionPath][] = [
     ['agent', 'pause'],
-    ['loop', 'natural'],
-    ['loop', 'pause'],
-    ['loop', 'resume'],
     ['loop_group', 'natural'],
     ['loop_group', 'pause'],
     ['loop_group', 'resume'],
@@ -286,10 +271,10 @@ describe('usage reconciles across node shape × completion path', () => {
     }
   );
 
-  it('excludes a loop command failure before provider dispatch from the measured population', async () => {
+  it('excludes a command failure before provider dispatch from the measured population', async () => {
     scriptProvider();
     const store = sharedStore();
-    const runId = 'run-pre-provider-loop-failure';
+    const runId = 'run-pre-provider-failure';
     const nodes: DagNode[] = [
       {
         id: 'paid',
@@ -298,14 +283,9 @@ describe('usage reconciles across node shape × completion path', () => {
         depends_on: [],
       },
       {
-        id: 'missing-loop',
-        kind: 'loop',
-        loop: {
-          command: 'does-not-exist-anywhere',
-          until_bash: 'true',
-          max_iterations: 1,
-          fresh_context: false,
-        },
+        id: 'missing-command',
+        kind: 'agent',
+        source: { kind: 'command', name: 'does-not-exist-anywhere' },
         depends_on: ['paid'],
       },
     ];
@@ -313,7 +293,7 @@ describe('usage reconciles across node shape × completion path', () => {
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
-        workflow: { name: 'pre-provider-loop-failure', nodes },
+        workflow: { name: 'pre-provider-failure', nodes },
         workflowRun: makeWorkflowRun(runId),
       })
     );
@@ -335,10 +315,10 @@ describe('usage reconciles across node shape × completion path', () => {
     }
   });
 
-  it('excludes a loop prompt that cannot resolve $BASE_BRANCH from the measured population', async () => {
+  it('excludes a prompt that cannot resolve $BASE_BRANCH from the measured population', async () => {
     scriptProvider();
     const store = sharedStore();
-    const runId = 'run-unresolved-base-branch-loop-failure';
+    const runId = 'run-unresolved-base-branch-failure';
     const nodes: DagNode[] = [
       {
         id: 'paid',
@@ -347,14 +327,9 @@ describe('usage reconciles across node shape × completion path', () => {
         depends_on: [],
       },
       {
-        id: 'unresolved-loop',
-        kind: 'loop',
-        loop: {
-          prompt: 'iterate on $BASE_BRANCH',
-          until_bash: 'true',
-          max_iterations: 1,
-          fresh_context: false,
-        },
+        id: 'unresolved-prompt',
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'work on $BASE_BRANCH' },
         depends_on: ['paid'],
       },
     ];
@@ -363,7 +338,7 @@ describe('usage reconciles across node shape × completion path', () => {
         deps: createMockDeps(store),
         cwd: testDir,
         baseBranch: '',
-        workflow: { name: 'unresolved-base-branch-loop-failure', nodes },
+        workflow: { name: 'unresolved-base-branch-failure', nodes },
         workflowRun: makeWorkflowRun(runId),
       })
     );

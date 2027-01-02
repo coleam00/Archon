@@ -122,7 +122,7 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       const block = fixture.buildWf('nested-block', [
         {
           id: 'inner',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             // `finish` runs exactly when the previous iteration's `innerWork` produced 'inner'.
             until_bash: 'prev=$LOOP_PREV.innerWork.output; test "$prev" = inner',
@@ -149,7 +149,7 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       const parent = fixture.buildWf('nested-parent', [
         {
           id: 'outer',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             // `end` runs exactly when the previous iteration's `work` produced 'go'.
             until_bash: 'prev=$LOOP_PREV.work.output; test "$prev" = go',

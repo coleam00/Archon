@@ -69,17 +69,11 @@ describe('$INPUTS.<name> in bash', () => {
     expect(result.trace[0]?.resolvedText).not.toContain('PWN');
   });
 
-  test.each(['block', 'host'])('reaches both until_bash fields when %s runs', async name => {
+  test.each(['block', 'host'])('reaches until_bash when %s runs', async name => {
     const until_bash = 'test $INPUTS.v = "$INPUTS_V" && test "$INPUTS.v" = "$INPUTS_V"';
     const body = [{ id: 'b', bash: 'echo x' }];
-    const cwd = project(
-      [
-        { id: 'l', loop: { prompt: 'go', max_iterations: 1, until_bash } },
-        { id: 'g', loop_group: { max_iterations: 1, until_bash, nodes: body } },
-      ],
-      {}
-    );
-    const result = await run(cwd, name, { l: 'x', inc__l: 'x' });
+    const cwd = project([{ id: 'g', loop: { max_iterations: 1, until_bash, nodes: body } }], {});
+    const result = await run(cwd, name);
     expect(result.outcome).toBe('completed');
   });
 
@@ -93,7 +87,7 @@ describe('$INPUTS.<name> in bash', () => {
           inputs: { inner: { required: true } },
           nodes: [
             { id: 'p', bash: 'echo "$INPUTS.inner"' },
-            { id: 'g', loop_group: { max_iterations: 1, until_bash: 'true', nodes: body } },
+            { id: 'g', loop: { max_iterations: 1, until_bash: 'true', nodes: body } },
           ],
         }),
       },
@@ -127,7 +121,6 @@ describe('$INPUTS.<name> in bash', () => {
 });
 
 describe('$INPUTS.<name> where it cannot get its value', () => {
-  const loop = { prompt: 'go', max_iterations: 1 };
   const nodes = [{ id: 'b', bash: 'echo x' }];
   const quoted = "test '$INPUTS.v' = x";
   const outside = 'Read it as "$INPUTS_V" outside them.';
@@ -154,14 +147,8 @@ describe('$INPUTS.<name> where it cannot get its value', () => {
     ['a quoted heredoc', { bash: "cat <<'E'\n$INPUTS.v\nE" }, 'bash line 2', outside],
     [
       'loop.until_bash',
-      { loop: { ...loop, until_bash: quoted } },
+      { loop: { max_iterations: 1, until_bash: quoted, nodes } },
       'loop.until_bash line 1',
-      outside,
-    ],
-    [
-      'loop_group.until_bash',
-      { loop_group: { max_iterations: 1, until_bash: quoted, nodes } },
-      'loop_group.until_bash line 1',
       outside,
     ],
   ];

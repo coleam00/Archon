@@ -135,9 +135,25 @@ An install from an older version can hold both. `archon project list` and the co
 archon project move --project <id|name|key> --path <new-absolute-path>
 ```
 
-The project keeps its runs, items and state. After a folder moved, also [repair the worktree](/guides/failure-and-resume/#what-a-resume-runs-again) of each unfinished run that has one; until then the run is not resumed. If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
+The project keeps its runs, items and state. The move also reconnects the project's worktrees to the new folder, and changes no file in them. The result names them in `reconnectedWorktrees`. If the project already has the new path but its worktrees are still broken, as after a move with an older version, run the same command again.
+
+`unlinkedWorktrees` names each worktree that was not reconnected, with the reason and what to do. A worktree that still works with another checkout, such as the original after you moved the project to a copy, is left alone. It also names a worktree whose own folder is not at the path Archon has for it, for example because it moved with the project. Put the folder back at that path, which `archon isolation list` shows, then repeat `archon project move` with the project's current path.
+
+If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
+
+### A worktree directory was deleted by hand
+
+Git still lists the worktree, so a new run on that branch is refused. If the directory is on a disk that is not mounted, mount it and run again. If it is gone for good, clear its entry, then start the same run again:
+
+```bash
+git -C <repository> worktree remove <path>
+```
+
+This keeps the branch and its commits. Uncommitted files went with the directory. `archon isolation complete --branch <name>` also clears the entry while Archon still has a record of the worktree, but it deletes the local branch too.
+
+If the entry is locked, Git refuses that command. `git -C <repository> worktree list --porcelain` shows the lock and its reason. Find out who holds it: another start may be creating the worktree. Only when nothing uses it, run `git -C <repository> worktree unlock <path>`, then the command above.
 
 ### Runs start from an old base branch
 

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { getArchonHome, getTelemetryStatus } from '@archon/paths';
@@ -22,6 +23,7 @@ export async function checkWorkspaceWritable(): Promise<CheckResult> {
     // writable. Log so repeated failures leave a diagnostic trace instead of
     // silently accumulating .doctor-probe-* files in ARCHON_HOME.
     doctorLog().warn({ probe, err }, 'doctor.workspace_probe_delete_failed');
+    tellOperator(`Could not delete the probe file ${probe}: ${(err as Error).message}`);
   }
   return { label, status: 'pass', message: `${home} is writable` };
 }

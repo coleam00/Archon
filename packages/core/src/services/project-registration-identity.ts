@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath, rename, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -129,6 +130,9 @@ async function readablePhysicalPath(
       { err: error, project: project.name, path: project.default_cwd },
       'registration.checkout_identity_unavailable'
     );
+    tellOperator(
+      `The checkout of project '${project.name}' could not be read: ${(error as Error).message}`
+    );
     return null;
   }
 }
@@ -145,6 +149,7 @@ async function readableGitMetadata(cwd: string): Promise<string[]> {
       { err: error, path: cwd },
       'registration.checkout_identity_unavailable'
     );
+    tellOperator(`The Git directories of ${cwd} could not be read: ${(error as Error).message}`);
     return [];
   }
 }

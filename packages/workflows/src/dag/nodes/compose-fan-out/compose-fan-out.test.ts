@@ -129,7 +129,7 @@ description: block
 mutates_checkout: false
 nodes:
   - id: cycle
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: exit 1
       on_exhausted: complete
@@ -897,7 +897,11 @@ ${
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'compose-quota-run',
         expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: resetAt }),
-        { kind: 'started', stepName: 'fan' }
+        {
+          kind: 'started',
+          stepName: 'fan',
+          limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+        }
       );
       // The wait names whose limit the fan-out forwarded: never the provider of another node
       // that hit an equal limit.
@@ -987,7 +991,11 @@ ${
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'two-providers',
         expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: later }),
-        { kind: 'started', stepName: 'fan' }
+        {
+          kind: 'started',
+          stepName: 'fan',
+          limit: { provider: last, limit_class: 'quota_exhausted' },
+        }
       );
       expect(limitedOn(store, 'two-providers', 'fan')).toEqual(expected);
     });
@@ -1000,7 +1008,11 @@ ${
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'fan-in-group',
       expect.objectContaining({ kind: 'quota', nodeId: 'group', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'group' }
+      {
+        kind: 'started',
+        stepName: 'group',
+        limit: { provider: 'codex', limit_class: 'quota_exhausted' },
+      }
     );
     expect(limitedOn(store, 'fan-in-group', 'group')).toEqual(onTeam);
   });
@@ -1013,7 +1025,7 @@ ${
         'mutates_checkout: false',
         'nodes:',
         '  - id: cycle',
-        '    loop_group:',
+        '    loop:',
         '      max_iterations: 2',
         "      until_bash: 'false'",
         '      nodes:',
@@ -1027,7 +1039,11 @@ ${
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'group-in-fan',
       expect.objectContaining({ kind: 'quota', nodeId: 'fan', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'fan' }
+      {
+        kind: 'started',
+        stepName: 'fan',
+        limit: { provider: 'codex', limit_class: 'quota_exhausted' },
+      }
     );
     expect(limitedOn(store, 'group-in-fan', 'fan')).toEqual(onTeam);
   });
@@ -1141,7 +1157,11 @@ ${
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'mixed-reset-compose',
         expect.objectContaining({ resumeAt: new Date(now + 12 * 60_000).toISOString() }),
-        { kind: 'started', stepName: 'fan' }
+        {
+          kind: 'started',
+          stepName: 'fan',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
     } finally {
       Date.now = realNow;

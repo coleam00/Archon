@@ -13,7 +13,7 @@ import {
   recordDerivedNodeState,
   recordNodeState,
 } from './node-event-write';
-import { serializeDeferredNodeUsage } from './node-record-serialization';
+import { serializeDeferredNodeUsage } from './test-utils';
 import type { NodeExecutionRecord } from './schemas/node-execution';
 import type { NodeStateEventInput } from './store';
 import { expandWorkflowIncludes } from './include-expander';

@@ -58,7 +58,6 @@ describe('post-result turn settlement timeout', () => {
   });
 
   async function run(
-    kind: 'agent' | 'loop',
     sendQuery: IAgentProvider['sendQuery'],
     structured = false,
     idle = idleTimeout
@@ -79,14 +78,7 @@ describe('post-result turn settlement timeout', () => {
           }
         : {}),
     };
-    const node: DagNode =
-      kind === 'agent'
-        ? { ...base, kind, source: { kind: 'inline', prompt: 'Work.' } }
-        : {
-            ...base,
-            kind,
-            loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 1, fresh_context: false },
-          };
+    const node: DagNode = { ...base, kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } };
     await executeDagWorkflow(
       dagOptions({
         cwd,
@@ -108,290 +100,268 @@ describe('post-result turn settlement timeout', () => {
     return store;
   }
 
-  for (const kind of ['agent', 'loop'] as const) {
-    it(`${kind}: settles after a housekeeping heartbeat`, async () => {
-      const store = await run(kind, async function* () {
+  it(`settles after a housekeeping heartbeat`, async () => {
+    const store = await run(async function* () {
+      yield { type: 'result', text: 'Done.' };
+      yield { type: 'heartbeat' };
+      yield { type: 'settled' };
+    });
+    expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual([]);
+    expect(store.completeWorkflowRun).toHaveBeenCalled();
+  });
+
+  // Real timers, so the watchdog's tick is the whole budget: the wait spans a tick, and
+  // admission lands mid-tick so charging that whole tick would fire before the result.
+  const slotTimeout = 300;
+
+  const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+
+  it('counts silence from admission, not from queueing', async () => {
+    const store = await run(
+      async function* (_prompt, _cwd, _session, options) {
+        options?.onAdmission?.({ ...slot, state: 'waiting' });
+        await Bun.sleep(slotTimeout * 1.5);
+        options?.onAdmission?.({ ...slot, state: 'admitted' });
+        await Bun.sleep(slotTimeout * 0.75);
         yield { type: 'result', text: 'Done.' };
-        yield { type: 'heartbeat' };
         yield { type: 'settled' };
-      });
-      expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual(
-        []
-      );
-      expect(store.completeWorkflowRun).toHaveBeenCalled();
-    });
+      },
+      false,
+      slotTimeout
+    );
+    expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual([]);
+    expect(store.completeWorkflowRun).toHaveBeenCalled();
+  });
 
-    // Real timers, so the watchdog's tick is the whole budget: the wait spans a tick, and
-    // admission lands mid-tick so charging that whole tick would fire before the result.
-    const slotTimeout = 300;
-    const slot = { provider: 'codex', attemptId: 'slot', capacity: 1 };
+  it('times out silence after a wait for a slot', async () => {
+    const store = await run(
+      async function* (_prompt, _cwd, _session, options) {
+        options?.onAdmission?.({ ...slot, state: 'waiting' });
+        await Bun.sleep(slotTimeout * 1.5);
+        options?.onAdmission?.({ ...slot, state: 'admitted' });
+        await waitForAbort(options?.abortSignal, slotTimeout * 5);
+        if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
+      },
+      false,
+      slotTimeout
+    );
+    const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+    expect(failure?.data?.failure_kind).toBe('timeout');
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+  });
 
-    it(`${kind}: counts silence from admission, not from queueing`, async () => {
-      const store = await run(
-        kind,
-        async function* (_prompt, _cwd, _session, options) {
-          options?.onAdmission?.({ ...slot, state: 'waiting' });
-          await Bun.sleep(slotTimeout * 1.5);
-          options?.onAdmission?.({ ...slot, state: 'admitted' });
-          await Bun.sleep(slotTimeout * 0.75);
-          yield { type: 'result', text: 'Done.' };
-          yield { type: 'settled' };
-        },
-        false,
-        slotTimeout
-      );
-      expect(persistedEvents(store).filter(event => event.event_type === 'node_failed')).toEqual(
-        []
-      );
-      expect(store.completeWorkflowRun).toHaveBeenCalled();
-    });
-
-    it(`${kind}: times out silence after a wait for a slot`, async () => {
-      const store = await run(
-        kind,
-        async function* (_prompt, _cwd, _session, options) {
-          options?.onAdmission?.({ ...slot, state: 'waiting' });
-          await Bun.sleep(slotTimeout * 1.5);
-          options?.onAdmission?.({ ...slot, state: 'admitted' });
-          await waitForAbort(options?.abortSignal, slotTimeout * 5);
-          if (!options?.abortSignal?.aborted) yield { type: 'result', text: 'Late.' };
-        },
-        false,
-        slotTimeout
-      );
-      const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
-      expect(failure?.data?.failure_kind).toBe('timeout');
-      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    });
-  }
-
-  for (const kind of ['agent', 'loop'] as const) {
-    it.each(['first', 'second'] as const)(
-      `${kind}: fails a Codex plugin with live work that never settles after its %s result`,
-      async result => {
-        const pair = streamPair();
-        let aborted = false;
-        const serving = serveProvider(
-          {
-            descriptor: codexDescriptor,
-            create: () => ({
-              getType: () => 'codex',
-              getCapabilities: mockCodexCapabilities,
-              checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
-              listModels: async () => ({ state: 'unsupported' as const }),
-              async *sendQuery(_prompt, _cwd, _session, options) {
-                if (result === 'second') {
-                  yield { type: 'result', structuredOutput: { ok: true } };
-                  yield { type: 'state_update', state: 'running' };
-                }
-                yield liveWork.subtask.start;
+  it.each(['first', 'second'] as const)(
+    `fails a Codex plugin with live work that never settles after its %s result`,
+    async result => {
+      const pair = streamPair();
+      let aborted = false;
+      const serving = serveProvider(
+        {
+          descriptor: codexDescriptor,
+          create: () => ({
+            getType: () => 'codex',
+            getCapabilities: mockCodexCapabilities,
+            checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+            listModels: async () => ({ state: 'unsupported' as const }),
+            async *sendQuery(_prompt, _cwd, _session, options) {
+              if (result === 'second') {
                 yield { type: 'result', structuredOutput: { ok: true } };
-                await waitForAbort(options?.abortSignal);
-                aborted = options?.abortSignal?.aborted ?? false;
-              },
-            }),
-          },
-          pair.provider
-        );
-        const client = await connectProvider(pair.host);
-        try {
-          const store = await run(kind, client.sendQuery.bind(client), true);
-          const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
-          expect(failure?.data?.failure_kind).toBe('timeout');
-          expect(failure?.data?.error).toContain(
-            "waiting for turn settlement after result from provider 'codex'"
-          );
-          expect(failure?.data?.error).toContain('command:stuck');
-          expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-        } finally {
-          await client.close();
-          await serving;
-        }
-        expect(aborted).toBe(true);
-      }
-    );
-
-    it.each(['running', 'tool', 'subtask'] as const)(
-      `${kind}: names the current result phase after a %s wake stalls`,
-      async wake => {
-        const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
-          yield { type: 'result', text: 'Earlier result.' };
-          if (wake === 'running') yield { type: 'state_update', state: 'running' };
-          else {
-            yield liveWork[wake].start;
-            yield liveWork[wake].end;
-          }
-          await waitForAbort(options?.abortSignal);
-        });
-        const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
-        expect(failure?.data?.failure_kind).toBe('timeout');
-        expect(failure?.data?.error).toContain("waiting for result from provider 'codex'");
-        expect(failure?.data?.error).not.toContain('waiting for turn settlement after result');
-        expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-      }
-    );
-
-    for (const transport of ['native', 'plugin'] as const) {
-      for (const output of ['prose', 'silent', 'structured'] as const) {
-        it(`${kind}: rejects ${transport} settlement without a result (${output})`, async () => {
-          const sendQuery: IAgentProvider['sendQuery'] = async function* () {
-            if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
-            yield { type: 'settled' };
-          };
-          const pair = streamPair();
-          const serving =
-            transport === 'plugin'
-              ? serveProvider(
-                  {
-                    descriptor: codexDescriptor,
-                    create: () => ({
-                      getType: () => 'codex',
-                      getCapabilities: mockCodexCapabilities,
-                      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
-                      listModels: async () => ({ state: 'unsupported' as const }),
-                      sendQuery,
-                    }),
-                  },
-                  pair.provider
-                )
-              : undefined;
-          const client = transport === 'plugin' ? await connectProvider(pair.host) : undefined;
-          try {
-            const store = await run(
-              kind,
-              client ? client.sendQuery.bind(client) : sendQuery,
-              output === 'structured'
-            );
-            const failure = persistedEvents(store).find(
-              event => event.event_type === 'node_failed'
-            );
-            expect(failure?.data?.error).toContain("provider 'codex' sent settled before result");
-            expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-          } finally {
-            await client?.close();
-            await serving;
-          }
-        });
-      }
-    }
-
-    for (const [work, chunks] of Object.entries(liveWork)) {
-      // One wake of each kind; awaitingTurnSettlement's own conformance table covers combinations.
-      for (const wake of ['running', 'work start'] as const) {
-        it(`${kind}: rejects settlement using a result before the latest wake (${work}, ${wake})`, async () => {
-          const store = await run(
-            kind,
-            async function* () {
-              if (wake === 'running') yield chunks.start;
-              yield {
-                type: 'result',
-                text: 'Done.',
-                structuredOutput: { ok: true },
-              };
-              if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
-              if (wake !== 'running') yield chunks.start;
-              yield chunks.end;
-              yield { type: 'settled' };
-            },
-            true
-          );
-          const events = persistedEvents(store);
-          const failure = events.find(event => event.event_type === 'node_failed');
-          expect(failure?.data?.error).toContain("provider 'codex' sent settled before result");
-          expect(events.some(event => event.event_type === 'node_completed')).toBe(false);
-          expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-        });
-
-        it(`${kind}: protects quiet ${work} in a later wake turn (${wake})`, async () => {
-          let aborted = false;
-          const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
-            if (wake === 'running') yield chunks.start;
-            yield { type: 'result', text: 'Waiting.' };
-            if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
-            if (wake !== 'running') yield chunks.start;
-            await waitForAbort(options?.abortSignal);
-            aborted = options?.abortSignal?.aborted ?? false;
-            yield chunks.end;
-            yield { type: 'result', text: 'Done.' };
-            yield { type: 'settled' };
-          });
-          expect(aborted).toBe(false);
-          expect(store.completeWorkflowRun).toHaveBeenCalled();
-        });
-      }
-
-      for (const output of [
-        'prose',
-        'valid payload',
-        'missing payload',
-        'invalid payload',
-      ] as const) {
-        it(`${kind}: aborts silent ${work} after a result with ${output}`, async () => {
-          let aborted = false;
-          const store = await run(
-            kind,
-            async function* (_prompt, _cwd, _session, options) {
-              yield chunks.start;
-              if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
-              yield {
-                type: 'result',
-                structuredOutput:
-                  output === 'valid payload'
-                    ? { ok: true }
-                    : output === 'invalid payload'
-                      ? { ok: 'invalid' }
-                      : undefined,
-              };
+                yield { type: 'state_update', state: 'running' };
+              }
+              yield liveWork.subtask.start;
+              yield { type: 'result', structuredOutput: { ok: true } };
               await waitForAbort(options?.abortSignal);
               aborted = options?.abortSignal?.aborted ?? false;
-              yield chunks.end;
-              yield { type: 'settled' };
             },
-            output !== 'prose'
-          );
-          expect(aborted).toBe(true);
-          const events = persistedEvents(store);
-          const failure = events.find(event => event.event_type === 'node_failed');
-          expect(failure?.data?.failure_kind).toBe('timeout');
-          expect(failure?.data?.error).toContain(
-            "waiting for turn settlement after result from provider 'codex'"
-          );
-          expect(failure?.data?.error).toContain("from chunk type 'result'");
-          if (work === 'subtask') expect(failure?.data?.error).toContain('command:stuck');
-          expect(events.some(event => event.event_type === 'node_completed')).toBe(false);
-          expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-        });
+          }),
+        },
+        pair.provider
+      );
+      const client = await connectProvider(pair.host);
+      try {
+        const store = await run(client.sendQuery.bind(client), true);
+        const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+        expect(failure?.data?.failure_kind).toBe('timeout');
+        expect(failure?.data?.error).toContain(
+          "waiting for turn settlement after result from provider 'codex'"
+        );
+        expect(failure?.data?.error).toContain('command:stuck');
+        expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      } finally {
+        await client.close();
+        await serving;
       }
+      expect(aborted).toBe(true);
+    }
+  );
 
-      it(`${kind}: allows quiet live ${work} before a result`, async () => {
+  it.each(['running', 'tool', 'subtask'] as const)(
+    `names the current result phase after a %s wake stalls`,
+    async wake => {
+      const store = await run(async function* (_prompt, _cwd, _session, options) {
+        yield { type: 'result', text: 'Earlier result.' };
+        if (wake === 'running') yield { type: 'state_update', state: 'running' };
+        else {
+          yield liveWork[wake].start;
+          yield liveWork[wake].end;
+        }
+        await waitForAbort(options?.abortSignal);
+      });
+      const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+      expect(failure?.data?.failure_kind).toBe('timeout');
+      expect(failure?.data?.error).toContain("waiting for result from provider 'codex'");
+      expect(failure?.data?.error).not.toContain('waiting for turn settlement after result');
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
+
+  for (const transport of ['native', 'plugin'] as const) {
+    for (const output of ['prose', 'silent', 'structured'] as const) {
+      it(`rejects ${transport} settlement without a result (${output})`, async () => {
+        const sendQuery: IAgentProvider['sendQuery'] = async function* () {
+          if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
+          yield { type: 'settled' };
+        };
+        const pair = streamPair();
+        const serving =
+          transport === 'plugin'
+            ? serveProvider(
+                {
+                  descriptor: codexDescriptor,
+                  create: () => ({
+                    getType: () => 'codex',
+                    getCapabilities: mockCodexCapabilities,
+                    checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+                    listModels: async () => ({ state: 'unsupported' as const }),
+                    sendQuery,
+                  }),
+                },
+                pair.provider
+              )
+            : undefined;
+        const client = transport === 'plugin' ? await connectProvider(pair.host) : undefined;
+        try {
+          const store = await run(
+            client ? client.sendQuery.bind(client) : sendQuery,
+            output === 'structured'
+          );
+          const failure = persistedEvents(store).find(event => event.event_type === 'node_failed');
+          expect(failure?.data?.error).toContain("provider 'codex' sent settled before result");
+          expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+        } finally {
+          await client?.close();
+          await serving;
+        }
+      });
+    }
+  }
+
+  for (const [work, chunks] of Object.entries(liveWork)) {
+    // One wake of each kind; awaitingTurnSettlement's own conformance table covers combinations.
+    for (const wake of ['running', 'work start'] as const) {
+      it(`rejects settlement using a result before the latest wake (${work}, ${wake})`, async () => {
+        const store = await run(async function* () {
+          if (wake === 'running') yield chunks.start;
+          yield {
+            type: 'result',
+            text: 'Done.',
+            structuredOutput: { ok: true },
+          };
+          if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
+          if (wake !== 'running') yield chunks.start;
+          yield chunks.end;
+          yield { type: 'settled' };
+        }, true);
+        const events = persistedEvents(store);
+        const failure = events.find(event => event.event_type === 'node_failed');
+        expect(failure?.data?.error).toContain("provider 'codex' sent settled before result");
+        expect(events.some(event => event.event_type === 'node_completed')).toBe(false);
+        expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      });
+
+      it(`protects quiet ${work} in a later wake turn (${wake})`, async () => {
         let aborted = false;
-        const store = await run(kind, async function* (_prompt, _cwd, _session, options) {
-          yield chunks.start;
+        const store = await run(async function* (_prompt, _cwd, _session, options) {
+          if (wake === 'running') yield chunks.start;
+          yield { type: 'result', text: 'Waiting.' };
+          if (wake !== 'work start') yield { type: 'state_update', state: 'running' };
+          if (wake !== 'running') yield chunks.start;
           await waitForAbort(options?.abortSignal);
           aborted = options?.abortSignal?.aborted ?? false;
           yield chunks.end;
-          yield { type: 'agent_message_chunk', text: 'Done.' };
-          yield { type: 'result' };
+          yield { type: 'result', text: 'Done.' };
           yield { type: 'settled' };
         });
         expect(aborted).toBe(false);
         expect(store.completeWorkflowRun).toHaveBeenCalled();
       });
+    }
 
-      it(`${kind}: succeeds when ${work} ends and the turn settles after a result`, async () => {
-        const store = await run(kind, async function* () {
+    for (const output of [
+      'prose',
+      'valid payload',
+      'missing payload',
+      'invalid payload',
+    ] as const) {
+      it(`aborts silent ${work} after a result with ${output}`, async () => {
+        let aborted = false;
+        const store = await run(async function* (_prompt, _cwd, _session, options) {
           yield chunks.start;
-          yield { type: 'agent_message_chunk', text: 'Done.' };
-          yield { type: 'result' };
-          await Bun.sleep(5);
+          if (output === 'prose') yield { type: 'agent_message_chunk', text: 'Done.' };
+          yield {
+            type: 'result',
+            structuredOutput:
+              output === 'valid payload'
+                ? { ok: true }
+                : output === 'invalid payload'
+                  ? { ok: 'invalid' }
+                  : undefined,
+          };
+          await waitForAbort(options?.abortSignal);
+          aborted = options?.abortSignal?.aborted ?? false;
           yield chunks.end;
           yield { type: 'settled' };
-        });
-        expect(store.completeWorkflowRun).toHaveBeenCalled();
-        expect(persistedEvents(store).some(event => event.event_type === 'node_failed')).toBe(
-          false
+        }, output !== 'prose');
+        expect(aborted).toBe(true);
+        const events = persistedEvents(store);
+        const failure = events.find(event => event.event_type === 'node_failed');
+        expect(failure?.data?.failure_kind).toBe('timeout');
+        expect(failure?.data?.error).toContain(
+          "waiting for turn settlement after result from provider 'codex'"
         );
+        expect(failure?.data?.error).toContain("from chunk type 'result'");
+        if (work === 'subtask') expect(failure?.data?.error).toContain('command:stuck');
+        expect(events.some(event => event.event_type === 'node_completed')).toBe(false);
+        expect(store.completeWorkflowRun).not.toHaveBeenCalled();
       });
     }
+
+    it(`allows quiet live ${work} before a result`, async () => {
+      let aborted = false;
+      const store = await run(async function* (_prompt, _cwd, _session, options) {
+        yield chunks.start;
+        await waitForAbort(options?.abortSignal);
+        aborted = options?.abortSignal?.aborted ?? false;
+        yield chunks.end;
+        yield { type: 'agent_message_chunk', text: 'Done.' };
+        yield { type: 'result' };
+        yield { type: 'settled' };
+      });
+      expect(aborted).toBe(false);
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+    });
+
+    it(`succeeds when ${work} ends and the turn settles after a result`, async () => {
+      const store = await run(async function* () {
+        yield chunks.start;
+        yield { type: 'agent_message_chunk', text: 'Done.' };
+        yield { type: 'result' };
+        await Bun.sleep(5);
+        yield chunks.end;
+        yield { type: 'settled' };
+      });
+      expect(store.completeWorkflowRun).toHaveBeenCalled();
+      expect(persistedEvents(store).some(event => event.event_type === 'node_failed')).toBe(false);
+    });
   }
 });

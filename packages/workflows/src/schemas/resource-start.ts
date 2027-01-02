@@ -10,7 +10,7 @@ import {
   runFailedInputSourceSchema,
   wakeInputSourceSchema,
 } from './binding-input-source';
-import { refineWatched, watchedTriggerShape } from './watched-trigger';
+import { refineWatched, watchedTriggerShape, withChosenClock } from './watched-trigger';
 import { itemLinkKindSchema } from './item-link';
 import { itemMappingSchema } from './item-mapping';
 import { queuedItemRoleSchema } from './item-role';
@@ -23,6 +23,7 @@ import { mappingFaultSchema } from './mapping-fault';
 import { sourceRefusalRouteSchema } from './refusal-route';
 import { attentionOptionSchema } from './wait-node';
 import { itemKeySchema } from './workflow-run';
+import { preparationRetrySchema } from './preparation-retry';
 import { preparedWorkflowLaunchSchema } from './prepared-launch';
 import { eventDerivedIntentMask } from './event-derived-intent';
 import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
@@ -517,6 +518,8 @@ export const startBindingInspectionSchema = z.object({
   status: startBindingPreparationStatusSchema,
   ownerId: z.string().nullable(),
   error: z.string().nullable(),
+  /** Set while the start waits for, or is in, another preparation after one that failed (`error`). */
+  retry: preparationRetrySchema.nullable().default(null),
   forgeRefusal: forgeRefusalSchema.nullable().default(null),
   intent: resourceStartBindingIntentSchema.nullable(),
 });
@@ -789,11 +792,10 @@ export function unknownTriggerKeys(value: unknown): string[] {
 
 /**
  * A trigger file: the binding, and what starts it. `schedule` fires it on an interval, `clock` at
- * times of day, `attention` when something new needs someone, `on` when a run ends (`runEnded`),
- * fails or has its asks settled: at most one. With none it is fire-only: only `trigger fire` starts
- * it. One that is present must be complete, so a half-written one is never fire-only. Unknown
- * top-level keys are dropped (`unknownTriggerKeys`); everything inside a known one stays strict,
- * because a key there may change what a start does.
+ * times of day (with `settings` merged in), `attention` when something new needs someone, `on` when
+ * a run ends, fails or has its asks settled: at most one. With none only `trigger fire` starts it.
+ * One that is present must be complete, so a half-written one is never fire-only. Unknown top-level
+ * keys are dropped (`unknownTriggerKeys`); inside a known one a key may change a start, so it is strict.
  *
  * `item` names a fire-only binding's item from a field of the fire's `--inputs`, beside `binding`
  * because the launch intent is what the store persists. No other form has an event to map.
@@ -830,5 +832,6 @@ export const triggerConfigSchema = z
         message: `With on.${taking}.checkout, binding.launch.isolation must be { "kind": "default" }`,
         path: ['binding', 'launch', 'isolation'],
       });
-  });
+  })
+  .transform(withChosenClock);
 export type TriggerConfig = z.infer<typeof triggerConfigSchema>;

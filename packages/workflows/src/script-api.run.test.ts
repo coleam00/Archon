@@ -13,10 +13,12 @@ import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { executeWorkflow } from './executor';
+import { shortError } from './short-error';
 import { discoverWorkflows } from './workflow-discovery';
 
 let cwd: string;
 const originalArchonHome = process.env.ARCHON_HOME;
+const originalCli = process.env.ARCHON_CLI_COMMAND;
 
 beforeEach(async () => {
   cwd = join(tmpdir(), `script-api-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -29,6 +31,8 @@ afterEach(async () => {
   await removeTempTree(cwd);
   if (originalArchonHome === undefined) delete process.env.ARCHON_HOME;
   else process.env.ARCHON_HOME = originalArchonHome;
+  if (originalCli === undefined) delete process.env.ARCHON_CLI_COMMAND;
+  else process.env.ARCHON_CLI_COMMAND = originalCli;
 });
 
 test('a named and an inline script import archon:script, and nothing else changes', async () => {
@@ -174,24 +178,18 @@ process.exitCode = known ? 0 : 1;
       kind: 'repo' as const,
     }),
   });
-  const previousCli = process.env.ARCHON_CLI_COMMAND;
   process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, '--no-env-file', host]);
-  try {
-    const result = await executeWorkflow(
-      makeDeps(store),
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      await discovered('repo'),
-      'goal',
-      { conversationId: 'conv-db' },
-      { baseBranch: 'main', codebaseId: 'cb-1' }
-    );
-    expect(result.success).toBe(true);
-  } finally {
-    if (previousCli === undefined) delete process.env.ARCHON_CLI_COMMAND;
-    else process.env.ARCHON_CLI_COMMAND = previousCli;
-  }
+  const result = await executeWorkflow(
+    makeDeps(store),
+    makePlatform(),
+    'conv-plat',
+    cwd,
+    await discovered('repo'),
+    'goal',
+    { conversationId: 'conv-db' },
+    { baseBranch: 'main', codebaseId: 'cb-1' }
+  );
+  expect(result.success).toBe(true);
 
   const output = (step: string): string =>
     String(
@@ -258,3 +256,61 @@ ${readRepository}`
     expect(JSON.parse(String(event?.data?.node_output))).toEqual({ repository: null });
   }
 );
+
+test('the reason of a script that ends on a forge error keeps its message and its remedy', async () => {
+  const message = 'the credential for forge.example is missing on forge.example/team/repo#7';
+  const remedy = `Connect your login: ${'one more thing to do, '.repeat(9)}then run it again.`;
+  const host = join(cwd, 'host.ts');
+  await writeFile(
+    host,
+    `process.stdout.write(JSON.stringify(${JSON.stringify({
+      operationId: 'x',
+      ok: false,
+      error: { kind: 'no_credential', message },
+      mutation: { op: 'pr.merge', outcome: 'refused' },
+      remedy,
+    })}));
+process.exitCode = 1;
+`
+  );
+  process.env.ARCHON_CLI_COMMAND = JSON.stringify([process.execPath, '--no-env-file', host]);
+  // As long a path as a pack's script has in a run, so the calls alone fill a short reason.
+  const script = `merge-${'x'.repeat(120)}`;
+  // Each call is assigned before it is returned: Bun drops the frame of a call in tail position.
+  await writeFile(
+    join(cwd, '.archon', 'scripts', `${script}.ts`),
+    `import { forge } from 'archon:script';
+const merge = () => { const merged = forge('pr.merge', {} as never); return merged; };
+const land = () => { const landed = merge(); return landed; };
+const main = () => { const done = land(); return done; };
+const result = main();
+console.log(result);
+`
+  );
+  await writeFile(
+    join(cwd, '.archon', 'workflows', 'merge.yaml'),
+    `name: merge
+description: ends on a forge error
+nodes:
+  - id: merge
+    runtime: bun
+    script: ${script}
+`
+  );
+  const store = new InMemoryStore();
+
+  await executeWorkflow(
+    makeDeps(store),
+    makePlatform(),
+    'conv-plat',
+    cwd,
+    await discovered('merge'),
+    'goal',
+    { conversationId: 'conv-db' },
+    { baseBranch: 'main' }
+  );
+
+  const failed = store.events.find(e => e.event_type === 'node_failed');
+  const reason = shortError(String(failed?.data?.error), 'run-1');
+  expect(reason).toContain(`forge pr.merge refused: ${message}. ${remedy}`);
+});
