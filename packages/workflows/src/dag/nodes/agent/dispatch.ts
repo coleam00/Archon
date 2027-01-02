@@ -139,7 +139,7 @@ export async function dispatchAgentNode(
       store: ctx.deps.store,
       stepName: ctx.stepNamePrefix + node.id,
       iteration,
-      checkout,
+      agent: { provider, model: resolvedNodeModel, checkout },
     })
   ).finally(() => {
     checkout.release();
