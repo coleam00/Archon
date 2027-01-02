@@ -1,10 +1,15 @@
 /**
  * An ask's option, and what a workflow declares about every ask it leaves (`returns.options`,
- * `returns.names`, `returns.other`). Apart from `schemas/item-ask.ts` so the workflow schema
+ * `returns.names`, `returns.other`, `returns.deadline_ms`). Apart from `schemas/item-ask.ts` so the workflow schema
  * can declare them without importing the ask's run and store types, which import it back.
  */
 import { z } from 'zod';
-import { attentionOptionSchema, OTHER_ATTENTION_OPTION } from './wait-node';
+import { MAX_DURABLE_WAIT_MS } from './durable-wait';
+import {
+  attentionOptionSchema,
+  EXPIRED_ATTENTION_DECISION,
+  OTHER_ATTENTION_OPTION,
+} from './wait-node';
 
 // Every property of the shape is required, so a provider in OpenAI strict mode (Codex),
 // which refuses an optional property, takes it as it is. A list that may be empty stands
@@ -26,6 +31,22 @@ export const askOptionSchema = attentionOptionSchema
       .describe('What this option costs: what is given up, what breaks, what has to follow.'),
   })
   .describe('One real choice. An option nobody would pick is not an option.');
+
+/**
+ * What an ask nobody answered before its deadline chose: the engine's answer, which no ask
+ * offers (`offeredAskOptions`), so no operator can choose it.
+ */
+export const EXPIRED_ASK_OPTION = {
+  id: EXPIRED_ATTENTION_DECISION,
+  does: 'Nobody answered before the deadline.',
+} as const;
+
+/** Why `id` cannot be an option of an ask that has a deadline, or undefined when it can. */
+export function expiredIdProblem(id: string): string | undefined {
+  return id === EXPIRED_ASK_OPTION.id
+    ? `'${id}' is reserved for the answer Archon gives at the deadline; remove this option`
+    : undefined;
+}
 
 /** Why a list of options cannot be one ask's options, under `path`: a reserved or repeated id. */
 export function refineOptionIds(
@@ -106,6 +127,11 @@ export const askDeclarationFields = {
    * reserved `other`.
    */
   other: z.boolean().optional(),
+  /**
+   * How long the asks a run leaves stay open. At the deadline the engine answers those still
+   * open with `EXPIRED_ASK_OPTION`, whose id no option may then take.
+   */
+  deadline_ms: z.number().int().positive().max(MAX_DURABLE_WAIT_MS).optional(),
 };
 
 /** What a workflow declares about its asks; a workflow's `result` is one. */
@@ -125,6 +151,20 @@ export function offeredAskOptions<Option extends { id: string }>(ask: {
   readonly other?: boolean;
 }): (Option | typeof OTHER_ATTENTION_OPTION)[] {
   return askOffersOther(ask) ? [...ask.options, OTHER_ATTENTION_OPTION] : [...ask.options];
+}
+
+/**
+ * The ids an answer to an ask of this workflow can carry: those it offers and, with a
+ * deadline, the engine's own. Null when the workflow declares no options (its asks write
+ * their own).
+ */
+export function possibleAnswerIds(declaration: AskDeclaration = {}): string[] | null {
+  const { options, other, deadline_ms } = declaration;
+  if (options === undefined) return null;
+  return [
+    ...offeredAskOptions({ options, other }).map(({ id }) => id),
+    ...(deadline_ms === undefined ? [] : [EXPIRED_ASK_OPTION.id]),
+  ];
 }
 
 /**

@@ -4268,6 +4268,17 @@ declare module 'archon:script' {
           readonly name: string;
         } | null;
       }>;
+      readonly questions: ReadonlyArray<{
+        readonly runId: string;
+        readonly workflow: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly asks: number;
+        readonly deadline: string;
+      }>;
       readonly rules: ReadonlyArray<{
         readonly sourceInstanceId: string;
         readonly bindingId: string;
@@ -4535,6 +4546,7 @@ declare module 'archon:script' {
       readonly via: string | null;
       readonly answered: number;
       readonly withdrawn: number;
+      readonly expired?: number;
     }>;
     readonly links: ReadonlyArray<{
       readonly id: string;
@@ -6186,6 +6198,17 @@ declare module 'archon:script' {
             readonly name: string;
           } | null;
         }>;
+        readonly questions: ReadonlyArray<{
+          readonly runId: string;
+          readonly workflow: string;
+          readonly project: {
+            readonly key: string;
+            readonly codebaseId: string | null;
+            readonly name: string;
+          } | null;
+          readonly asks: number;
+          readonly deadline: string;
+        }>;
         readonly rules: ReadonlyArray<{
           readonly sourceInstanceId: string;
           readonly bindingId: string;
@@ -6453,6 +6476,7 @@ declare module 'archon:script' {
         readonly via: string | null;
         readonly answered: number;
         readonly withdrawn: number;
+        readonly expired?: number;
       }>;
       readonly links: ReadonlyArray<{
         readonly id: string;

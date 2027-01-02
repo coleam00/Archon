@@ -213,7 +213,8 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--no-wake',
-    description: 'Continue no paused runs and record no waker pass; another waker continues them',
+    description:
+      'Continue no paused runs, expire no questions and record no waker pass; another waker does both',
     owners: [{ command: 'serve' }],
   },
   {

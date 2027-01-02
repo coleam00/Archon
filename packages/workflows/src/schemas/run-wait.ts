@@ -449,6 +449,12 @@ export function attentionAnswerProblem(
   );
 }
 
+/** What the engine answers a question nobody answered before its deadline. */
+export const EXPIRED_ATTENTION_ANSWER = {
+  decision: EXPIRED_ATTENTION_DECISION,
+  text: '',
+} as const satisfies AttentionAnswer;
+
 /**
  * Whether an answer is the engine's expiry of a question whose deadline passed, not an
  * operator's. Both fields decide: a question without a deadline may offer an option of its

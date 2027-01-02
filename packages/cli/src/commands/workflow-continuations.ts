@@ -3,13 +3,13 @@ import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
-  wakeDueWorkflowContinuations,
   wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import type { EndedOutcome, SettledOutcome } from '@archon/core/workflows/continuation-outcome';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
+import { runWakePass, type ExpiredAskSet, type WakePass } from '@archon/core/workflows/wake-pass';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
@@ -132,16 +132,25 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
 }
 
 /** What a pass reports beside its continuations. */
-interface PassDrain {
+interface PassReport {
+  /** Each finished run whose questions expired. */
+  expired: readonly ExpiredAskSet[];
+  /** Why questions past their deadline are still open, as text. */
+  expiryErrors: readonly string[];
   /** Every run a drain or a run end started that no earlier result listed. */
   startedRuns: readonly StartedRun[];
   /** Each failure of the pass's drain, as text. */
-  errors: readonly string[];
+  drainErrors: readonly string[];
 }
 
-/** A pass result's drain fields; `drainErrors` is present only when a drain failed. */
-function drainFields({ startedRuns, errors }: PassDrain): object {
-  return { startedRuns, ...(errors.length === 0 ? {} : { drainErrors: errors }) };
+/** A pass result's own fields; `expired` and each kind of error only when there is one. */
+function passFields({ expired, expiryErrors, startedRuns, drainErrors }: PassReport): object {
+  return {
+    startedRuns,
+    ...(expired.length === 0 ? {} : { expired }),
+    ...(expiryErrors.length === 0 ? {} : { expiryErrors }),
+    ...(drainErrors.length === 0 ? {} : { drainErrors }),
+  };
 }
 
 /** Started, not finished: each run goes on in its own process. */
@@ -150,27 +159,31 @@ function printStartedRuns(action: string, startedRuns: readonly StartedRun[]): v
     console.log(`${action}: started run ${runId} on host ${hostId}`);
 }
 
-function printDrain({ startedRuns, errors }: PassDrain): void {
+function printPass({ expired, expiryErrors, startedRuns, drainErrors }: PassReport): void {
+  for (const { runId, workflow, asks } of expired)
+    console.log(`wake: ${String(asks)} question(s) of run ${runId} (${workflow}) expired`);
   printStartedRuns('wake', startedRuns);
-  for (const error of errors) console.error(`wake: ${error}`);
+  for (const error of [...expiryErrors, ...drainErrors]) console.error(`wake: ${error}`);
 }
 
-/** A pass succeeds when every continuation did and every install host drained. */
+/**
+ * A pass succeeds when every continuation did, every due question expired and every install host
+ * drained.
+ */
 async function report(
   outcomes: SettledOutcome[],
-  drain: PassDrain,
+  pass: PassReport,
   json: boolean
 ): Promise<boolean> {
-  const ok = outcomes.every(successful) && drain.errors.length === 0;
+  const ok = outcomes.every(successful) && pass.expiryErrors.length + pass.drainErrors.length === 0;
   const accepted = outcomes.filter(outcome => outcome.kind === 'accepted').length;
-  if (json)
-    await writeNdjsonLine({ ok, action: 'wake', accepted, outcomes, ...drainFields(drain) });
+  if (json) await writeNdjsonLine({ ok, action: 'wake', accepted, outcomes, ...passFields(pass) });
   else {
     console.log(
       `wake: ${String(accepted)} continuation(s) accepted${ok ? '' : '; errors reported'}`
     );
     for (const outcome of outcomes) console.log(describeOutcome(outcome));
-    printDrain(drain);
+    printPass(pass);
   }
   return ok;
 }
@@ -500,32 +513,31 @@ async function drainPass(host: WorkflowHost, started: StartedRun[]): Promise<str
   );
 }
 
-/** A pass that threw: one failed result, with the runs it started and the drain's errors. */
-async function reportPassError(error: unknown, drain: PassDrain, json: boolean): Promise<void> {
+/** A pass that threw: one failed result, with the questions it expired, the runs it started and its errors. */
+async function reportPassError(error: unknown, pass: PassReport, json: boolean): Promise<void> {
   if (json)
     await writeNdjsonLine({
       ok: false,
       action: 'wake',
       error: errorMessage(error),
-      ...drainFields(drain),
+      ...passFields(pass),
     });
   else {
     console.error(`wake: ${errorMessage(error)}`);
-    printDrain(drain);
+    printPass(pass);
   }
 }
 
 /** A pass that has admitted and drained, and has yet to be settled and reported. */
-interface AdmittedPass {
-  /** The continuations it tried, or the error that ended the scan. */
-  scan: { outcomes: ContinuationWakeOutcome[] } | { error: unknown };
+interface AdmittedPass extends WakePass {
   drainErrors: readonly string[];
   /** Deferred cleanup runs only after the pass is reported, as `admit` requires. */
   cleanups: readonly (() => Promise<void>)[];
 }
 
 /**
- * The first part of a wake pass: try to admit the due continuations, then drain this install's
+ * The first part of a wake pass: expire the questions past their deadline and try to admit the due
+ * continuations (`runWakePass`), then drain this install's
  * hosts. It waits for no run to finish. Admission goes first so a paused run that is due takes a
  * freed slot before a queued new start does, as admission orders them everywhere else. The drain
  * still runs when the continuation scan throws, so a start whose admitter died waits one pass at
@@ -533,15 +545,12 @@ interface AdmittedPass {
  */
 async function admitPass(host: WorkflowHost, started: StartedRun[]): Promise<AdmittedPass> {
   const cleanups: (() => Promise<void>)[] = [];
-  const scan = await wakeDueWorkflowContinuations(host.deps.store, new Date(), (run, cursor) =>
+  const pass = await runWakePass(host.deps.store, new Date(), (run, cursor) =>
     admit(host, run, cursor, cleanup => cleanups.push(cleanup))
-  ).then(
-    outcomes => ({ outcomes }),
-    (error: unknown) => ({ error })
   );
   const drainErrors = await drainPass(host, started);
   await searchLeftoversIfDue(host.deps.store);
-  return { scan, drainErrors, cleanups };
+  return { ...pass, drainErrors, cleanups };
 }
 
 /**
@@ -550,24 +559,24 @@ async function admitPass(host: WorkflowHost, started: StartedRun[]): Promise<Adm
  * so each is in exactly one result. A report that throws becomes the pass's failed result.
  */
 async function finishPass(
-  { scan, drainErrors, cleanups }: AdmittedPass,
+  { scan, expired, expiryErrors, drainErrors, cleanups }: AdmittedPass,
   started: StartedRun[],
   json: boolean,
   record: (ok: boolean, errors: readonly string[]) => Promise<void>
 ): Promise<boolean> {
-  const errors = [...drainErrors];
+  const errors = [...expiryErrors, ...drainErrors];
   let ok = false;
   try {
     const settled = 'outcomes' in scan ? await Promise.all(scan.outcomes.map(settle)) : [];
-    const drain: PassDrain = { startedRuns: started.splice(0), errors: drainErrors };
+    const pass = { expired, expiryErrors, startedRuns: started.splice(0), drainErrors };
     try {
       if ('error' in scan) throw scan.error;
-      ok = await report(settled, drain, json);
+      ok = await report(settled, pass, json);
       if (!ok && errors.length === 0)
         errors.push('a continuation failed; archon workflow runs shows which');
     } catch (error) {
       errors.push(errorMessage(error));
-      await reportPassError(error, drain, json);
+      await reportPassError(error, pass, json);
     }
   } finally {
     await Promise.all(cleanups.map(cleanup => cleanup()));

@@ -4,7 +4,7 @@
  * them together (`triggerChecks`), for `archon trigger check` and `archon pack bindings`. What a
  * kind asks of its own is named in one switch per question; the rest is the same for all.
  */
-import { stageAskOptions } from '@archon/workflows/schemas/ask-option';
+import { possibleAnswerIds } from '@archon/workflows/schemas/ask-option';
 import { observesItem } from '@archon/workflows/schemas/item-role';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
@@ -115,16 +115,16 @@ function firedWorkflowProblems(file: OnBinding, fired: ResolvedWorkflow): string
 }
 
 /**
- * A binding's `option` that no ask of the asking workflow can offer, when the workflow
+ * A binding's `option` that no answer to the asking workflow can carry, when the workflow
  * declares its options: no answer would ever choose it, so the binding never starts.
  * Without declared options, each ask carries the options its run wrote, so there is nothing
  * to check against.
  */
 function undeclaredOptionProblems(option: string | undefined, asking: ResolvedWorkflow): string[] {
-  const offered = stageAskOptions(asking.result)?.map(({ id }) => id);
-  if (option === undefined || offered === undefined || offered.includes(option)) return [];
+  const possible = possibleAnswerIds(asking.result);
+  if (option === undefined || possible === null || possible.includes(option)) return [];
   return [
-    `option '${option}' is not one the asks of workflow '${asking.name}' offer (offered: ${offered.join(', ')}), so no answer starts this binding`,
+    `option '${option}' is not one an ask of workflow '${asking.name}' can be answered with (${possible.join(', ')}), so no answer starts this binding`,
   ];
 }
 

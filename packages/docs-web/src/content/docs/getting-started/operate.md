@@ -68,7 +68,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `ask` | A question from a run | Answer it. If it shows a [deadline](/guides/waits/#when-nobody-answers-in-time), the run goes on without an answer then |
+| `ask` | A question from a run | Answer it. If it shows a deadline, Archon answers `expired` then. A [waiting run](/guides/waits/#when-nobody-answers-in-time) goes on. After a [finished run](/guides/asks/#set-a-deadline), a rule may start the next stage; without one, the item stops |
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
 | `run_failed` | A failed run that no `stopped` entry covers, such as [one on no item](#when-a-failure-on-no-item-closes). The failures of one timer, clock rule or attention rule are one entry | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
@@ -81,7 +81,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |
-| `no_waker` | Paused runs are due, starts wait, or event, clock or attention rules exist, and nothing runs that would handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
+| `no_waker` | Paused runs or questions are due, starts wait, or event, clock or attention rules exist, and nothing handles them | Start a [waker](/guides/starts/#who-starts-the-work) |
 | `undrained_start` | A start waits on a host this install does not serve | If another machine serves that host, leave it. Draining it here runs the work on this machine; withdrawing drops it |
 | `drain_failed` | A host could not start its waiting work | Fix the cause it names, then drain again. Do not start the work a second time |
 | `unreadable_start` | A damaged start blocks the ones behind it | Withdraw it, then drain the host |

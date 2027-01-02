@@ -28,6 +28,8 @@ export const webPushSubscriptionRowSchema = z.object({
   p256dh: z.string(),
   auth: z.string(),
   created_at: z.union([z.date(), z.string()]),
+  /** When the browser began to take the questions finished runs leave; null reads as `created_at`. */
+  asks_since: z.union([z.date(), z.string()]).nullable(),
 });
 export type WebPushSubscription = z.infer<typeof webPushSubscriptionSchema>;
 export type WebPushSubscriptionRow = z.infer<typeof webPushSubscriptionRowSchema>;
@@ -38,6 +40,11 @@ export const webPushPayloadSchema = z
       runId: z.string(),
       workflowName: z.string(),
       kind: attentionNoticeKindSchema.exclude(['stalled']),
+      /**
+       * With `attention`, the ref of a question the finished run left: the notification opens where
+       * it is answered. Not a kind of its own, which an older service worker refuses.
+       */
+      ask: z.string().optional(),
     }),
     z.object({
       runId: z.string(),

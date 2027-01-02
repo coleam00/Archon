@@ -21,6 +21,12 @@ function terminalStore(wins: boolean, closes: ItemAskCloseResult[] = []): Termin
     cancelResumableRunsForConversation: async () => [],
     answerItemAsk: nextClose,
     withdrawItemAsk: nextClose,
+    expireItemAsks: async () => ({
+      runId: 'expired-run',
+      expired: 1,
+      settled: true,
+      startReceipts: [CAUSED],
+    }),
   };
 }
 
@@ -94,7 +100,11 @@ describe('the drain after a run ends', () => {
     await wrapped.answerItemAsk({ ...input, answer: { text: '' } });
     await wrapped.withdrawItemAsk(input);
     await wrapped.answerItemAsk({ ...input, answer: { text: '' } });
-    expect(followed).toEqual([['asking-run', [CAUSED]]]);
+    await wrapped.expireItemAsks({ askId: 'a', now: new Date() });
+    expect(followed).toEqual([
+      ['asking-run', [CAUSED]],
+      ['expired-run', [CAUSED]],
+    ]);
   });
 
   test('a failure that won hands on the starts it wrote', async () => {

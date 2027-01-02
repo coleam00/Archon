@@ -521,6 +521,8 @@ export function createWorkflowStore(): IWorkflowStore {
       itemAsksDb.answerItemAsk(input, await asksSettledStarts(input.askId)),
     withdrawItemAsk: async input =>
       itemAsksDb.withdrawItemAsk(input, await asksSettledStarts(input.askId)),
+    expireItemAsks: async input =>
+      itemAsksDb.expireItemAsks(input, await asksSettledStarts(input.askId)),
     listAttentionClaims: attentionClaimsDb.listAttentionClaims,
     claimAttentionItem: attentionClaimsDb.claimAttentionItem,
     releaseAttentionClaim: attentionClaimsDb.releaseAttentionClaim,

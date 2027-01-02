@@ -2,6 +2,7 @@ import { useEffect, useState, type MouseEvent, type KeyboardEvent, type ReactEle
 import * as skill from '../skills';
 import { keepAnsweredRun } from '../lib/answered-runs';
 import { runChanged } from '../lib/changes';
+import { formatDateTime } from '../lib/format';
 import { useInstallAttention } from '../lib/pending-input';
 import type { ItemAsk, Run } from '../primitives/run';
 import { invalidate } from '../store/cache';
@@ -16,7 +17,7 @@ type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
  */
 export type AnswerFields = Pick<
   ItemAsk,
-  'form' | 'options' | 'other' | 'recommendation' | 'artifacts'
+  'form' | 'options' | 'other' | 'recommendation' | 'artifacts' | 'deadline'
 >;
 type QuestionArtifact = NonNullable<AnswerFields['artifacts']>[number];
 
@@ -63,7 +64,8 @@ export function AttentionAnswerPanel({
 /**
  * An answer in the declared form: free text for a message, one option for approval and
  * select, one or more for multi_select. Options keep the order they are listed in. With a
- * `refusal`, the options, recommendation and files are shown with the reason and no controls.
+ * `refusal`, the options, recommendation, files and deadline are shown with the reason and no
+ * controls.
  */
 export function AttentionAnswerForm({
   fields,
@@ -119,6 +121,7 @@ export function AttentionAnswerForm({
     >
       <AnswerSummary fields={fields} />
       <QuestionFiles artifacts={fields.artifacts ?? []} />
+      <Deadline at={fields.deadline} />
       {refusal !== undefined ? (
         <p className="text-console-12 text-text-secondary">You can't answer this: {refusal}</p>
       ) : (
@@ -188,6 +191,16 @@ export function AttentionAnswerForm({
         </>
       )}
     </div>
+  );
+}
+
+/** When Archon answers in the operator's place; nothing for a question without a deadline. */
+function Deadline({ at }: { at: AnswerFields['deadline'] }): ReactElement | null {
+  if (at === undefined) return null;
+  return (
+    <p className="text-console-12 text-text-secondary">
+      If nobody answers by {formatDateTime(at)}, Archon answers expired.
+    </p>
   );
 }
 

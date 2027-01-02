@@ -157,26 +157,40 @@ export async function askQueueItem(
           },
         }),
     context: ask.ask.context,
+    ...(ask.ask.deadlineAt === undefined ? {} : { deadline: ask.ask.deadlineAt }),
     artifacts: ask.ask.artifacts.map(({ type, run_id, path }) => ({ type, run_id, path })),
     askedIn: { runId: ask.runId, workflow: ask.workflowName },
   };
 }
 
 /**
- * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`, but for those on
- * an item whose end holds (`getHoldingItemEnd`); with `itemId`, those on that item.
+ * `asks` but for those on an item whose end holds (`getHoldingItemEnd`): the one rule for which
+ * open asks still wait for someone. Attention does not list the others, no deadline closes them
+ * and no push names them. One that does not read names no item and is kept.
+ */
+export async function asksStillOpen<Ask extends AttentionRead<StoredItemAsk>>(
+  store: Pick<IWorkflowStore, 'getHoldingItemEnd'>,
+  asks: readonly Ask[]
+): Promise<Ask[]> {
+  const ended = holdingEndOn(store);
+  const open: Ask[] = [];
+  for (const ask of asks)
+    if (isAttentionDegraded(ask) || !(await ended(ask.itemId))) open.push(ask);
+  return open;
+}
+
+/**
+ * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`
+ * (`asksStillOpen`); with `itemId`, those on that item.
  */
 export async function openAskItems(
   store: AskItemStore & Pick<IWorkflowStore, 'getHoldingItemEnd'>,
   itemId?: string
 ): Promise<AttentionRead<AskQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
-  const ended = holdingEndOn(store);
   const items: AttentionRead<AskQueueItem>[] = [];
-  for (const ask of await store.listOpenItemAsks(itemId)) {
-    if (isAttentionDegraded(ask)) items.push(ask);
-    else if (!(await ended(ask.itemId))) items.push(await askQueueItem(store, ask, codebases));
-  }
+  for (const ask of await asksStillOpen(store, await store.listOpenItemAsks(itemId)))
+    items.push(isAttentionDegraded(ask) ? ask : await askQueueItem(store, ask, codebases));
   return items;
 }
 

@@ -17,7 +17,7 @@ Archon can tell you that a run needs you in a browser, in a chat channel, on the
 2. Sign in. Browser messages need a user, from the console's own login or from the proxy in front of it.
 3. In **Settings**, **Alerts**, turn on **Also notify this browser when the console is closed**.
 
-You get a message when a run asks a question or a tool call stalls, and one more when a run that asked has finished. It names the workflow, not the question.
+You get a message when a run asks a question or a tool call stalls, and one more when a run that asked has finished. You also get one for each question that [a finished run left](/guides/asks/); a click opens **Needs you**, where you answer it. A message names the workflow, not the question.
 
 Questions already open are not sent. Archon signs the messages with `web-push-vapid.json` in its home folder. If that file is lost, every browser must subscribe again. `archon home backup` includes it.
 
@@ -35,6 +35,7 @@ A route in a project's `.archon/config.yaml` has no effect. `destination` is wha
 
 - Each question gives one message, with its options. You can answer it there. A run that asked gives one more message when it ends.
 - Questions that were open before the route was added are not sent.
+- A question that [a finished run left](/guides/asks/) is not sent here, only to browsers.
 - A run that was started from a chat thread asks in that thread, not here.
 - You act in chat as the Archon user that your chat account is linked to. Only the user who started the run, or an admin, may answer. `archon user link <user-id> slack:<slack-user-id>` links an account.
 

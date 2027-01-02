@@ -6,7 +6,8 @@ const attentionBodies = {
 
 self.addEventListener('push', event => {
   const payload = event.data.json();
-  const { runId, workflowName, kind } = payload;
+  // `ask` names a question a finished run left. Several of one run each keep their notification.
+  const { runId, workflowName, kind, ask } = payload;
   if (
     typeof runId !== 'string' ||
     typeof workflowName !== 'string' ||
@@ -18,8 +19,8 @@ self.addEventListener('push', event => {
   event.waitUntil(
     self.registration.showNotification(workflowName, {
       body: typeof body === 'function' ? body(payload) : body,
-      tag: runId,
-      data: { runId },
+      tag: ask ?? runId,
+      data: { runId, ask },
     })
   );
 });
@@ -27,8 +28,9 @@ self.addEventListener('push', event => {
 self.addEventListener('notificationclick', event => {
   event.notification.close();
   // The scope is the UI's root, base path included (the page registers it there).
+  const { runId, ask } = event.notification.data;
   const target = new URL(
-    `runs/${encodeURIComponent(event.notification.data.runId)}`,
+    ask === undefined ? `runs/${encodeURIComponent(runId)}` : 'console/needs-you',
     self.registration.scope
   );
   event.waitUntil(

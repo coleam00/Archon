@@ -143,8 +143,44 @@ async function storeWithProject() {
 }
 
 const waitingFor = (requestId: string) => [
-  { continuations: [], rules: [], starts: [{ kind: 'queued', requestId }] },
+  { continuations: [], questions: [], rules: [], starts: [{ kind: 'queued', requestId }] },
 ];
+
+test('the questions of a finished run are listed from their deadline until they close', async () => {
+  const store = await storeWithProject();
+  const run = await store.createWorkflowRun({
+    workflow_name: 'plan',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  const ask = (deadlineAt: string) => ({
+    question: 'Go on?',
+    context: 'c',
+    options: [
+      { id: 'yes', does: 'd', cost: 'c' },
+      { id: 'no', does: 'd', cost: 'c' },
+    ],
+    recommendation: null,
+    artifacts: [],
+    deadlineAt,
+  });
+  const later = new Date(Date.now() + 3_600_000).toISOString();
+  await store.completeWorkflowRun(run.id, { duration_ms: 1 }, undefined, {
+    asks: [ask(LONG_AGO), ask(LONG_AGO), ask(later)],
+  });
+  expect(await listed()).toMatchObject([
+    {
+      continuations: [],
+      questions: [{ runId: run.id, workflow: 'plan', asks: 2, deadline: LONG_AGO }],
+    },
+  ]);
+  const [first] = await store.listOpenItemAsks();
+  if (first === undefined || !('id' in first)) throw new Error('Expected an open ask');
+  await store.expireItemAsks({ askId: first.id, now: new Date() });
+  expect(await listed()).toEqual([]);
+});
 
 test('a queued start is listed only while no run is live, no hold keeps it and its host has no failed drain', async () => {
   const store = await storeWithProject();

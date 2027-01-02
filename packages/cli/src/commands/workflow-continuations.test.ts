@@ -75,10 +75,18 @@ const remove = mock(async (_target: { id: string }) => true);
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
-// Only the pass is replaced; the selection attention reads stays real on purpose.
-mock.module('@archon/core/workflows/continuation-resume', async () => ({
-  ...(await import('@archon/core/workflows/continuation-resume')),
-  wakeDueWorkflowContinuations: scan,
+// A pass whose continuations `scan` answers for, and whose questions `expiry` does.
+const expiry = mock<
+  () => Pick<import('@archon/core/workflows/wake-pass').WakePass, 'expired' | 'expiryErrors'>
+>(() => ({ expired: [], expiryErrors: [] }));
+mock.module('@archon/core/workflows/wake-pass', () => ({
+  runWakePass: (async (...args) => ({
+    ...expiry(),
+    scan: await scan(...args).then(
+      outcomes => ({ outcomes }),
+      (error: unknown) => ({ error })
+    ),
+  })) satisfies typeof import('@archon/core/workflows/wake-pass').runWakePass,
 }));
 const drain = mock<
   typeof import('@archon/core/workflows/resource-start-host').drainResourceStartHost
@@ -288,6 +296,19 @@ test('a start whose hand-off failed is a drain error, not a started run', async 
       startedRuns: [{ runId: 'run-b', hostId: INSTALL_HOST }],
       drainErrors: ['draining host install-host: no executor'],
     },
+  ]);
+});
+
+test('a pass names the questions that expired, and one that could not expire fails it', async () => {
+  const expired = [{ runId: 'run-a', workflow: 'plan', asks: 2 }];
+  expiry.mockReturnValueOnce({ expired, expiryErrors: [] });
+  expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
+  const expiryErrors = ['disk full'];
+  expiry.mockReturnValueOnce({ expired: [], expiryErrors });
+  expect(await workflowContinuationCommand(host, { json: true })).toBe(1);
+  expect(output).toMatchObject([
+    { ok: true, expired },
+    { ok: false, expiryErrors },
   ]);
 });
 

@@ -8,6 +8,7 @@ import {
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import type { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import type { wakeDueWorkflowContinuations } from '@archon/core/workflows/continuation-resume';
+import type { runWakePass } from '@archon/core/workflows/wake-pass';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -23,10 +24,16 @@ const resume = mock<typeof resumeWorkflowContinuation>(async () => NOT_ACCEPTED)
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
-// Only the pass is replaced; the selection attention reads stays real on purpose.
-mock.module('@archon/core/workflows/continuation-resume', async () => ({
-  ...(await import('@archon/core/workflows/continuation-resume')),
-  wakeDueWorkflowContinuations: scan,
+// A pass with no question to expire, whose continuations `scan` answers for.
+mock.module('@archon/core/workflows/wake-pass', () => ({
+  runWakePass: (async (...args) => ({
+    expired: [],
+    expiryErrors: [],
+    scan: await scan(...args).then(
+      outcomes => ({ outcomes }),
+      (error: unknown) => ({ error })
+    ),
+  })) satisfies typeof runWakePass,
 }));
 const recordWakePass = mock(
   async (_kind: 'watch' | 'once', _ok: boolean, _errors: readonly string[]) => undefined

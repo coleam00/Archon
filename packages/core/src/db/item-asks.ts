@@ -1,7 +1,8 @@
 /**
  * Asks on an item (`remote_agent_item_asks`): the decisions a completed run left for an
  * operator. A row opens in the write that completes its run and closes once, as answered,
- * withdrawn or replaced. The asks one run left are a set; the write that closes the last
+ * withdrawn or replaced; an expiry is an answer the engine gives at the ask's deadline. The asks
+ * one run left are a set; the write that closes the last
  * open one of a set records `asks_settled` on that run, and writes the starts that settlement
  * causes (asks-settled bindings) in the same transaction. The rows are the item's record of its
  * asks and outlive the run; the events are notices for readers of the run's event tail.
@@ -9,6 +10,7 @@
  */
 import { isDeepStrictEqual } from 'node:util';
 import {
+  isAskDue,
   storedItemAskSchema,
   type AskClosedEventData,
   type AsksSettledData,
@@ -16,12 +18,16 @@ import {
   type ItemAskAct,
   type ItemAskActInput,
   type ItemAskCloseResult,
+  type ItemAsksExpiry,
   type StoredItemAsk,
 } from '@archon/workflows/schemas/item-ask';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import {
+  EXPIRED_ATTENTION_ANSWER,
+  isAttentionExpiry,
   storedAttentionAnswerSchema,
   type AttentionAnswer,
 } from '@archon/workflows/schemas/run-wait';
@@ -222,20 +228,27 @@ export async function getItemAsk(id: string): Promise<StoredItemAsk | null> {
 async function recordSettlement(
   query: TransactionQuery,
   runId: string,
-  closedAs: readonly (string | null)[],
   startsOnSettle: StartsOnSettle | undefined
 ): Promise<readonly SourceReceiptAcceptance[]> {
-  const data: AsksSettledData = {
-    answered: closedAs.filter(as => as === 'answered').length,
-    withdrawn: closedAs.filter(as => as === 'withdrawn').length,
-  };
-  await insertWorkflowEvent(query, { workflow_run_id: runId, event_type: 'asks_settled', data });
-  if (startsOnSettle === undefined) return [];
-  // Read after this close, so the closing ask carries its answer.
+  // Read after this close, so the closing asks carry their answers.
   const settledSet = await query<AskRow>(
     'SELECT * FROM remote_agent_item_asks WHERE run_id = $1 ORDER BY position',
     [runId]
   );
+  const answered = settledSet.rows.filter(row => row.closed_as === 'answered');
+  const expired = answered.filter(row =>
+    isAttentionExpiry({
+      answer: storedAttentionAnswerSchema.safeParse(jsonColumn(row.answer)).data,
+      answeredVia: row.closed_via,
+    })
+  ).length;
+  const data: AsksSettledData = {
+    answered: answered.length,
+    withdrawn: settledSet.rows.filter(row => row.closed_as === 'withdrawn').length,
+    ...(expired === 0 ? {} : { expired }),
+  };
+  await insertWorkflowEvent(query, { workflow_run_id: runId, event_type: 'asks_settled', data });
+  if (startsOnSettle === undefined) return [];
   const itemId = settledSet.rows[0]?.item_id;
   const { receipts, unread, read } = startsOnSettle(
     settledSet.rows.map(readAskOrThrow),
@@ -355,33 +368,45 @@ export interface SettledHandOff {
   unread: readonly TriggerFileReport[];
 }
 
-async function closeItemAsk(
-  input: { askId: string } & ItemAskActInput,
-  write: CloseWrite,
-  startsOnSettle: StartsOnSettle | undefined
-): Promise<ItemAskCloseResult> {
+/**
+ * Inside a transaction: every ask of the set `askId` belongs to, or undefined when no ask has the
+ * id. The whole set is locked before it is read, so two closes racing for its last open ask
+ * cannot each see the other open and both skip the settle.
+ */
+async function lockSetOf(
+  query: TransactionQuery,
+  askId: string
+): Promise<{ runId: string; rows: readonly AskRow[] } | undefined> {
   const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE' : '';
-  return getDatabase().withTransaction(async query => {
-    const target = await query<{ run_id: string }>(
-      'SELECT run_id FROM remote_agent_item_asks WHERE id = $1',
-      [input.askId]
-    );
-    const runId = target.rows[0]?.run_id;
-    if (runId === undefined) return { kind: 'not_found' };
-    // Lock the whole set before reading it, so two closes racing for its last open ask
-    // cannot each see the other open and both skip the settle.
-    const set = await query<AskRow>(
-      `SELECT * FROM remote_agent_item_asks WHERE run_id = $1 ORDER BY position${lock}`,
-      [runId]
-    );
-    const row = set.rows.find(candidate => candidate.id === input.askId);
-    if (row === undefined) return { kind: 'not_found' };
-    const before = readAskOrThrow(row);
-    const kept = await keptOut(query, before, write, input.by);
-    if (kept !== undefined) return kept;
+  const target = await query<{ run_id: string }>(
+    'SELECT run_id FROM remote_agent_item_asks WHERE id = $1',
+    [askId]
+  );
+  const runId = target.rows[0]?.run_id;
+  if (runId === undefined) return undefined;
+  const set = await query<AskRow>(
+    `SELECT * FROM remote_agent_item_asks WHERE run_id = $1 ORDER BY position${lock}`,
+    [runId]
+  );
+  return { runId, rows: set.rows };
+}
 
-    const at = new Date().toISOString();
-    const { by, byProof } = input;
+/**
+ * Inside the transaction that locked `set`: close its open asks `askIds` with one write each,
+ * and settle the set when no other is left open. The one way an ask closes as answered or
+ * withdrawn, whoever does it.
+ */
+async function closeAsksOf(
+  query: TransactionQuery,
+  set: { runId: string; rows: readonly AskRow[] },
+  askIds: readonly string[],
+  write: CloseWrite,
+  act: ItemAskActInput,
+  startsOnSettle: StartsOnSettle | undefined
+): Promise<{ settled: boolean; startReceipts: readonly SourceReceiptAcceptance[] }> {
+  const at = new Date().toISOString();
+  const { via, by, byProof, fromRun } = act;
+  for (const askId of askIds) {
     await query(
       `UPDATE remote_agent_item_asks
        SET closed_as = $2, answer = $3, closed_at = $4, closed_via = $5, closed_by_declared = $6,
@@ -389,45 +414,55 @@ async function closeItemAsk(
            closed_from_node_path = $10
        WHERE id = $1 AND closed_as IS NULL`,
       [
-        input.askId,
+        askId,
         write.as,
         write.as === 'answered' ? JSON.stringify(write.answer) : null,
         at,
-        input.via,
-        ...answererColumns(input),
-        input.fromRun?.runId ?? null,
-        input.fromRun?.nodePath ?? null,
+        via,
+        ...answererColumns(act),
+        fromRun?.runId ?? null,
+        fromRun?.nodePath ?? null,
       ]
     );
     await insertWorkflowEvent(query, {
-      workflow_run_id: runId,
+      workflow_run_id: set.runId,
       event_type: write.as === 'answered' ? 'ask_answered' : 'ask_withdrawn',
       data: {
-        ask: input.askId,
-        via: input.via,
+        ask: askId,
+        via,
         by,
         byProof,
-        fromRun: input.fromRun ?? null,
+        fromRun: fromRun ?? null,
         ...(write.as === 'answered' ? { answer: write.answer } : {}),
       } satisfies AskClosedEventData,
     });
-    const others = set.rows.filter(candidate => candidate.id !== input.askId);
-    const settled = others.every(candidate => candidate.closed_as !== null);
-    const startReceipts = settled
-      ? await recordSettlement(
-          query,
-          runId,
-          [write.as, ...others.map(candidate => candidate.closed_as)],
-          startsOnSettle
-        )
-      : [];
+  }
+  const settled = set.rows.every(row => row.closed_as !== null || askIds.includes(row.id));
+  return {
+    settled,
+    startReceipts: settled ? await recordSettlement(query, set.runId, startsOnSettle) : [],
+  };
+}
+
+async function closeItemAsk(
+  input: { askId: string } & ItemAskActInput,
+  write: CloseWrite,
+  startsOnSettle: StartsOnSettle | undefined
+): Promise<ItemAskCloseResult> {
+  return getDatabase().withTransaction(async query => {
+    const set = await lockSetOf(query, input.askId);
+    const row = set?.rows.find(candidate => candidate.id === input.askId);
+    if (set === undefined || row === undefined) return { kind: 'not_found' };
+    const kept = await keptOut(query, readAskOrThrow(row), write, input.by);
+    if (kept !== undefined) return kept;
+    const closed = await closeAsksOf(query, set, [input.askId], write, input, startsOnSettle);
     const after = await query<AskRow>('SELECT * FROM remote_agent_item_asks WHERE id = $1', [
       input.askId,
     ]);
     const closedRow = after.rows[0];
     if (closedRow === undefined)
       throw new Error(`Ask '${input.askId}' was closed but does not read back`);
-    return { kind: 'closed', ask: readAskOrThrow(closedRow), settled, startReceipts };
+    return { kind: 'closed', ask: readAskOrThrow(closedRow), ...closed };
   });
 }
 
@@ -443,4 +478,30 @@ export function withdrawItemAsk(
   startsOnSettle?: StartsOnSettle
 ): Promise<ItemAskCloseResult> {
   return closeItemAsk(input, { as: 'withdrawn' }, startsOnSettle);
+}
+
+/** Answer the due asks of a set `expired` (see `IWorkflowStore.expireItemAsks`). */
+export async function expireItemAsks(
+  { askId, now }: { askId: string; now: Date },
+  startsOnSettle?: StartsOnSettle
+): Promise<ItemAsksExpiry> {
+  return getDatabase().withTransaction(async query => {
+    const set = await lockSetOf(query, askId);
+    if (set === undefined) throw new Error(`Ask '${askId}' was not found while expiring its set`);
+    const due = set.rows.flatMap(row => {
+      const ask = row.closed_as === null ? readAsk(row) : undefined;
+      return ask !== undefined && isAskDue(ask, now) ? [ask.id] : [];
+    });
+    const { runId } = set;
+    if (due.length === 0) return { runId, expired: 0, settled: false, startReceipts: [] };
+    const closed = await closeAsksOf(
+      query,
+      set,
+      due,
+      { as: 'answered', answer: EXPIRED_ATTENTION_ANSWER },
+      { via: ENGINE_RECORD_SURFACE, by: null, byProof: null, fromRun: null },
+      startsOnSettle
+    );
+    return { runId, expired: due.length, ...closed };
+  });
 }

@@ -26,6 +26,7 @@ import {
   openRefs,
   operator,
   settledEvents,
+  timedAsk,
   type Harness,
 } from './item-asks.conformance';
 
@@ -108,6 +109,7 @@ async function storeWithBindings(
       ...harness.store,
       answerItemAsk: async input => itemAsks.answerItemAsk(input, await prepare(input.askId)),
       withdrawItemAsk: async input => itemAsks.withdrawItemAsk(input, await prepare(input.askId)),
+      expireItemAsks: async input => itemAsks.expireItemAsks(input, await prepare(input.askId)),
     },
   };
 }
@@ -285,6 +287,50 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
           ],
         },
       });
+    } finally {
+      await removeTempTree(directory);
+      await harness.close();
+    }
+  });
+
+  test("a rule on 'expired' starts once when every question expired, and not on a mixed set", async () => {
+    const harness = await makeHarness();
+    const { store, directory } = await storeWithBindings(harness, {
+      'build-after-deadline.json': {
+        ...asksSettledFile('build-after-deadline', 'answered'),
+        on: {
+          asksSettled: {
+            workflowName: 'plan',
+            settled: 'answered',
+            option: 'expired',
+            inputs: { decisions: { answers: true } },
+          },
+        },
+      },
+    });
+    const expire = async (ref = '') => {
+      const input = { askId: ref.slice('ask:'.length), now: new Date() };
+      await store.expireItemAsks(input);
+      await store.expireItemAsks(input);
+    };
+    try {
+      const silent = await completePlan(harness, [timedAsk('A?', -1), timedAsk('B?', -1)]);
+      await expire((await openRefs(harness))[0]);
+      const [start, ...more] = await receiptsFor(harness, silent);
+      expect(more).toEqual([]);
+      const receipt = await harness.store.getStartReceipt(start?.id ?? '');
+      expect(receipt?.bindings[0]?.intent?.eventInputs?.decisions).toMatchObject([
+        { question: 'A?', option: { id: 'expired' }, via: 'engine' },
+        { question: 'B?', option: { id: 'expired' }, via: 'engine' },
+      ]);
+
+      const mixed = await completePlan(harness, [timedAsk('A?', -1), timedAsk('B?', -1)]);
+      const [first = '', second] = await openRefs(harness);
+      const deps = itemDeps(harness, store);
+      await answerAttentionItem(deps, first, { choose: ['keep'] }, operator, 'cli');
+      await expire(second);
+      expect(await settledEvents(harness, mixed)).toHaveLength(1);
+      expect(await receiptsFor(harness, mixed)).toEqual([]);
     } finally {
       await removeTempTree(directory);
       await harness.close();

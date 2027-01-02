@@ -1,11 +1,11 @@
 import { z } from 'zod';
 import {
-  EXPIRED_ATTENTION_DECISION,
   attentionFormSchema,
   attentionRecommendationSchema,
   type AttentionLabels,
 } from '../schemas/wait-node';
 import { ENGINE_RECORD_SURFACE, type RecordSurface } from '../schemas/record-surface';
+import { EXPIRED_ATTENTION_ANSWER } from '../schemas/run-wait';
 import {
   attentionAnsweringRunSchema,
   attentionForm,
@@ -140,7 +140,7 @@ export function expiredAttentionWait(
   if (deadlineAt === undefined || Date.parse(deadlineAt) > now.getTime()) return undefined;
   return answeredAttentionWait(run, {
     pauseId,
-    answer: { decision: EXPIRED_ATTENTION_DECISION, text: '' },
+    answer: EXPIRED_ATTENTION_ANSWER,
     answeredVia: ENGINE_RECORD_SURFACE,
     answeredAt: now.toISOString(),
   });

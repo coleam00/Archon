@@ -3,9 +3,9 @@ import * as conversationDb from '@archon/core/db/conversations';
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   unverifiableSourceGuidance,
-  wakeDueWorkflowContinuations,
   type ContinuationAdmission,
 } from '@archon/core/workflows/continuation-resume';
+import { runWakePass, type WakePass } from '@archon/core/workflows/wake-pass';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { createLogger } from '@archon/paths';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
@@ -203,10 +203,24 @@ async function admitFromServer(
 }
 
 export interface WorkflowContinuationSchedulerOptions {
-  /** Continue due runs on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
+  /** Make a wake pass (`runWakePass`) on each tick. Absent under `archon serve --no-wake`: this server then continues no run and writes no watch waker record. */
   wake?: { host: WorkflowHost; resolveDestination?: RunDeliveryResolver };
   /** The server's other per-tick work, which runs whether or not this server wakes. */
   onTick?: () => void;
+}
+
+/** What went wrong in a pass's continuations, as its record says it. */
+function scanErrors(scan: WakePass['scan']): string[] {
+  if ('error' in scan) {
+    const { error } = scan;
+    log.error({ err: error }, 'workflow_continuation_scan_failed');
+    return [error instanceof Error ? error.message : String(error)];
+  }
+  return scan.outcomes.some(
+    outcome => outcome.kind === 'failed' || outcome.deferError !== undefined
+  )
+    ? ['a continuation failed; archon workflow runs shows which']
+    : [];
 }
 
 /**
@@ -221,7 +235,7 @@ export function startWorkflowContinuationScheduler(
   const tick = (): void => {
     if (wake && !scanInProgress) {
       scanInProgress = true;
-      void wakeDueWorkflowContinuations(wake.host.deps.store, new Date(), (run, cursor) =>
+      void runWakePass(wake.host.deps.store, new Date(), (run, cursor) =>
         admitFromServer(
           wake.host,
           run,
@@ -229,18 +243,11 @@ export function startWorkflowContinuationScheduler(
           cursor
         )
       )
-        .then(
-          outcomes =>
-            outcomes.some(outcome => outcome.kind === 'failed' || outcome.deferError !== undefined)
-              ? ['a continuation failed; archon workflow runs shows which']
-              : [],
-          (error: unknown) => {
-            log.error({ err: error }, 'workflow_continuation_scan_failed');
-            return [error instanceof Error ? error.message : String(error)];
-          }
-        )
         // The record that tells every reader a waker passes (`wakerStanding`).
-        .then(errors => recordWakePass('watch', errors.length === 0, errors))
+        .then(pass => {
+          const errors = [...pass.expiryErrors, ...scanErrors(pass.scan)];
+          return recordWakePass('watch', errors.length === 0, errors);
+        })
         .catch((error: unknown) => {
           log.warn({ err: error }, 'workflow_continuation_pass_record_failed');
         })

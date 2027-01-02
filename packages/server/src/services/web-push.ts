@@ -9,13 +9,16 @@ import {
   addWebPushSubscription,
   deleteWebPushSubscription,
   listWebPushSubscriptions,
+  webPushTakesAsksSince,
   type StoredWebPushSubscription,
 } from '@archon/core/db/web-push-subscriptions';
 import { hasAnyAttentionNotice } from '@archon/core/db/workflow-events';
+import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { AttentionNotice } from '@archon/core/services/attention-notices';
 import type { WebPushSubscription, WebPushPayload } from '@archon/core/schemas/web-push';
 import {
   recordActivationBaseline,
+  type AskPush,
   type PushDestination,
   type PushDestinationState,
   type PushDeliveryResult,
@@ -94,6 +97,16 @@ export async function subscribeWebPush(
 export class WebPushDestination implements PushDestination {
   readonly id = 'web-push';
   readonly takesStalls = true;
+  readonly asks: AskPush = {
+    since: webPushTakesAsksSince,
+    deliver: ask =>
+      this.send({
+        runId: ask.runId,
+        workflowName: ask.workflowName,
+        kind: 'attention',
+        ask: askItemRef(ask.id),
+      }),
+  };
   private readonly log = createLogger('server.web-push');
   constructor(
     /** The platforms that show attention inline, which the activation baseline reads. */
@@ -109,11 +122,16 @@ export class WebPushDestination implements PushDestination {
     return (await listWebPushSubscriptions()).length > 0 ? 'active' : 'no_subscribers';
   }
 
-  async deliver(notice: AttentionNotice): Promise<PushDeliveryResult> {
+  deliver(notice: AttentionNotice): Promise<PushDeliveryResult> {
+    return this.send(webPushPayload(notice));
+  }
+
+  /** Send `message` to every browser; it throws when one of them has to be tried again. */
+  private async send(message: WebPushPayload): Promise<PushDeliveryResult> {
     const subscriptions = await listWebPushSubscriptions();
     if (subscriptions.length === 0) throw new Error('Web push has no subscribers');
     const keys = loadVapidKeys();
-    const payload = JSON.stringify(webPushPayload(notice));
+    const payload = JSON.stringify(message);
     let failed = false;
     let delivered = 0;
     for (const subscription of subscriptions) {

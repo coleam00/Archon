@@ -570,6 +570,9 @@ export async function createFileWorkflowStore(
     withdrawItemAsk: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    expireItemAsks: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // This store keeps no claims: a claim write is refused, so none is ever held and every
     // answer passes as it does for a lone operator.
     listAttentionClaims: async () => new Map(),

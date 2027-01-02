@@ -1,10 +1,14 @@
 /**
- * Which due continuations a wake pass on this host takes: the store's due rows, past the runs of
+ * What a wake pass on this host takes. Of the questions finished runs left: the sets with one
+ * past its deadline (`dueAskSets`). Of the due continuations: the store's due rows, past the runs of
  * another Archon home and the occurrences this host gave up on after repeated failures to read
  * their source. The give-up count lives in this process and resets on restart. Kept apart from
  * `continuation-resume`, which loads workflow discovery, so the attention queue reads due runs
  * cheaply.
  */
+import { asksStillOpen } from '@archon/workflows/queue-items-without-run';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
+import { isAskDue, type DueItemAsk } from '@archon/workflows/schemas/item-ask';
 import { readContinuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import { locateRunSource } from '@archon/workflows/workflow-source';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -36,6 +40,46 @@ export async function eligibleDueContinuations(
     limit,
     async run => !gaveUpOn(run) && (await takenHere(store, run))
   );
+}
+
+/** The questions of one finished run that are past their deadline. */
+export interface DueAskSet {
+  /** The due asks of the set; any of them names it to `expireItemAsks`. */
+  asks: readonly [DueItemAsk, ...DueItemAsk[]];
+  /** The run that left them; null once it was deleted. */
+  run: WorkflowRun | null;
+}
+
+/**
+ * The sets of asks a wake pass on this host expires, oldest first, and the attention queue's
+ * `no_waker` item lists while none passes: open past their deadline, on an item whose end does
+ * not hold. Another home's set is left to that home, which has the trigger files that start on
+ * it: a set settles once, so expiring it here would start nothing for good. An ask that does not
+ * read is left out.
+ */
+export async function dueAskSets(
+  store: Pick<
+    IWorkflowStore,
+    'listOpenItemAsks' | 'getHoldingItemEnd' | 'getWorkflowRun' | 'canBeShared'
+  >,
+  now: Date
+): Promise<DueAskSet[]> {
+  const due = (await store.listOpenItemAsks()).filter(
+    (ask): ask is DueItemAsk => !isAttentionDegraded(ask) && isAskDue(ask, now)
+  );
+  const byRun = new Map<string, [DueItemAsk, ...DueItemAsk[]]>();
+  for (const ask of await asksStillOpen(store, due)) {
+    const set = byRun.get(ask.runId);
+    if (set === undefined) byRun.set(ask.runId, [ask]);
+    else set.push(ask);
+  }
+  const sets: DueAskSet[] = [];
+  for (const [runId, asks] of byRun) {
+    const run = await store.getWorkflowRun(runId);
+    if (run !== null && (await locateRunSource(store, run)).kind === 'other_home') continue;
+    sets.push({ asks, run });
+  }
+  return sets;
 }
 
 /** Whether this host gave up on the occurrence `run` is due for; a newer one starts over. */

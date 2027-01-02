@@ -1,8 +1,12 @@
+import { asksStillOpen } from '@archon/workflows/queue-items-without-run';
+import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { createLogger } from '@archon/paths';
 import type { IDatabase } from '@archon/core/db/adapters/types';
 import { getDatabase } from '@archon/core/db/connection';
 import { findChildRuns, getWorkflowRun, listAttentionQueueRows } from '@archon/core/db/workflows';
+import { listOpenItemAsks } from '@archon/core/db/item-asks';
+import { getHoldingItemEnd } from '@archon/core/db/item-ends';
 import { listNotifiedTerminalRuns, settleNotifiedRuns } from '@archon/core/db/push-notice-runs';
 import {
   attentionConversationPlatforms,
@@ -13,9 +17,11 @@ import {
   type AttentionNoticeRecord,
 } from '@archon/core/db/workflow-events';
 import {
+  askNoticeRow,
   selectAttentionNotices,
   stallNotice,
   stallRows,
+  unsentAsks,
   type AttentionNotice,
   type NoticeDestination,
   type SelectedNotice,
@@ -31,7 +37,15 @@ export const PUSH_DESTINATION_STATES = [
 ] as const;
 export type PushDestinationState = (typeof PUSH_DESTINATION_STATES)[number];
 export type PushDeliveryResult = Pick<AttentionNoticeData, 'conversationId'>;
+/** How a destination takes the questions finished runs leave, which no run holds. */
+export interface AskPush {
+  /** From when it takes them: one opened earlier is never sent. Null while nobody receives. */
+  since(): Promise<Date | null>;
+  deliver(ask: StoredItemAsk): Promise<PushDeliveryResult>;
+}
 export interface PushDestination extends NoticeDestination {
+  /** Absent for a destination that is not sent them, such as a chat channel. */
+  readonly asks?: AskPush;
   state(): Promise<PushDestinationState>;
   deliver(notice: AttentionNotice, previous?: AttentionNoticeData): Promise<PushDeliveryResult>;
 }
@@ -203,7 +217,39 @@ export class AttentionRouter {
         event_type: 'attention_notice_sent',
         data,
       });
+    await this.pushAsks(active);
     await settleNotifiedRuns();
+  }
+
+  private async pushAsks(active: readonly PushDestination[]): Promise<void> {
+    for (const { id, asks } of active) if (asks) await this.pushAsksTo(id, asks);
+  }
+
+  /** Send `destination` each open question of a finished run once, but for one on an ended item. */
+  private async pushAsksTo(destination: string, push: AskPush): Promise<void> {
+    const since = await push.since();
+    if (since === null) return;
+    const { values: open, degraded } = splitAttentionRead(await listOpenItemAsks());
+    for (const report of degraded)
+      this.log.error({ runId: report.runId }, 'attention.read_degraded');
+    const ledger = await listAttentionNotices([...new Set(open.map(ask => ask.runId))]);
+    // Item ends are read last, so a scan with nothing new to send reads none.
+    const unsent = unsentAsks(open, ledger, destination, since);
+    for (const ask of await asksStillOpen({ getHoldingItemEnd }, unsent)) {
+      try {
+        const { conversationId } = await push.deliver(ask);
+        // Sending first permits a duplicate after a crash; recording first could lose the notice.
+        const { runId, data } = askNoticeRow(ask, destination);
+        await persistWorkflowEvent({
+          workflow_run_id: runId,
+          event_type: 'attention_notice_sent',
+          data: { ...data, conversationId },
+        });
+        this.log.info('attention.notice_sent');
+      } catch (err) {
+        this.log.error({ err, destination, runId: ask.runId }, 'attention.notice_failed');
+      }
+    }
   }
 
   start(): void {

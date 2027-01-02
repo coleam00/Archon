@@ -57,6 +57,15 @@ export interface NoWakerSource {
   /** Every due continuation a wake pass would take, in its order: the pass's own rule. */
   due(now: Date): Promise<WorkflowRun[]>;
   /**
+   * Every finished run with questions a wake pass would expire, by the pass's own rule; `run` is
+   * null once it was deleted.
+   */
+  dueQuestions(now: Date): Promise<
+    readonly (Omit<NoWakerQueueItem['questions'][number], 'project'> & {
+      run: WorkflowRun | null;
+    })[]
+  >;
+  /**
    * Whether a process that watches events runs now. It reads the event rules, starts the
    * clock and attention rules and drains the waiting starts without being a waker, as a server started with `--no-wake` does.
    */
@@ -76,10 +85,10 @@ export interface NoWakerSource {
 export type NoWakerQueueItem = Extract<AttentionQueueItem, { kind: 'no_waker' }>;
 
 /**
- * The due continuations no waker resumes, the event, clock and attention rules nothing runs and the starts
+ * The due continuations no waker resumes, the questions none expires, the event, clock and attention rules nothing runs and the starts
  * nothing drains, as the install's one queue item, for `AttentionQueueSource.itemsWithoutRun`; none when
- * all three are empty. Due is every continuation a wake pass would take, by the pass's own rule
- * (`NoWakerSource.due`), so the two cannot disagree. Everything is read only once no waker
+ * all are empty. Due is every continuation and question a wake pass would take, by the pass's own
+ * rules (`NoWakerSource.due`, `dueQuestions`), so the two cannot disagree. Everything is read only once no waker
  * passes. Once a waker passes, or none of it waits any more, the next read lists nothing.
  */
 export async function noWakerItems(
@@ -97,10 +106,16 @@ export async function noWakerItems(
       workflow: run.workflow_name,
       project: await runProject({ store }, run, codebases),
     });
+  const questions: NoWakerQueueItem['questions'] = [];
+  for (const { run, ...due } of await source.dueQuestions(now))
+    questions.push({
+      ...due,
+      project: run === null ? null : await runProject({ store }, run, codebases),
+    });
   const watched = await source.eventsWatched(now);
   const rules = watched ? [] : await source.rules();
   const starts = watched ? [] : await source.starts();
-  if (continuations.length + rules.length + starts.length === 0) return [];
+  if (continuations.length + questions.length + rules.length + starts.length === 0) return [];
   return [
     {
       kind: 'no_waker',
@@ -111,6 +126,7 @@ export async function noWakerItems(
       labels: {},
       pausedAt: null,
       continuations,
+      questions,
       rules,
       starts,
       lastPass: absent.lastPass,
@@ -136,6 +152,14 @@ export function noWakerLines(item: NoWakerQueueItem): string[] {
       ),
       'continuation is due, and no waker on this install passes',
       'continuations are due, and no waker on this install passes'
+    ),
+    ...listedUnder(
+      item.questions.map(
+        ({ runId, workflow, project, asks, deadline }) =>
+          `${runId}  ${workflow}  ${project?.name ?? '(no project)'}  ${String(asks)} since ${deadline}`
+      ),
+      'finished run has questions past their deadline, and no waker on this install expires them',
+      'finished runs have questions past their deadline, and no waker on this install expires them'
     ),
     ...listedUnder(
       item.rules.map(

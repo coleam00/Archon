@@ -69,14 +69,16 @@ export function runConfigText(config: ItemRunConfigView): string {
   return `${config.source.label} (${keys}), set ${minute(config.at)} via ${config.via}${answererText(config.by, config.byProof)}`;
 }
 
+const isExpiry = ({ answer, via }: Extract<ItemAnswer, { kind: 'attention' | 'ask' }>): boolean =>
+  isAttentionExpiry({ answer, answeredVia: via });
+
 /** What an answer chose and said, with who said it. */
 function answeredText(
   answer: Extract<ItemAnswer, { kind: 'attention' | 'ask' }>,
   subject: string
 ): string {
   if (answer.answer === null) return `${subject}answered (answer not recorded)`;
-  if (isAttentionExpiry({ answer: answer.answer, answeredVia: answer.via }))
-    return `${subject}expired, nobody answered in time`;
+  if (isExpiry(answer)) return `${subject}expired, nobody answered in time`;
   const chosen =
     'decisions' in answer.answer
       ? answer.answer.decisions.join(', ')
@@ -96,11 +98,12 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
     case 'asks_settled':
       return answer.answered === 0
         ? `asks settled: all ${String(answer.withdrawn)} withdrawn, none answered`
-        : `asks settled: ${String(answer.answered)} answered, ${String(answer.withdrawn)} withdrawn`;
+        : `asks settled: ${String(answer.answered)} answered${answer.expired === undefined ? '' : ` (${String(answer.expired)} of them expired)`}, ${String(answer.withdrawn)} withdrawn`;
     case 'ask': {
       const asked = `ask "${answer.question}" `;
       if (answer.withdrawn) return `${asked}withdrawn${answererText(answer.by, answer.byProof)}`;
-      const means = answer.chosen === null ? '' : ` (${answer.chosen.does})`;
+      // An expiry already reads as what it means.
+      const means = answer.chosen === null || isExpiry(answer) ? '' : ` (${answer.chosen.does})`;
       return `${answeredText(answer, asked)}${means}`;
     }
     case 'attention':

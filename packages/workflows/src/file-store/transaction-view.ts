@@ -130,6 +130,7 @@ export type TransactionView = Omit<
   | 'getItemAsk'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
+  | 'expireItemAsks'
   | 'listAttentionClaims'
   | 'claimAttentionItem'
   | 'releaseAttentionClaim'
