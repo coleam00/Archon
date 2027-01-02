@@ -157,8 +157,8 @@ export function mountWebAuth(app: OpenAPIHono): void {
  * The OAuth discovery documents (`MCP_OAUTH_DISCOVERY_PATHS`). Better Auth's `mcp()` plugin
  * serves them from its handler, less the fields Archon withholds (`MCP_OAUTH_WITHHELD_METADATA`);
  * mounting them here before the `/api/auth/*` catch-all gives each the public issuer and that
- * withholding. They are public, and before the SPA fallback. Without OAuth they are not mounted, the log line says
- * why, and a client registration attempt is refused with that reason.
+ * withholding. They are public, and before the SPA fallback. Without OAuth they are not
+ * mounted, the log line says why, and a client registration attempt is refused with that reason.
  */
 function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
   const webAuth = getAuth();
