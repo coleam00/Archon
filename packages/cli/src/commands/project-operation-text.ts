@@ -87,10 +87,13 @@ export const PROJECT_OPERATION_TEXT: {
   projectAdd: { text: async result => addText(result) },
   projectRename: { text: async result => renameText(result) },
   projectMove: {
-    text: async ({ project, previousPath, moved }) =>
-      moved
-        ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
-        : `Project ${project.name} is already at ${project.path}; nothing changed.`,
+    text: async ({ project, previousPath, moved, remote }) =>
+      [
+        moved
+          ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
+          : `Project ${project.name} is already at ${project.path}.`,
+        ...(remote ? [`Its recorded Git remote was ${remote.from} and is now ${remote.to}.`] : []),
+      ].join('\n'),
   },
   projectSet: {
     text: async result =>

@@ -25,6 +25,21 @@ test('an add tells a new project from one already registered, where nothing chan
   expect(repeated).toContain('nothing changed');
 });
 
+test('a move that recorded another remote names the old and the new address', async () => {
+  const remote = { from: 'ssh://git@git.test:2222/a/b', to: 'ssh://git@git.test/a/b' };
+  const text = await PROJECT_OPERATION_TEXT.projectMove.text(
+    {
+      project: { id: 'p-1', name: 'app', path: '/work/app' },
+      previousPath: '/work/app',
+      moved: false,
+      remote,
+    },
+    store
+  );
+  expect(text).toContain(remote.from);
+  expect(text).toContain(remote.to);
+});
+
 test('a removal names every folder it left on disk', async () => {
   const text = await PROJECT_OPERATION_TEXT.projectRemove.text(
     {

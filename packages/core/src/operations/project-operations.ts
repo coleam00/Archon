@@ -236,6 +236,15 @@ function registrationRefusal(error: unknown) {
   return undefined;
 }
 
+/** What `moveCodebase` refuses to write, as the operator reads it. */
+function moveRefusal(error: unknown) {
+  if (error instanceof CodebaseStorageIdentityChangeError)
+    return refuse({ code: 'storage_would_move', message: error.message });
+  if (error instanceof ProjectRemoteHeldError)
+    return refuse({ code: 'remote_held', message: error.message });
+  return undefined;
+}
+
 /** Present only when the base branch was stored without a check: why, and how to get it checked. */
 const baseBranchUnchecked = { baseBranchUnchecked: uncheckedBaseBranchSchema.optional() };
 
@@ -684,11 +693,7 @@ const projectMove = operation(operatorDeclarations.projectMove, {
         },
       };
     } catch (error) {
-      if (error instanceof CodebaseStorageIdentityChangeError)
-        return refuse({ code: 'storage_would_move', message: error.message });
-      if (error instanceof ProjectRemoteHeldError)
-        return refuse({ code: 'remote_held', message: error.message });
-      const refused = registrationRefusal(error);
+      const refused = moveRefusal(error) ?? registrationRefusal(error);
       if (refused) return refused;
       // Removed after it was found.
       if (error instanceof CodebaseNotFoundError)
