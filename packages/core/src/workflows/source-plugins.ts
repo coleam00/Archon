@@ -211,7 +211,10 @@ export function createWebhookSourceHost(
           if (wait !== undefined && admitted.outcome === 'accepted') {
             if (!admitted.replay) {
               met.add(wait);
-            } else if (closeOnReplay.has(acceptance.receipt.deliveryId)) {
+            } else if (
+              acceptance.receipt.deliveryId !== null &&
+              closeOnReplay.has(acceptance.receipt.deliveryId)
+            ) {
               const wake = acceptance.bindings[0]?.wake;
               if (wake?.observedItemKey !== undefined) {
                 replayedCloseOnReplay.push({
@@ -459,7 +462,11 @@ export function createItemWaitObserver(input: {
     reads: SourceReads,
     repos: ObservedRepos,
     cause: ObservedSourceReport['cause']
-  ): Promise<{ report: ObservedSourceReport; temporary: boolean }> => {
+  ): Promise<{
+    report: ObservedSourceReport;
+    temporary: boolean;
+    closedReplays: NonNullable<SourceObservationAdmitted['closedReplays']>;
+  }> => {
     const { waits, labels, openedIssues } = reads;
     // The forge is asked only about what an open wait names: the item's invariant, held
     // here at the boundary rather than trusted to each plugin. A pull request is named by a

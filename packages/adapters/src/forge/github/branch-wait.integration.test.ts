@@ -633,6 +633,7 @@ test('a wait for checks that already settled closes at once with a reason and li
       store: harness.store,
       readRunOutputs: async () => [],
       itemsWithoutRun: () => stoppedItems(harness.store),
+      branchOf: async () => null,
     };
     const attention = await listAttentionQueue(source);
     const stopped = attention.find(

@@ -394,8 +394,10 @@ async function observeWaits(
       const { wait } = entry;
       acceptances.push(...result.acceptances);
       if (target.kind === 'pr-checks') {
-        for (const acceptance of result.acceptances)
-          closeOnReplay.push(acceptance.receipt.deliveryId);
+        for (const acceptance of result.acceptances) {
+          if (acceptance.receipt.deliveryId !== null)
+            closeOnReplay.push(acceptance.receipt.deliveryId);
+        }
       }
       rejected.push(...result.rejected.map(reason => ({ wait, reason })));
       if (result.cannotMeet === null) {
