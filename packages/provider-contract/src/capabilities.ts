@@ -17,6 +17,14 @@ export const providerCapabilitiesSchema = z.object({
    */
   sessionFork: z.boolean().optional(),
   /**
+   * A fork reads the source's conversation again at full input price, while a turn that
+   * continues the session in place reads it from the prompt cache. The engine then
+   * continues in place where nothing else can start from that session. Needs `sessionFork`.
+   * A provider that declares it reports `turnId` on its results and honors `forkAtTurnId`.
+   * Omission means the engine always forks.
+   */
+  forkLosesPromptCache: z.boolean().optional(),
+  /**
    * Whether the provider can deliver a user message from the engine or an operator
    * (`turnMessages`) into the live session while a turn runs, without interrupting it. The agent reads
    * the message at its next step, so it cannot reach a tool call that never returns.

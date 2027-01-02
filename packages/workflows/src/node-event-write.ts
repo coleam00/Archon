@@ -8,6 +8,7 @@ import {
   nodeDisplayName,
   withComposedOrigin,
   type NodeExecutionResult,
+  type SessionContinuation,
 } from './node-record-serialization';
 import type { WorkflowDeps } from './deps';
 import type { DagNode } from './schemas';
@@ -266,7 +267,7 @@ export function recordedNodeError(result: NodeExecutionResult): string {
 export async function recordNodeState(
   sinks: NodeStateSinks,
   record: NodeStateRecord,
-  continuation: { resumed?: boolean } = {}
+  continuation: SessionContinuation = {}
 ): Promise<NodeExecutionResult> {
   await persistNodeEvent(sinks.store, serializeNodeStateRecord(record));
   await recordDerivedExecution(sinks, record);

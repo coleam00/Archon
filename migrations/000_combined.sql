@@ -1659,6 +1659,11 @@ ALTER TABLE remote_agent_state_revisions ADD COLUMN IF NOT EXISTS lease_taken_at
 -- written before the column existed read as NULL.
 ALTER TABLE remote_agent_workflow_node_sessions ADD COLUMN IF NOT EXISTS model TEXT;
 
+-- The turn a run's node session ended on when its node completed (#6471), so a later fork
+-- leaves out turns added since. NULL when the provider reports no turns, for a loop's
+-- session or export, and for a row written before the column existed.
+ALTER TABLE remote_agent_workflow_run_node_sessions ADD COLUMN IF NOT EXISTS provider_turn_id TEXT;
+
 -- How a recorded answerer's name was established, beside the name: 'token' when an operator
 -- token named it, 'declared' when `--as` or the install operator did. NULL when the row does
 -- not say: a row written before the column existed, or a user answerer, whom Archon resolved

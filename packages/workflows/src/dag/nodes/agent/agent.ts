@@ -58,6 +58,7 @@ export async function executeAgentNode(
   const session: AttemptSession = {
     resumeSessionId,
     resumeIntent,
+    forkAtTurnId: sessionStart.forkAtTurnId,
     namedResumeSourceNodeId: isNodeContextResume(node.context) ? node.context.resume : undefined,
     checkpointSession,
   };
@@ -197,7 +198,8 @@ export async function executeAgentNode(
         });
   const verdict = await runAgentTurn(pc, state, withNotice(prompt.prompt, checkout?.notice()), {
     resumeSessionId: session.resumeSessionId,
-    forksNamedSource: session.resumeIntent === 'source-fork',
+    namedSource: session.namedResumeSourceNodeId !== undefined,
+    continuesSource: session.resumeIntent === 'source-continuation',
   });
   if (verdict.kind !== 'accepted') return failTurn(verdict.failure);
   let result: NodeExecutionResult & { state: 'completed' };
@@ -237,16 +239,14 @@ export async function executeAgentNode(
         diagnostics: {
           ...execution.diagnostics,
           ...(node.output_type !== undefined ? { outputType: node.output_type } : {}),
-          ...(namedResumeSourceNodeId !== undefined
-            ? { sessionForked: resumeIntent !== 'owner-continuation' }
-            : {}),
+          ...(namedResumeSourceNodeId !== undefined ? { sessionForked: !state.inPlace } : {}),
           ...(state.backgroundTasksIncomplete.length > 0
             ? { backgroundTasksIncomplete: state.backgroundTasksIncomplete }
             : {}),
         },
       }
     ),
-    { resumed: result.resumed }
+    { resumed: result.resumed, turnId: state.turnId }
   );
 }
 
@@ -271,11 +271,13 @@ async function offerDeclaredTools(
 }
 
 /**
- * How an agent node starts its session: its intent, and for a named fork, the point it forks
- * and what the session it completes in records (`namedStart`).
+ * How an agent node starts its session: its intent, and for a named resume, the point it
+ * starts from and what the session it completes in records (`namedStart`).
  */
 export interface SessionStart {
   intent: SessionResumeIntent;
+  /** The turn the resumed session ended on for this node; a fork holds nothing after it. */
+  forkAtTurnId?: string;
   fork?: ResumeFork;
   record?: NamedSessionRecord;
 }
@@ -284,6 +286,7 @@ export interface SessionStart {
 interface AttemptSession {
   resumeSessionId: string | undefined;
   resumeIntent: SessionResumeIntent;
+  forkAtTurnId: string | undefined;
   /** The node named by `context: { resume }`, when this node resumes one. */
   namedResumeSourceNodeId: string | undefined;
   checkpointSession: SessionCheckpoint | undefined;
@@ -293,7 +296,7 @@ function attemptQueryOptions(
   ctx: RunLayersContext,
   { nodeMcp, nodeSkills, execution }: AgentBinding,
   nodeOptions: SendQueryOptions | undefined,
-  { resumeSessionId, resumeIntent }: AttemptSession,
+  { resumeSessionId, resumeIntent, forkAtTurnId }: AttemptSession,
   abortController: AbortController
 ): SendQueryOptions {
   const loadMcp = nodeMcp.kind === 'load' || nodeMcp.kind === 'missing';
@@ -311,7 +314,7 @@ function attemptQueryOptions(
         }
       : {}),
     abortSignal: abortController.signal,
-    ...attemptSessionRequest(resumeSessionId, resumeIntent),
+    ...attemptSessionRequest(resumeSessionId, resumeIntent, forkAtTurnId),
   };
 }
 
@@ -341,7 +344,10 @@ async function completeTurn(
   }
 
   if (state.sessionId !== undefined) {
-    await session.checkpointSession?.(state.sessionId);
+    await session.checkpointSession?.({
+      sessionId: state.sessionId,
+      turnId: state.turnId,
+    });
   }
 
   // Capture the producer's declared field set so downstream `$node.output.field`
@@ -365,7 +371,7 @@ async function completeTurn(
 function assertNamedSessionResumed(
   nodeId: string,
   state: AgentAttemptState,
-  { resumeIntent, resumeSessionId }: AttemptSession,
+  { resumeSessionId }: AttemptSession,
   sourceNodeId: string
 ): void {
   const newSessionId = state.sessionId;
@@ -379,12 +385,13 @@ function assertNamedSessionResumed(
       `Node '${nodeId}' resumed '${sourceNodeId}' but the provider returned no branch session ID.`
     );
   }
-  if (resumeIntent === 'owner-continuation' && newSessionId !== resumeSessionId) {
+  // The accepted pass decides, not the attempt: a reask after an in-place pass is a fork.
+  if (state.inPlace && newSessionId !== resumeSessionId) {
     throw new Error(
-      `Node '${nodeId}' did not continue its private owner session: the provider replaced the session ID.`
+      `Node '${nodeId}' did not continue the session of '${sourceNodeId}' in place: the provider replaced the session ID.`
     );
   }
-  if (resumeIntent !== 'owner-continuation' && newSessionId === resumeSessionId) {
+  if (!state.inPlace && newSessionId === resumeSessionId) {
     throw new Error(
       `Node '${nodeId}' did not create an immutable fork of '${sourceNodeId}': the provider reused the source session ID.`
     );

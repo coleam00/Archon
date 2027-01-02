@@ -1090,6 +1090,7 @@ export class SqliteAdapter implements IDatabase {
         provider_session_id TEXT NOT NULL,
         created_at TEXT DEFAULT (datetime('now')),
         updated_at TEXT DEFAULT (datetime('now')),
+        provider_turn_id TEXT,
         PRIMARY KEY (workflow_run_id, node_id)
       );
 
