@@ -6,6 +6,7 @@ import type { ProviderCapabilities } from './capabilities';
 import type { ProviderChunk } from './events';
 import type { AssertNever, EffortRung } from './effort';
 import type { StoredCredentialKind } from './registration';
+import type { TurnMessage } from './turn-messages';
 
 /**
  * Claude Agent SDK AgentDefinition — inline sub-agent available via the Task tool.
@@ -220,6 +221,12 @@ export interface AgentRequestOptions {
    */
   forkSession?: boolean;
   /**
+   * With `forkSession: true`, fork `resumeSessionId` through this turn, inclusive: turns
+   * after it are not in the fork. A turn id comes from an earlier result's `turnId`. A
+   * provider that cannot find the turn fails; it never forks the whole session instead.
+   */
+  forkAtTurnId?: string;
+  /**
    * In-process tools the model may call this turn. Defined once by the caller
    * (e.g. core's chat operation tools) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
@@ -423,13 +430,14 @@ export interface SendQueryOptions extends AgentRequestOptions {
   /** Called once per call, when the provider's processes start. Host-only. */
   onProcesses?: (processes: TurnProcesses) => void;
   /**
-   * Engine-written texts to deliver, in order, as user messages into this call's live
-   * session while its turn runs, without interrupting it. The engine passes it only to
-   * a provider that declares `turnMessages`. The provider stops reading when its turn
-   * ends, and reports a text its runtime refuses as a `warning` with code
-   * `TURN_MESSAGE_REFUSED_WARNING_CODE`.
+   * Texts from the engine or from an operator, to deliver in order as user messages into
+   * this call's live session while its turn runs, without interrupting it. The engine
+   * passes it only to a provider that declares `turnMessages`. The provider calls each
+   * message's `delivered` once its runtime has the text, or `refused` with the runtime's
+   * error, and stops reading when its turn ends. A message it reports neither for is
+   * recorded as not delivered.
    */
-  turnMessages?: AsyncIterable<string>;
+  turnMessages?: AsyncIterable<TurnMessage>;
   /** Raw YAML node config — provider translates internally to SDK-specific options. */
   nodeConfig?: NodeConfig;
   /** Per-provider defaults from .archon/config.yaml assistants section. */

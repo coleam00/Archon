@@ -78,7 +78,7 @@ export async function writeDryRunInvocationListings(
 /**
  * The same observation a live run hands a node: every graph node starts pending, recorded
  * outcomes replace their entry, and the invocation that reads the listing is running, as is
- * each loop group around it. Without the pending entries a predicate over
+ * each loop around it. Without the pending entries a predicate over
  * `$NODE_OUTCOMES_FILE` takes a different route in a fixture than it does live.
  */
 function dryRunNodeOutcomes(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
@@ -108,11 +108,11 @@ function* recordedOutcomes(list: OutcomeList): Generator<RecordedOutcome> {
   }
 }
 
-/** The loop groups around node `nodeId`, outermost first, then the node itself. */
+/** The loops around node `nodeId`, outermost first, then the node itself. */
 function runningInvocations(ctx: DryRunContext, nodeId: string): NodeOutcome[] {
-  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].map((_, depth, ids) => ({
+  return [...ctx.loopPath.map(frame => frame.groupId), nodeId].map((_, depth, ids) => ({
     node_id: ids.slice(0, depth + 1).join('.'),
     state: 'running',
-    ...(depth > 0 ? { loop_group_path: ctx.loopGroupPath.slice(0, depth) } : {}),
+    ...(depth > 0 ? { loop_group_path: ctx.loopPath.slice(0, depth) } : {}),
   }));
 }

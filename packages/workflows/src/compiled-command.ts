@@ -6,10 +6,11 @@ import type {
   TriggerRule,
   WorkflowBase,
 } from './schemas';
-import { isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isIncludeDirective, isLoopNode } from './schemas';
 import { LOOP_PREV_OUTPUT_REF_SOURCE, OUTPUT_REF_SOURCE, type JsonValue } from './output-ref';
 import type { BoundaryProvenance } from './schemas/node-state';
 import type { WorkflowPack } from './schemas/pack-settings';
+import type { OpenSetting } from './pack-setting-value';
 import type { AskDeclaration } from './schemas/ask-option';
 
 const ENGINE_METADATA = Symbol('archon.engine-metadata');
@@ -259,6 +260,13 @@ interface ComposedBlockBoundaryBase {
   dependsOn: string[];
   entryTriggerRules: [TriggerRule, ...TriggerRule[]];
   when?: string;
+  /**
+   * The values this include gives to settings of the block's pack that were not known at load.
+   * Each node checks them before it runs, and an outer include that makes one known checks it
+   * then. They hold refs: both rewrite passes visit them through the template walker. Absent on
+   * a loop body, whose loop was checked before it, in the scope the refs are written for.
+   */
+  settings?: Record<string, OpenSetting>;
 }
 
 export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
@@ -283,7 +291,7 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *  - `origin` — the authoring workflow's name. Write-once (innermost wins), so a
  *    node nested three files deep still names the file that declared it.
  *  - `nodeId` — the node's id as written in `origin`, before any include prefixed it.
- *    Write-once like `origin`. A loop_group body node records its own id.
+ *    Write-once like `origin`. A loop body node records its own id.
  *  - `includes` — the include node ids that brought this node in, as each includer
  *    wrote them, outermost first. Cumulative like `boundaries`: each outer level
  *    prepends its own.
@@ -367,7 +375,7 @@ export function setSessionArgument(node: object, argument: SessionArgument | und
   setEngineMetadata(node, 'sessionArgument', argument);
 }
 
-/** `structuredClone` a node together with its engine metadata, including on loop_group
+/** `structuredClone` a node together with its engine metadata, including on loop
  * body nodes. */
 export function cloneNodeWithEngineMetadata<T extends AuthoredNode>(node: T): T {
   const clone = structuredClone(node);
@@ -389,9 +397,9 @@ function copyEngineMetadata(source: AuthoredNode, target: AuthoredNode): void {
     }
     (target as NodeWithEngineMetadata)[ENGINE_METADATA] = copy;
   }
-  if (isLoopGroupNode(source) && isLoopGroupNode(target)) {
-    for (const [index, sourceChild] of source.loop_group.nodes.entries()) {
-      const targetChild = target.loop_group.nodes[index];
+  if (isLoopNode(source) && isLoopNode(target)) {
+    for (const [index, sourceChild] of source.loop.nodes.entries()) {
+      const targetChild = target.loop.nodes[index];
       if (targetChild !== undefined) copyEngineMetadata(sourceChild, targetChild);
     }
   }

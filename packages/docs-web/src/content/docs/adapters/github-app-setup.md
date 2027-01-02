@@ -62,13 +62,19 @@ Restart `archon serve`, then check:
 archon doctor        # the key and the id fit together
 ```
 
-This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. `archon forge` in your own shell does not test the App: it uses your `gh` login. For comments, continue with [how to use the bot](/adapters/github/).
+This is checked locally only. The first run on a repository asks GitHub for a token, and fails if the App is not installed there. To test that now, in your own shell:
+
+```bash
+archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"operations":["pr.view"]}'
+```
+
+The answer names the App as `credentialSource`, or says that it is not installed there. With a `gh` login for the host, the check tests that login instead. For comments, continue with [how to use the bot](/adapters/github/).
 
 If you had webhooks per repository from a token setup, you can remove them. While both exist, the bot still answers once.
 
 ## What works without a `gh` login
 
-Runs always use the App, and so does a chat with a project. Outside them, event sources, waits for checks and reviews, the item tracker and the console's reads use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed.
+Runs always use the App, and so does a chat with a project. Outside them, event sources, waits for checks and reviews, the item tracker, the console's reads and `archon forge check` use it too, when the machine has no `gh` login for that host. No timer and no stored token are needed. Every other `archon forge` operation in your own shell still needs a login.
 
 - **A `gh` login wins, even an expired one.** Archon does not switch to the App: each read fails, often with only `HTTP 401`. To use the App, log out with `gh auth logout` as the user Archon runs as.
 - **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the App here too.** Delete both lines from the env file. An older `.env.example` had them.
@@ -89,7 +95,8 @@ githubApp:
 ```
 
 - **A folder project has no repository of its own, so without an entry it gets nothing.** `archon project list` shows its key.
-- For a repository of another owner, `git` works but `gh` does not: `gh` holds one token, for the project's own owner.
+- **In a folder project, only `git` works as the App.** `gh` and `archon forge` use the `gh` login of the user Archon runs as, with that login's reach, and fail when there is none.
+- In a repository project, `git` and `archon forge` work for a listed repository of another owner, but `gh` does not: `gh` holds one token, for the project's own owner. `archon forge` is refused on a repository that is not listed, a public one too.
 - A repository cannot widen its own reach. The setting counts only in the install's file.
 - The App must be installed on every listed repository of the project's own owner. Otherwise the run stops before its first node, and a chat answers with the error.
 - **In chat, the access ends with the reply.** A process the assistant left running gets no new token.
@@ -98,10 +105,14 @@ githubApp:
 
 ## Long runs, and your own shell
 
-In a run that works as the App, `git`, `gh` and `archon forge` ask Archon for a fresh token at each call, so it may take longer than an hour. In two places only `git` does, and `gh` and `archon forge` fail once the token from the run's start has expired. That can be after an hour or after a few minutes, because Archon reuses a token until shortly before it ends:
+In a repository project's run that works as the App, `git` and `archon forge` ask Archon for a fresh token at each call, on every system and in every agent's shell, so the run may take longer than an hour. `gh` does too, except in two places:
 
-- **In the shell of a Codex agent.** Let a bash or script node do that step.
-- **On Windows, in every node.** Nothing in the run works around it. When such a step fails, resume the run: it then gets a token again.
+- **in the shell of a Codex agent**
+- **on Windows, in every node**
+
+There `gh` fails once the token from the run's start has expired. That can be after an hour or after a few minutes, because Archon reuses a token until shortly before it ends. Use `archon forge` there instead. For something only `gh` can do, resume the run: it then gets a token again.
+
+In a folder project's run only `git` gets these tokens, [as above](#what-a-token-reaches).
 
 A run that works with a person's connected account keeps that person's token from its start, on every system. If it expires, resume the run. If that does not help, the person connects the account again first.
 

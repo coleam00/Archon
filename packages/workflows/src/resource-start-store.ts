@@ -1,4 +1,3 @@
-import { tellOperator } from '@archon/paths/operator-warning';
 import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
@@ -13,19 +12,17 @@ import type { IStartsWithoutRunStore } from './store/starts-without-run';
 export type * from './store/starts-without-run';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
-import { checkoutHolder, type CheckoutHolders, type ReusableCheckout } from './checkout-keys';
+import type { CheckoutHolders, ReusableCheckout } from './checkout-keys';
 export {
   checkoutKeys,
   heldCheckouts,
   type CheckoutHolders,
   type ReusableCheckout,
 } from './checkout-keys';
-import { createLogger, type ProjectStorageIdentity } from '@archon/paths';
-import { AdmissionMetadataError, readAdmissionCheckoutGuard } from './schemas/resource-start';
+import type { ProjectStorageIdentity } from '@archon/paths';
 import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
-import { readStartProviders } from './schemas/prepared-launch';
-import { usageLimitHolder, type UsageLimits } from './provider-usage-limits';
+import type { UsageLimits } from './provider-usage-limits';
 import type { PreparationRetry } from './schemas/preparation-retry';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
@@ -62,7 +59,6 @@ import {
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
 import type { ResumeClaimCursor, ResumeRefusedState } from './store';
-import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
 import type { IStartAcceptanceStore } from './schemas/start-acceptance';
 import type { IStartGrantStore } from './schemas/start-grant';
@@ -226,9 +222,10 @@ export interface SkippedItemStart {
 export type { HeldStart } from './schemas/hold';
 
 /**
- * A binding start refused for a stored reason (`refusal`) that no stop shows. `codebase` is the project
- * recorded with it or its checkout's or, failing both, its causing run's; `item` is its key's
- * there. `laterRun`: a run on the item since, which did not answer a `standsAlone` one.
+ * A binding start refused for a stored reason (`refusal`) that still stands. `codebase` is the
+ * project recorded with it or its checkout's or, failing both, its causing run's; `item` is its
+ * key's there. `withdrawable`: `archon start withdraw` takes it, as its item went on or is done
+ * beside it, or it is on no item.
  */
 export interface RefusedStart {
   startId: string | null;
@@ -247,7 +244,7 @@ export interface RefusedStart {
   /** A timer made it, so its rule's next start replaces it; an event did, so only its retry answers it. */
   timer: boolean;
   standsAlone: boolean;
-  laterRun: string | null;
+  withdrawable: boolean;
   /** `archon start retry` can start it again: `refusalRetryable`. */
   retryable: boolean;
   codebase: (ProjectStorageIdentity & { id: string }) | null;
@@ -456,6 +453,8 @@ export interface QueuedStart {
   launch: PreparedWorkflowLaunch;
   /** The item the start names; null for a start on no item. */
   itemId: string | null;
+  /** Its rank in the queue, as its store read it (`queueRankNumber`): lower goes first. */
+  rank: number;
 }
 
 /**
@@ -468,8 +467,7 @@ export interface ResourceSlotOccupancy {
   holders: readonly { id: string }[];
   waiters: readonly CapacityWaiter[];
   /**
-   * Valid prefix of queued start requests in queue order: starts on an item with priority
-   * first, then ordinary ones, each group oldest first.
+   * Valid prefix of queued start requests in queue order: by `rank`, then oldest first.
    */
   queue: readonly QueuedStart[];
   /** Damage at the next queue position prevents admitting successors. */
@@ -485,70 +483,17 @@ export interface ResourceSlotOccupancy {
    * starts of one workflow on one item can name different resources.
    */
   heldItems: ReadonlyMap<string, string>;
-  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
-  priorityItems: ReadonlySet<string>;
   /**
    * The live usage limits across the install (`liveUsageLimits`), with the credential choices
    * read in the same transaction: a start that would spend a limited credential waits for its
    * reset (`usageLimitHolder`).
    */
   usageLimits: UsageLimits;
-}
-
-/** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
-export function hasPriority(
-  slot: Pick<ResourceSlotOccupancy, 'priorityItems'>,
-  itemId: string | null
-): boolean {
-  return itemId !== null && slot.priorityItems.has(itemId);
-}
-
-/** The run that holds the start's item for its workflow, other than the start's own run. */
-export function queuedItemHolder(
-  held: ReadonlyMap<string, string>,
-  start: Pick<QueuedStart, 'launch' | 'itemId'>
-): string | undefined {
-  return itemHolder(held, {
-    runId: start.launch.run.id,
-    workflow: start.launch.run.workflow_name,
-    itemId: start.itemId,
-  });
-}
-
-/** The queued starts whose checkout guard and providers read; a corrupt one is reported. */
-export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
-  return slot.queue.filter(start => {
-    try {
-      readAdmissionCheckoutGuard(start.launch);
-      readStartProviders(start.launch);
-      return true;
-    } catch (error) {
-      if (!(error instanceof AdmissionMetadataError)) throw error;
-      // Keep the corrupt request inspectable and withdrawable, without letting it
-      // stall valid work. Never infer an admission fact from malformed persisted data.
-      createLogger('resource-start').error(
-        { err: error, requestId: start.id },
-        'resource_start.invalid_queued_admission_metadata'
-      );
-      tellOperator(`Queued start ${start.id} does not start: ${error.message}`);
-      return false;
-    }
-  });
-}
-
-/**
- * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds, or whose credential waits for a usage limit, keeps its place and is passed over
- * until that frees, so FIFO holds per checkout, per item and per limited credential, and the slot goes to
- * the next request that can run.
- */
-export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
-  return validQueuedStarts(slot).filter(
-    start =>
-      checkoutHolder(slot, start.launch) === undefined &&
-      queuedItemHolder(slot.heldItems, start) === undefined &&
-      usageLimitHolder(slot.usageLimits, start.launch) === undefined
-  );
+  /**
+   * The resource's items limit and the items in work there, oldest first, each with its newest
+   * run on the resource. Absent without a limit, and in a store that keeps no items.
+   */
+  itemsInWork?: { limit: number; items: ReadonlyMap<string, string> };
 }
 
 /**
@@ -615,9 +560,8 @@ export interface IResourceStartStore
    */
   listPreparingStarts(itemKey?: string): Promise<PreparingStart[]>;
   /**
-   * The refused starts listed on their own item (`RefusedStart`) that still stop it, as the SQL
-   * store's `refusalStanding` decides. One a run on its own item caused is that run's stop
-   * while that stop is listed, unless the binding itself cannot start. A store
+   * The refused starts (`RefusedStart`) that still stand on their item, as the SQL store's
+   * `refusalStanding` decides, those a stop records included. A store
    * without items has none. One on no item is listed as `listStoredRefusedStarts` decides. With
    * `itemKey`, those naming it, in any project.
    */
@@ -633,7 +577,8 @@ export interface IResourceStartStore
    * Admit an existing pending run that no binding started onto `resource` now, or return
    * what blocks it. `capacity` is the number this start declares, if any: the start is checked
    * against it, or without one against the slot's recorded number; it is never recorded, and
-   * the install config's number wins over both. A refusal records nothing,
+   * the install config's number wins over both. What blocks it for no run to end is thrown
+   * (`StartHeldError`, `RunLimitError`, `ItemsLimitError`). A refusal records nothing,
    * so the caller waits by trying again and never holds a queue position a dead process
    * could strand. A run that already has an admitted request holds its slot: the result
    * is `null` and nothing changes.

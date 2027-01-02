@@ -38,7 +38,7 @@ All five fields are required, and no others are allowed, except the `name` [belo
 
 `artifacts` names the files of this run that the operator should read, each as an [artifact pointer](/guides/results/#return-a-large-file). The console opens them beside the answer buttons, and every other surface lists them. A question that pauses a run can [name files too](/guides/waits/#name-the-files-to-read).
 
-Do not write an option with the id `other`: Archon adds that answer itself. A question that breaks a rule on this page fails the node that wrote it, and none opens. An agent on Codex or Pi is [asked to correct it](/guides/results/#what-happens-when-the-output-does-not-fit) first.
+Do not write an option with the id `other`: Archon adds that answer itself. A question that breaks a rule on this page fails the node that wrote it, and none opens. The agent is [asked to correct it](/guides/results/#what-happens-when-the-output-does-not-fit) first.
 
 ```bash
 archon workflow attention

@@ -163,21 +163,11 @@ describe('webhook source plugin host', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test('does not persist unauthenticated or unknown-user receipts', async () => {
+  test('does not persist unauthenticated receipts', async () => {
     const unauthenticated = await fixture({ status: 'rejected', reason: 'unauthenticated' });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const first = await loadTestSourceHost(
-      unauthenticated.directory,
-      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
-    );
-    expect(await first.receive('source-1', delivery())).toBe('unauthenticated');
-
-    const unknownUser = await fixture({ status: 'received', acceptance: acceptance() });
-    const second = await loadTestSourceHost(
-      unknownUser.directory,
-      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
-    );
-    await expect(second.receive('source-1', delivery())).rejects.toThrow('unknown run-as user');
+    const host = await loadTestSourceHost(unauthenticated.directory, deps({ acceptReceipt }));
+    expect(await host.receive('source-1', delivery())).toBe('unauthenticated');
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 

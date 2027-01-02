@@ -9,7 +9,7 @@ import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource
 import { getDatabase } from './connection';
 import { toIsoTimestamp } from './timestamps';
 import {
-  PRIORITY_ITEMS_CTE,
+  queueRankCtes,
   queuedAheadSql,
   queueOrderSql,
   queueRankSql,
@@ -56,7 +56,7 @@ export async function unreadableQueued(
     queue_rank: number | string;
     behind: number | string;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key, r.host_id, r.item_id, r.launch, r.created_at, r.queue_position,
             ${queueRankSql('r')} AS queue_rank,
             (SELECT COUNT(*) FROM remote_agent_resource_start_requests q

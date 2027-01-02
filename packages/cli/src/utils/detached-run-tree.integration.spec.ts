@@ -217,7 +217,7 @@ function stubOwner(pid: number, windowsJob?: string): Server {
  * ready. Its fixture directory's name is on the command line of every process in its tree.
  */
 async function startWindowsRunOwner(
-  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-answer'
+  mode: 'orphan' | 'orphan-exit' | 'trigger-exit' | 'spawner' | 'nested' | 'nested-answer' | 'agent'
 ): Promise<{
   runId: string;
   dir: string;
@@ -647,6 +647,39 @@ describe('detached run tree stop', () => {
       RACING_STOP_TEST_TIMEOUT_MS
     );
   }
+
+  windowsOnly(
+    'ends what a Windows agent left with its turn, but not a run it started',
+    async () => {
+      // The host of an agent's turn ends the agent's job with it. The host here owns no run, as
+      // a server does not, so only the broker it starts for the agent takes the run out.
+
+      const { dir, marker } = await startWindowsRunOwner('agent');
+      let childOwnerPid: number | undefined;
+      await withFixtureCleanup(
+        async () => {
+          // Ready was written after the turn ended.
+          const host = Number(readFileSync(join(dir, 'ready'), 'utf8'));
+          const childRunId = readFileSync(join(dir, 'child-run-id'), 'utf8');
+          await waitFor(() => existsSync(join(dir, 'child-ready')), NESTED_LAUNCH_DEADLINE_MS);
+          const childPid = Number(readFileSync(join(dir, 'child-ready'), 'utf8'));
+          expect(await windowsProcessesNaming(marker)).toContain(childPid);
+
+          const child = await requestDetachedRunStop(childRunId);
+          childOwnerPid = child.pid;
+          await child.stop();
+          childOwnerPid = undefined;
+          expect(await windowsProcessesNaming(marker)).toEqual([host]);
+        },
+        async () => {
+          if (childOwnerPid !== undefined && !processHasExited(childOwnerPid))
+            process.kill(childOwnerPid);
+          return killWindowsProcessesNaming(marker);
+        }
+      );
+    },
+    RACING_STOP_TEST_TIMEOUT_MS
+  );
 
   windowsOnly(
     'refuses a Windows owner that reported no job object, killing nothing',

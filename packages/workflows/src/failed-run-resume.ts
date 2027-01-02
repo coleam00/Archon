@@ -4,6 +4,7 @@
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { capturedWorkflowLoadError } from './captured-workflow-load';
@@ -59,10 +60,11 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 }
 
 /**
- * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
+ * The limit a plain resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
  * A run budget refuses on every pass, an unknown cost included. A loop that ran out of rounds
- * starts no other one, also inside another loop, whose round runs again up to it.
+ * starts no other one, also inside another loop, whose round runs again up to it,
+ * unless the resume does a step before it again (`planRerun`).
  */
 function usedUpLimit(
   run: WorkflowRun,
@@ -71,7 +73,7 @@ function usedUpLimit(
   if (readRunStopReason(run.metadata)?.reason === 'budget_refused') return 'budget_refused';
   const outOfRounds = nodeFailures(run, events).some(
     ({ data, metadata }) =>
-      metadata.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
+      metadata.node.kind === STORED_LOOP_KIND && data.failure_kind === 'max_iterations'
   );
   return outOfRounds ? 'max_iterations' : undefined;
 }

@@ -29,7 +29,7 @@ import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
-import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
+import { itemOpenWaitSchema } from '@archon/workflows/item-read';
 import { subRunSchema } from '@archon/workflows/sub-runs';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
@@ -242,6 +242,14 @@ export const workflowEventSchema = workflowEventRowSchema
       description:
         "What `data.cost_usd` measures, by the engine's rule: `own` is the node's own spend; `total` restates spend other rows of the run carry. Present only on rows with a `cost_usd`.",
     }),
+    rerun_text: z.string().optional().openapi({
+      description:
+        'An operator request to do finished steps again, in one line: the steps, who asked, through which surface, when and why. For display: `data` holds the fields. Present only on `workflow_rerun_requested` rows.',
+    }),
+    operator_message: z.string().optional().openapi({
+      description:
+        "An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row.",
+    }),
   })
   .openapi('WorkflowEvent');
 
@@ -350,7 +358,7 @@ export const workflowRunDetailSchema = z
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:
-          'Each round of each loop_group the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
+          'Each round of each loop the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
       }),
       known_paths: z
         .array(
@@ -500,16 +508,6 @@ export const attentionQueueCountsResponseSchema = z
   })
   .openapi('AttentionQueueCountsResponse');
 
-/**
- * GET /api/items query. `project` names the project as the attention queue's `project`
- * does: a project id, a project name or a project key. `key` is a query parameter
- * rather than a path segment because an item key is free text and may hold `/`.
- */
-export const itemReadQuerySchema = z.object({
-  project: z.string().min(1),
-  key: z.string().min(1),
-});
-
 /** GET /api/packs/{pack}/graph response: the pack's stages and run-ended arrows. */
 export const packGraphResponseSchema = packGraphSchema.meta({ id: 'PackGraph' });
 
@@ -518,11 +516,8 @@ export const workflowRunGraphResponseSchema = z
   .object({ nodes: z.array(packGraphNodeSchema) })
   .openapi('WorkflowRunGraph');
 
-/** GET /api/items response: the item, its runs, open questions and answers. */
-export const itemReadResponseSchema = itemReadSchema.meta({ id: 'ItemRead' });
-
 /**
- * GET /api/items/window query: the project as for GET /api/items, and either a window
+ * GET /api/items/window query: the project by id, name or key, and either a window
  * (`since`, `until` in `archon metrics` syntax) or the `after` cursor a page returned.
  */
 export const itemWindowQuerySchema = z.object({

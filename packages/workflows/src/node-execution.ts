@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { randomUUID } from 'node:crypto';
 import type { ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { DagNode } from './schemas/dag-node';
@@ -82,7 +83,7 @@ function defaultNodeAccounting(node: NodeDescriptor): NodeExecutionRecord['accou
   switch (node.kind) {
     case 'compose_fan_out_instance':
       return 'instance';
-    case 'loop_group':
+    case STORED_LOOP_KIND:
     case 'compose_fan_out':
       return 'aggregate';
     default:
@@ -151,6 +152,7 @@ export function startNodeExecution(input: {
         : hasProvider
           ? { sessionOrigin: 'fresh' as const }
           : {}),
+      ...(caps !== undefined ? { takesMessages: caps.turnMessages === true } : {}),
     },
     timing: { startedAt: now },
     spend: {
@@ -182,7 +184,7 @@ function maskedFailure(
   const masked = { ...failed, error: maskFailureText(failed.error) };
   if (providerFailure === undefined) return masked;
   const evidence = maskFailureText(providerFailure.evidence);
-  // A group forwards the failure of one of its nodes as the same object, and its sampled
+  // A loop forwards the failure of one of its nodes as the same object, and its sampled
   // resume deadline is found by that object, so only a changed text makes a new one.
   return evidence === providerFailure.evidence
     ? masked

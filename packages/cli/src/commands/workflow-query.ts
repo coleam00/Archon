@@ -1,14 +1,5 @@
 import type { CliReaders } from '../utils/command-host';
-import {
-  attentionQueueSource,
-  projectRefForCodebase,
-} from '@archon/core/operations/attention-queue';
-import { readItem, readItemOfRun } from '@archon/workflows/item-read';
-import { itemReadLines } from './workflow-item-text';
-import { attentionItemLines } from './workflow-attention-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
-import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
-import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
   describeHold,
   describeHolds,
@@ -57,7 +48,6 @@ import {
   writeStatusJson,
   type ActiveRuns,
 } from './workflow-status';
-import { findRunsCodebase } from './workflow-item-runs';
 
 /** Show active workflow runs for the current project, or every project with `--all`. */
 export async function workflowStatusCommand(
@@ -328,91 +318,4 @@ export async function workflowLogsCommand(
     await writeStderr(`Failed to read workflow transcript: ${err.message}\n`);
     return 1;
   }
-}
-
-/**
- * `workflow runs --item <key>` and `--item-of <run-id>`: the item reads beside the list, which is
- * the `runList` operation.
- */
-export async function workflowRunsCommand(
-  host: CliReaders,
-  cwd: string,
-  opts: { json?: boolean } & ({ item: string } | { itemOf: string })
-): Promise<PlainExit> {
-  return 'item' in opts
-    ? await readItemCommand(host, cwd, opts.item, opts.json)
-    : await readItemOfRunCommand(host, opts.itemOf, opts.json);
-}
-
-/** `workflow runs --item`: one item's runs, open questions and answers (`readItem`), oldest first. */
-async function readItemCommand(
-  host: CliReaders,
-  cwd: string,
-  item: string,
-  json?: boolean
-): Promise<PlainExit> {
-  const codebase = await findRunsCodebase(host, cwd);
-  if (codebase instanceof Error) throw codebase;
-  if (!codebase) throw new Error('--item reads an item in one registered project.');
-  const project = projectRefForCodebase(codebase);
-  const read = await readItem(
-    attentionQueueSource(host.deps.store, host.records.isolation),
-    project.key,
-    item
-  );
-  if (read === null) {
-    // Nothing has written the item; a start refused before it was accepted may have been for it.
-    const refusedStarts = (await refusedStartItems(host.deps.store, item)).filter(
-      start => start.project?.codebaseId === codebase.id
-    );
-    const message =
-      refusedStarts.length === 0
-        ? `No item '${item}' in project ${project.name}.`
-        : `No item '${item}' in project ${project.name}: no accepted start has named it. Refused starts for it:\n${refusedStarts
-            .map(start => attentionItemLines(start, 'brief').join('\n'))
-            .join('\n')}`;
-    throw refused(
-      'workflow runs',
-      { code: 'unknown_item', message },
-      { beside: { item, refused: refusedStarts }, text: message }
-    );
-  }
-  if (json) {
-    await writeJsonLine(read);
-    return 0;
-  }
-  const served = await drainedHosts(host.deps.store);
-  console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
-  return 0;
-}
-
-/**
- * `workflow runs --item-of`: the item a run belongs to (`readItemOfRun`), the host command behind the
- * `archon:script` `item()` export. A run with no item is refused as `no_item`, like an unknown
- * run.
- */
-async function readItemOfRunCommand(
-  host: CliReaders,
-  runId: string,
-  json?: boolean
-): Promise<PlainExit> {
-  const read = await readItemOfRun(
-    attentionQueueSource(host.deps.store, host.records.isolation),
-    runId
-  );
-  if (read === null) {
-    const message = `Run ${runId} is not on an item, or this store does not know it.`;
-    throw refused(
-      'workflow runs',
-      { code: 'no_item', message },
-      { beside: { run: runId }, text: message }
-    );
-  }
-  if (json) {
-    await writeJsonLine(read);
-    return 0;
-  }
-  const served = await drainedHosts(host.deps.store);
-  console.log(`\n${itemReadLines(read, served).join('\n')}\n`);
-  return 0;
 }

@@ -8,9 +8,9 @@ import {
 import {
   type AgentNode,
   type DagNode,
-  type LoopGroupNode,
+  type LoopNode,
   type ResolvedWorkflow,
-  isLoopGroupNode,
+  isLoopNode,
   isNodeContextResume,
   isOutputFormatEnforced,
   loopSessionNode,
@@ -22,7 +22,7 @@ import {
   type NodeModelResolution,
   type WorkflowModelScope,
   assistantModelDefaults,
-  loopGroupBodyModelScope,
+  loopBodyModelScope,
   resolveNodeModel,
   resolveNodeModelScope,
 } from '../node-model-resolution';
@@ -41,15 +41,15 @@ export { providerInvocation, type ProviderInvocation };
 /** One node that can reach a provider, and what resolving its provider gave. */
 export interface ProviderInvokingNode {
   /** The node: an agent or a loop. */
-  node: AgentNode | LoopGroupNode;
+  node: AgentNode | LoopNode;
   /**
    * The `persist_sessions` default the node runs with: the workflow's at top level and
-   * in a composed fan-out body, false inside a loop_group body, which the executor runs
+   * in a composed fan-out body, false inside a loop body, which the executor runs
    * without it.
    */
   persistSessionsDefault: boolean;
   /**
-   * The run's own resolution of `node`; a group's body inherits its scope. Only a group
+   * The run's own resolution of `node`; a loop's body inherits its scope. Only a loop
    * resolves without a provider: any other node then fails with `NoDefaultProviderError`.
    */
   resolved:
@@ -64,7 +64,7 @@ export interface ProviderWalkStart {
   aiProfile: ResolvedAiProfile | undefined;
   /**
    * Given, a node whose provider is not installed fails to resolve, as a run refuses it. A
-   * group is exempt: it calls no provider itself.
+   * loop is exempt: it calls no provider itself.
    */
   providers?: ProviderRegistry;
   /** The workflow-level `persist_sessions` default. */
@@ -73,9 +73,9 @@ export interface ProviderWalkStart {
 
 /**
  * Walk every node that can invoke a provider, as {@link providerInvocation} classifies
- * it, resolving each with the chain the run dispatches with. A loop_group body inherits
- * the group's resolved provider, model and preset, as `executeLoopGroupNode` gives it,
- * and no `persist_sessions` default; a group that fails to resolve leaves its body on
+ * it, resolving each with the chain the run dispatches with. A loop body inherits
+ * the loop's resolved provider, model and preset, as `executeLoopNode` gives it,
+ * and no `persist_sessions` default; a loop that fails to resolve leaves its body on
  * the enclosing scope. A composed fan-out body runs in the fan-out's own scope, as each
  * instance does. Resolution failures are handed to `visit`, not thrown, so a caller
  * that reports every problem can keep walking.
@@ -93,14 +93,14 @@ export function walkProviderInvokingNodes(
       walkProviderInvokingNodes(invocation.body, start, visit);
       continue;
     }
-    const resolved = resolveInvoked(invocation.node, invocation.kind === 'group', start);
+    const resolved = resolveInvoked(invocation.node, invocation.kind === 'loop', start);
     visit({ node: invocation.node, resolved, persistSessionsDefault: persistSessions });
-    if (invocation.kind !== 'group') continue;
+    if (invocation.kind !== 'loop') continue;
     walkProviderInvokingNodes(
-      invocation.node.loop_group.nodes,
+      invocation.node.loop.nodes,
       {
         ...start,
-        scope: resolved.ok ? loopGroupBodyModelScope(scope, resolved.resolution) : scope,
+        scope: resolved.ok ? loopBodyModelScope(scope, resolved.resolution) : scope,
         persistSessions: false,
       },
       visit
@@ -136,19 +136,19 @@ export function walkRunProviderNodes(
   walkProviderInvokingNodes(nodes, start, ({ node, resolved }) => {
     if (!resolved.ok) throw resolved.error;
     const { provider } = resolved.resolution;
-    // A group calls no provider itself, and only a group resolves without one.
-    if (node.kind === 'loop_group' || provider === undefined) return;
+    // A loop calls no provider itself, and only a loop resolves without one.
+    if (isLoopNode(node) || provider === undefined) return;
     visit(node, { ...resolved.resolution, provider });
   });
 }
 
 function resolveInvoked(
   invoked: DagNode,
-  isGroup: boolean,
+  isLoop: boolean,
   { scope, assistantModels, aiProfile, providers }: ProviderWalkStart
 ): ProviderInvokingNode['resolved'] {
   try {
-    if (isGroup) {
+    if (isLoop) {
       const resolution = resolveNodeModelScope(invoked, scope, assistantModels, aiProfile);
       return { ok: true, resolution };
     }
@@ -166,7 +166,7 @@ export type RunModelStart = Pick<ProviderWalkStart, 'scope' | 'assistantModels' 
 /**
  * Visit every provider-invoking node with its resolved provider, throwing as the run
  * would: on a model ref that does not resolve, and on a node with no provider at all.
- * A loop_group without one is skipped; its body nodes then fail on their own.
+ * A loop without one is skipped; its body nodes then fail on their own.
  * Unknown providers are passed through — the caller decides how to handle them.
  */
 export function visitProviderInvokingNodes(
@@ -183,7 +183,7 @@ export function visitProviderInvokingNodes(
 
 /**
  * Collect providers used by AI nodes that CANNOT run inside a container
- * (`capabilities.containerExec === false`), recursing loop_group bodies. bash/
+ * (`capabilities.containerExec === false`), recursing loop bodies. bash/
  * script/cancel nodes are deterministic (they exec via `docker exec` directly,
  * no provider) and are skipped. Unknown providers are
  * skipped here — they fail later with a clearer "unknown provider" error.
@@ -242,7 +242,7 @@ export type StrictSchemaViolation = PreparedStrictSchemaIssue & {
 /**
  * Collect output_format schema violations for providers that enforce the OpenAI
  * strict-mode object-schema rules (`requiresAllPropertiesRequired`). Walks every
- * provider-invoking node (including loop_group bodies) and reports every object
+ * provider-invoking node (including loop bodies) and reports every object
  * schema node that omits properties or does not list every property in required
  * after preparation. Unsupported conversions are also reported.
  *
@@ -258,7 +258,7 @@ export function collectStrictSchemaViolations(
   const violations: StrictSchemaViolation[] = [];
   visitProviderInvokingNodes(nodes, start, (node, provider) => {
     if (!providers.get(provider)?.capabilities.requiresAllPropertiesRequired) return;
-    // Only nodes whose output_format is enforced by the engine — gate/loop_group
+    // Only nodes whose output_format is enforced by the engine — gate/loop
     // schemas are inert even when present, so their issues cost nothing.
     if (!isOutputFormatEnforced(node)) return;
     if (node.output_format === undefined) return;
@@ -300,7 +300,7 @@ export interface NamedResumeProviders {
 }
 
 /**
- * Every `context.resume` consumer, paired with the source its scope names. A loop_group
+ * Every `context.resume` consumer, paired with the source its scope names. A loop
  * body and a composed fan-out body each extend their enclosing scope; sibling bodies may
  * reuse an id, so each pairs within its own.
  */
@@ -335,22 +335,22 @@ function collectResumePairs(
 
 /** The party whose provider a source's session is on; none for a loop that leaves no session. */
 function sessionParty(source: ResumeParty | undefined): ResumeParty | undefined {
-  if (source === undefined || !isLoopGroupNode(source.node)) return source;
+  if (source === undefined || !isLoopNode(source.node)) return source;
   const node = loopSessionNode(source.node);
   return node && { ...source, node };
 }
 
-/** The nodes a group or composed fan-out runs in its own scope. */
+/** The nodes a loop or composed fan-out runs in its own scope. */
 function resumeScopeBody(node: DagNode): readonly DagNode[] | undefined {
   const invocation = providerInvocation(node);
-  if (invocation.kind === 'group') return invocation.node.loop_group.nodes;
+  if (invocation.kind === 'loop') return invocation.node.loop.nodes;
   if (invocation.kind === 'composed') return invocation.body;
   return undefined;
 }
 
 /**
  * Judge every named resume with {@link namedResumeProblem} on the providers the caller
- * resolves, so a tier or `@alias` counts. One pair per consumer covers any chain or group
+ * resolves, so a tier or `@alias` counts. One pair per consumer covers any chain or loop
  * export: every resumer of a source forks a session whose provider was checked against
  * that source's, so each consumer meets the source's provider at dispatch. A mismatch is
  * reported only when the consumer's provider is none of the source's possible ones; with
@@ -394,7 +394,7 @@ function runStartResumeProviders(
     source: ({ source, sourceId }) => {
       if (source === undefined) return [];
       const fate = continuation?.plan.get(source.root.id) ?? 'run';
-      // A body node's session lives under its group's export key, not its own id.
+      // A body node's session lives under its loop's export key, not its own id.
       const recorded =
         fate !== 'run' && source.root.id === sourceId
           ? continuation?.nodeSessionHandles.get(sourceId)?.provider

@@ -9,11 +9,13 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { RESTART_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { listStoppedItemRuns } from './item-stops';
 import { listTrackerCandidateRuns, listTrackerResultsOwed } from './item-tracker';
-import { laterWorkOn } from './replaced-starts';
+import { answeredBy, type RefusedStartRow } from './replaced-starts';
 import { listNotifiedTerminalRuns, settleNotifiedRuns } from './push-notice-runs';
+import { listQueuedStartsOffHosts } from './undrained-queue';
 
 const originalArchonHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -98,11 +100,42 @@ test.each([
   expect(plan).not.toMatch(READS_HISTORY);
 });
 
-test('later work on a refused start finds each receipt by its key', async () => {
+test('the queue order finds the items of queued starts by resource, not among every start', async () => {
+  const plan = await planOf(() => listQueuedStartsOffHosts([]));
+  expect(plan).toMatch(
+    /^SEARCH queued USING INDEX idx_resource_start_queue \(resource_key=\? AND status=\?\)/m
+  );
+});
+
+test.each([
+  ['a refused start', 0],
+  ['one an older binary recorded', null],
+])('the run that answers %s finds each receipt by its key', async (_name, item_ends_seen) => {
   const db = getDatabase();
-  const refusal = { receiptId: crypto.randomUUID(), bindingId: 'b' };
+  const now = new Date().toISOString();
+  const refused: RefusedStartRow = {
+    receipt_id: crypto.randomUUID(),
+    binding_id: 'b',
+    start_id: null,
+    codebase_id: null,
+    host_id: null,
+    intent: { launch: { cwd: '/c', workflowName: 'plan' } },
+    item_key: 'issue-1',
+    refusal: null,
+    runs_seen_recorded: 1,
+    item_ends_seen,
+    replaced_at: null,
+    replaced_by: null,
+    updated_at: now,
+    source_instance_id: RESTART_SOURCE_ACTOR,
+    source_actor: JSON.stringify({ source: RESTART_SOURCE_ACTOR, id: crypto.randomUUID() }),
+    delivery_id: null,
+    fired_source: null,
+    received_at: now,
+  };
   const plan = await planOf(() =>
-    laterWorkOn((sql, params) => db.query(sql, params), refusal, crypto.randomUUID())
+    answeredBy((sql, params) => db.query(sql, params), refused, crypto.randomUUID())
   );
   expect(plan).toMatch(/^SEARCH sibling USING .*\(id=\?\)/m);
+  expect(plan).not.toMatch(/^SCAN s$/m);
 });

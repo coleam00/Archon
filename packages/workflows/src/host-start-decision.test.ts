@@ -1,9 +1,15 @@
 import { expect, test } from 'bun:test';
 import { NO_STORED_CREDENTIALS, type UsageLimits } from './provider-usage-limits';
-import { decideHostStarts, drainDecision, runHeldStarts } from './host-start-decision';
+import {
+  decideHostStarts,
+  drainDecision,
+  itemsLimitedStarts,
+  runHeldStarts,
+} from './host-start-decision';
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
+import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -16,6 +22,7 @@ function start(
     id,
     hostId: 'host',
     itemId,
+    rank: queueRankNumber('new'),
     launch: {
       version: 2,
       run: { id, workflow_name: 'test', codebase_id: 'codebase', user_message: '', metadata: {} },
@@ -41,7 +48,6 @@ const slot = (
   heldCheckouts: new Map(),
   foreignHeldCheckouts: new Map(),
   heldItems: new Map(),
-  priorityItems: new Set(),
   usageLimits: NO_USAGE_LIMITS,
 });
 
@@ -182,5 +188,32 @@ test('a start the run limit holds names every run tree and earlier admit that fi
   expect(heldUnder(1, ['outer', 'other'])).toMatchObject([
     ['a1', 'run-limit', ['outer', 'other']],
     ['a2', 'run-limit', ['outer', 'other']],
+  ]);
+});
+
+test('the walk counts the items it admits against the items limit, each item once', () => {
+  const on = (id: string, itemId: string, workflow: string, rank: QueueRank = 'new') => {
+    const queued = { ...start(id, {}, itemId), rank: queueRankNumber(rank) };
+    queued.launch.run.workflow_name = workflow;
+    return queued;
+  };
+  const queue = [
+    on('urgent', 'u', 'build', 'priority'),
+    on('a-build', 'a', 'build'),
+    on('a-docs', 'a', 'docs'),
+    on('b-build', 'b', 'build'),
+  ];
+  const verdicts = (limit: number) =>
+    drainDecision({ ...slot(queue), itemsInWork: { limit, items: new Map() } }, 'host', 'a');
+  const admitted = (limit: number) =>
+    verdicts(limit).flatMap(v => (v.verdict === 'admit' ? [v.start.id] : []));
+  expect(admitted(3)).toEqual(['urgent', 'a-build', 'a-docs', 'b-build']);
+  expect(admitted(2)).toEqual(['urgent', 'a-build', 'a-docs']);
+  expect(admitted(1)).toEqual(['urgent']);
+  expect(itemsLimitedStarts(verdicts(2))).toEqual([
+    { requestId: 'b-build', resource: 'a', limit: 2, inWork: 2 },
+  ]);
+  expect(runHeldStarts(verdicts(2))).toMatchObject([
+    { requestId: 'b-build', holds: 'items-limit', runs: ['urgent', 'a-docs'] },
   ]);
 });

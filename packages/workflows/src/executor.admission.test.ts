@@ -31,6 +31,7 @@ import {
   CheckoutHeldError,
   ConcurrencyConfigError,
   StartHeldError,
+  ItemsLimitError,
   RunLimitError,
 } from './store/errors';
 import { currentRunScope } from './workflow-variables';
@@ -1154,7 +1155,8 @@ describe('a start waiting for a full resource', () => {
     store: Partial<IWorkflowStore>,
     onPoll: (poll: number) => void | Promise<void>,
     platform = makePlatform(),
-    runFields: Partial<WorkflowRun> = {}
+    runFields: Partial<WorkflowRun> = {},
+    workflowFields: Parameters<typeof makeWorkflow>[0] = {}
   ) {
     const sleeps: number[] = [];
     const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
@@ -1167,7 +1169,7 @@ describe('a start waiting for a full resource', () => {
       const result = await startWorkflow({
         platform,
         store: full,
-        workflow: makeWorkflow({ resource: { name: 'pool' } }),
+        workflow: makeWorkflow({ resource: { name: 'pool' }, ...workflowFields }),
       });
       return { result, sleeps, run, store: full };
     } finally {
@@ -1218,6 +1220,38 @@ describe('a start waiting for a full resource', () => {
       expect.stringMatching(/checkout.*checkout-holder/)
     );
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
+  it('records that it waits for the items limit, with the number, and tells admission it observes', async () => {
+    const itemsLimit = { limit: 2, inWork: 2 };
+    let full = true;
+    const admitPendingRun = mock(async () => {
+      if (full) throw new ItemsLimitError(itemsLimit, 'pool');
+      return null;
+    });
+    const updateWorkflowRunMetadataIfPending = mock(async () => true);
+    await waitWith(
+      { admitPendingRun, updateWorkflowRunMetadataIfPending },
+      () => {
+        full = false;
+      },
+      makePlatform(),
+      {},
+      { observes: true }
+    );
+    expect(updateWorkflowRunMetadataIfPending).toHaveBeenCalledWith(expect.anything(), {
+      start_wait: { kind: 'items_limit', itemsLimit, since: expect.any(String) },
+    });
+    expect(admitPendingRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        launch: expect.objectContaining({
+          run: expect.objectContaining({
+            metadata: expect.objectContaining({ observes_item: true }),
+          }),
+        }),
+      })
+    );
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
   it('refuses the start when the full-slot read fails, as admission failing does', async () => {

@@ -18,7 +18,10 @@ import {
   leasedResumeCursor,
   missingResumeCheckout,
   type IWorkflowStore,
+  type LiveUnknownOutcome,
   type ResumeRefusedState,
+  type ResumeRequestCursor,
+  type WorkflowResumeCursor,
 } from '@archon/workflows/store';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import type { OwnedRunHooks } from '../services/owned-run-hooks';
@@ -31,7 +34,7 @@ import {
 import { assertSourceHere } from '../operations/workflow/run-actions';
 import { resolveRunWorkflow } from './resolve-run-workflow';
 import { assertResumeAiReady, needsAiRepair } from './resume-ai';
-import { containerRunOptions, type RunContainer } from './run-container';
+import { containerRunOptions, releaseContainerOnSignal, type RunContainer } from './run-container';
 import {
   CONTINUATION_PASS_SIZE,
   countSourceFailure,
@@ -39,6 +42,7 @@ import {
   forgetSourceFailures,
 } from './continuation-eligibility';
 import { createLogger } from '@archon/paths';
+import { releaseRunContainer } from '@archon/workflows/container-gate';
 import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import type {
   IWorkflowEngine,
@@ -57,11 +61,6 @@ import {
   OUTCOME_UNKNOWN_STOP_METADATA,
   unknownOutcomeStopMessage,
 } from '@archon/workflows/unknown-outcome';
-import type {
-  LiveUnknownOutcome,
-  ResumeRequestCursor,
-  WorkflowResumeCursor,
-} from '@archon/workflows/store';
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
@@ -122,6 +121,7 @@ export type ContinuationContext =
 /** What a host passes through to the execution of a resumed run. */
 export interface ResumeExecutionOptions
   extends Pick<WorkflowResumeOptions, 'deferScratchCleanup'>,
+    Pick<WorkflowResumeInput, 'rerun'>,
     OwnedRunHooks {
   /**
    * Restart the container of `run`, which the engine has admitted, for a surface that can
@@ -253,6 +253,7 @@ export async function resumeRunContinuation(
       origin: run.origin ?? undefined,
       run,
       cursor,
+      rerun: options.rerun,
       options: { ...project.options, deferScratchCleanup, source: source.source },
     },
     hooks,
@@ -301,24 +302,21 @@ async function resumeWithLiveOwner(
       if (interrupted) throw interrupted;
     };
     let releaseGuard: (() => void) | undefined;
-    let releasing: Promise<void> | undefined;
-    const release = (): Promise<void> => {
-      if (releasing === undefined) {
-        releaseGuard?.();
-        releasing = owner.close().catch((error: unknown) => {
-          log.error({ err: error, runId: run.id }, 'workflow_continuation_owner_close_failed');
-          tellOperator(`Run ${run.id}'s owner did not close cleanly: ${(error as Error).message}`);
-        });
-      }
-      return releasing;
+    const release = async (): Promise<void> => {
+      releaseGuard?.();
+      await owner.close().catch((error: unknown) => {
+        log.error({ err: error, runId: run.id }, 'workflow_continuation_owner_close_failed');
+        tellOperator(`Run ${run.id}'s owner did not close cleanly: ${(error as Error).message}`);
+      });
     };
-    let accepted = false;
+    let container: RunContainer | undefined;
     try {
       releaseGuard = guardOwnedRun?.({
         runId: run.id,
         liveOwner: owner,
         getExecutionClaim: () => claim,
         interruptPreparation: reason => (interrupted ??= reason),
+        teardown: () => releaseContainerOnSignal(deps, run.id, container, owner),
       });
       const options: WorkflowResumeOptions = {
         ...input.options,
@@ -334,11 +332,12 @@ async function resumeWithLiveOwner(
           const prepared = { cwd, options };
           if (isContainerRun(admitted) && restartContainer) {
             const lane = await restartContainer(admitted, cwd);
+            container = lane.container;
             throwIfInterrupted();
-            const { execContext } = lane.container;
+            const { execContext } = container;
             await assertRunCredentials(deps, preparedAi, { cwd: lane.cwd, execContext });
             prepared.cwd = lane.cwd;
-            prepared.options = { ...options, ...containerRunOptions(lane.container, workflow) };
+            prepared.options = { ...options, ...containerRunOptions(container, workflow) };
           }
           await onAccepted?.();
           throwIfInterrupted();
@@ -348,13 +347,15 @@ async function resumeWithLiveOwner(
           return prepared;
         },
       });
-      accepted = true;
       const settled = admission.settled.finally(release);
       // Hosts may attach their settlement handler after other admissions finish.
       void settled.catch(() => undefined);
       return { kind: 'accepted', run, workflow, settled };
-    } finally {
-      if (!accepted) await release();
+    } catch (error) {
+      // Under the lock, so the next resume cannot start the container before this stops it.
+      if (container) await releaseRunContainer(deps, run.id, container, 'failed');
+      await release();
+      throw error;
     }
   } catch (error) {
     const refusal = resumeRefusalOf(error);
@@ -456,6 +457,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'outcome_unknown':
     // Reported failed: the resume already failed the run, or dropped its schedule.
     case 'source_unavailable':
+    case 'rerun_refused': // Never met: a wake names no steps to do again.
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, or the hold is withdrawn, so a later pass retries it as it does
     // a busy resource.

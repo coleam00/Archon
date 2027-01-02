@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type { DryRunFire } from '@archon/workflows/dry-run/fires';
+import { getItemCommand } from '@archon/workflows/item-get-command';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
@@ -142,7 +143,7 @@ export async function assertKnownRunAsUser(
 /** Where an operator reads by hand what `source` passes a stage; `run` stands for the run's id. */
 function whereRead(source: BindingInputSource, run: string): string {
   const inRun = `in archon workflow get ${run} --json`;
-  const onItem = 'in archon workflow runs --item <key> --json';
+  const onItem = `in ${getItemCommand({ run })} --json`;
   if ('answers' in source) return `the answers ${onItem} of kind 'ask' whose runId is ${run}`;
   if (readsItemAnswers(source))
     return `the answers ${onItem}, leaving out those of kind 'asks_settled' and each ruling whose withdrawn is not null`;
@@ -413,7 +414,10 @@ export async function fireBinding(
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   const sourceActor = firedBy(caller, config);
-  const { recorded, refusal } = await judgeDelivery(
+  const {
+    recorded,
+    refused: [refused],
+  } = await judgeDelivery(
     { sourceInstanceId: config.sourceInstanceId, deliveryId },
     [config.binding],
     {
@@ -421,7 +425,7 @@ export async function fireBinding(
       hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
     }
   );
-  if (refusal !== null) throw refusedFire(refusal);
+  if (refused !== undefined) throw refusedFire(refused.refusal);
   const startOverrides = await fire.startOverrides?.(recorded);
   const { cwd } = config.binding.launch;
   const itemKey = await fireItemKey({

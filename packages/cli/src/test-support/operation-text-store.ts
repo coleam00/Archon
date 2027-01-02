@@ -14,5 +14,6 @@ export const operationTextStore = (
   listHeldStarts: async () => [],
   listHolds: async () => ({ holds: [], allows: [] }),
   listUsageLimitedStarts: async () => [],
+  listItemsLimitedStarts: async () => [],
   ...reads,
 });

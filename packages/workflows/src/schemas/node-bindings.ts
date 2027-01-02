@@ -59,7 +59,7 @@ export type TypedOutputsDirective = z.infer<typeof typedOutputsDirectiveSchema>;
 export type TypedOutputRecord = {
   /** The producing node's id, as the flattened workflow names it. */
   node: string;
-  /** The enclosing loop_group iterations, outermost first; empty at top level. */
+  /** The enclosing loop iterations, outermost first; empty at top level. */
   loop: { group: string; iteration: number }[];
   /** When the engine recorded the output (ISO-8601). */
   at: string;
@@ -136,7 +136,7 @@ export const INPUT_NAME_RULE =
  * {@link INPUT_ENV_PREFIX} + UPPER_SNAKE(name) (hyphens → underscores, uppercased). Because `-` and
  * `_` both fold to `_`, two distinct names (`foo-bar`, `foo_bar`) can collide on one
  * env key — the loader rejects that at load time (all names for one workflow are
- * visible there). Bash and script bodies read the variable; exec-input-references.ts says
+ * visible there). Bash and script bodies read the variable; exec-references.ts says
  * what `$INPUTS.<name>` does in them.
  */
 export function inputEnvKey(name: string): string {

@@ -12,12 +12,13 @@ import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../node
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
-  isLoopGroupNode,
+  isLoopNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
   startsSequentialSession,
 } from '../schemas';
+import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { RunBudgetRefusedError } from '../run-budget';
@@ -37,11 +38,12 @@ import {
   walkInvocation,
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
-import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
+import { clearLoopExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { LayerCopies, runInCheckoutCopy } from './checkout-copy';
 import { hasMixedCheckoutGuards, isCheckoutGuarded, runsInCopies } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
+import { assertIncludeSettings } from './include-settings';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
 import { nodePackDir } from '../pack-dir';
@@ -61,7 +63,7 @@ import { priorSuccessFate, replayedFailureOutput } from './replay-plan';
  * walk knows: on a resume `ctx.nodeOutputs` starts with the prior pass's results, so a full
  * map does not show that this pass got to every node.
  *
- * Shared by the top-level DAG, `executeLoopGroupNode`'s per-iteration body and each
+ * Shared by the top-level DAG, `executeLoopNode`'s per-iteration body and each
  * composed fan-out instance; `ctx.stepNamePrefix` is empty for the top-level DAG.
  */
 export async function runLayers(ctx: RunLayersContext): Promise<boolean> {
@@ -158,7 +160,7 @@ async function runLayerPhase(
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
           guardedLayerSnapshots,
-          // A body's node also runs beside whatever its loop group runs beside.
+          // A body's node also runs beside whatever its loop runs beside.
           besideOthers: () => ctx.besideOthers?.() === true || besideOthers(node.id),
           nodeInvocation: invocation,
         };
@@ -199,13 +201,13 @@ async function runLayerPhase(
         } finally {
           peers?.[index].finished();
         }
-        // A nested loop_group that skips or fails in this round must not leave an earlier
+        // A nested loop that skips or fails in this round must not leave an earlier
         // round's exported session visible to later resumers in the same outer iteration.
         if (
-          isLoopGroupNode(node) &&
+          isLoopNode(node) &&
           (settled.output.state === 'skipped' || settled.output.state === 'failed')
         ) {
-          clearGroupExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
+          clearLoopExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
         }
         // Outside the handler: never over the node's record. Only true assigns: no peer clears it.
         if (await reachedUnknownOutcome(ctx, node, settled)) stopped = true;
@@ -287,6 +289,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
+  assertIncludeSettings(node, ctx, () => checksSettings(ctx.workflowRun));
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {
@@ -333,7 +336,7 @@ async function suppressFailedLoopInteraction(
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
-  if (origin !== undefined && node.kind !== 'loop_group' && canSuspend(node)) {
+  if (origin !== undefined && !isLoopNode(node) && canSuspend(node)) {
     const output = await recordNodeState(
       { store: ctx.deps.store, logDir: ctx.logDir },
       finishNodeExecution(beginExecution(ctx, node), {
@@ -655,6 +658,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
+    ...(output.turnId !== undefined ? { turnId: output.turnId } : {}),
     ...sessionRecord,
   };
 }
@@ -667,6 +671,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
+  if (session.turnId !== undefined) ctx.latestTurns?.set(session.sessionId, session.turnId);
   if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }
@@ -678,7 +683,7 @@ function recordSessionCursors(
 // Typed artifact: when a node declares `output_type`, persist its output
 // as a typed sidecar so other nodes and later runs can locate it by type.
 // The writer keeps top-level node paths stable and qualifies loop body
-// paths with ctx.loopGroupPath. Best-effort — a metadata write must never
+// paths with ctx.loopPath. Best-effort — a metadata write must never
 // fail an otherwise-successful node.
 async function writeTypedArtifacts(
   ctx: RunLayersContext,
@@ -691,7 +696,7 @@ async function writeTypedArtifacts(
     outputType,
     runId: ctx.workflowRun.id,
     producedAt: new Date().toISOString(),
-    ...(ctx.loopGroupPath.length > 0 ? { loopGroupPath: ctx.loopGroupPath } : {}),
+    ...(ctx.loopPath.length > 0 ? { loopGroupPath: ctx.loopPath } : {}),
   };
   try {
     await writeNodeArtifact(ctx.artifactsDir, meta, content);

@@ -41,6 +41,27 @@ export async function packSettingsIssues(
 }
 
 /**
+ * In place of `packSettingsIssues` outside every project: that the pack's settings were not
+ * checked, when a start here would be refused for them. Each project gives its own values.
+ */
+export async function uncheckedPackSettings(
+  cwd: string,
+  workflow: WorkflowWithSource['workflow']
+): Promise<ValidationIssue[]> {
+  const { pack } = workflow;
+  if (pack === undefined) return [];
+  const problems = await validateProjectPackSettings({ root: cwd }, { root: cwd }, workflow);
+  if (problems.length === 0) return [];
+  return [
+    {
+      level: 'info',
+      field: 'pack_settings',
+      message: `The settings of pack '${pack.key}' are not checked: each project gives its own in ${packSettingsFile(pack)}, and this check runs outside every project`,
+    },
+  ];
+}
+
+/**
  * One result per settings file: what the project's own file gets wrong for a pack whose
  * workflows are not reported (`unreported`), then what a run would read instead
  * (`runSettingsResults`). `carried` holds the messages reported workflows already give.

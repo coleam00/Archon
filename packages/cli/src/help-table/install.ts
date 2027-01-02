@@ -54,14 +54,14 @@ export const installHelp: HelpGroup = {
       description:
         'Verify installed provider diagnostics, DB, holds, and adapters. Not only a read: it refreshes\neach subscription login stored in Archon that has expired or expires within five minutes and\nsaves the new grant, and when it checks Pi it runs the key commands Pi is configured with',
       prints:
-        'one line per check, then how many failed; with --json, { ok, directory, checks }: each check\nhas check, label, status (pass, warn, fail or skip) and message, which says what to do when\nthe check knows',
+        'one line per check, then how many failed; with --json, { ok, version, directory, checks }: each\ncheck has check, label, status (pass, warn, fail or skip) and message, which says what to do\nwhen the check knows',
     },
     {
       kind: 'command',
       command: 'update',
       spec: 'update [--json]',
       description:
-        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run',
+        'Update this install: hold new starts, wait for live runs, back up, move to the new code,\ncheck, and withdraw only the hold it set. In Docker, run it before and after you replace the\nimage: the first call ends after the backup, the second starts at the checks',
       prints:
         'each step and what came of it, what to restart, and after a failure how to go on or back;\nwith --json, the same as one JSON document',
       deletes:
@@ -74,12 +74,12 @@ export const installHelp: HelpGroup = {
         {
           spec: '--ref <ref>',
           description:
-            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release). Homebrew and Docker refuse it",
         },
         {
           spec: '--backup-dir <dir>',
           description:
-            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home; in Docker in /home/appuser)',
         },
         {
           spec: '--database-backed-up',

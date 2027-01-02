@@ -5,7 +5,10 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+  RUN_GITHUB_IDENTITY_PASSED_ON,
+} from '@archon/paths/github-token-env';
 
 const trackTempRoot = trackTempRoots();
 const entrypoint = fileURLToPath(new URL('../docker-entrypoint.sh', import.meta.url));
@@ -235,6 +238,7 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     for (const marker of [
       { WORKFLOW_ID: 'run-1' },
       { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' },
+      { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: RUN_GITHUB_IDENTITY_PASSED_ON },
       { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: 'true' },
     ]) {
       for (const appId of ['', '123']) {

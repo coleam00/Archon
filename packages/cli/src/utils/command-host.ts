@@ -12,7 +12,7 @@ import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workf
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
 import type { ReadBranchPullRequests, ReadPullRequest } from '@archon/workflows/pull-request-read';
-import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
+import type { ProjectCredentialEnv } from '@archon/core/services/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 import { readCallingSimulation } from './calling-node';
 
@@ -94,7 +94,7 @@ export async function createCliGithubDeps(): Promise<WorkflowGithubDeps> {
 export async function createProjectCredentialEnv(): Promise<ProjectCredentialEnv> {
   const [deps, { projectCredentialEnv }] = await Promise.all([
     createCliGithubDeps(),
-    import('@archon/adapters/project-forge-access'),
+    import('@archon/core/services/project-forge-access'),
   ]);
   return projectCredentialEnv(() => deps);
 }

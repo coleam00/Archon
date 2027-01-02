@@ -1,6 +1,6 @@
 ---
 name: archon-attention
-description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Use when you are connected to an Archon install's /mcp server.
+description: Work an Archon install's attention over MCP. List the open items, work each one (read it, claim it, answer it, or release it when you will not answer), then wait for changes with the list's cursor. Order work on an issue or pull request, follow it, and check the install's health. Use when you are connected to an Archon install's /mcp server.
 ---
 
 # Working Archon's attention over MCP
@@ -71,9 +71,13 @@ around.
 
 ## Finding items and runs
 
-Four reads answer different questions, the first three through `operate_read`:
+Five reads answer different questions, the first four through `operate_read`:
 
 - `itemList`: the work in flight on items. A run on no item is not in it.
+- `itemGet`: one item whole, by its `project` and `item` key, or by a `run` on it. It gives the
+  ids of its links and, in `answers`, of its rulings, which `linkWithdraw` and `rulingWithdraw`
+  take. An answered question stands in `answers` too, with its `ref` and the `chosen` option,
+  whoever answered it and wherever.
 - `runList`: the runs, whatever their state and on an item or not, newest first, each with its
   full id. It answers "what is running?": pass as `status` those its reference names for a run
   that has not ended. An operation on a run, such as `runCancel`, takes the `id` it gives. When `next` is not null,
@@ -83,6 +87,28 @@ Four reads answer different questions, the first three through `operate_read`:
   `attentionItems`, whose `ref` is what you claim and answer. Read a run with it before you
   resume it: `refusedResume` says why a failed run cannot be resumed, and how to go on.
 - `attentionFeed`, which `attention_list` runs: what needs someone.
+
+## Ordering work and following it
+
+Order an issue or pull request with `itemOrder` (through `operate_write`): its web URL names the
+project and the item. Only the operator or an admin may. It starts runs, so order only what your
+task covers. An item already in work is refused with `item_open`.
+
+Follow the work with two reads, through `operate_read`:
+
+- `itemList`: where each item of a project stands and what it waits for.
+- `eventList`: which bindings and rules start work by themselves, and what is wrong with them.
+
+A question the work raises opens as an attention item; work it as "The order" says.
+
+When runs fail because of a login or a missing program, or before you order on an install you do
+not know, read `installHealth` (through `operate_read`, for the operator or an admin). It gives
+the version and each check with its status and what to do. `not_checked` is not a pass: nobody
+looked.
+
+One thing it cannot see: that Claude Code's own login, or a Claude setup token, has expired. Only a
+model request shows that, so its row is a `skip` and `healthy` can be true. When runs fail as
+`auth` on Claude, treat the login as expired and tell whoever can log in again or set a new token.
 
 ## Naming a project
 

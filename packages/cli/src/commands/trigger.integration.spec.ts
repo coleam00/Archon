@@ -31,7 +31,6 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { operatorOperationCommand } from './operator-operations';
 import { triggerCommand } from './trigger';
 import { getRun } from '../test-support/get-run';
-import { workflowRunsCommand } from './workflow';
 import { workflowAttentionCommand } from './workflow-attention';
 
 registerTriggerScratch();
@@ -238,7 +237,7 @@ describe('trigger durable execution', () => {
     // While it waits, the item read lists it as queued, next for the slot the first run holds
     // and behind that run, which works the item for the same workflow.
     const read = await inProcess(fixture.archonHome, host =>
-      workflowRunsCommand(host, fixture.projectRoot, { json: true, item: 'item-1' })
+      operatorOperationCommand(host, 'itemGet', { run: first }, true, process.env)
     );
     expect(itemReadSchema.parse(JSON.parse(read.stdout)).queued).toEqual([
       {
@@ -252,6 +251,7 @@ describe('trigger durable execution', () => {
         blockedBy: null,
         heldBehind: expect.objectContaining({ runId: first, workflow: 'item-proof' }),
         waitsForRunLimit: false,
+        waitsForItemsLimit: null,
         movesItem: true,
       },
     ]);
@@ -353,16 +353,18 @@ describe('trigger durable execution', () => {
     });
     expect((await fireAndRun('member')).value).toBe(true);
     expect(readFileSync(out, 'utf8').trim()).toBe('feat/order from-feat');
-    const read = await inProcess(fixture.archonHome, host =>
-      workflowRunsCommand(host, fixture.projectRoot, { json: true, item: 'member' })
-    );
+    const readMember = (json: boolean) =>
+      inProcess(fixture.archonHome, async host => {
+        const codebase = await host.records.codebases.findCodebaseByDefaultCwd(fixture.projectRoot);
+        const member = { project: codebase?.id, item: 'member' };
+        return operatorOperationCommand(host, 'itemGet', member, json, process.env);
+      });
+    const read = await readMember(true);
     expect(itemReadSchema.parse(JSON.parse(read.stdout)).landing).toMatchObject({
       branch: 'feat/order',
       from: { kind: 'part_of', item: { key: 'WO-1' } },
     });
-    const text = await inProcess(fixture.archonHome, host =>
-      workflowRunsCommand(host, fixture.projectRoot, { item: 'member' })
-    );
+    const text = await readMember(false);
     expect(text.stdout).toContain('Lands on: feat/order (part_of WO-1)');
 
     // A branch the remote does not have refuses the run before its node.

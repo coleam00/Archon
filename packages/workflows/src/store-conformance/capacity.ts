@@ -40,6 +40,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
       requestId: intent.launch.run.id,
       hostId: intent.hostId,
       workflowName: intent.launch.run.workflow_name,
+      rank: 'new' as const,
     });
     // Holders taken in one second tie on SQL's acquisition time, so their order is compared
     // apart from the rest of the read.
@@ -194,6 +195,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
         source: 'start' as const,
         holders: [holderOf(holder)],
         waiters: [],
+        items: null,
         queued: [queuedOf(first), queuedOf(second)],
       };
       expect(await store.listResourceSlots()).toEqual([full]);
@@ -217,6 +219,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun([holder, first, second].map(holderOf)),
           waiters: [],
+          items: null,
           queued: [],
         },
       ]);
@@ -260,6 +263,7 @@ export function describeCapacityConformance(getHarness: () => WorkflowStoreHarne
           source: 'install_config',
           holders: byRun(holders.map(holderOf)),
           waiters: [],
+          items: null,
           queued: [queuedOf(late)],
         },
       ]);

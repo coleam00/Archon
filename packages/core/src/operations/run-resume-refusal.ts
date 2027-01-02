@@ -68,6 +68,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
     requirement: workflowRequirementSchema,
     runAsUserId: z.string(),
   }),
+  z.object({ ...refused('rerun_refused', true), step: z.string() }),
   z.object({ ...refused('not_continuable_here', true), reason: z.string() }),
 ]);
 export type RunResumeStateRefusal = z.infer<typeof runResumeStateRefusalSchema>;
@@ -129,7 +130,7 @@ export const runResumeStateRefusals = {
   checkout_released: {
     kind: 'conflict',
     meaning:
-      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
+      "The run's worktree or container was removed (gone is true), or its worktree is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
   },
   checkout_missing: {
     kind: 'conflict',
@@ -175,6 +176,11 @@ export const runResumeStateRefusals = {
     kind: 'conflict',
     meaning:
       "The run's workflow requires a connection, which requirement names, and the user the run runs as, runAsUserId, has no usable one. The run is unchanged. Resume again once that user has connected.",
+  },
+  rerun_refused: {
+    kind: 'invalid',
+    meaning:
+      'rerun names a step, which step gives, that cannot be done again; message says why. The run is unchanged and can still be resumed without that step.',
   },
   not_continuable_here: {
     kind: 'conflict',
@@ -249,6 +255,8 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
         requirement: refusal.requirement,
         runAsUserId: refusal.userId,
       };
+    case 'rerun_refused':
+      return { code: 'rerun_refused', message, final: true, step: refusal.step };
     case 'checkout_released':
       return {
         code: 'checkout_released',

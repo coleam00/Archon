@@ -26,13 +26,14 @@ test('creates and lists the chats of a project, and of none, with generated inpu
           platform_type: 'web',
           title: null,
           last_activity_at: null,
+          codebase_id: 'p/1',
         },
       ])
     );
   }) as typeof fetch;
   expect(await createConversation('p/1', 'hello')).toEqual({ conversationId: 'web-1', id: 'db-1' });
   expect(await listConversations('p/1')).toEqual([
-    { id: 'web-1', title: null, lastActivityAt: null },
+    { id: 'web-1', title: null, lastActivityAt: null, projectId: 'p/1' },
   ]);
   await createConversation(undefined, 'hello');
   await listConversations();

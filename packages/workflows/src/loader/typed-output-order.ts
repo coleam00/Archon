@@ -21,7 +21,7 @@ import {
   type AuthoredNode,
   isExecNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isTypedOutputsDirective,
 } from '../schemas';
 
@@ -29,18 +29,18 @@ type Nodes = readonly AuthoredNode[];
 
 interface Placed {
   readonly node: AuthoredDagNode;
-  /** The ids from the workflow's top level down to the node: each enclosing group, then itself. */
+  /** The ids from the workflow's top level down to the node: each enclosing loop, then itself. */
   readonly path: readonly string[];
   readonly upstream: ReadonlySet<string>;
 }
 
-function placeNodes(nodes: Nodes, placed: Placed[], group?: Placed): void {
-  const upstreamOf = transitiveDepsLookup(nodes, group?.upstream);
+function placeNodes(nodes: Nodes, placed: Placed[], loop?: Placed): void {
+  const upstreamOf = transitiveDepsLookup(nodes, loop?.upstream);
   for (const node of nodes) {
     if (isIncludeDirective(node)) continue;
-    const place = { node, path: [...(group?.path ?? []), node.id], upstream: upstreamOf(node.id) };
+    const place = { node, path: [...(loop?.path ?? []), node.id], upstream: upstreamOf(node.id) };
     placed.push(place);
-    if (isLoopGroupNode(node)) placeNodes(node.loop_group.nodes, placed, place);
+    if (isLoopNode(node)) placeNodes(node.loop.nodes, placed, place);
   }
 }
 

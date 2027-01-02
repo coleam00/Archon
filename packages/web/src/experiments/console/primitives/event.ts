@@ -85,7 +85,7 @@ export interface NodeOutput {
 
 /**
  * What a node row's `cost_usd` measures. `own` is the node's own spend; `total` is a
- * restatement of spend other rows of the same run already carry (a `loop_group` roll-up,
+ * restatement of spend other rows of the same run already carry (a loop's roll-up,
  * a composed fan-out wrapper or instance terminal, a retry amendment). Summing only `own`
  * costs lands on the run total. The server decides it by the engine's rule.
  */
@@ -382,9 +382,12 @@ const EVENT_MAPPERS = {
   workflow_resumed: workflowLifecycle(data =>
     readString(data, 'error') ? 'Workflow resumed (prior error cleared)' : 'Workflow resumed'
   ),
+  // Rendered as `text`, NOT `system`: it explains why finished steps ran a second time.
+  workflow_rerun_requested: (raw, base): RunEvent =>
+    textEvent(base, `Doing again: ${raw.rerun_text ?? 'finished steps'}`),
   operator_paused: workflowLifecycle(() => 'Paused by an operator'),
   container_created: containerEvent('Container created'),
-  container_stopped: containerEvent('Container stopped (paused)'),
+  container_stopped: containerEvent('Container stopped'),
   container_resumed: containerEvent('Container resumed'),
   container_destroyed: containerEvent('Container removed'),
   writeback_requested: containerEvent('Write-back requested', writebackRequestedDetail),
@@ -461,6 +464,12 @@ const EVENT_MAPPERS = {
   run_budget_refused: toFallback,
   workflow_notice: toFallback,
   stall_message: toFallback,
+  // Rendered as `text`, NOT `system`: someone changed what the agent was told.
+  operator_message: (raw, base): RunEvent =>
+    textEvent(
+      base,
+      `${raw.operator_message ?? 'Operator message'}:\n${readString(raw.data, 'text')}`
+    ),
   fan_out_instances: toFallback,
   provider_slot_wait: toSlotWait,
 } satisfies Record<WorkflowEventType, EventMapper>;

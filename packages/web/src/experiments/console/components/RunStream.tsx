@@ -146,7 +146,11 @@ function CompactRow({
 
 function ContentEventItem({ event }: { event: TextEvent | ArtifactEvent }): ReactElement {
   return event.kind === 'text' ? (
-    <div className="whitespace-pre-wrap py-4 text-sm text-text-primary">{event.content}</div>
+    <div className="py-3">
+      <GutterRow timestamp={event.timestamp}>
+        <div className="whitespace-pre-wrap text-sm text-text-primary">{event.content}</div>
+      </GutterRow>
+    </div>
   ) : (
     <ArtifactItem event={event} />
   );
@@ -168,7 +172,7 @@ function RelativeTime({ timestamp }: { timestamp: string }): ReactElement {
 function SectionHeader({ section, view }: { section: LogSection; view: LogView }): ReactElement {
   const node = section.node;
   if (node === null) {
-    // A step with recorded events and no node of that id (a loop group's or fan-out's
+    // A step with recorded events and no node of that id (a loop's or fan-out's
     // prefixed step): it has no engine state to show.
     return (
       <div className="flex items-center gap-4 border-b border-border/60 py-2.75">

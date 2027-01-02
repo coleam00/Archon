@@ -9,7 +9,7 @@ import {
 } from '@archon/provider-contract';
 import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
-import { loopGroupNodeSchema } from './dag-node';
+import { loopNodeSchema } from './dag-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
 import { workflowNodeSchema } from './workflow-node';
@@ -92,12 +92,12 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     ]),
   }),
   execNodeSchema.pick({ id: true, kind: true, runtime: true }).extend(composedField),
-  // A single-prompt loop an older version ran: it made its own provider call, which is why
-  // the loop that repeats nodes is stored as `loop_group`. Its records stay readable.
+  // A single-prompt loop an older version ran: it made its own provider call (see
+  // `STORED_LOOP_KIND`). Its records stay readable.
   z
     .object({ id: z.string(), kind: z.literal('loop'), command: z.string().optional() })
     .extend(composedField),
-  loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
+  loopNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   // An approval gate an older version ran; its records stay readable.
   z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
   haltNodeSchema.pick({ id: true, kind: true }).extend(composedField),
@@ -164,6 +164,12 @@ export const executionBindingSchema = z.object({
   effort: effortLevelSchema.optional(),
   sessionPreview: z.string().max(SESSION_PREVIEW_LENGTH).optional(),
   sessionOrigin: z.enum(['fresh', 'resumed', 'resume-failed-cold']).optional(),
+  /**
+   * Whether the attempt's agent takes messages while it works: the provider declares
+   * `turnMessages`, and the Archon that runs the attempt reads operator messages. Absent on a
+   * node that runs no agent, and on a record an Archon from before it wrote.
+   */
+  takesMessages: z.boolean().optional(),
 });
 export type ExecutionBinding = z.infer<typeof executionBindingSchema>;
 
@@ -208,7 +214,7 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
     /**
-     * The provider that reported `providerFailure`, recorded by a loop group, a composed fan-out
+     * The provider that reported `providerFailure`, recorded by a loop, a composed fan-out
      * and each of its items, which forward another node's failure and are bound to no provider
      * themselves. A node bound to a provider names it in its binding instead.
      */
@@ -292,9 +298,9 @@ export const executionDiagnosticsSchema = z.object({
   sessionSourceNodeId: z.string().optional(),
   sessionForkRequested: z.boolean().optional(),
   sessionForked: z.boolean().optional(),
-  /** The upstream resumer a named resume forked, when it is not the named source (#6470). */
+  /** The upstream resumer a named resume started from, when it is not the named source (#6470). */
   sessionForkedNodeId: z.string().optional(),
-  /** Parallel resumer branches a named resume gave up to fork their last shared point. */
+  /** Parallel resumer branches a named resume gave up to start from their last shared point. */
   sessionDroppedBranches: z.array(z.string()).optional(),
   backgroundTasksIncomplete: z.array(z.string()).optional(),
   /** The child run this node ran, or is suspended on. */
@@ -394,7 +400,7 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    */
   sessionRecord: namedSessionRecordSchema.optional(),
   /**
-   * For a completed loop group inside another group's body that can export a session: the
+   * For a completed loop inside another loop's body that can export a session: the
    * exports it added to that body's owner cursors, possibly none. Durable row only.
    */
   sessionExports: bodySessionCursorsSchema.optional(),
@@ -416,8 +422,11 @@ export const nodeCacheRecordSchema = z.object({
     z.object({ action: z.literal('reset'), prior: executionOutputSchema }),
     z.object({
       action: z.literal('invalidated'),
-      prior: executionOutputSchema,
+      /** Absent on a rerun's record: the step's earlier completion row still holds the output. */
+      prior: executionOutputSchema.optional(),
       invalidatingDeps: z.array(z.string()),
+      /** An operator's rerun asked for it; absent when a dependency changed. */
+      requestedBy: z.literal('operator').optional(),
     }),
   ]),
 });

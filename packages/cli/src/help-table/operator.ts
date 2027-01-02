@@ -304,7 +304,7 @@ const startCommands: HelpEntry[] = [
   ),
   operationEntry(
     'startWithdraw',
-    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention'
+    'Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, or a refused one that is not the newest thing on a quiet item, which leaves attention'
   ),
   {
     kind: 'command',
@@ -411,11 +411,11 @@ export const operatorHelp: HelpGroup = {
     ),
     operationEntry(
       'capacityList',
-      "Show each resource's limit and its source, holders, the paused runs waiting for it\nand its queue (--resource <name> for one), then each provider attempt holding\nconcurrency.providers capacity, with its id and owner"
+      "Show each resource's limit and its source, holders, the paused runs waiting for it\nits queue in the order it is admitted and the items in work under its items limit\n(--resource <name> for one), then each provider attempt holding concurrency.providers capacity, with its id and owner"
     ),
     operationEntry(
       'capacitySet',
-      'Set how many runs a resource admits at once in the install config, then drain, so queued\nstarts that now fit start; lowering it ends no running run'
+      'Set in the install config how many runs a resource admits at once (--limit) or how many items\nmay be in work on it (--items), then drain, so queued starts that now fit start; lowering a\nnumber ends no running run'
     ),
     operationEntry(
       'capacityRelease',

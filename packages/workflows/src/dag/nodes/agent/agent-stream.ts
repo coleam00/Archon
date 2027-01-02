@@ -22,7 +22,7 @@ import { createWatchdogResetRecorder } from '../../../logger';
 import { withIdleTimeout } from '../../../utils/idle-timeout';
 import { withStaleResumeRetry } from '../../../stale-resume';
 import { isEndTurnRequested } from '../../../end-turn-request';
-import type { createStallMessenger, StallMessagePass } from '../../../stall-message';
+import type { AgentMessenger, AgentMessengerPass } from '../../../agent-messenger';
 import { safeSendMessage, type SendMessageContext } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
@@ -70,8 +70,8 @@ export interface AgentPassContext {
   earlierMiss: boolean | undefined;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
-  /** The attempt's messages to a stalled session; each pass opens its own channel. */
-  stallMessenger: ReturnType<typeof createStallMessenger>;
+  /** The engine's and operators' messages to the attempt; each pass opens its own channel. */
+  messenger: AgentMessenger;
   /** Records the attempt's waits for a provider slot (`slotWaitRecorder`). */
   recordSlotWait: (event: ProviderAdmissionEvent) => void;
 }
@@ -93,6 +93,10 @@ export interface AgentAttemptState {
   numTurns: number | undefined;
   resolvedModel: ResolvedModel | undefined;
   sessionId: string | undefined;
+  /** The turn `sessionId` ended on; written only together with it. */
+  turnId: string | undefined;
+  /** Whether the current pass continues the session it resumes instead of forking it. */
+  inPlace: boolean;
   resumed: boolean | undefined;
   /** Always accumulated, whatever the streaming mode. */
   outputText: string;
@@ -135,6 +139,8 @@ export function createAttemptState(): AgentAttemptState {
     numTurns: undefined,
     resolvedModel: undefined,
     sessionId: undefined,
+    turnId: undefined,
+    inPlace: false,
     resumed: undefined,
     outputText: '',
     structuredOutput: undefined,
@@ -151,20 +157,22 @@ function passChunks(
   pc: AgentPassContext,
   prompt: string,
   pass: StructuredOutputPass,
-  stallMessages: StallMessagePass,
+  messages: AgentMessengerPass,
   onAdmission: (event: ProviderAdmissionEvent) => void
 ): AsyncGenerator<MessageChunk> {
   const queryOptions: SendQueryOptions = {
     ...pc.queryOptions,
     onAdmission,
-    ...(stallMessages.turnMessages ? { turnMessages: stallMessages.turnMessages } : {}),
+    ...(pass.maxBudgetUsd !== undefined ? { maxBudgetUsd: pass.maxBudgetUsd } : {}),
+    ...(messages.turnMessages ? { turnMessages: messages.turnMessages } : {}),
   };
-  // A same-session correction continues the thread this attempt wrote seconds ago, never a
-  // fork of it. A stale-resume fallback would start a fresh session holding only the
-  // correction text, so a failed resume here surfaces as the error it is.
-  if (pass.continuesThread) {
+  // A same-session correction continues the thread this attempt wrote seconds ago, and a named
+  // resume may continue its source; neither is a fork. A stale-resume fallback would start a
+  // fresh session without the conversation, so a failed resume here surfaces as the error it is.
+  if (pass.inPlace) {
+    const { forkAtTurnId: _forkOnly, ...inPlaceOptions } = queryOptions;
     return pc.aiClient.sendQuery(prompt, pc.ctx.cwd, pass.resumeSessionId, {
-      ...queryOptions,
+      ...inPlaceOptions,
       forkSession: false,
     });
   }
@@ -188,9 +196,9 @@ export async function runStreamPass(
   pass: StructuredOutputPass
 ): Promise<void> {
   resetPass(state, pass);
-  const stallMessages = pc.stallMessenger.openPass();
-  const providerEvents = createPassEventHandler(pc, state, stallMessages);
-  const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
+  const messages = pc.messenger.openPass();
+  const providerEvents = createPassEventHandler(pc, state);
+  const shouldStopStream = stopCheck(pc, state, providerEvents, messages);
   const admission = admissionWait(pc.recordSlotWait);
   const watchdogResets = createWatchdogResetRecorder(
     pc.ctx.logDir,
@@ -199,7 +207,7 @@ export async function runStreamPass(
   );
   try {
     for await (const msg of withIdleTimeout(
-      passChunks(pc, prompt, pass, stallMessages, admission.onAdmission),
+      passChunks(pc, prompt, pass, messages, admission.onAdmission),
       pc.idleTimeoutMs,
       () => onIdleTimeout(pc, state),
       (msg, resetAt) => {
@@ -236,7 +244,7 @@ export async function runStreamPass(
       }
     }
   } finally {
-    stallMessages.close();
+    await messages.close();
     await providerEvents.clearAttention();
     await watchdogResets.flush();
   }
@@ -274,8 +282,10 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   // A same-session correction stays in the thread: its id and the node's resumed origin carry over.
   if (pass.threadsSession && !pass.continuesThread) {
     state.sessionId = undefined;
+    state.turnId = undefined;
     state.resumed = undefined;
   }
+  state.inPlace = pass.inPlace;
   state.batchMessages.length = 0; // else a failed attempt's prose flushes during reask
   state.costUsd = undefined;
   state.numTurns = undefined;
@@ -292,8 +302,7 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
 
 function createPassEventHandler(
   pc: AgentPassContext,
-  state: AgentAttemptState,
-  stallMessages: StallMessagePass
+  state: AgentAttemptState
 ): ProviderEventHandler {
   const { ctx, nodeContext } = pc;
   const { platform, conversationId } = ctx;
@@ -321,7 +330,6 @@ function createPassEventHandler(
     nodeId: pc.node.id,
     stepName: pc.stepName,
     attempt: pc.attemptEvents,
-    stallMessages,
     configuredMcpServers: pc.configuredMcpServers,
     onMessageText: async text => {
       state.outputText += text; // ALWAYS capture for $node_id.output
@@ -350,19 +358,20 @@ function createPassEventHandler(
 
 /**
  * Refreshes tool attention, messages a stalled session, and, throttled, aborts the stream
- * once the run is no longer streaming or the operator ended this stream's stalled turn.
+ * once the run is no longer streaming or the operator ended this stream's stalled turn, else
+ * hands over the operator's messages. A forced check hands over none: the turn is settling.
  */
 function stopCheck(
   pc: AgentPassContext,
   state: AgentAttemptState,
   providerEvents: ProviderEventHandler,
-  stallMessages: StallMessagePass
+  messages: AgentMessengerPass
 ): (force?: boolean) => Promise<boolean> {
   const { ctx } = pc;
   return async (force = false) => {
     await ctx.toolAttention.refresh();
     await providerEvents.refreshAttention();
-    await stallMessages.check(providerEvents.stall());
+    await messages.checkStall(providerEvents.stall());
     const tickNow = Date.now();
     if (force || tickNow - pc.statusCheckAt > CANCEL_CHECK_INTERVAL_MS) {
       pc.statusCheckAt = tickNow;
@@ -382,6 +391,7 @@ function stopCheck(
           pc.abortController.abort();
           return true;
         }
+        if (!force) await messages.takeOperatorMessages();
       } catch (cancelCheckErr) {
         getLog().warn(
           { err: cancelCheckErr as Error, workflowRunId: ctx.workflowRun.id, ...turnLog(pc) },
@@ -450,6 +460,7 @@ function recordResult(
 ): void {
   if (pass.threadsSession) {
     state.sessionId = msg.sessionId;
+    state.turnId = msg.turnId;
     // A correction's resume is Archon's, not the node's: it must not record a fresh node as resumed.
     if (msg.resumed !== undefined && !pass.continuesThread) state.resumed = msg.resumed;
   }

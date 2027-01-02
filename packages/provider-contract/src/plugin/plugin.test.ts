@@ -8,6 +8,7 @@ import { chunks, credentialStatuses, descriptor, fixtureProvider } from './fixtu
 import { streamPair } from './fixtures/streams';
 import { PluginProtocolError, PluginRemoteError, PluginRpc, rpcMessageSchema } from './rpc';
 import { serveProvider } from './serve';
+import { createTurnMessageQueue } from '../turn-messages';
 
 async function withProvider(
   provider: IAgentProvider,
@@ -238,6 +239,44 @@ test("the plugin's provider reads a delivered credential's current value from th
   );
   expect(asked).toEqual(['openai']);
   expect(answers).toEqual([current]);
+});
+
+test('a turn message outcome reaches the host for the message it names, and a missing one is unconfirmed', async () => {
+  const messages = createTurnMessageQueue();
+  const outcomes = ['one', 'two', 'three'].map(text => messages.push(text));
+  const provider = fixtureProvider({
+    async *sendQuery(_prompt, _cwd, _resume, options) {
+      const input = options?.turnMessages?.[Symbol.asyncIterator]();
+      const read = async () => (await input?.next())?.value;
+      const [one, two] = [await read(), await read()];
+      await read();
+      // Out of order: each report belongs to its own message.
+      two?.refused('no active turn');
+      one?.delivered();
+      yield* chunks;
+    },
+  });
+  const pair = streamPair();
+  const serving = serveProvider(
+    {
+      descriptor: {
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, turnMessages: true },
+      },
+      create: () => provider,
+    },
+    pair.provider
+  );
+  const client = await connectProvider(pair.host);
+  await collect(client.sendQuery('p', '/workspace', undefined, { turnMessages: messages }));
+  messages.close();
+  expect(await Promise.all(outcomes)).toEqual([
+    { outcome: 'delivered' },
+    { outcome: 'refused', error: 'no active turn' },
+    { outcome: 'unconfirmed' },
+  ]);
+  await client.close();
+  await serving;
 });
 
 test('a turn whose host names no owner of its credentials refuses a current credential request', async () => {

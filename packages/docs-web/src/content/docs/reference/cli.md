@@ -47,8 +47,9 @@ The exit code says what happened:
 - The exit code is the same without `--json`.
 - A word or a flag that the command does not read is refused before the command does anything, with exit 1. This holds for `state` and `forge` too.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
+- `archon doctor` also checks the folder you are in. `archon home doctor` is what a remote agent reads with `installHealth`: it marks the checks of a folder `not_checked`.
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
-- Test the exit code, not `ok`: some reads, such as `workflow runs --item`, print the data without it.
+- Test the exit code, not `ok`: some reads, such as `workflow items`, print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
 - Keep stderr apart. Without `--json`, errors and warnings go there, one plain line each. A command writes log records there only with `--verbose` or `LOG_LEVEL`; a watch always does, and `workflow signal` and `workflow wake` do while they execute a run themselves. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.

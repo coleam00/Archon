@@ -103,7 +103,7 @@ type NotRetried = Exclude<RetryRefusedStartResult, { kind: 'retried' }>;
  *
  * With `grant`, an operator's act, the retry carries a grant of one more start past the start
  * limit that refused it (`acceptGrantedRetry`), which its admission uses. Only a refusal at a
- * start limit that still stops its item (`refusedStartStanding`) and was not retried already
+ * start limit that still stands on its item (`refusedStartStanding`) and was not retried already
  * can be granted; any other is `not_grantable` and nothing is written. A granted retry refused
  * again before admission (at the hand-off) is written as a plain retry, with no grant.
  */
@@ -201,7 +201,7 @@ async function retryRecordedStart(
 
 /**
  * The grant `act` makes of `binding`'s refused start (none without one), or why it cannot be
- * granted: it was not refused at a start limit, or it no longer stops its item
+ * granted: it was not refused at a start limit, or it no longer stands on its item
  * (`refusedStartStanding`).
  */
 async function grantable(
@@ -226,7 +226,7 @@ async function grantable(
   if (found.standing.state !== 'outstanding')
     return {
       kind: 'not_grantable',
-      message: `${refused} no longer stops its item: ${refusalStandingText(found.standing, found.item.key)}.`,
+      message: `${refused} no longer stands on its item: ${refusalStandingText(found.standing, found.item.key)}.`,
     };
   return { grant: { itemId: found.item.id, limitName: limit.name, act } };
 }
@@ -313,10 +313,9 @@ export type MappingRetry = { bindingId: string } & (
 /**
  * A redelivery of a recorded delivery (`redelivered`, the source's acceptance of it again), by
  * its source or from its kept message, evaluates again each binding refused before its start was
- * recorded (`refusalRedelivers`):
- * by the source while mapping the event, or while its wake was resolved. Each goes through the
- * binding's current mapping and starts as the retry of its refusal, or is refused again with
- * the current reason. Every other binding of the delivery stays a replay: one it started, or
+ * recorded (`refusalRedelivers`): by the source while mapping the event, for its run-as user, or
+ * while its wake was resolved. Each goes through the binding's current mapping and starts as the
+ * retry of its refusal, or is refused again with the current reason. Every other binding of the delivery stays a replay: one it started, or
  * one refused for any other reason, which `archon start retry` starts. The retry's
  * once-key makes this at most one start per refusal, however often or concurrently the event is
  * delivered again; a retry refused again is followed along its `retries` chain, so the next

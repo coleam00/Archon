@@ -41,6 +41,7 @@ import {
   type DeletedWorkflowRun,
   type RunFilesKeptReason,
   type RunFilesRetention,
+  NODE_STATE_EVENT_TYPES,
   waitCompletionEvents,
   FAN_OUT_CANCEL_REASONS,
   isRecoverableFanOutCancel,
@@ -138,6 +139,8 @@ export type TransactionView = Omit<
   | 'readFailureCarrier'
   | 'withdrawItemWaits'
   | 'recordItemWaitReason'
+  | 'countDeletedRunEvents'
+  | 'deleteOrphanedArchivedEvents'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'
 > & {
@@ -511,9 +514,9 @@ export function createTransactionView(
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);
     },
-    resumeWorkflowRun: async (id, cursor, use) => {
+    resumeWorkflowRun: async (id, cursor, use, rerun) => {
       const build = await archonBuild();
-      return resumeRun(resumableRun(id, cursor), build, record, use?.workingPath);
+      return resumeRun(resumableRun(id, cursor), build, record, use?.workingPath, rerun);
     },
     setToolCallAttention: async (id, streamId, calls) => {
       const snapshot = toolCallAttentionArraySchema.parse(calls);
@@ -549,11 +552,25 @@ export function createTransactionView(
       const status = runs.get(input.workflow_run_id)?.status;
       if (status !== 'running' && !(options?.allowPaused && status === 'paused'))
         return { persisted: false };
+      if (options?.liveAttemptEventId !== undefined) {
+        const newest = events
+          .filter(
+            event =>
+              event.workflow_run_id === input.workflow_run_id &&
+              event.step_name === input.step_name &&
+              NODE_STATE_EVENT_TYPES.some(type => type === event.event_type)
+          )
+          .at(-1);
+        if (newest?.id !== options.liveAttemptEventId) return { persisted: false };
+      }
       record(input);
       return { persisted: true };
     },
-    deleteOldWorkflowRuns: async days => {
-      const removed = oldRuns(runs, await heldRuns(), days);
+    deleteOldWorkflowRuns: async (days, options) => {
+      if (!Number.isInteger(options.limit) || options.limit < 1) {
+        throw new Error(`Invalid limit: ${String(options.limit)} (must be a positive integer)`);
+      }
+      const removed = oldRuns(runs, await heldRuns(), days).slice(0, options.limit);
       const deleted = new Set(removed.map(run => run.id));
       for (const id of deleted) runs.delete(id);
       const kept = events.filter(event => !deleted.has(event.workflow_run_id));

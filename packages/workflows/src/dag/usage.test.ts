@@ -5,7 +5,7 @@ import { runUsageMismatch, sumReportedCost } from './usage';
 // Each case is the shape of a historical aggregation defect, or a difference the
 // comparison must not report, so a comparison that passes on anything fails here.
 describe('runUsageMismatch', () => {
-  it('reports doubled loop_group tokens', () => {
+  it('reports doubled loop tokens', () => {
     expect(
       runUsageMismatch(
         { costUsd: 0.3, tokens: { input: 300, output: 30 } },

@@ -267,6 +267,7 @@ test('a queued start a hold keeps names the hold and its withdrawal, with its sl
       holds: [hold],
       runHolds: [],
       usageLimit: null,
+      itemsLimit: null,
     })) {
       expect(text).toContain(
         'Held by the hold on the install (set by cli at 2026-12-22T10:00:00.000Z: maintenance). ' +
@@ -285,6 +286,7 @@ test('a queued start says what it queued behind only while no holder of its slot
       holds: [],
       runHolds: [],
       usageLimit: null,
+      itemsLimit: null,
     }).join('\n');
   // A checkout, item or run-limit blocker holds no slot here, so it is not called a holder.
   expect(text({})).toContain('It queued behind run holder, which is running.');
@@ -322,6 +324,7 @@ test('a start queued behind an ended run names the run hold that keeps what the 
     holds: [],
     runHolds: [runHold, other],
     usageLimit: null,
+    itemsLimit: null,
   };
   for (const text of await queuedTexts(queued)) {
     expect(text).toContain('It queued behind run holder, which is failed.');

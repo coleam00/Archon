@@ -58,6 +58,7 @@ export function capacityConformance(host: ConformanceHost): void {
       requestId,
       hostId,
       workflowName: 'build',
+      rank: 'new' as const,
     });
 
     test('a list is what admission reads: the slot, and a configured number no start used yet', async () => {
@@ -71,6 +72,7 @@ export function capacityConformance(host: ConformanceHost): void {
           source: 'start',
           holders: [holder(held)],
           waiters: [],
+          items: null,
           queued: [queued(waiting)],
         },
       ]);
@@ -88,6 +90,7 @@ export function capacityConformance(host: ConformanceHost): void {
         source: 'install_config',
         holders: [],
         waiters: [],
+        items: null,
         queued: [],
       };
       expect(await call('capacityList', { resource: 'unused' })).toEqual({
@@ -119,12 +122,41 @@ export function capacityConformance(host: ConformanceHost): void {
         { resource: 'refused', limit: 'x' },
         { resource: 'provider:claude', limit: 2 },
         { resource: 'refused' },
+        { resource: 'refused', items: 0 },
+        { resource: 'refused', items: 2, clearItems: true },
       ])
         expect(await call('capacitySet', input)).toMatchObject({
           ok: false,
           refusal: { code: 'input_invalid', message: expect.stringMatching(/\S/) },
         });
       expect(await config()).toBe(before);
+    });
+
+    test('the items limit is set beside the number of runs, listed, and removed', async () => {
+      const resource = 'github:owner/name:build';
+      const listed = async () => {
+        const list = await call('capacityList', { resource });
+        if (!list.ok) throw new Error(JSON.stringify(list));
+        return (list.result as CapacityList).resources;
+      };
+      expect(await call('capacitySet', { resource, items: 2 })).toMatchObject({
+        ok: true,
+        result: { limit: null, previous: null, items: { limit: 2, previous: null } },
+      });
+      expect(await listed()).toMatchObject([
+        { resource, limit: 1, source: 'start', items: { limit: 2, inWork: [] } },
+      ]);
+      expect(await call('capacitySet', { resource, limit: 3, items: 4 })).toMatchObject({
+        ok: true,
+        result: { limit: 3, previous: null, items: { limit: 4, previous: 2 } },
+      });
+      await admit(intent(resource), 'admitted');
+      expect(await listed()).toMatchObject([{ limit: 3, items: { limit: 4, inWork: [] } }]);
+      expect(await call('capacitySet', { resource, clearItems: true })).toMatchObject({
+        ok: true,
+        result: { limit: null, previous: null, items: { limit: null, previous: 4 } },
+      });
+      expect(await listed()).toMatchObject([{ limit: 3, items: null }]);
     });
 
     // A file that reads but that no write may keep: a write is checked against every provider
@@ -157,6 +189,7 @@ export function capacityConformance(host: ConformanceHost): void {
           resource: 'raised',
           limit: 3,
           previous: null,
+          items: null,
           drainedHosts: [host.hostId],
           refusedStarts: [],
           retryingStarts: [],
@@ -167,6 +200,7 @@ export function capacityConformance(host: ConformanceHost): void {
             source: 'install_config',
             holders: expect.arrayContaining([held, first, second].map(holder)),
             waiters: [],
+            items: null,
             queued: [],
           },
           undrainedHosts: [],
@@ -195,6 +229,7 @@ export function capacityConformance(host: ConformanceHost): void {
           resource: 'lowered',
           limit: 1,
           previous: 2,
+          items: null,
           drainedHosts: [host.hostId],
           refusedStarts: [],
           retryingStarts: [],
@@ -205,6 +240,7 @@ export function capacityConformance(host: ConformanceHost): void {
             source: 'install_config',
             holders: expect.arrayContaining(held.map(holder)),
             waiters: [],
+            items: null,
             queued: [queued(waiting), queued(elsewhere, 'elsewhere-host')],
           },
           undrainedHosts: ['elsewhere-host'],

@@ -4,6 +4,7 @@ export const CODEX_CAPABILITIES: ProviderCapabilities = {
   backgroundWork: 'reported',
   sessionResume: true,
   sessionFork: true, // `thread/fork` copies a thread into a new one
+  forkLosesPromptCache: true, // measured on 0.180.0: a forked thread reads at most the system prompt from it
   turnMessages: true, // `turn/steer` adds input to the active turn
   mcp: true,
   hooks: false,

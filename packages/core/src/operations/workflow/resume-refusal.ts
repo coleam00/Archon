@@ -1,4 +1,5 @@
 import { withdrawHoldCommand, type Hold } from '@archon/workflows/schemas/hold';
+import { RerunRefusedError } from '@archon/workflows/rerun';
 import type { WorkflowRequirement } from '@archon/workflows/schemas/workflow';
 import { ResumeRequirementUnmetError } from '@archon/workflows/utils/workflow-requirements';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
@@ -47,8 +48,8 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
  *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
- * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
- *   may still clear; once it is gone the run's work can only be started again.
+ * `checkout_released`: the run's worktree or container was removed (`gone`), or its worktree is
+ *   being removed, which may still clear; once it is gone the run's work can only be started again.
  *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none when
  *   the record of that run refuses a restart (`startAgainOf`).
  * `checkout_missing`: the run's working path does not exist on this host, though no record
@@ -75,6 +76,8 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  *   homes were recorded, so nobody here can tell gone files from another home's.
  * `requirement_unmet`: the run's workflow requires a connection (`requirement`) that `userId`,
  *   the user the run runs as, does not have. It clears once that user connects.
+ * `rerun_refused`: the resume named a finished step (`step`) whose work a fresh pass would not
+ *   repeat (`planRerun`). A resume that does not name it can still continue the run.
  */
 export type ResumeRefusal =
   | {
@@ -114,7 +117,8 @@ export type ResumeRefusal =
       message: string;
       requirement: WorkflowRequirement;
       userId: string;
-    };
+    }
+  | { kind: 'rerun_refused'; step: string; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -159,16 +163,7 @@ export function resumeRefusalOf(
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof ResumeRefusedError) return error.refusal;
-  if (error instanceof WorkflowNotResumableError) {
-    // The store's compare-and-swap lost: a `running` row means another process claimed it.
-    return error.currentStatus === 'running'
-      ? alreadyContinuing(error.runId)
-      : {
-          kind: 'not_resumable',
-          message: error.message,
-          lostClaim: { runId: error.runId, status: error.currentStatus },
-        };
-  }
+  if (error instanceof WorkflowNotResumableError) return lostClaimRefusal(error);
   // The endpoint is held, but its holder may be an owner that paused the run and has not let
   // go of it yet: only a claim lost to a `running` row proves another process is executing it.
   if (error instanceof RunLiveOwnerAlreadyOwnedError)
@@ -216,8 +211,21 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     };
   if (error instanceof ResumeOutcomeUnknownError)
     return { kind: 'outcome_unknown', outcomes: error.outcomes, message: error.message };
+  if (error instanceof RerunRefusedError)
+    return { kind: 'rerun_refused', step: error.step, message: error.message };
   const plain = MESSAGE_ONLY_REFUSALS.find(([type]) => error instanceof type);
   return plain && error instanceof Error ? { kind: plain[1], message: error.message } : undefined;
+}
+
+/** The store's compare-and-swap lost: a `running` row means another process claimed it. */
+function lostClaimRefusal(error: WorkflowNotResumableError): ResumeRefusal {
+  return error.currentStatus === 'running'
+    ? alreadyContinuing(error.runId)
+    : {
+        kind: 'not_resumable',
+        message: error.message,
+        lostClaim: { runId: error.runId, status: error.currentStatus },
+      };
 }
 
 /** The refusal for a run whose claim another process won: the row is `running`. */

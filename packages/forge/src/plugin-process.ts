@@ -1,10 +1,10 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import {
   redactCredentialText,
   redactCredentialValues,
   redactKnownSecrets,
 } from '@archon/paths/credential-redaction';
-import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
+import { validateCommand } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
 export const FORGE_PLUGIN_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 export const FORGE_PLUGIN_TIMEOUT_MS = 30_000;
@@ -119,16 +119,13 @@ export async function runPluginProcess(
     let outputExceeded = false;
     let spawnError: string | undefined;
     let terminationError: string | undefined;
-    let terminating: Promise<void> | undefined;
-    let child: ChildProcessWithoutNullStreams;
+    let stopping: Promise<void> | undefined;
+    let tree;
     try {
-      child = spawn(argv.command, [...argv.args, ...operationArgs], {
-        detached: process.platform !== 'win32',
+      tree = spawnOwnedTree(argv.command, [...argv.args, ...operationArgs], {
         env: pluginProcessEnv(options.env, options.token, options.forge, options.readCacheDir),
         stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-        timeout: (options.timeoutMs ?? FORGE_PLUGIN_TIMEOUT_MS) + 5_000,
-        killSignal: 'SIGKILL',
+        windowsJob: true,
       });
     } catch (error) {
       resolve({
@@ -144,25 +141,30 @@ export async function runPluginProcess(
       });
       return;
     }
+    const { child, stop: stopTree, release } = tree;
     let launched = child.pid !== undefined;
     child.once('spawn', () => {
       launched = true;
     });
-    const terminate = (): void => {
-      if (terminating || child.pid === undefined) return;
-      terminating = terminateTree(child.pid)
-        .catch(() => {
+    const closePipes = (): void => {
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const stop = (): Promise<void> =>
+      (stopping ??= stopTree().then(
+        () => undefined,
+        () => {
           terminationError = 'failed to terminate plugin process tree';
           child.kill('SIGKILL');
-        })
-        .finally(() => {
-          // A surviving descendant can keep inherited pipes open after the
-          // parent exits. Teardown must still release the bounded operation.
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stderr.destroy();
-        });
-    };
+          // What survived can hold the pipes open, and the operation is bounded.
+          closePipes();
+        }
+      ));
+    // A process that left the tree can hold them too.
+    const terminate = (): void => void stop().then(closePipes);
+    // What the plugin left running ends with it; its answer is still read to the end.
+    child.once('exit', () => void stop());
     const timer = setTimeout(() => {
       timedOut = true;
       terminate();
@@ -197,7 +199,8 @@ export async function runPluginProcess(
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', abort);
       void (async (): Promise<void> => {
-        await terminating;
+        await stopping;
+        release();
         resolve({
           launched,
           exitCode,

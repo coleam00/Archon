@@ -107,10 +107,10 @@ if (command === 'forge') {
   const text = args.at(-1)!;
   if (text === 'too many') answer({ ok: false, action: 'notice', refusal: { code: 'run_limit', message: 'limit reached' } }, 2);
   else writeFileSync(${JSON.stringify(join(root, 'notice.json'))}, JSON.stringify(args.slice(2)));
-} else if (command === 'workflow' && sub === 'runs') {
-  const runId = args[args.indexOf('--item-of') + 1];
-  if (runId === 'on-item') answer({ item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
-  else if (runId === 'no-item') answer({ ok: false, run: runId, refusal: { code: 'no_item', message: 'on no item' } }, 2);
+} else if (command === 'item' && sub === 'get') {
+  const runId = args[args.indexOf('--run') + 1];
+  if (runId === 'on-item') answer({ ok: true, item: { projectKey: 'acme/web', key: 'issue-7' }, answers: [{ kind: 'ruling' }] });
+  else if (runId === 'no-item') answer({ ok: false, refusal: { code: 'no_item', message: 'on no item' } }, 2);
   else answer({ ok: false, error: 'database locked' }, 1);
 } else if (command === 'workflow' && sub === 'items') {
   if (args.includes('broken')) answer({ ok: false, error: 'after is not a cursor this read returned' }, 1);

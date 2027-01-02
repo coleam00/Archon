@@ -18,6 +18,7 @@ import { forgeSubcommands } from './help-table/forge-operations';
 import {
   type Declarations,
   isPathDefault,
+  operationCall,
   operationFlags,
   operationOf,
 } from './routes/operator-operations';
@@ -278,10 +279,9 @@ interface FlagMode {
  * reads, ahead of the path's own mode or its default operation, though not of an operation a
  * flag selects. `attention --watch` streams the queue, so it reads no run id, and the scope flags but no list shape (`--sort`, `--count-by`) and no window
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
- * (`cliContinueRun`), which continues the run its id names and reads no other flag.
+ * (`cliContinueRun`), which continues the run its id names and reads only the rerun request besides.
  * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
- * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
- * one item, where `workflow runs` lists runs (`runList`).
+ * `state get --raw` prints the text alone, so it has no JSON.
  */
 const FLAG_MODES: Readonly<Record<string, readonly FlagMode[]>> = {
   'workflow attention': [
@@ -295,11 +295,27 @@ const FLAG_MODES: Readonly<Record<string, readonly FlagMode[]>> = {
     { selectedBy: 'raw', flags: STATE_FLAGS, words: OWN_DOCUMENT_SUBCOMMANDS.state.get },
   ],
   'workflow get': [{ selectedBy: 'events', flags: ['events', 'throughput', 'json'], words: 1 }],
-  'workflow run': [{ selectedBy: 'internal-resume-run', flags: ['internal-resume-run'], words: 0 }],
-  'workflow runs': [
-    { selectedBy: 'item', flags: ['item', 'json'], words: 0 },
-    { selectedBy: 'item-of', flags: ['item-of', 'json'], words: 0 },
+  'workflow run': [
+    {
+      selectedBy: 'internal-resume-run',
+      flags: ['internal-resume-run', 'internal-resume-rerun'],
+      words: 0,
+    },
   ],
+};
+
+/**
+ * The command that took over from a flag its path no longer reads, by path and flag. The refusal
+ * of the flag names it (`rejectUndeclaredFlag`). Spelled from the declaration: CLI startup loads
+ * this file and may load no workflow code, so not through `getItemCommand`.
+ */
+export const REPLACED_FLAGS: Readonly<
+  Record<string, Readonly<Partial<Record<CliFlag, string>>> | undefined>
+> = {
+  'workflow runs': {
+    item: operationCall(operatorDeclarations.itemGet.cli, ['project', 'item']),
+    'item-of': operationCall(operatorDeclarations.itemGet.cli, ['run']),
+  },
 };
 
 /** The flags that select a command mode of its own within command path `path`. */
@@ -350,8 +366,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow list',
   'workflow logs',
   'workflow result',
-  'workflow runs --item',
-  'workflow runs --item-of',
   'workflow status',
   'workflow wait',
   'workflow wake schedule status',
@@ -381,7 +395,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
  * it, as the member. An entry covers every mode of its command.
  */
 export const MEMBER_OPEN_READS: readonly string[] = [
-  'workflow runs',
   'workflow get',
   'workflow status',
   'workflow logs',

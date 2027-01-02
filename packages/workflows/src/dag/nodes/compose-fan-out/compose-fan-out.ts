@@ -291,8 +291,7 @@ export async function executeComposeFanOutNode(
 
   // Load the durable plan before touching the live item producer. Once a plan exists,
   // it owns the instance set; current output is only a best-effort drift diagnostic.
-  const fanOutScopeName =
-    ctx.stepNamePrefix + composeFanOutScopeSegment(node.id, ctx.loopGroupPath);
+  const fanOutScopeName = ctx.stepNamePrefix + composeFanOutScopeSegment(node.id, ctx.loopPath);
   let resumeSnapshot: DagResumeSnapshot;
   let unknownOutcomes: readonly UnknownOutcome[];
   try {
@@ -337,6 +336,7 @@ export async function executeComposeFanOutNode(
     ctx,
     fanOut,
     fanOutScopeName,
+    body.definition,
     currentItems,
     persistedSnapshots
   );

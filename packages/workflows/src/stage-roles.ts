@@ -95,7 +95,7 @@ function distinct<Entry>(entries: readonly Entry[]): Entry[] {
   return [...new Map(entries.map(entry => [JSON.stringify(entry), entry])).values()];
 }
 
-/** The distinct roles the nodes name, in loop groups and composed fan-out bodies too. */
+/** The distinct roles the nodes name, in loops and composed fan-out bodies too. */
 export function stageRoles(nodes: readonly DagNode[]): StageRole[] {
   return distinct(
     nodes.flatMap(node => {
@@ -105,8 +105,8 @@ export function stageRoles(nodes: readonly DagNode[]): StageRole[] {
           return [];
         case 'composed':
           return stageRoles(invocation.body);
-        case 'group':
-          return [...ownRole(invocation.node), ...stageRoles(invocation.node.loop_group.nodes)];
+        case 'loop':
+          return [...ownRole(invocation.node), ...stageRoles(invocation.node.loop.nodes)];
         case 'invokes':
           return ownRole(invocation.node);
       }
@@ -157,7 +157,7 @@ function resolutionOf(
   try {
     if (!resolved.ok) throw resolved.error;
     const { provider } = resolved.resolution;
-    // The walk exempts a group, which calls no provider itself; its body runs on this one.
+    // The walk exempts a loop, which calls no provider itself; its body runs on this one.
     if (provider === undefined) throw new NoDefaultProviderError(getArchonConfigPath(), providers);
     requireProvider(providers, provider);
     const ref = selectModelRef(model, profile);

@@ -23,6 +23,7 @@ import { describeItemLandingConformance } from './item-landings.conformance-harn
 import { describeItemRunConfigConformance } from './item-run-configs.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeItemsInWorkConformance } from './items-in-work.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
 import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
@@ -612,6 +613,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeItemRunConfigConformance(makeHarness);
   describeItemChangeConformance(makeHarness);
   describeItemPriorityConformance(makeHarness);
+  describeItemsInWorkConformance(makeHarness);
   describeHoldConformance(makeHarness);
   describeAwaitedPullRequestConformance(makeHarness);
   describeLinkedStartConformance(makeHarness);
@@ -919,7 +921,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     {
       claim: 'age cleanup',
       start: (store: IWorkflowStore) =>
-        store.deleteOldWorkflowRuns(7).then(({ runs }) => runs.map(run => run.id)),
+        store.deleteOldWorkflowRuns(7, { limit: 100 }).then(({ runs }) => runs.map(run => run.id)),
     },
     {
       claim: 'run-file retirement',
@@ -1343,6 +1345,32 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
     }
   );
+  test('a write bound to a live attempt waits for the row that ends it, then is refused', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      const run = await store.createWorkflowRun({ workflow_name: 'steer-race', user_message: '' });
+      await store.claimPendingWorkflowRun(run.id);
+      const row = { workflow_run_id: run.id, step_name: 'build', data: {} };
+      await store.persistWorkflowEvent({ ...row, event_type: 'node_started' });
+      const [started] = (await store.listEventsForRuns([run.id], ['node_started'])).get(run.id)!;
+      let write: Promise<unknown> | undefined;
+      await db.withTransaction(async query => {
+        await query(
+          "INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_name) VALUES ($1, $2, 'node_completed', 'build')",
+          [randomUUID(), run.id]
+        );
+        write = store.persistWorkflowEventIfRunning(
+          { ...row, event_type: 'operator_message' },
+          { liveAttemptEventId: started!.id }
+        );
+        await lockWaiters(db, 1);
+      });
+      expect(await write).toEqual({ persisted: false });
+    } finally {
+      await harness.close();
+    }
+  });
   test('an event removed before commit retains final commit order in the archive', async () => {
     const harness = await makeHarness();
     try {

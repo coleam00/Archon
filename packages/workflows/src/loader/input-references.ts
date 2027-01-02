@@ -5,11 +5,11 @@
  */
 import { commandFileUses } from '../command-file';
 import type { IncludeCommandContent } from '../compiled-command';
-import { execInputReferences, lineAt } from '../exec-input-references';
+import { execInputReferences, lineAt } from '../exec-references';
 import { INPUTS_REF, missingInputMessage, type InputDeclaration } from '../output-ref';
 import {
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   type AuthoredNode,
   type WorkflowDefinition,
 } from '../schemas';
@@ -39,8 +39,7 @@ export function undeclaredInputProblems(workflow: InputContract): NodeLoadProble
     visitNodeTemplateSlots(node, slot => check(slot.path, slot.value, slot.surface), {
       recursive: false,
     });
-    if (isLoopGroupNode(node))
-      for (const child of node.loop_group.nodes) visit(child, `${nodeId}/`);
+    if (isLoopNode(node)) for (const child of node.loop.nodes) visit(child, `${nodeId}/`);
   };
   for (const node of workflow.nodes) visit(node, '');
   return problems;
@@ -88,10 +87,10 @@ function inputReads(
 ): readonly { name: string; offset: number }[] {
   switch (surface) {
     case 'shell':
-      // A reference bash cannot deliver has its own refusal (`refusedInputReferences`).
+      // A reference bash cannot deliver has its own refusal (`refusedReferences`).
       return execInputReferences({ text, runtime: 'sh' }).filter(({ delivered }) => delivered);
     case 'script':
-      // `refusedInputReferences` refuses every reference in a script, declared or not.
+      // `refusedReferences` refuses every reference in a script, declared or not.
       return [];
     default:
       return [...text.matchAll(INPUTS_REF)].map(({ index, 1: name = '' }) => ({

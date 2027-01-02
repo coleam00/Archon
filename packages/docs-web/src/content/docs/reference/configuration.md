@@ -41,6 +41,7 @@ aliases:
   '@reviewer': { provider: codex, model: gpt-6.1-sol }
 concurrency:
   runs: 6
+  items: { build: 20 }
   providers: { pi: 1 }
 retention:
   days: 14
@@ -73,7 +74,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `assistants.<provider>` | both | Settings per agent: [Claude and Codex](/getting-started/agents/), [Pi](/getting-started/pi/) |
 | `tiers`, `aliases` | both | [What a model name means](/getting-started/credentials/) |
 | `workflows.toolCallAttentionMs` | both | Silence of a tool call before the run is listed as `stalled`. Default 1800000 (30 minutes); 0 turns it off |
-| `workflows.stallMessageLimit` | both | Messages Archon sends a stalled agent. Default 2; 0 turns them off |
+| `workflows.stallMessageLimit` | both | Messages Archon itself sends a stalled agent. Default 2; 0 turns them off. `archon workflow steer` works either way |
 | `workflows.autoResumeOnQuotaReset` | both | Wait for a usage limit to reset. Default true; false fails the run |
 | `container` | both | `enabled`, `image`, `network`, `memoryMb`, `pidsLimit`: [container runs](/guides/container-isolation/) |
 | `defaultAssistant` | install | The provider used where nothing else names one |
@@ -121,4 +122,4 @@ Run `archon doctor` in the project. Its **Config files** line lists everything b
 - **A key in the wrong file** is ignored with a warning.
 - **The run started before the edit**, or the edit is committed only on your branch. See above.
 - **An environment variable beats it.** `.env.example` sets `MAX_CONCURRENT_CONVERSATIONS` and `SLACK_STREAMING_MODE`, so in Docker their config keys do nothing until you delete those lines.
-- **The server still has the old file.** `archon serve` reads `~/.archon/config.yaml` once. After an edit, or after `archon ai ...`, restart it. Only `retention` and the `runs`, `resources` and `providers` limits are read fresh, and what you save in the console applies at once. A repository's file is read at each start.
+- **The server still has the old file.** `archon serve` reads `~/.archon/config.yaml` once. After an edit, or after `archon ai ...`, restart it. Only `retention` and the `runs`, `resources`, `items` and `providers` limits are read fresh, and what you save in the console applies at once. A repository's file is read at each start.

@@ -16,6 +16,7 @@ import {
   host,
   makeFixture,
   metadata,
+  PROJECT,
   settledRuns,
   startAskBuild,
   writeTrigger,
@@ -55,7 +56,15 @@ describe('a stage woken by a wait, on the checkout the waiting run left', () => 
     await startAskBuild(fixture);
     await answerTheAsk(fixture);
     // The item, now recorded, lands on its own branch: the build and host read from there.
-    const read = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']);
+    const read = await fixture.cli(route.item, [
+      'item',
+      'get',
+      '--project',
+      PROJECT,
+      '--item',
+      'issue-1',
+      '--json',
+    ]);
     const { projectKey } = (JSON.parse(read.stdout) as { item: { projectKey: string } }).item;
     const landing = await fixture.cli(route.landing, [
       'landing',

@@ -4,7 +4,7 @@ import type {
   ComposeFanOutNode,
   DagNode,
   ExecNode,
-  AuthoredLoopGroupNode,
+  AuthoredLoopNode,
   WaitNode,
   WorkflowNode,
 } from './schemas';
@@ -18,7 +18,7 @@ import {
   isExecNode,
   isHaltNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './schemas';
@@ -165,9 +165,9 @@ function walk(
   walkSharedSlots(node, emit);
   if (isAgentNode(node)) walkAgent(node, emit);
   else if (isExecNode(node)) walkExec(node, emit);
-  else if (isLoopGroupNode(node)) {
-    walkLoopGroup(node, emit);
-    if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
+  else if (isLoopNode(node)) {
+    walkLoop(node, emit);
+    if (recursive) walkLoopBodies(node, callbacks, prefix);
   } else if (isHaltNode(node))
     emit.slot('cancel.reason', 'cancel', node.reason, value => (node.reason = value));
   else if (isWaitNode(node)) walkWait(node, emit);
@@ -283,21 +283,17 @@ function walkExec(node: ExecNode, emit: SlotEmitter): void {
   });
 }
 
-function walkLoopGroup(node: AuthoredLoopGroupNode, emit: SlotEmitter): void {
+function walkLoop(node: AuthoredLoopNode, emit: SlotEmitter): void {
   emit.slot(
     'loop.until_bash',
     'loop.until_bash',
-    node.loop_group.until_bash,
-    value => (node.loop_group.until_bash = value)
+    node.loop.until_bash,
+    value => (node.loop.until_bash = value)
   );
 }
 
-function walkLoopGroupBodies(
-  node: AuthoredLoopGroupNode,
-  callbacks: WalkCallbacks,
-  prefix: string
-): void {
-  for (const [index, body] of node.loop_group.nodes.entries())
+function walkLoopBodies(node: AuthoredLoopNode, callbacks: WalkCallbacks, prefix: string): void {
+  for (const [index, body] of node.loop.nodes.entries())
     if (!isIncludeDirective(body)) walk(body, callbacks, `${prefix}loop.nodes.${index}.`, true);
 }
 
@@ -381,25 +377,27 @@ function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitt
     emit.slot(fanOutName, 'fan_out.items', fanOut.items, value => (fanOut.items = value));
 }
 
+/**
+ * The composed inputs, and each include's open setting values: refs of the same scope and form,
+ * so they share a slot name.
+ */
 function walkComposedInputs(node: AuthoredDagNode, emit: SlotEmitter): void {
-  const inputs = readComposedMeta(node)?.inputs;
-  if (inputs === undefined) return;
-  for (const [name, value] of Object.entries(inputs)) {
-    if (typeof value === 'string')
-      emit.slot(
-        'composed.inputs.*',
-        `composed.inputs.${name}`,
-        value,
-        next => (inputs[name] = next)
+  const composed = readComposedMeta(node);
+  const visit = (path: string, value: JsonValue, replace: (value: JsonValue) => void): void => {
+    if (typeof value === 'string') emit.slot('composed.inputs.*', path, value, replace);
+    else if (isBindingDirectiveShape(value)) emit.directive(path, value);
+    emit.valueSlot('composed.inputs.*', path, value, replace);
+  };
+  const inputs = composed?.inputs ?? {};
+  for (const [name, value] of Object.entries(inputs))
+    visit(`composed.inputs.${name}`, value, next => (inputs[name] = next));
+  for (const { boundary, settings } of composed?.boundaries ?? [])
+    for (const [name, setting] of Object.entries(settings ?? {}))
+      visit(
+        `composed.settings.${boundary.includeId}.${name}`,
+        setting.value,
+        next => (setting.value = next)
       );
-    else if (isBindingDirectiveShape(value)) emit.directive(`composed.inputs.${name}`, value);
-    emit.valueSlot(
-      'composed.inputs.*',
-      `composed.inputs.${name}`,
-      value,
-      next => (inputs[name] = next)
-    );
-  }
 }
 
 export function visitNodeTemplateSlots(

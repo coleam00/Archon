@@ -12,11 +12,13 @@ import {
   decideHostStarts,
   drainableStarts,
   drainDecision,
+  itemsLimitedStarts,
   runHeldStarts,
   usageLimitedStarts,
 } from '@archon/workflows/host-start-decision';
 import type { HostQueueDrain, HostStartVerdict } from '@archon/workflows/host-start-decision';
 import type {
+  ItemsLimitedStart,
   QueuedStart,
   ResourceSlotOccupancy,
   RunHeldStart,
@@ -31,7 +33,7 @@ import {
   type AdmissionFacts,
   type TransactionQuery,
 } from './resource-slots';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { toIsoTimestamp } from './timestamps';
 import { sqlInList } from './sql-in-list';
 
@@ -58,7 +60,7 @@ export async function readHostDecision(
   } = {}
 ): Promise<HostStartVerdict[]> {
   const queued = await query<{ id: string; resource_key: string }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key FROM remote_agent_resource_start_requests r
       WHERE r.host_id = $1 AND r.status = 'queued' ORDER BY ${queueOrderSql('r')}`,
     [hostId]
@@ -163,6 +165,18 @@ export async function readRunHeldStarts(
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<RunHeldStart[]> {
   return runHeldStarts(await nextDrainVerdicts(query, facts, readOnly));
+}
+
+/**
+ * The queued starts the items limit of their resource holds now (`itemsLimitedStarts`), as their
+ * next drain decides them.
+ */
+export async function readItemsLimitedStarts(
+  query: TransactionQuery,
+  facts: AdmissionFacts,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<ItemsLimitedStart[]> {
+  return itemsLimitedStarts(await nextDrainVerdicts(query, facts, readOnly));
 }
 
 /**

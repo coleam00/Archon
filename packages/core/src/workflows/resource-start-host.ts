@@ -66,14 +66,15 @@ import type {
   WorkflowLoadResult,
   WorkflowWithSource,
 } from '@archon/workflows/schemas/workflow';
-import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { type PreparationRetry, retryAhead } from '@archon/workflows/schemas/preparation-retry';
 import { givenInputNames, startInputsMetadata } from '@archon/workflows/schemas/given-inputs';
+import type { WorkflowItem, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { WORKFLOW_SOURCE_METADATA_KEY } from '@archon/workflows/schemas/workflow-run';
 import { assertStartRequirements } from '@archon/workflows/utils/workflow-requirements';
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { tellOfFiles } from './start-files';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
+import { releaseContainerOnSignal } from './run-container';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -290,7 +291,7 @@ async function prepareBinding(
             selected,
             preparedWorkflowSourceRecord(source, workflow),
             identity,
-            startInputsMetadata(inputs, given),
+            startInputsMetadata(inputs, given, true),
             preparedAi,
             chosen
           ),
@@ -752,14 +753,14 @@ export async function startAdmittedResourceStart(
   let releaseGuard: (() => void) | undefined;
   try {
     const { launch, run } = await loadAdmittedResourceStart(input);
+    let container: ExecutionLane['container'];
     releaseGuard = input.guardOwnedRun?.({
       runId: run.id,
       liveOwner,
       getExecutionClaim: () => ownedExecutionClaim,
+      teardown: () => releaseContainerOnSignal(host.deps, run.id, container, liveOwner),
     });
     let submission: WorkflowEngineSubmitInput;
-    // Torn down here only if preparation fails; once submitted, the engine owns teardown.
-    let container: ExecutionLane['container'];
     let prepared: LaunchMergeObserveContext | undefined;
     try {
       submission = await prepareAdmittedResourceSubmission(
@@ -772,7 +773,7 @@ export async function startAdmittedResourceStart(
         }
       );
     } catch (error) {
-      if (container) await releaseRunContainer(host.deps, run.id, container, 'ending');
+      if (container) await releaseRunContainer(host.deps, run.id, container, 'failed');
       if (error instanceof TerminalStatusWriteError || liveOwner.isStopRequested()) throw error;
       const refused = await recordAdmittedLaunchFailure(host.deps, run.id, error, prepared);
       if (refused) return refused;

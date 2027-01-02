@@ -5,7 +5,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { getProviderCapabilities } from '@archon/providers';
-import { TURN_MESSAGE_REFUSED_WARNING_CODE, type ProviderEvent } from '@archon/provider-contract';
+import type { ProviderEvent } from '@archon/provider-contract';
 import {
   createMockStore,
   withProviderCapabilities,
@@ -28,7 +28,7 @@ const node = {
   idle_timeout: 5_000,
 };
 
-describe('the engine asks a stalled session', () => {
+describe('messages to a running agent', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -52,7 +52,7 @@ describe('the engine asks a stalled session', () => {
       workflowRun.metadata.tool_call_attention = calls;
       return true;
     });
-    const received: (string | undefined)[] = [];
+    const received: string[] = [];
     let offered = false;
     let signal: AbortSignal | undefined;
     mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, _session, options) {
@@ -74,14 +74,12 @@ describe('the engine asks a stalled session', () => {
         yield { type: 'agent_thought_chunk', text: 'waiting' };
         if (options?.turnMessages) {
           const next = await options.turnMessages[Symbol.asyncIterator]().next();
-          received.push(next.done === true ? undefined : next.value);
+          if (next.done !== true) {
+            received.push(next.value.text);
+            if (work === 'refuses') next.value.refused('no active turn to steer');
+            else next.value.delivered();
+          }
         }
-        if (work === 'refuses')
-          yield {
-            type: 'warning',
-            code: TURN_MESSAGE_REFUSED_WARNING_CODE,
-            message: 'no active turn to steer',
-          };
         yield { type: 'tool_call_update', toolCallId: 'call', status: 'completed' };
       }
       yield { type: 'agent_message_chunk', text: 'DONE' };
@@ -149,7 +147,6 @@ describe('the engine asks a stalled session', () => {
     const outcome = await runNode('codex', 'refuses');
     expect(outcome.completed).toBe(true);
     expect(outcome.messages.map(event => event.data)).toEqual([
-      expect.objectContaining({ sent: true, count: 1 }),
       {
         sent: false,
         reason: 'provider_refused',
@@ -160,6 +157,103 @@ describe('the engine asks a stalled session', () => {
       },
     ]);
   });
+
+  it.each([
+    { where: 'outside a loop', stepName: 'ci', nodes: [node] },
+    {
+      where: 'inside a loop',
+      stepName: 'group.ci',
+      nodes: [
+        {
+          id: 'group',
+          kind: 'loop_group' as const,
+          loop: {
+            nodes: [node],
+            until_bash: 'true',
+            max_iterations: 1,
+            fresh_context: false,
+          },
+        },
+      ],
+    },
+  ])(
+    'an operator message to an agent $where reaches its session, and one it cannot take any more is recorded',
+    async ({ stepName, nodes }) => {
+      const store = createMockStore();
+      const workflowRun = makeWorkflowRun(`operator-message-${stepName}`);
+      const steer = async (messageId: string): Promise<void> => {
+        const started = persistedEvents(store).find(
+          event => event.event_type === 'node_started' && event.step_name === stepName
+        );
+        const attempt = started?.data?.attempt as { id: string };
+        await store.createWorkflowEvent({
+          workflow_run_id: workflowRun.id,
+          event_type: 'operator_message',
+          step_name: stepName,
+          data: {
+            state: 'requested',
+            messageId,
+            attemptId: attempt.id,
+            text: 'skip the slow suite',
+            via: 'cli',
+            by: null,
+            byProof: null,
+            fromRun: null,
+          },
+        });
+      };
+      store.listEventsForRuns.mockImplementation(async (ids, types) => {
+        const rows = persistedEvents(store).map((event, index) => ({
+          id: String(index),
+          workflow_run_id: workflowRun.id,
+          event_type: event.event_type,
+          step_index: null,
+          step_name: event.step_name ?? null,
+          data: event.data ?? {},
+          created_at: new Date().toISOString(),
+        }));
+        return new Map(
+          ids.map(id => [id, rows.filter(row => types.some(type => type === row.event_type))])
+        );
+      });
+      const received: string[] = [];
+      mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, _session, options) {
+        await steer('in-time');
+        yield { type: 'agent_thought_chunk', text: 'working' };
+        for await (const message of options?.turnMessages ?? []) {
+          received.push(message.text);
+          message.delivered();
+          break;
+        }
+        await steer('too-late');
+        yield { type: 'agent_message_chunk', text: 'DONE' };
+        yield { type: 'result', sessionId: 'session' };
+        yield { type: 'settled' };
+      });
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          workflowProvider: 'claude',
+          cwd: testDir,
+          workflow: { name: 'operator-message', nodes },
+          workflowRun,
+        })
+      );
+      expect(received).toEqual([expect.stringContaining('skip the slow suite')]);
+      const outcomes = persistedEvents(store)
+        .filter(event => event.event_type === 'operator_message')
+        .map(event => event.data)
+        .filter(data => data?.state !== 'requested');
+      expect(outcomes).toEqual([
+        expect.objectContaining({ messageId: 'in-time', state: 'delivered' }),
+        expect.objectContaining({
+          messageId: 'too-late',
+          state: 'not_delivered',
+          reason: 'step_ended',
+        }),
+      ]);
+    }
+  );
 
   it('a provider that cannot take a message gets none, and the stall is recorded', async () => {
     const outcome = await runNode('pi', 'stalls');

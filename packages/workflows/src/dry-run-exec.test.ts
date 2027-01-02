@@ -26,6 +26,7 @@ const runEnvKeys = Object.keys(
     logDir: '',
     workflowId: '',
     baseBranch: '',
+    docsDir: '',
     userMessage: '',
     loopPrevOutput: '',
     typedArtifactsFile: '',
@@ -602,7 +603,7 @@ process.exit(9);`,
       return { id: 'rounds', loop: { max_iterations: 1, until_bash: 'true', nodes } };
     }
 
-    test('names the failed loop body before its group without reordering the listing', async () => {
+    test('names the failed loop body before its loop without reordering the listing', async () => {
       const cwd = temporaryDirectory();
       await dryRunWorkflow({
         cwd,
@@ -810,13 +811,13 @@ process.exit(9);`,
       }
     });
 
-    test('runs parallel steps concurrently across a non-halting loop group and keeps file order', async () => {
+    test('runs parallel steps concurrently across a non-halting loop and keeps file order', async () => {
       const cwd = temporaryDirectory();
       await dryRunWorkflow({
         cwd,
         execCode: true,
         workflow: makeTestWorkflow({
-          name: 'parallel-across-loop-group',
+          name: 'parallel-across-loop',
           nodes: [
             steps[0],
             {
@@ -869,12 +870,12 @@ process.exit(9);`,
       ['before', true],
       ['after', false],
     ])(
-      'reports a failing loop-group body before a slower failing sibling (group %s slow)',
-      async (_order, groupFirst) => {
+      'reports a failing loop body before a slower failing sibling (loop %s slow)',
+      async (_order, loopFirst) => {
         const cwd = temporaryDirectory();
-        const failingGroup = rounds([{ id: 'work', bash: `${announce('work')}; exit 1` }]);
+        const failingLoop = rounds([{ id: 'work', bash: `${announce('work')}; exit 1` }]);
         const slowStep = { id: 'slow', bash: `${waitUntil(hasEnded('work'))}; exit 1` };
-        const layer = groupFirst ? [failingGroup, slowStep] : [slowStep, failingGroup];
+        const layer = loopFirst ? [failingLoop, slowStep] : [slowStep, failingLoop];
         await dryRunWorkflow({
           cwd,
           execCode: true,
@@ -886,7 +887,7 @@ process.exit(9);`,
         const listing = listingAt(cwd);
         expect(listing.first_failed_node).toBe('rounds.work');
         expect(listing.nodes.map(node => node.node_id)).toEqual([
-          ...(groupFirst ? ['rounds', 'slow'] : ['slow', 'rounds']),
+          ...(loopFirst ? ['rounds', 'slow'] : ['slow', 'rounds']),
           'reads',
           'rounds.work',
         ]);
@@ -903,17 +904,17 @@ process.exit(9);`,
       ['nested', 'second', sharedIds],
       ['nested, each with a wait', 'first', withWaits],
       ['nested, each with a wait', 'second', withWaits],
-      // `second` cannot end last here: a group with a wait starts after its peers without one.
+      // `second` cannot end last here: a loop with a wait starts after its peers without one.
       ['nested, the first with a wait', 'first', firstWaits],
     ] as const)(
-      'lists two loop groups %s in file order when %s ends last',
+      'lists two loops %s in file order when %s ends last',
       async (place, last, bodies) => {
         const cwd = temporaryDirectory();
         const nested = place !== 'at the top level';
         const early = last === 'first' ? 'second' : 'first';
-        // The steps of the group that ends last wait for their namesakes in the other, and its
-        // completion check waits until the other group has ended.
-        const group = (id: 'first' | 'second') => ({
+        // The steps of the loop that ends last wait for their namesakes in the other, and its
+        // completion check waits until the other loop has ended.
+        const loop = (id: 'first' | 'second') => ({
           id,
           loop: {
             max_iterations: 1,
@@ -925,16 +926,16 @@ process.exit(9);`,
             }),
           },
         });
-        const groups = [group('first'), group('second')];
+        const loops = [loop('first'), loop('second')];
         const result = await dryRunWorkflow({
           cwd,
           execCode: true,
           stubs: bodies === sharedIds ? {} : { hold: { text: 'ok' } },
           workflow: makeTestWorkflow({
-            name: 'two-concurrent-loop-groups',
+            name: 'two-concurrent-loops',
             nodes: nested
-              ? [rounds(groups), { ...reads, depends_on: ['rounds'] }]
-              : [...groups, { ...reads, depends_on: ['first', 'second'] }],
+              ? [rounds(loops), { ...reads, depends_on: ['rounds'] }]
+              : [...loops, { ...reads, depends_on: ['first', 'second'] }],
           }),
         });
         const ended = result.trace.map(({ nodeId }) => nodeId);
@@ -953,7 +954,7 @@ process.exit(9);`,
       }
     );
 
-    test('lists a wait in a loop group in file order between the steps that run before it', async () => {
+    test('lists a wait in a loop in file order between the steps that run before it', async () => {
       const cwd = temporaryDirectory();
       await dryRunWorkflow({
         cwd,
@@ -1039,7 +1040,7 @@ process.exit(9);`,
       expect(typed.artifactsByType.judgment?.map(({ nodeId }) => nodeId)).toEqual(['judge']);
     });
 
-    test('list the value, the skip reason and the running groups a run lists', async () => {
+    test('list the value, the skip reason and the running loops a run lists', async () => {
       const cwd = temporaryDirectory();
       const result = await dryRunWorkflow({
         cwd,
@@ -1598,19 +1599,27 @@ process.exit(9);`,
   });
 
   test('an artifact pointer is checked as in a run', async () => {
-    const pointer = '{"type":"archon_artifact","run_id":"%s","path":"%s"}';
+    const pointTo = (path: string) =>
+      `printf '{"type":"archon_artifact","run_id":"%s","path":"%s"}' "$WORKFLOW_ID" ${path}`;
     const result = await dryRunWorkflow({
       workflow: makeTestWorkflow({
         name: 'pointers',
-        nodes: ['report.md', 'missing.md'].map(path => ({
-          id: path.replace('.md', ''),
-          bash: `echo text > "$ARTIFACTS_DIR/report.md"; printf '${pointer}' "$WORKFLOW_ID" ${path}`,
-          output_format: { type: 'object' },
-        })),
+        // The two run side by side, so only one of them writes.
+        nodes: [
+          {
+            id: 'report',
+            bash: `echo text > "$ARTIFACTS_DIR/report.md"; ${pointTo('report.md')}`,
+            output_format: { type: 'object' },
+          },
+          { id: 'missing', bash: pointTo('missing.md'), output_format: { type: 'object' } },
+        ],
       }),
       execCode: true,
     });
-    expect(result.trace.find(({ nodeId }) => nodeId === 'report')?.state).toBe('completed');
+    expect(result.trace.find(({ nodeId }) => nodeId === 'report')).toMatchObject({
+      state: 'completed',
+      reason: 'executed locally',
+    });
     expect(result.trace.find(({ nodeId }) => nodeId === 'missing')?.reason).toContain(
       'refers to a file that does not exist'
     );

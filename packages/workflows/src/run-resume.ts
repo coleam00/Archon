@@ -1,6 +1,7 @@
 import { createLogger } from '@archon/paths';
 import type { PriorRunUsage } from './dag-executor';
 import type { WorkflowDeps } from './deps';
+import type { RerunPlan } from './rerun';
 import type { WorkflowRun, WorkflowRunNodeSession } from './schemas';
 import { readPauseCause } from './schemas';
 import { removedPauseRefusal } from './schemas/run-attention';
@@ -78,7 +79,7 @@ export async function inspectResumableRun(
 /**
  * Hydrate an already-located resumable `WorkflowRun` candidate into the form
  * `executeWorkflow` expects, claiming it. Completed nodes are skipped; a run with none
- * runs again from its first node.
+ * runs again from its first node. The steps of `rerun` count as not completed.
  *
  * The return shape is spread-compatible with `ExecuteWorkflowOptions`
  * so callers can write `executeWorkflow(..., { ...hydrated, codebaseId })`.
@@ -92,7 +93,8 @@ export async function hydrateResumableRun(
   deps: ResumeStoreDeps,
   candidate: WorkflowRun,
   cursor?: ResumeClaimCursor,
-  use?: CheckoutUse
+  use?: CheckoutUse,
+  rerun?: RerunPlan
 ): Promise<{
   preCreatedRun: CheckoutClaimedRun;
   priorCompletedNodes: Map<string, PersistedNodeOutput>;
@@ -108,11 +110,16 @@ export async function hydrateResumableRun(
   const removed = removedPauseRefusal(candidate);
   if (removed !== undefined) throw new Error(removed);
   const inspection = await inspectResumableRun(deps, candidate);
-  const { priorCompletedNodes, priorUsage } = inspection;
+  const { priorCompletedNodes, priorFailedNodes, priorUsage } = inspection;
   // Every row is forwarded: `restoreRunState` keeps the ones whose node, or whose
-  // exporting loop group, completed, so a node that runs again starts its own.
+  // exporting loop, completed, so a node that runs again starts its own.
   const priorNodeSessions = await deps.store.listWorkflowRunNodeSessions(candidate.id);
-  const preCreatedRun = await deps.store.resumeWorkflowRun(candidate.id, cursor, use);
+  const preCreatedRun = await deps.store.resumeWorkflowRun(candidate.id, cursor, use, rerun);
+  // The claim recorded that these results are not reused; the snapshot above is from before it.
+  for (const { node } of rerun?.steps ?? []) {
+    priorCompletedNodes.delete(node.id);
+    priorFailedNodes.delete(node.id);
+  }
   getLog().info(
     { workflowRunId: preCreatedRun.id, priorCompletedCount: priorCompletedNodes.size },
     'workflow.dag_resuming'
@@ -120,7 +127,7 @@ export async function hydrateResumableRun(
   return {
     preCreatedRun,
     priorCompletedNodes,
-    priorFailedNodes: inspection.priorFailedNodes,
+    priorFailedNodes,
     resumeCause: resumeCauseOf(candidate, preCreatedRun),
     claimedByHand: !isAutomaticClaim(cursor),
     priorUsage,

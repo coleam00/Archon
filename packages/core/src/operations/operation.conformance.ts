@@ -26,6 +26,7 @@ import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
+import { installHealthConformance } from './install-health-operation.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
@@ -34,6 +35,7 @@ import { itemRecordConformance } from './item-record-operations.conformance';
 import { conformancePullRequest, holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
+import { itemGetConformance } from './item-get-operation.conformance';
 import { itemListConformance } from './item-list-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
@@ -60,6 +62,7 @@ import { runListEndedConformance } from './run-list-ended.conformance';
 import { runListLimitWaitsConformance } from './run-list-limit-waits.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runSteerConformance } from './run-steer.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
@@ -141,6 +144,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runListLimitWaitsConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runSteerConformance,
   runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
@@ -152,12 +156,14 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemOrderConformance,
   itemRecordConformance,
   itemEndConformance,
+  itemGetConformance,
   itemListConformance,
   rulingConformance,
   landingConformance,
   linkConformance,
   homeBackupConformance,
   databaseConformance,
+  installHealthConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
@@ -331,6 +337,7 @@ export function runOperatorConformance(
           },
         },
         endTurns: { store },
+        steering: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
         // reach which; the operator reaches every one whatever this says.
         nodeSessions: {
@@ -389,8 +396,10 @@ export function runOperatorConformance(
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
-        continueRun: async run => {
-          await store.resumeWorkflowRun(run.id);
+        // No workflow backs the run, so the claim records what was asked with no step planned for it.
+        continueRun: async (run, _actor, rerun) => {
+          const plan = rerun && { request: rerun, steps: [] };
+          await store.resumeWorkflowRun(run.id, undefined, undefined, plan);
           return { ok: true };
         },
         hostWaking,
@@ -410,7 +419,7 @@ export function runOperatorConformance(
           };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases, store },
+        events: { bundled: {}, codebases: records.codebases, store, users: records.users },
         runReads: runReader({ store, ...records }),
         runLists: { store },
         runCleanup: { store },
@@ -434,6 +443,15 @@ export function runOperatorConformance(
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
           freeBytes: async () => Number.MAX_SAFE_INTEGER,
+        },
+        installHealth: {
+          readHolds: () => store.listHolds(),
+          openRecords: async () => ({
+            codebases: records.codebases,
+            users: records.users,
+            getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          }),
+          forgeCredentialEnv: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,

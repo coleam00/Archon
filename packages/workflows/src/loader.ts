@@ -6,7 +6,7 @@ import type { WorkflowPack } from './schemas/pack-settings';
 import { sandboxSettingsSchema } from './schemas/dag-node';
 import { webSearchModeSchema } from './schemas/workflow';
 import { validateInlineExecInputs } from './exec-input-validation';
-import { isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isIncludeDirective, isLoopNode } from './schemas';
 import { PACK_DIR_REFERENCE } from './workflow-variables';
 import { getLog } from './loader/log';
 import {
@@ -62,9 +62,11 @@ export interface ParseContext {
   /**
    * The workflow is read to continue a run already admitted. Its graph is returned as
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
-   * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name) is not
-   * applied, and the run meets it at the node instead. An input declaration that cannot be
-   * honoured is dropped with a warning.
+   * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name, an engine
+   * variable where bash expands nothing) is not applied, and the run meets it at the node
+   * instead. An input declaration that cannot be honoured is dropped with a warning. A default
+   * or `with:` value that the type of its pack setting refuses is kept, and a run accepted
+   * before that rule goes on with it (`checksSettings`).
    */
   admittedRun?: boolean;
 }
@@ -483,8 +485,8 @@ function includePassingPackDir(nodes: readonly AuthoredNode[]): string | undefin
         PACK_DIR_REFERENCE.test(JSON.stringify(value))
       );
       if (passes) return node.id;
-    } else if (isLoopGroupNode(node)) {
-      const nested = includePassingPackDir(node.loop_group.nodes);
+    } else if (isLoopNode(node)) {
+      const nested = includePassingPackDir(node.loop.nodes);
       if (nested !== undefined) return nested;
     }
   }

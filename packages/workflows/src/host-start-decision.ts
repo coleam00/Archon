@@ -7,21 +7,25 @@
 import { checkoutKeys, holdCheckout, type CheckoutHolders } from './checkout-keys';
 import { itemHoldKey } from './item-hold';
 import {
-  validQueuedStarts,
+  type ItemsLimitedStart,
   type QueuedStart,
   type ResourceSlotOccupancy,
   type RunHeldStart,
   type UsageLimitedStart,
 } from './resource-start-store';
 import type { UsageLimit } from './provider-usage-limits';
+import { observesItemRecorded } from './schemas/item-role';
+import type { ItemsLimit } from './schemas/items-limit';
 import { readAdmissionCheckoutGuard } from './schemas/prepared-launch';
 import type { CountedRunLimit } from './schemas/run-limit';
 import { decideStart, slotOccupants } from './start-admission';
+import { validQueuedStarts } from './start-queue';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
  * a provider's usage limit (`usage-limit`, with the limit that holds it), or for runs (`run`,
- * with what they hold: its resource, a checkout, its item or the run limit's places). A start
+ * with what they hold: its resource, a checkout, its item or the run limit's places), or for the
+ * items limit of its resource (`items-limit`, with the newest run of each item that counts). A start
  * this walk admitted is among those runs.
  */
 export type HostStartVerdict = { start: QueuedStart; resource: string } & (
@@ -31,7 +35,8 @@ export type HostStartVerdict = { start: QueuedStart; resource: string } & (
 
 type HeldBy =
   | ({ by: 'run' } & Pick<RunHeldStart, 'holds' | 'runs'>)
-  | { by: 'usage-limit'; usageLimit: UsageLimit };
+  | { by: 'usage-limit'; usageLimit: UsageLimit }
+  | { by: 'items-limit'; itemsLimit: ItemsLimit; runs: readonly string[] };
 
 /** One host's drain of its queued requests on one resource (`drainResourceStarts`). */
 export interface HostQueueDrain {
@@ -50,17 +55,18 @@ interface SlotState {
   holders: { id: string }[];
   held: Map<string, CheckoutHolders>;
   foreign: Map<string, CheckoutHolders>;
+  /** With an items limit, the items in work, those this walk admitted among them. */
+  inWork?: { limit: number; items: Map<string, string> };
 }
 
 /**
- * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids by queue
- * position) across every resource it queues on, and decide each as a drain would
- * (`decideStart`). An admitted start takes a unit of its resource's capacity, a place in
- * `runLimit` (absent without a limit), its item, and its checkout: on its own resource, and as
- * a foreign holder on every other, as the stores read an admitted run's row afterwards. A start
- * whose checkout or item a live run or an earlier admit holds keeps its place and is passed
- * over. A start that is not a valid queued start of the host on one of `slots` is left out,
- * as a drain leaves it.
+ * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids in that order)
+ * across every resource it queues on, and decide each as a drain would (`decideStart`). An admitted
+ * start takes a unit of its resource's capacity, a place in `runLimit` (absent without a limit),
+ * its item, which then counts as in work, and its checkout: on its own resource, and as a foreign
+ * holder on every other, as the stores read an admitted run's row afterwards. A start whose
+ * checkout or item a live run or an earlier admit holds keeps its place and is passed over. A start
+ * that is not a valid queued start of the host on one of `slots` is left out, as a drain leaves it.
  */
 export function decideHostStarts(input: {
   hostId: string;
@@ -75,12 +81,7 @@ export function decideHostStarts(input: {
   >();
   const heldItems = new Map<string, string>();
   for (const [resource, slot] of input.slots) {
-    const state = {
-      slot,
-      holders: [...slot.holders],
-      held: new Map(slot.heldCheckouts),
-      foreign: new Map(slot.foreignHeldCheckouts),
-    };
+    const state = slotState(slot);
     states.set(resource, state);
     for (const [key, holder] of slot.heldItems) heldItems.set(key, holder);
     for (const start of validQueuedStarts(slot))
@@ -106,6 +107,18 @@ export function decideHostStarts(input: {
   return verdicts;
 }
 
+/** A resource before the walk, copied so that an admit changes only the walk's own state. */
+function slotState(slot: ResourceSlotOccupancy): SlotState {
+  const { itemsInWork } = slot;
+  return {
+    slot,
+    holders: [...slot.holders],
+    held: new Map(slot.heldCheckouts),
+    foreign: new Map(slot.foreignHeldCheckouts),
+    inWork: itemsInWork && { limit: itemsInWork.limit, items: new Map(itemsInWork.items) },
+  };
+}
+
 /** What holds a queued start (`decideStart`) as the walk has left its resource and the items. */
 function heldBy(
   state: SlotState,
@@ -118,6 +131,7 @@ function heldBy(
     holders: state.holders,
     heldCheckouts: state.held,
     foreignHeldCheckouts: state.foreign,
+    itemsInWork: state.inWork,
     heldItems,
   };
   const blocker = decideStart({
@@ -126,12 +140,17 @@ function heldBy(
       launch: start.launch,
       hostId: start.hostId,
       itemId: start.itemId,
+      rank: start.rank,
       queued: true,
     },
     runLimit,
   });
   if (!blocker) return null;
   if (blocker.holds === 'usage-limit') return { by: 'usage-limit', usageLimit: blocker.usageLimit };
+  if (blocker.holds === 'items-limit') {
+    const { itemsLimit, runs } = blocker;
+    return { by: 'items-limit', itemsLimit, runs };
+  }
   if (blocker.holds === 'run-limit') return { by: 'run', holds: 'run-limit', runs: blocker.trees };
   const { holds, id } = blocker;
   return {
@@ -144,7 +163,8 @@ function heldBy(
 /**
  * Record what an admitted start holds: the checkout keys its run row gives a store's next
  * read (its launch checkout, its recorded working path and their registered aliases), local
- * on its own resource and foreign on the others, and its item.
+ * on its own resource and foreign on the others, its item, and the item's place under its
+ * resource's items limit, which an item with priority takes above the limit too.
  */
 function admit(
   states: ReadonlyMap<string, SlotState>,
@@ -161,7 +181,10 @@ function admit(
     );
     const held = name === resource ? state.held : state.foreign;
     holdCheckout(held, keys, { id: start.id, mayMutate });
-    if (name === resource) state.holders.push({ id: start.id });
+    if (name !== resource) continue;
+    state.holders.push({ id: start.id });
+    if (start.itemId !== null && !observesItemRecorded(start.launch.run.metadata))
+      state.inWork?.items.set(start.itemId, start.id);
   }
   if (start.itemId !== null)
     heldItems.set(itemHoldKey(start.launch.run.workflow_name, start.itemId), start.id);
@@ -200,18 +223,30 @@ export function admittedStarts(verdicts: readonly HostStartVerdict[]): QueuedSta
   return verdicts.flatMap(verdict => (verdict.verdict === 'admit' ? [verdict.start] : []));
 }
 
-/** The starts `verdicts` hold for runs, each with what those hold and which runs they are. */
+/**
+ * The starts `verdicts` hold for runs, each with what those hold and which runs they are: for the
+ * items limit, the newest run of each item that counts.
+ */
 export function runHeldStarts(verdicts: readonly HostStartVerdict[]): RunHeldStart[] {
   return verdicts.flatMap(verdict =>
-    verdict.verdict === 'held' && verdict.by === 'run'
+    verdict.verdict === 'held' && verdict.by !== 'usage-limit'
       ? [
           {
             requestId: verdict.start.id,
             resource: verdict.resource,
-            holds: verdict.holds,
+            holds: verdict.by === 'items-limit' ? verdict.by : verdict.holds,
             runs: verdict.runs,
           },
         ]
+      : []
+  );
+}
+
+/** The starts `verdicts` hold for the items limit of their resource, each with that limit. */
+export function itemsLimitedStarts(verdicts: readonly HostStartVerdict[]): ItemsLimitedStart[] {
+  return verdicts.flatMap(({ start, resource, ...verdict }) =>
+    verdict.verdict === 'held' && verdict.by === 'items-limit'
+      ? [{ requestId: start.id, resource, ...verdict.itemsLimit }]
       : []
   );
 }

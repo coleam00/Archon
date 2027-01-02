@@ -300,9 +300,9 @@ export function registerBoundaryReportingTests(
       );
       expect(expansion.errors).toEqual([]);
       const workflow = expansion.workflows.get('boundary-reporting')!;
-      const group = workflow.nodes[0];
-      if (group.kind !== 'loop_group') throw new Error('expected loop');
-      for (const node of group.loop_group.nodes) {
+      const loop = workflow.nodes[0];
+      if (loop.kind !== 'loop_group') throw new Error('expected loop');
+      for (const node of loop.loop.nodes) {
         if (node.id !== 'inc__left' && node.id !== 'inc__right') continue;
         const boundary = readComposedMeta(node)?.boundaries?.[0];
         if (!boundary) throw new Error('expected boundary');
@@ -633,14 +633,14 @@ export function registerBoundaryReportingTests(
   it('distinguishes authored dots from nested loop scopes in notifications and dry runs', async () => {
     const leaf = fixture.buildWf('leaf', [{ id: 'work', bash: 'exit 99' }]);
     const review = { id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" };
-    const group = (id: string, nodes: object[]) => ({
+    const loop = (id: string, nodes: object[]) => ({
       id,
       loop: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const parent = {
       ...fixture.buildWf('scoped-parent', [
-        group('one.two', [review]),
-        group('one', [group('two', [review])]),
+        loop('one.two', [review]),
+        loop('one', [loop('two', [review])]),
       ]),
       inputs: { route: { default: {} } },
     };

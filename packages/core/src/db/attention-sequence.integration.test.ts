@@ -36,8 +36,8 @@ const { installTriggerHost } = await import('../workflows/trigger-host');
 const { startRunLiveOwner } = await import('../services/run-live-owner');
 const { waitForRunAttention } = await import('../services/run-attention-watch');
 
-/** Well inside a cadence: a woken wait reads at once. */
-const AT_ONCE_MS = 500;
+/** Less than the one-second poll of a store without a wake, with room for a slow machine. */
+const AT_ONCE_MS = 900;
 
 /** What this host's observer last recorded, or null before its first record. */
 async function recordedObservation(hostId: string): Promise<string | null> {
@@ -261,7 +261,8 @@ test('a wait going overdue wakes the attention feed at its deadline, with no wri
   const store = createWorkflowStore();
   const run = await seedRun(store, 'issue-2');
   await observed(store);
-  const deadline = Date.now() + 400;
+  // Past the first poll of a store without a wake, which would show as a third read below.
+  const deadline = Date.now() + 1500;
   await openWait(run.id, new Date(deadline));
 
   let reads = 0;

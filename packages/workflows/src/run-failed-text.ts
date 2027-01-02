@@ -7,6 +7,7 @@ import { hostname } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
+import { getItemCommand } from './item-get-command';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
@@ -32,7 +33,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
   files_retired: { why: 'run-file retention removed its files' },
   source_unavailable: { why: 'its workflow source is gone or could not be used' },
   no_checkout: { why: 'it failed before its checkout was prepared' },
-  checkout_released: { why: 'its worktree was removed or is being removed' },
+  checkout_released: { why: 'its worktree or container was removed or is being removed' },
   checkout_missing: {
     why: 'its working directory does not exist on this host; if another host has it, resume it there',
   },
@@ -47,7 +48,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
     first: 'raise or change the budget in the workflow, then ',
   },
   max_iterations: {
-    why: 'a loop in it used all its max_iterations, and a resume starts no other round',
+    why: 'a loop in it used all its max_iterations, and a resume starts no other round, unless it does a step before the loop again (--rerun <step>), which starts the loop from round one, where that step can be done again',
     first: 'raise max_iterations in the workflow, then ',
   },
   child_limit: {
@@ -204,7 +205,7 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
           checkout === undefined ? '' : ` in this run's checkout (${checkout})`
         )
       : 'fix what its error names';
-  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, one you name with --rerun <step> because what it recorded is out of date, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 }
 
 /** The resume of a failed run, here or in the home that can make it; none when nothing can. */
@@ -221,7 +222,7 @@ function resumeWays(runId: string, resume: FailedResume, run: string): string[] 
 
 /** Gives the run up, the last way of every failure; an entry for several runs names the newest. */
 export const abandonFailedText = (runId: string, run = 'the run', closes = 'this'): string =>
-  `abandon ${run}, which closes ${closes} and removes its worktree if it has one: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
+  `abandon ${run}, which closes ${closes} and removes its worktree or container if it has one: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', runId)}`;
 
 const waysToClear = (ways: readonly string[]): string[] =>
   ways.map((way, index) => `${index === 0 ? 'to clear this, ' : 'or '}${way}`);
@@ -429,7 +430,7 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
       { run, separate: item.item === undefined }
     ),
     `show the run: ${command(`get ${runId}`)}`,
-    ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
+    ...(item.item === undefined ? [] : [`read the item: ${getItemCommand({ run: runId })}`]),
   ];
 }
 

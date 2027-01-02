@@ -733,6 +733,19 @@ export function registerResumeTests() {
       });
       const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
       await expect(backend.resumeEnv('env-c')).rejects.toThrow(/un-applied changes are lost/);
+      expect(store.rows.get('env-c')?.status).toBe('destroyed');
+    });
+
+    test('a Docker that cannot answer whether the volume is there records nothing', async () => {
+      const store = fakeStore();
+      seedContainerRow(store);
+      const docker = fakeDocker(args => {
+        if (args[0] === 'container') return { stdout: '', stderr: '' };
+        throw new Error('Cannot connect to the Docker daemon');
+      });
+      const backend = new ContainerBackend({ store, config: CONFIG, dockerRunner: docker });
+      await expect(backend.resumeEnv('env-c')).rejects.toThrow('Cannot connect');
+      expect(store.rows.get('env-c')?.status).toBe('active');
     });
   });
 }

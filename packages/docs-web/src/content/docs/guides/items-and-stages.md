@@ -38,8 +38,8 @@ archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --in
 Every run that a rule starts from there on stays on that item. Only one run of a workflow works on an item at a time.
 
 ```bash
-archon item list --project my-app       # where each open item stands
-archon workflow runs --item issue-42    # one item: runs, questions, answers, what it waits for
+archon item list --project my-app                    # where each open item stands
+archon item get --project my-app --item issue-42     # one item: runs, questions, answers, what it waits for
 ```
 
 | State | Meaning |
@@ -130,9 +130,53 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `event` and `wake` | An event arrives that an item waits for | `land-after-checks` |
 | `schedule` | A timer ticks | none |
 | `clock` | A [time of day](/guides/workflow-packs/#start-at-a-time-of-day) comes | none |
-| None of these | Something fires it, or `archon item order` when it has `order` | none |
+| None of these | Something fires it, or `archon item order` when it [has `order`](#take-orders-by-url) | none |
 
 `resource`, `capacity` and `overlap` limit [how many run at once](/guides/starts/#limit-how-many-run-at-once). `sdlc-land` has one slot, so each change is judged against a branch that already holds the one before it.
+
+### Take orders by URL
+
+`archon item order --url <issue-url>` needs a rule with `order`. The bundled pack has none, so add one under `bindings:` in `.pack/pack.yaml` of [your copy](#check-a-pack):
+
+```yaml
+  triage-on-order:
+    workflow: sdlc-triage
+    resource: sdlc-triage
+    capacity: 3
+    overlap: queue
+    item: { field: item }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: issue- }
+      inputs:
+        issue: { event: subject.number }
+    inputs:
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+```
+
+The workflow must declare the input `item`, or every order is refused. Add it under `inputs:` in `triage/sdlc-triage.yaml`:
+
+```yaml
+  item:
+    default: ""
+    description: The key of the ordered item, such as issue-42.
+```
+
+- `order.kind` is what the URL must name: `issue` or `pr`.
+- `order.item` makes the item's key from `subject.number`, `subject.url` or `subject.kind`. `triage-on-label` has the same prefix, so an ordered and a labelled issue are one item.
+- `order.inputs` fills workflow inputs from the same fields. The rule's own `inputs` cannot, because an order has no event.
+- `order.accepts` lists the inputs an operator may add with `--input`, such as `accepts: [answers]`. Without it, none.
+- The rule's own `item` names the input that receives that key, and so puts the run on the item. It takes no prefix, and `order.inputs` and `order.accepts` cannot name that input.
+
+[Register the pack's rules](/guides/triggers/#register-a-packs-rules), then order an issue:
+
+```bash
+archon pack bindings sdlc-reference --repo <host>/<owner>/<name> --apply
+archon item order --url <issue-url>
+```
+
+`--apply` registers every rule of the pack. Keep one rule with `order` per repository: with two, every order is refused.
 
 ### What a rule can pass on
 
@@ -223,7 +267,7 @@ A rule with `wake` starts the next stage when that happens:
 - On a busy branch, add `since_commit`, the full id of the red commit: green at it or a newer one then counts.
 - Several waits are alternatives: the first one met closes the others.
 - Past `within_minutes` nothing starts. Attention shows `overdue_wait`, and the event can still arrive.
-- When a wait cannot end, such as when the required checks cannot be read, attention and `archon workflow runs --item <item>` show the reason until a read succeeds.
+- When a wait cannot end, such as when the required checks cannot be read, attention and `archon item get` show the reason until a read succeeds.
 - Someone has to read GitHub: the [source must poll](/guides/event-sources/#which-events-need-a-webhook).
 
 ## Read what earlier stages returned

@@ -4,7 +4,7 @@ import { OWED_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueOrderSql, queueRankCtes } from './item-priorities';
 import { runCausing } from './refused-starts';
 import {
   OPEN_REFUSAL,
@@ -25,6 +25,8 @@ export interface StoredStartWithoutRun extends StartWithoutRun {
   /** The project of the run that caused it, for a refused one that gives no other. */
   causeCodebaseId: string | null;
   message: string | null;
+  /** The row of a refused one, for the question whether a run on its item answers it; else null. */
+  refusal: RefusedStartRow | null;
 }
 
 /** The message the operator who started it gave; null when there is none or it does not read. */
@@ -65,11 +67,15 @@ function storedStart(row: BindingStartRow): StoredStartWithoutRun {
     workflow: intent?.workflow ?? null,
     itemKey: row.item_key,
     message: startMessage(row.start_overrides),
+    refusal: null,
     refusedAt: null,
   };
 }
 
-/** The open refusals no later start replaced. Work on its item is asked once it is placed there. */
+/**
+ * The open refusals no later start replaced. Whether a run answers one is asked once it is placed on
+ * its item.
+ */
 async function refusedStarts(): Promise<StoredStartWithoutRun[]> {
   const db = getDatabase();
   const query: TransactionQuery = (sql, params) => db.query(sql, params);
@@ -79,6 +85,7 @@ async function refusedStarts(): Promise<StoredStartWithoutRun[]> {
     starts.push({
       ...storedStart(row),
       causeCodebaseId: (await runCausing(query, row))?.codebaseId ?? null,
+      refusal: row,
       refusedAt: toIsoTimestamp(row.updated_at),
     });
   }
@@ -93,7 +100,7 @@ async function queuedStarts(): Promise<StoredStartWithoutRun[]> {
     launch: unknown;
     item_key: string | null;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.receipt_id, r.binding_id, r.launch, i.key AS item_key
        FROM remote_agent_resource_start_requests r
        LEFT JOIN remote_agent_items i ON i.id = r.item_id
@@ -113,6 +120,7 @@ async function queuedStarts(): Promise<StoredStartWithoutRun[]> {
       workflow: storedWorkflowName(row.launch),
       itemKey: row.item_key,
       message: launch?.run.user_message ?? null,
+      refusal: null,
       refusedAt: null,
     };
   });
@@ -120,7 +128,7 @@ async function queuedStarts(): Promise<StoredStartWithoutRun[]> {
 
 /**
  * See `IResourceStartStore.listStartsWithoutRun`; `store-adapter` places each in its project and on
- * its item, and drops a refused one that later work on the item answered. The bindings are read
+ * its item, and drops a refused one that a run there answered. The bindings are read
  * before the queue: a start moves forward from one to the other, so one that moves between the two
  * reads is in both, which the last of them drops, and never in neither.
  */

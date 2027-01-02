@@ -51,6 +51,13 @@ apparmor=unconfined` because the kernel `mount -t overlay` needs it. With
   execution. This is acceptable only on a single-tenant host the operator controls.
   A transient in-container env file is a tracked follow-up.
 
+- **A paused or failed run keeps its container and volume.** The container is stopped, and
+  both stay until the run is completed, cancelled or abandoned. Archon passes credentials only
+  on each `docker exec`, so they are not in the container's own configuration, and a check
+  with Claude Code 2.1.211 found no key or token that it had stored. The volume does hold
+  the changed files and Claude's session transcripts (`claude-home`), and with them anything
+  a node wrote or printed there, a secret included. Abandon a failed run that you will not resume.
+
 - **`$ARTIFACTS_DIR` is the one writable host bind.** The run's artifacts directory
   is bind-mounted read-write at the same absolute path, so a node's screenshots
   and reports land on the host where the engine and the

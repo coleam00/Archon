@@ -9,7 +9,7 @@ import type { MessageChunk, TokenUsage } from '@archon/provider-contract';
 import type { SkipCause } from './schemas';
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { ProviderEventEnvelope } from './schemas/provider-event';
-import type { StallMessageEventData } from './schemas/workflow-event';
+import type { OperatorMessageEventData, StallMessageEventData } from './schemas/workflow-event';
 import { createLogger } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -53,10 +53,13 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
     | 'watchdog_reset'
     | 'exec_output'
     | 'provider_event'
-    | 'stall_message';
+    | 'stall_message'
+    | 'operator_message';
   workflow_id: string;
   /** A `stall_message` row: the engine's message to a stalled session, or why there was none. */
   stall_message?: StallMessageEventData;
+  /** An `operator_message` row: an operator's message to the step, with its outcome. */
+  operator_message?: OperatorMessageEventData;
   workflow_name?: string;
   step?: string;
   content?: string;
@@ -109,7 +112,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
  *
  * A row reports `cost_usd` and `tokens` as its OWN spend only when the record's
  * `accounting` is `'node'`. Every other value restates spend other rows of the same run
- * already carry — a `loop_group` roll-up over its `<groupId>.<nodeId>` body rows, a
+ * already carry — a loop's roll-up over its `<groupId>.<nodeId>` body rows, a
  * composed fan-out wrapper over its instances, an instance terminal over its own leaves,
  * an amendment over the attempt it amends — so those rows omit both axes. The durable row
  * keeps its `cost_usd` and marks a restatement `aggregate: true`; the resume fold skips a

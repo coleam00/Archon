@@ -32,8 +32,9 @@ import {
 } from '@archon/workflows/provider-usage-limits';
 import { readCredentialChoices } from '../credentials/selection';
 import { runEventsSql } from './run-events-sql';
-import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
+import { queueOrderSql, queueRankCtes, queueRankSql } from './item-priorities';
 import { readHoldCover, type HoldCover } from './holds';
+import { readItemsInWork } from './items-in-work';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
  *
@@ -580,7 +581,7 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
  * The install-wide facts every slot of one admission decides with, read once per transaction:
  * under `lockAdmission` by an admission, or in a read-only snapshot by a report. They are the
  * concurrency config, the active worktrees a start
- * can name by branch, the items with priority, the live runs and the slots they hold, the items
+ * can name by branch, the live runs and the slots they hold, the items
  * they hold (`itemHolders`), the holds, and the live usage limits. A start a hold keeps is out
  * of its slot's queue (`resourceStartOccupancy`).
  */
@@ -588,8 +589,6 @@ export interface AdmissionFacts {
   /** Checked under the lock (`checkedAdmissionConfig`). */
   config: AdmissionConfig;
   reusableCheckouts: readonly ReusableCheckout[];
-  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
-  priorityItems: ReadonlySet<string>;
   live: readonly LiveAdmissionRun[];
   heldItems: ReadonlyMap<string, string>;
   holds: HoldCover;
@@ -611,7 +610,6 @@ export async function readAdmissionFacts(
   return {
     config: await checkedAdmissionConfig(config),
     reusableCheckouts: await readReusableCheckouts(query),
-    priorityItems: await readPriorityItems(query),
     live,
     heldItems: itemHolders(itemRuns),
     holds: await readHoldCover(query),
@@ -627,12 +625,33 @@ export async function readAdmissionFacts(
 }
 
 /**
- * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the
- * transaction's `facts`: live holders, capacity waiters, the checkouts live admitted runs
- * hold, and the queued start requests in queue order (`queueOrderSql`). The queued rows are
- * locked too, so a concurrent withdrawal cannot race their admission; `readOnly` locks none, for
- * a report read in a read-only transaction. The checkouts of `sharers` are left out: the start
- * works beside those runs.
+ * The queued requests of `resource` in queue order, each with its `queue_rank`, as
+ * `parseQueuedResourceStart` reads them; locked unless `readOnly`.
+ */
+export async function readQueuedRows(
+  query: TransactionQuery,
+  resource: string,
+  options: { readOnly?: boolean }
+): Promise<readonly Record<string, unknown>[]> {
+  const queued = await query<Record<string, unknown>>(
+    `WITH RECURSIVE ${queueRankCtes()}
+     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id,
+            ${queueRankSql('r')} AS queue_rank
+       FROM remote_agent_resource_start_requests r
+      WHERE r.resource_key = $1 AND r.status = 'queued'
+      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
+    [resource]
+  );
+  return queued.rows;
+}
+
+/**
+ * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the transaction's
+ * `facts`: live holders, capacity waiters, the checkouts live admitted runs hold, the items in work
+ * when the resource has an items limit, and the queued start requests in queue order
+ * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race their
+ * admission; `readOnly` locks none, for a report read in a read-only transaction. The checkouts of
+ * `sharers` are left out: the start works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -643,14 +662,7 @@ export async function resourceStartOccupancy(
 ): Promise<ResourceSlotOccupancy> {
   const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
-  const queued = await query<Record<string, unknown>>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
-       FROM remote_agent_resource_start_requests r
-      WHERE r.resource_key = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
-    [resource]
-  );
+  const queued = await readQueuedRows(query, resource, options);
   const isLocal = (run: LiveAdmissionRun): boolean => belongsTo(run, resource, holding);
   const liveRuns = facts.live.filter(isLocal).map(run => {
     if (run.resource_key !== resource)
@@ -701,19 +713,20 @@ export async function resourceStartOccupancy(
         return run;
       }
     });
+  const inWork = await readItemsInWork(query, facts, resource);
   const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
   // A queued start a hold keeps is out of the queue while it does: it is neither admitted nor
   // ahead of a start no hold keeps, so a held project does not stall another on the resource.
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
-  for (const row of queued.rows) {
+  for (const row of queued) {
     try {
       const start = parseQueuedResourceStart(row, resource);
       const holds = await facts.holds.keeping({
         codebaseId: start.launch.run.codebase_id,
         itemId: start.itemId,
       });
-      if (holds.length === 0) queue.push(start);
+      if (holds.length === 0) queue.push({ ...start, rank: Number(row.queue_rank) });
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       queueError = new Error(`Invalid queued request '${String(row.id)}'`, { cause: error });
@@ -736,8 +749,13 @@ export async function resourceStartOccupancy(
     foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
     unknownForeignCheckoutHolder,
     heldItems: facts.heldItems,
-    priorityItems: facts.priorityItems,
     usageLimits: facts.usageLimits,
+    ...(inWork && {
+      itemsInWork: {
+        limit: inWork.limit,
+        items: new Map(inWork.inWork.map(item => [item.id, item.runId])),
+      },
+    }),
   };
 }
 

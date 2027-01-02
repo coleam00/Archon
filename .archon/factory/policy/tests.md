@@ -1,5 +1,7 @@
 Hold tests to this project's own documents: the tests section of `AGENTS.md` and `.archon/engineering.md`.
 
+When your checkout has no `node_modules`, it is a copy made for you because other checks run beside you: run `bun install --frozen-lockfile` in it first. It takes about a second.
+
 Anything that runs Archon itself (the CLI, a server, a test that opens a database) uses a scratch home: set `ARCHON_HOME` to a new empty directory first, and remove it afterwards. Archon migrates a database when it opens one, so running this checkout against the real home changes the operator's live database.
 
 What returns a change in this project, and what is only a note (ruled 2026-11-24, after reading 78 findings on five items: 44 were test asks that cost rounds and guarded little):

@@ -8,8 +8,8 @@
  * It acts only on an environment that carries a recorded removal failure. That failure is
  * written only after an owner (the engine at the run's end, abandon, cancel, isolation
  * cleanup) already decided to remove the container, so retrying it never decides anything
- * new: an overlay that was kept on purpose, such as an unresolved write-back's, records no
- * failure and is refused.
+ * new: an overlay that was kept on purpose, such as a failed run's, records no failure and is
+ * refused.
  */
 import { readContainerTeardownFailure } from '@archon/isolation/container-metadata';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
@@ -41,7 +41,7 @@ export async function releaseRunContainer(
   if (!isTerminalRunStatus(run.status))
     throw new ReleaseContainerRefusedError(
       'not_ended',
-      `Run ${runId} is ${run.status}; its owner removes its container when it ends.`
+      `Run ${runId} is ${run.status}; its container is its owner's until it ends.`
     );
   const envId = run.metadata[ISOLATION_ENV_ID_METADATA_KEY];
   if (!isContainerRun(run) || typeof envId !== 'string')

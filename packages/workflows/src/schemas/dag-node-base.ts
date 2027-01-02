@@ -39,7 +39,7 @@ export const nodeContextResumeSchema = z.object({
 /**
  * `fresh` starts a new session, `shared` continues the previous sequential node's,
  * `same` continues the session this node itself last had (its previous loop round, else
- * the run's item), and `{ resume }` forks a named node's session.
+ * the run's item), and `{ resume }` starts from a named node's session.
  */
 export const nodeContextSchema = z.union([
   z.enum(['fresh', 'shared', 'same']),

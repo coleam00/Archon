@@ -64,7 +64,7 @@ export async function runExecNode(
       workflowRun: ctx.workflowRun,
       store: ctx.deps.store,
       stepName: ctx.stepNamePrefix + node.id,
-      iteration: ctx.loopGroupPath.at(-1)?.iteration,
+      iteration: ctx.loopPath.at(-1)?.iteration,
     }),
     violated: (violation, result) => recordCheckoutViolation(ctx, node, violation, result),
   });

@@ -20,7 +20,7 @@ archon forge check --data '{"repo":{"host":"github.com","path":"acme/widgets"},"
 
 Source installs and Docker come with the GitHub plugin and skip the first line. Other forges need a plugin from their community.
 
-The token is `GH_TOKEN`, then `GITHUB_TOKEN`, then the login of `gh`. **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the login of `gh`** when neither has a value; delete both lines. In a run, the run's own token is used, and no `.env` file replaces it. Event sources, waits, the item tracker and the console's reads have one more step: with no `gh` login for the host, they use the install's [GitHub App](/adapters/github-app-setup/#what-works-without-a-gh-login). The token needs write access to contents, issues and pull requests, read access to checks and commit statuses, and Actions write to rerun checks. For an identity of its own, use a [GitHub App](/adapters/github-app-setup/).
+The token is `GH_TOKEN`, then `GITHUB_TOKEN`, then the login of `gh`. **An empty `GH_TOKEN=` or `GITHUB_TOKEN=` line blocks the login of `gh`** when neither has a value; delete both lines. In a run, the run's own token is used, and no `.env` file replaces it. Event sources, waits, the item tracker, the console's reads and, outside a run or chat, `archon forge check` have one more step: with no `gh` login for the host, they use the install's [GitHub App](/adapters/github-app-setup/#what-works-without-a-gh-login). The other `archon forge` operations do not. The token needs write access to contents, issues and pull requests, read access to checks and commit statuses, and Actions write to rerun checks. For an identity of its own, use a [GitHub App](/adapters/github-app-setup/).
 
 ## Call it
 
@@ -44,16 +44,16 @@ archon forge resolve --data '{"remote":"git@github.com:acme/widgets.git"}'
 
 ## Check forge access before a run spends
 
-`archon forge check` tells whether the forge will answer, before an agent does an hour of work. Name a `repo`, a `remote`, or only a `host`. With a repository it also makes one real read. It cannot prove that the token may write.
+`archon forge check` tells whether the forge will answer, before an agent does an hour of work. Name a `repo`, a `remote`, or only a `host`. With a repository it also makes one real read. With only a `host` it makes none, so it does not show that a GitHub App is installed anywhere. It cannot prove that the token may write.
 
 | `error.kind` | What to do |
 |---|---|
 | `no_plugin_for_host` | Install the plugin, or map the host as below. For an SSH remote with a port, see [below](#an-ssh-remote-with-a-port) |
 | `unsupported_op` | `archon plugin update <id>` |
 | `no_credential` | Set the token. The answer names the variable |
-| `authorization` | The token expired or lacks a permission |
+| `authorization` | The token expired or lacks a permission, or the GitHub App is not installed on the repository |
 | `not_found` | The token cannot see the repository, or the name is wrong |
-| `process_failed` | The plugin did not start, or `gh` failed. See `archon doctor` |
+| `process_failed` or `invalid_response` | A plugin did not start, ended early, did not answer in time or gave an answer that is not valid, or `gh` failed. For a broken plugin, the answer names it and the next step |
 
 A pack that declares its forge needs gets this check at the start of every run, before a worktree is made.
 
@@ -124,7 +124,7 @@ forge:
 
 The key is the host as the Git remote writes it, and never a path: with the port of an HTTPS remote that names one, and without a port for an SSH remote. Only the install's config may name plugins, because a plugin is a program that runs as you. To run one you built, give `command` an absolute path beside `plugin`.
 
-If a plugin is broken, repositories on the hosts it serves are refused rather than treated as having no forge. `archon doctor` and `archon plugin list` name it. After you add, update or remove a plugin, restart `archon serve`.
+If a plugin named in the config is broken, every forge call fails, on every host. If a broken plugin was only found in the plugins directory or on `PATH`, Archon refuses the hosts that no working plugin serves, rather than treating them as having no forge. `archon doctor` starts the plugins, and its `Forge config` line names each broken one and what happened. `archon plugin list` starts nothing: it shows what is installed and configured, and marks only a broken install. After you add, update or remove a plugin, restart `archon serve`.
 
 ### An SSH remote with a port
 

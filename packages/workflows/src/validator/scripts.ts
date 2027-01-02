@@ -11,6 +11,7 @@ import { isInlineScript } from '../executor-shared';
 import type { LiveWorkflowSourceRoots } from '../workflow-source';
 import { packagedScriptNotFound } from '../workflow-discovery/named-scripts';
 import type { ResourceValidation } from './context';
+import { reportMissing } from './missing';
 import type { ScriptValidationResult, ValidationIssue } from './types';
 
 /** A script node's named script exists and its runtime is found for a host run. */
@@ -35,8 +36,7 @@ export async function validateScriptNode(
     if (!resolved.ok && resolved.reason === 'runtime_mismatch') {
       issues.push({ level: 'error', nodeId: node.id, field: 'script', message: resolved.message });
     } else if (!resolved.ok) {
-      issues.push({
-        level: 'error',
+      reportMissing(validation, script, {
         nodeId: node.id,
         field: 'script',
         message: `Named script '${script}' not found in .archon/scripts/ or ~/.archon/scripts/`,
@@ -140,9 +140,11 @@ async function validateToolScripts(validation: ResourceValidation, node: DagNode
       validation.sourceRoots,
       runtimeHost(validation)
     );
-    validation.issues.push(
-      ...issues.map(issue => ({ ...issue, nodeId: node.id, field: `tools.${name}.script` }))
-    );
+    for (const issue of issues) {
+      const { level, ...located } = { ...issue, nodeId: node.id, field: `tools.${name}.script` };
+      if (issue.field === 'file') reportMissing(validation, tool.script, located);
+      else validation.issues.push({ level, ...located });
+    }
   }
 }
 

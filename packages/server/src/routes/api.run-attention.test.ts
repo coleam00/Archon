@@ -556,9 +556,11 @@ describe('reading an item over HTTP', () => {
     );
     try {
       const { app } = makeApp();
-      const response = await app.request(
-        `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
-      );
+      const response = await app.request('/api/item/get', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: item.projectKey, item: item.key }),
+      });
       expect(response.status).toBe(200);
       const read = itemReadSchema.parse(await response.json());
       expect(read.item).toEqual(item);
@@ -592,9 +594,11 @@ describe('reading an item over HTTP', () => {
     mockGetItemRuns.mockImplementation(async () => ({ item, runs: [built], descendantIds: [] }));
     mockListAttentionQueueRows.mockImplementationOnce(async () => []);
     try {
-      const response = await makeApp().app.request(
-        `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
-      );
+      const response = await makeApp().app.request('/api/item/get', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ project: item.projectKey, item: item.key }),
+      });
       expect(response.status).toBe(200);
       const read = itemReadSchema.parse(await response.json());
       expect(read.runs.map(run => run.changeSize)).toEqual([changeSize]);
@@ -603,26 +607,12 @@ describe('reading an item over HTTP', () => {
     }
   });
 
-  test('an unknown key is 404 and a missing parameter is 400', async () => {
-    const { app } = makeApp();
-    const unknown = await app.request(
-      `/api/items?project=${encodeURIComponent(item.projectKey)}&key=nope`
-    );
-    expect(unknown.status).toBe(404);
-    expect((await app.request('/api/items?key=nope')).status).toBe(400);
-  });
-
   test('a project nothing matches is refused as the item operations refuse it: 404 unknown_project, 400 project_ambiguous', async () => {
     const { app } = makeApp();
-    for (const path of [
-      '/api/items?project=acem/web&key=x',
-      '/api/items/window?project=acem/web',
-    ]) {
-      const response = await app.request(path);
-      expect(response.status).toBe(404);
-      const refusal = unknownProjectRefusal('acem/web');
-      expect(await response.json()).toEqual({ error: refusal.message, refusal });
-    }
+    const unknown = await app.request('/api/items/window?project=acem/web');
+    expect(unknown.status).toBe(404);
+    const refusal = unknownProjectRefusal('acem/web');
+    expect(await unknown.json()).toEqual({ error: refusal.message, refusal });
 
     mockListCodebaseClaims.mockImplementationOnce(async () => [
       widgets,
@@ -672,7 +662,7 @@ describe('reading an item over HTTP', () => {
     });
     const { app } = makeApp();
     const response = await app.request(
-      `/api/items?project=${encodeURIComponent(item.projectKey)}&key=${encodeURIComponent(item.key)}`
+      `/api/items/window?project=${encodeURIComponent(item.projectKey)}`
     );
     expect(response.status).toBe(500);
     expect(JSON.stringify(await response.json())).not.toContain('10.0.0.5');
@@ -1115,7 +1105,7 @@ test('a linked refused start keeps the run that caused it in the body and its li
       restartOf: null,
       timer: false,
       standsAlone: false,
-      laterRun: null,
+      withdrawable: false,
       retryable: true,
     },
   ]);
@@ -1161,7 +1151,7 @@ test("a refused start's reasonText names the file setting it could not use, not 
       restartOf: null,
       timer: false,
       standsAlone: false,
-      laterRun: null,
+      withdrawable: false,
       retryable: true,
     },
   ]);

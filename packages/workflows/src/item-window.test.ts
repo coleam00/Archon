@@ -208,6 +208,7 @@ function source(world: World = {}): ItemWindowSource {
       listResourceSlots: async () => [],
       holdsKeeping: async () => [],
       getRunLimit: async () => null,
+      listItemsLimitedStarts: async () => [],
       listHeldItemStarts: async () => [],
       listAllHeldItemStarts: async () => [],
       listPreparingStarts: async () => [],

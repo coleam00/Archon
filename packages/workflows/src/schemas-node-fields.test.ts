@@ -299,7 +299,7 @@ describe('dagNodeSchema — output_format survival by node type', () => {
     ).toEqual(outputFormat);
   });
 
-  test('a loop_group node KEEPS output_format (aiOnly is spread)', () => {
+  test('a loop node KEEPS output_format (aiOnly is spread)', () => {
     const node = parsedNode({
       loop: { until_bash: 'true', max_iterations: 3, nodes: [{ id: 'body', prompt: 'x' }] },
     });

@@ -80,7 +80,7 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     }
   );
 
-  test('writes YAML-native schema placeholders for flattened and loop-group node ids', async () => {
+  test('writes YAML-native schema placeholders for flattened and loop node ids', async () => {
     const block = makeTestWorkflow({
       name: 'review-block',
       nodes: [

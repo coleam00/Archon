@@ -48,7 +48,7 @@ archon credential list
 
 Never pass a key as an argument. The commands read it from a prompt or from stdin. In the console, the same is under **Settings**. Only the operator or an admin may change credentials.
 
-A Claude token from `setup-token` cannot be refreshed. When it expires, Claude nodes fail as `auth`; store a new one under the same name.
+A Claude token from `setup-token` cannot be refreshed. When it expires, Claude nodes fail as `auth`; store a new one under the same name. Archon cannot see the expiry beforehand, so `archon doctor` lists such a token as not checked.
 
 ## Which credential a run spends
 

@@ -345,7 +345,7 @@ export async function createFileWorkflowStore(
     recordOwnerSeen: id => write([id], view => view.recordOwnerSeen(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
-    resumeWorkflowRun: async (id, cursor, use) => {
+    resumeWorkflowRun: async (id, cursor, use, rerun) => {
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
@@ -355,7 +355,8 @@ export async function createFileWorkflowStore(
         if (refusal) throw refusal;
         const { heldBy, ...checkout } = await checkoutOf(admission, run, use);
         const blocker = await admission.resume(run, heldBy?.runId);
-        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), ...checkout };
+        if (!blocker)
+          return { ...(await view.resumeWorkflowRun(id, cursor, use, rerun)), ...checkout };
         if (blocker.holds === 'checkout')
           throw new ResumeCheckoutHeldError(run.id, run.status, blocker.id);
         const busy = new WorkflowResourceBusyError(
@@ -621,9 +622,11 @@ export async function createFileWorkflowStore(
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),
     // Cleanup archives logs without hydrating current-state events.
-    deleteOldWorkflowRuns: days =>
-      write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    deleteOldWorkflowRuns: (days, options) =>
+      write('all', view => view.deleteOldWorkflowRuns(days, options), { events: false }),
     listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
+    countDeletedRunEvents: fileStoreEventRetention,
+    deleteOrphanedArchivedEvents: fileStoreEventRetention,
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),

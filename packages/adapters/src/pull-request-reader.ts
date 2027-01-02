@@ -48,7 +48,7 @@ import {
   publicError,
   type ProjectCredentialEnv,
   type ProjectForgeAccess,
-} from './project-forge-access';
+} from '@archon/core/services/project-forge-access';
 
 /** A pass waits for each read, so one is stopped well before a plugin's own limit. */
 const READ_TIMEOUT_MS = 30_000;

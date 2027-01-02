@@ -1,22 +1,30 @@
 import { getArchonHome } from '@archon/paths/archon-paths';
-import { withoutHandedOnGitHubIdentity } from '@archon/paths/github-token-env';
-import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from './run-job-escape';
+import { archonCliInvocation } from '@archon/paths/cli-command';
+import { withDetachedGitHubIdentity } from '@archon/paths/github-token-env';
+import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from '@archon/paths/run-job-broker';
 
 export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
 
 /**
  * The env of an Archon child spawned detached: this process's env with the engine's home,
  * which is absolute, so a child launched from an agent's shell (ARCHON_HOME blank, the home
- * in ARCHON_INSTALL_HOME) or into another cwd opens the same home and store. The child may
- * outlive the chat turn or run whose GitHub identity was handed to this process with the
- * handoff marker, so it gets none of that identity (`withoutHandedOnGitHubIdentity`); a run's
- * node has no marker and passes its run's on. A caller adds the new run's own. `ownsRun` marks
- * the child as a run's owner; otherwise the marker is `''` rather than deleted, so `.env`
- * loading cannot restore it.
+ * in ARCHON_INSTALL_HOME) or into another cwd opens the same home and store.
+ *
+ * The child executes, drains or follows other work, so it is no process of the run whose node
+ * may have started it and carries neither that run's id nor its node's identity: a run's
+ * leftover processes are found by the id they were started with (`leftover-processes.ts` in
+ * core), so clearing it in the child would be too late. What started a run is recorded by the
+ * calling command, before the child. `withDetachedGitHubIdentity` decides which GitHub identity
+ * the child gets, and a caller adds the new run's own.
+ *
+ * `ownsRun` marks the child as a run's owner. What the child must not have is `''` rather than
+ * deleted, so `.env` loading cannot restore it.
  */
 export function detachedChildEnv(ownsRun: boolean): NodeJS.ProcessEnv {
   return {
-    ...withoutHandedOnGitHubIdentity(process.env),
+    ...withDetachedGitHubIdentity(process.env),
+    WORKFLOW_ID: '',
+    ARCHON_NODE_EXECUTION: '',
     ARCHON_HOME: getArchonHome(),
     [DETACHED_RUN_OWNER_ENV]: ownsRun ? '1' : '',
   };
@@ -47,7 +55,7 @@ export async function claimDetachedRunProcessOwner(): Promise<void> {
     // module and must not load core (`check:cli-import-boundary`).
     const job = await import('@archon/core/services/windows-run-job');
     if (job.currentWindowsRunJob() !== undefined) return;
-    process.env[RUN_JOB_ESCAPE_ENV] = await startRunJobEscapeBroker();
+    process.env[RUN_JOB_ESCAPE_ENV] = await startRunJobEscapeBroker(archonCliInvocation());
     job.claimWindowsRunJob();
     return;
   }

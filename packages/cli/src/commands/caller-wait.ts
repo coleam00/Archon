@@ -26,7 +26,7 @@ interface Wait {
 
 const LATER = 'start it with `archon workflow run --no-follow`, so that it runs afterwards';
 
-/** `resource` is read only for a slot. */
+/** `resource` is read only for a slot and the items limit. */
 function waitFor(holds: RunHeldStart['holds'], runs: readonly string[], resource = ''): Wait {
   switch (holds) {
     case 'checkout':
@@ -47,6 +47,13 @@ function waitFor(holds: RunHeldStart['holds'], runs: readonly string[], resource
         what: 'the only place in the run limit (`concurrency.runs`)',
         runs,
         instead: `Use a \`workflow:\` node, or ${LATER}.`,
+      };
+    // The caller's item is then the only one that counts, or every one is a run it is inside of.
+    case 'items-limit':
+      return {
+        what: `every place in the items limit of resource '${resource}' (\`concurrency.items\`)`,
+        runs,
+        instead: `Instead, ${LATER}.`,
       };
     // Only a run of the same workflow holds the item, and a `workflow:` node refuses that cycle.
     case 'item':

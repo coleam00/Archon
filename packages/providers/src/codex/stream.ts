@@ -11,6 +11,7 @@ import {
   type MessageChunk,
   type ProviderEvent,
   type ResultChunk,
+  type SendQueryOptions,
   type TokenUsage,
 } from '../types';
 import { ClassifiedProviderError, failureResult } from '../shared/failure';
@@ -242,18 +243,18 @@ function turnUsageOf(observation: TurnObservation): TokenUsage | undefined {
 
 export interface TurnRequest {
   abortSignal: AbortSignal | undefined;
-  /** Engine texts to steer into the active turn (`SendQueryOptions.turnMessages`). */
-  turnMessages?: AsyncIterable<string>;
+  /** Messages to steer into the active turn (`SendQueryOptions.turnMessages`). */
+  turnMessages?: SendQueryOptions['turnMessages'];
   tools: ReturnType<typeof buildCodexNativeTools>;
   connection: AppServerConnection;
   login: CodexLogin | undefined;
   cwd: string;
   resumeSessionId: string | undefined;
   /**
-   * Continue `resumeSessionId` in a new thread with its history, leaving it unchanged, so
-   * concurrent runs that continue one thread never write into it together.
+   * Continue `resumeSessionId` in a new thread with its turns through `atTurnId`, or all of
+   * them, so concurrent runs never write into one thread. Undefined continues it in place.
    */
-  forkSession: boolean;
+  fork: { atTurnId: string | undefined } | undefined;
   authoritativeCredential: boolean;
   threadParams: ThreadParams;
   turnParams: Omit<ParamsOf<'turn/start'>, 'threadId'>;
@@ -387,8 +388,7 @@ export async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageC
   const ids = { threadId, turnId };
 
   for await (const next of steered(connection, ids, request.turnMessages)) {
-    if (!('method' in next)) yield next;
-    else yield* observeNotification(request, ids, observation, next);
+    yield* observeNotification(request, ids, observation, next);
     // While observed work remains live, starts on this parent turn and recognized
     // descendant threads are still accepted after parent completion. No live work ends
     // observation; it does not establish that Codex cannot report another start later.
@@ -466,8 +466,7 @@ function* remainingResult(ids: TurnIds, observation: TurnObservation): Generator
   const { reported } = observation;
   const tokens = reported && usage && usageAfter(reported.tokens, usage);
   if (!tokens) return;
-  const { structuredOutput } = reported;
-  yield { type: 'result', sessionId: ids.threadId, tokens, structuredOutput };
+  yield { ...reported, type: 'result', sessionId: ids.threadId, turnId: ids.turnId, tokens };
 }
 
 /** What `usage` holds beyond `reported`, axis by axis, or undefined when nothing grew. */
@@ -533,7 +532,7 @@ async function openThread(
     {
       sessionIdPreview: sessionPreview(threadId),
       resumed: !!request.resumeSessionId,
-      forked: !!request.resumeSessionId && request.forkSession,
+      forked: !!request.resumeSessionId && !!request.fork,
     },
     'codex.thread_ready'
   );
@@ -827,7 +826,7 @@ async function* observeTurnCompleted(
   await request.connection.finishToolCalls();
   const usage = turnUsageOf(observation);
   for (const chunk of completeTurn(turn.status, turn.error, request, {
-    threadId: ids.threadId,
+    ids,
     usage,
     rateLimits: observation.rateLimits,
     lastAgentMessage: observation.lastAgentMessage,
@@ -866,7 +865,7 @@ function* completeTurn(
   error: TurnError | null,
   request: TurnRequest,
   state: {
-    threadId: string;
+    ids: TurnIds;
     usage: TokenUsage | undefined;
     rateLimits: RateLimitSnapshot | undefined;
     lastAgentMessage: string;
@@ -882,7 +881,8 @@ function* completeTurn(
     getLog().error({ status }, 'codex.turn_ended_without_completion');
     result = failureResult('unknown', 'codex_turn_failed', `Codex turn ended ${status}`);
   }
-  result.sessionId = state.threadId;
+  result.sessionId = state.ids.threadId;
+  result.turnId = state.ids.turnId;
   if (state.usage) result.tokens = state.usage;
   // Reaching a turn means `thread/resume` or `thread/fork` succeeded.
   if (request.resumeSessionId) result.resumed = true;

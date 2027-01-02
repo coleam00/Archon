@@ -397,17 +397,16 @@ export function startConformance(host: ConformanceHost): void {
         )
       ).rows.length;
 
-    test('a grant is refused, writing nothing, while the stage it starts runs on the item', async () => {
+    test('a grant is refused, writing nothing, once an operator ended the item', async () => {
       const itemKey = `grant-held-${crypto.randomUUID()}`;
-      expect((await limitedStart(itemKey)).status).toBe('admitted');
+      const first = await limitedStart(itemKey);
       const atLimit = await limitedStart(itemKey);
       expect(atLimit.status).toBe('refused');
-      await host.store.createWorkflowRun({
-        workflow_name: 'build',
-        user_message: '',
-        codebase_id: host.codebaseId,
-        item_key: itemKey,
-      });
+      const runId = (await host.store.getStartReceipt(first.receiptId))?.bindings[0]?.startId ?? '';
+      await host.store.cancelWorkflowRun(runId);
+      const itemId = (await host.store.getWorkflowRun(runId))?.item_id ?? '';
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+      await host.store.recordItemEnd({ itemId, key: itemKey, reason: 'Done.', ...act });
       expect(await call('startRetry', { start: atLimit.receiptId, grant: true })).toEqual(
         refused('not_grantable')
       );

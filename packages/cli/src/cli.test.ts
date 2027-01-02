@@ -1050,8 +1050,8 @@ describe('flags a command does not read (#7443)', () => {
   it.each([
     [['--failed'], '--failed does not apply to this command. It goes with --since.'],
     [['--throughput'], '`archon workflow get <id> --throughput --json`'],
-    [['--item', 'issue-7', '--all'], '--all does not apply to archon workflow runs --item.'],
-    [['--item-of', 'run', '--open'], '--open does not apply to archon workflow runs --item-of.'],
+    [['--item', 'issue-7'], 'archon item get --project <id|name|key> --item <key>'],
+    [['--item-of', 'run'], 'archon item get --run <run-id>'],
     [['--chat-project-id', 'a'], '--chat-project-id does not apply to this command'],
     [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
     [['--since', '7d', '--failed', '--status', 'failed'], '--status does not apply'],
@@ -2011,18 +2011,17 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
-  it('lets the --item-of read past the git gate: it acts on the run, not the directory', async () => {
-    const outside = mkdtempSync(join(tmpdir(), 'archon-item-of-outside-'));
+  it('lets an operation past the git gate: it acts on what its input names, not the directory', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'archon-operation-outside-'));
     try {
-      const args = ['workflow', 'runs', '--item-of', 'no-such-run', '--json', '--cwd', outside];
+      const args = ['item', 'get', '--run', 'no-such-run', '--json', '--cwd', outside];
       const { status, envelope } = await jsonError(args);
       // The command answered for the run; the gate would have refused the directory.
       expect([status, envelope()]).toEqual([
         2,
         {
           ok: false,
-          run: 'no-such-run',
-          refusal: { code: 'no_item', message: expect.stringContaining('is not on an item') },
+          refusal: { code: 'no_item', message: expect.stringContaining('no-such-run') },
         },
       ]);
     } finally {
@@ -2471,7 +2470,7 @@ describe('a word the command does not read', () => {
     [['trigger', 'check', 'my-rule.json', '--json'], 'my-rule.json'],
     [['trigger', 'list', 'extra', '--json'], 'extra'],
     [['workflow', 'runs', '3fa9c1d2', '--json'], '3fa9c1d2'],
-    [['workflow', 'runs', '--item', 'x', 'extra', '--json'], 'extra'],
+    [['workflow', 'get', 'r1', 'extra', '--events', '--json'], 'extra'],
     [['workflow', 'event', 'emit', '--run-id', 'x', '--type', 'node_started', 'extra'], 'extra'],
   ])('%j is refused by name and does nothing else', async (argv, word) => {
     const { status, stdout, stderr } = await refusedUntouched(argv);
@@ -3379,6 +3378,78 @@ it('validate workflows --workflow-source reports the source and only its workflo
 
     const refused = await cli(['validate', 'commands']);
     expect(refused.status, refused.stdout + refused.stderr).toBe(1);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+// `archon update` in Docker runs it there: the image's own folder is no project. What a
+// project supplies is then named and left open; what fails in every project still fails.
+it('validate --all outside every project fails only on what no project can supply', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-validate-home-'));
+  const home = join(root, 'home');
+  const folder = join(root, 'folder');
+  const pack = join(root, 'kit');
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const flow = (name: string, nodes: string): string =>
+    `name: ${name}\ndescription: d\nnodes:\n${nodes}`;
+  mkdirSync(folder);
+  write(
+    join(pack, 'archon-plugin.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'kit',
+      owner: 'acme',
+      description: 'd',
+      entrypoints: { spend: 'spend/spend.yaml' },
+    })
+  );
+  write(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  max_usd:\n    required: true\n');
+  write(join(pack, 'spend', 'spend.yaml'), flow('spend', '  - id: a\n    bash: "true"\n'));
+  write(
+    join(home, 'workflows', 'team.yaml'),
+    flow(
+      'team',
+      '  - id: ask\n    command: team-task\n  - id: run\n    script: team-script\n    runtime: bun\n'
+    )
+  );
+  const broken = join(home, 'workflows', 'broken.yaml');
+  write(broken, flow('broken', '  - id: a\n    bash: "true"\n    prompt: hi\n'));
+  const validate = async () => {
+    const args = ['validate', 'workflows', '--all', '--json', '--cwd', folder];
+    const { status, stdout, stderr } = await captureCli(args, {
+      ARCHON_HOME: home,
+      DEFAULT_AI_ASSISTANT: 'claude',
+    });
+    const { results } = JSON.parse(stdout) as {
+      results: {
+        workflowName: string;
+        valid: boolean;
+        issues: { level: string; field: string; message: string }[];
+      }[];
+    };
+    return { status, results, stderr };
+  };
+  try {
+    const added = await captureCli(['plugin', 'add', pack], { ARCHON_HOME: home });
+    expect(added.status, added.stdout + added.stderr).toBe(0);
+
+    const failed = await validate();
+    expect(failed.status, failed.stderr).toBe(1);
+    expect(failed.results.filter(r => !r.valid).map(r => r.workflowName)).toEqual(['broken']);
+
+    rmSync(broken);
+    const passed = await validate();
+    expect(passed.status, JSON.stringify(passed.results)).toBe(0);
+    const unchecked = passed.results.flatMap(r => r.issues).filter(i => i.level === 'info');
+    for (const name of ['team-task', 'team-script', 'kit'])
+      expect(
+        unchecked.filter(i => i.message.includes(`'${name}'`) || i.message.includes(`.${name}'`))
+      ).toHaveLength(1);
   } finally {
     await removeTempTree(root);
   }

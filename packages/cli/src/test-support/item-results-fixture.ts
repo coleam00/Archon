@@ -318,7 +318,17 @@ export const run = (workflow: string, ...inputs: string[]): string[] => [
 
 export async function itemRuns(fixture: Fixture): Promise<ItemRun[]> {
   return itemReadSchema.parse(
-    JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    JSON.parse(
+      await fixture.cli(route.item, [
+        'item',
+        'get',
+        '--project',
+        PROJECT,
+        '--item',
+        'issue-1',
+        '--json',
+      ])
+    )
   ).runs;
 }
 

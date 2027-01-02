@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { waitMessageRenderer } from './attention-message';
 import {
   pauseWaitRespectingExternalTransition,
@@ -57,7 +58,7 @@ interface DiscardedAnswer {
 
 /**
  * The persisted wait context this invocation resumes: the run's stored wait when it
- * belongs to this node (or this loop-group iteration's body wait), unless it holds an
+ * belongs to this node (or this loop iteration's body wait), unless it holds an
  * answer to a question this pass no longer asks. Then the wait starts fresh and
  * `discarded` says why.
  */
@@ -72,7 +73,7 @@ function resumableWaitContext(
   const owned =
     loopOwner === undefined
       ? raw.owner === 'node' && raw.nodeId === node.id
-      : raw.owner === 'loop_group' &&
+      : raw.owner === STORED_LOOP_KIND &&
         raw.nodeId === loopOwner.groupId &&
         raw.bodyWaitId === node.id &&
         raw.iteration === loopOwner.iteration;
@@ -181,9 +182,8 @@ async function beginWaitExecution(
   persisted: WorkflowNodeWaitContext | undefined
 ): Promise<NodeExecutionRecord | undefined> {
   const execution =
-    ctx.unfinishedInvocations?.get(
-      nodeInvocationKey(ctx.stepNamePrefix + node.id, ctx.loopGroupPath)
-    ) ?? (persisted === undefined ? beginExecution(ctx, node) : undefined);
+    ctx.unfinishedInvocations?.get(nodeInvocationKey(ctx.stepNamePrefix + node.id, ctx.loopPath)) ??
+    (persisted === undefined ? beginExecution(ctx, node) : undefined);
   if (execution !== undefined && persisted === undefined) {
     await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
   }
@@ -193,7 +193,7 @@ async function beginWaitExecution(
 function waitOwner(node: WaitNode, loopOwner: WaitLoopOwner | undefined) {
   if (loopOwner === undefined) return { owner: 'node', nodeId: node.id } as const;
   return {
-    owner: 'loop_group',
+    owner: STORED_LOOP_KIND,
     nodeId: loopOwner.groupId,
     bodyWaitId: node.id,
     iteration: loopOwner.iteration,
@@ -258,19 +258,23 @@ async function armAttention(
 /** True when the wait completes on this pass instead of pausing. */
 function isResumable(pass: WaitPass, context: WorkflowNodeWaitContext): boolean {
   if (context.kind !== 'attention') return workflowWaitDue(context, pass.now.getTime());
-  // An answered attention wait completes with its answer. A bare `resume` completes only a
-  // message-form wait, with empty text; any other form pauses again until it is answered.
+  // An answered attention wait completes with its answer. A `resume` without one completes only a
+  // message-form wait, with empty text, unless it named steps to do again (`staysOpen`); any other
+  // form pauses again until it is answered.
   return (
     pass.persisted !== undefined &&
-    (context.answer !== undefined || attentionForm(context) === 'message')
+    (context.answer !== undefined ||
+      (attentionForm(context) === 'message' && context.staysOpen !== true))
   );
 }
 
 /** Persist the wait and pause the run; an attention wait also notifies the conversation. */
 async function pauseWait(
   pass: WaitPass,
-  context: WorkflowNodeWaitContext
+  held: WorkflowNodeWaitContext
 ): Promise<NodeExecutionResult> {
+  // `staysOpen` was for the resume that got here; the next one decides for itself.
+  const context = held.kind === 'attention' ? { ...held, staysOpen: undefined } : held;
   const { ctx, node, persisted, execution } = pass;
   const { workflowRun, deps, platform, stepNamePrefix, logDir } = ctx;
   return runOrStagePause(

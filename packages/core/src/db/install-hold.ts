@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import type {
   HeldStart,
+  ItemsLimitedStart,
   RunHeldStart,
   StartNotPrepared,
   UsageLimitedStart,
@@ -23,13 +24,14 @@ import { readAdmissionFacts, type AdmissionFacts, type TransactionQuery } from '
 import { readHoldCover, readHoldsNow } from './holds';
 import {
   readDrainableStarts,
+  readItemsLimitedStarts,
   readRunHeldStarts,
   readRunLimitWaiting,
   readUsageLimitedStarts,
 } from './run-room';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { startBindingsFrom } from './start-bindings-sql';
 import { storedRetry } from './start-receipt-reads';
 import { storedStartCause } from './item-step';
@@ -66,6 +68,12 @@ async function listUsageLimitedStarts(itemId?: string): Promise<UsageLimitedStar
   return itemId === undefined ? held : held.filter(start => start.itemId === itemId);
 }
 
+/** The queued starts an items limit holds now, read as `getRunLimit` reads; nothing without one. */
+async function listItemsLimitedStarts(): Promise<ItemsLimitedStart[]> {
+  const config = await loadAdmissionConfig();
+  return config.itemLimits().size === 0 ? [] : readAdmissionReport(readItemsLimitedStarts, config);
+}
+
 /** The queued starts that wait for a run now, read as `getRunLimit` reads. */
 async function listRunHeldStarts(): Promise<RunHeldStart[]> {
   return readAdmissionReport(readRunHeldStarts, await loadAdmissionConfig());
@@ -80,6 +88,7 @@ async function listDrainableStarts(): Promise<string[]> {
 export const admissionReports = {
   getRunLimit,
   listUsageLimitedStarts,
+  listItemsLimitedStarts,
   listRunHeldStarts,
   listDrainableStarts,
 };
@@ -378,7 +387,7 @@ export async function listHeldStarts(
     item_id: string | null;
     created_at: string | Date;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.host_id, r.resource_key, r.launch, r.item_id, r.created_at
        FROM remote_agent_resource_start_requests r WHERE r.status = 'queued'
       ORDER BY ${queueOrderSql('r')}`

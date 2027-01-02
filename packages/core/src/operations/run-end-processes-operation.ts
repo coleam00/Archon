@@ -80,7 +80,9 @@ const runEndProcesses = operation(operatorDeclarations.runEndProcesses, {
       )
       .min(1)
       .optional()
-      .describe('Only these processes, by the ids attention lists; all of them when left out'),
+      .describe(
+        'Only these processes, by the ids attention lists. When left out, all that Archon found for the run, also those attention does not show yet because the run ended a short time ago'
+      ),
   }),
   result: z.object({
     runId: z.string(),

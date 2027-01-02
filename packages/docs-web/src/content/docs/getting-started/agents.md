@@ -23,7 +23,7 @@ Install it with `curl -fsSL https://claude.ai/install.sh | bash`, or `irm https:
 3. `~/.local/bin/claude`, where the installer puts it.
 4. `claude` on `PATH`.
 
-The first two are pins: if the path is wrong, Archon fails and does not look further. A path may be the native binary, an npm `cli.js`, or an npm platform package folder such as `@anthropic-ai/claude-code-win32-x64`. A source install uses the binary that comes with the Claude Agent SDK unless you pin one. If that binary fails to start on Linux, pin your own.
+The first two are pins: if the path is wrong, Archon fails and does not look further. A path may be the native binary or an npm platform package folder such as `@anthropic-ai/claude-code-win32-x64`. On Windows, use Anthropic's installer: npm's `claude` runs through a batch file, and a node with `output_format` cannot start through one. A source install uses the binary that comes with the Claude Agent SDK unless you pin one. If that binary fails to start on Linux, pin your own.
 
 ### Log in
 
@@ -113,8 +113,8 @@ Some model routes refuse a request that carries both tools and a strict output s
 
 Before a run starts, Archon checks the logins its nodes need, without a model request.
 
-- **Not connected or expired:** the run is refused before it creates a worktree. Log in again, then start it again.
-- **The check cannot decide,** for example because the vendor did not answer: the run starts, and a bad login fails its first agent node as `auth`.
+- **Not connected, or known to be expired:** the run is refused before it creates a worktree. Log in again, then start it again.
+- **The check cannot decide,** for example because the vendor did not answer, or because Claude Code does not verify its own login without a model request: the run starts, and a bad login fails its first agent node as `auth`.
 - **It works in your terminal but not in a run:** the server or a timer runs with another environment. Put tokens and paths in `~/.archon/.env`, then restart `archon serve`.
 - **The model refuses the effort you set:** a run is refused when the vendor's own model list says the model does not offer it. `archon doctor` lists such pairs under "Model efforts".
 - **A Codex chat asks for a new chat:** its tools changed with an update. Start a new one.

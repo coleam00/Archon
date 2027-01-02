@@ -21,7 +21,6 @@ import type {
   ResourceStartBindingIntent,
   StartLimit,
 } from '@archon/workflows/schemas/resource-start';
-import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import {
   startLimitRefusal,
@@ -30,7 +29,8 @@ import {
   type StartLimitReset,
   type StartLimitRow,
 } from '@archon/workflows/start-limit';
-import { getDatabase, getDialect } from './connection';
+import { getDatabase } from './connection';
+import { claimedRun } from './item-step';
 import { recordRefusedStartStop } from './item-stops';
 import { refusalStanding } from './refused-starts';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
@@ -145,16 +145,15 @@ interface StartLimitRequestRow {
 }
 
 /**
- * The item's limit requests. A binding start's run is written at admission with no execution
- * owner, and the claim records one in the update that makes it running, so a terminal run
- * without one ended while still pending: its start never ran (`endedUnstarted`). A request
- * whose run row is gone keeps counting.
+ * The item's limit requests. A terminal run that was never claimed (`claimedRun`) ended while
+ * still pending: its start never ran (`endedUnstarted`). A request whose run row is gone keeps
+ * counting.
  */
 const startLimitRowsSql =
   (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
        g.limit_name AS operator_grant,
        CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
-             AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
+             AND NOT (${claimedRun('w')})
             THEN 1 ELSE 0 END AS ended_unstarted
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id
@@ -189,7 +188,7 @@ function startLimitRow(row: StartLimitRequestRow): StartLimitRow {
  * writes and the refused start's stored intent.
  *
  * At a used-up limit, an operator's grant of this start (`archon start retry --grant`, in
- * `remote_agent_start_grants`) lets it through once, while the refusal it retries still stops
+ * `remote_agent_start_grants`) lets it through once, while the refusal it retries still stands on
  * the item (`refusalStanding`): the grant is marked used by request `start.requestId` here, in
  * the transaction that writes the request, and the count reads it as granted. One whose refusal
  * no longer stands is refused at the limit and stays unused. With room left, no grant is read.
@@ -247,7 +246,7 @@ export async function countStartLimits(
 
 /**
  * Use the operator's grant of `start` past `limit`, or say why not: `no_grant` when there is
- * none to use, or, in words, why the refusal it retries no longer stops the item. Null once used.
+ * none to use, or, in words, why the refusal it retries no longer stands on the item. Null once used.
  */
 async function useStartGrant(
   query: Query,
@@ -275,7 +274,6 @@ async function useStartGrant(
     receiptId: grant.retries,
     bindingId: start.bindingId,
     itemId: item.id,
-    workflow: start.persisted.launch.workflowName,
   });
   if (standing.state !== 'outstanding') return refusalStandingText(standing, item.key);
   await query(

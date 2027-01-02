@@ -1,8 +1,10 @@
 import { readContinuationGiveUp, type ContinuationGiveUp } from './schemas/continuation-give-up';
 import type { RunRecord } from './schemas/restart-from';
+import { isOperatorPaused } from './schemas/pause-cause';
 import { runStopRequest } from './schemas/run-stop-request';
 import {
   queuedRunAttention,
+  runAttention,
   type QueuedRunAttention,
   type WorkflowRun,
 } from './schemas/workflow-run';
@@ -51,6 +53,28 @@ export function rowQueuedAttention(
     : undefined;
 }
 
+/**
+ * Whether a live run goes no further until a person acts: it waits for an answer, an operator
+ * paused it, or nothing can read or will continue it. A usage limit, a time or an event wait, and
+ * an answered question end by themselves. A run blocked on sub-runs waits for a person when every
+ * live one of them does; `liveRun` gives a live run by its id.
+ */
+export function waitsForOperator(
+  run: OperatorWaitRun,
+  liveRun: (id: string) => OperatorWaitRun | undefined
+): boolean {
+  if (run.status !== 'paused' || runStopRequest(run) !== undefined) return false;
+  if (openGiveUp(run) !== undefined || isOperatorPaused(run)) return true;
+  const attention = runAttention(run);
+  if (attention?.kind !== 'blocked_on_children')
+    return attention?.kind === 'attention' || attention?.kind === 'unreadable';
+  const children = attention.childRunIds.flatMap(id => liveRun(id) ?? []);
+  return children.length > 0 && children.every(child => waitsForOperator(child, liveRun));
+}
+
+/** What `waitsForOperator` reads of a run. */
+type OperatorWaitRun = Pick<WorkflowRun, 'id' | 'status' | 'metadata'>;
+
 /** What `givenUpAttention` says of `run`, without commands; undefined when it says nothing. */
 export function givenUpCause(run: WorkflowRun, parent: RunRecord | undefined): string | undefined {
   const givenUp = openGiveUp(run);
@@ -65,7 +89,7 @@ export function givenUpCause(run: WorkflowRun, parent: RunRecord | undefined): s
 const RESUME_WHERE_READABLE = 'Resume it on a host that can read it';
 
 /** The give-up that still holds for `run`. */
-function openGiveUp(run: WorkflowRun): ContinuationGiveUp | undefined {
+function openGiveUp(run: Pick<WorkflowRun, 'status' | 'metadata'>): ContinuationGiveUp | undefined {
   const givenUp = run.status === 'paused' ? readContinuationGiveUp(run.metadata) : undefined;
   return givenUp === undefined ||
     givenUp.reason === 'checkout_gone' ||

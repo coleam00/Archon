@@ -1,9 +1,9 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
- * resume, restart and end-turn) takes this input and resolves it here, so the
+ * resume, restart, end-turn and steer) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
+ * Restart, end-turn and steer take the same target without `all` (`runTargetByRunSchema`,
  * `runTargetByItemSchema`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
@@ -25,6 +25,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { projectFlag } from '@archon/workflows/schemas/registered-project';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
@@ -70,9 +71,12 @@ export const runTargetByItemSchema = itemTargetSchema.extend({
     .describe("With item: act on each of the item's matching runs, not only one"),
 });
 
+/** Why an input that is no run target is refused, for each operation that takes one. */
+export const RUN_TARGET_NEEDED =
+  'Name one run with run, or one item with project and item, and all: true for each of its runs.';
+
 export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
-  error:
-    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+  error: RUN_TARGET_NEEDED,
 });
 export type RunTarget = z.infer<typeof runTargetSchema>;
 
@@ -255,13 +259,17 @@ export function unknownItemRefusal(
   project: ProjectRef,
   key: string
 ): z.infer<typeof unknownItemRefusalSchema> {
+  const { itemList, runList } = operatorDeclarations;
+  const inProject = projectFlag({ item: { projectKey: project.key }, project });
+  const spell = ({ cli }: typeof itemList | typeof runList): string =>
+    `\`archon ${cli.command.join(' ')} ${inProject}\``;
   return {
     code: 'unknown_item',
     message:
       `No item '${key}' in project ${project.name}. Check the item key and the project: ` +
-      `${operatorDeclarations.itemList.name} lists the project's items in flight, and ` +
-      `${operatorDeclarations.runList.name} its runs with the item each is on ` +
-      '(on the CLI: `archon workflow items` and `archon workflow runs`).',
+      `${itemList.name} lists the project's items in flight, and ` +
+      `${runList.name} its runs with the item each is on ` +
+      `(on the CLI: ${spell(itemList)} and ${spell(runList)}).`,
   };
 }
 

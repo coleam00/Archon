@@ -141,7 +141,7 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `output_type` | Files the output under a type, so later nodes find it; see [passing data](/reference/variables/#collect-every-output-of-one-type) |
 | `retry` | `max_attempts`, `delay_ms`, `on_error`. Without it an agent is retried twice after a dropped connection or timeout, more often at a provider limit, and once when its output does not fit `output_format`; `bash` and `script` run once. See [when a node fails](/guides/failure-and-resume/#retry-a-node) |
 | `always_run` | `true` runs the node again on resume, even when it completed before |
-| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/`, and a notice in the run's output and transcript names them. Several at once each work in [their own copy](/guides/worktrees/#read-only-nodes-side-by-side) |
+| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/`, and a notice in the run's output and transcript names them. Parallel ones [work in copies](/guides/worktrees/#read-only-nodes-side-by-side) |
 | `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [asks](/guides/asks/) |
 
 ## Agent node fields
@@ -151,7 +151,7 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | Field | What it does |
 |---|---|
 | `provider`, `model`, `effort` | What the node runs on; see [models](#providers-and-models) |
-| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/) |
+| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/), also for [what a resume costs on Codex](/guides/sessions/#what-a-resume-costs-on-codex) |
 | `persist_session` | `true` continues the node's session in the next run of the same chat |
 | `systemPrompt` | Replaces the provider's system prompt |
 | `allowed_tools`, `denied_tools` | Limits the provider's tools |
