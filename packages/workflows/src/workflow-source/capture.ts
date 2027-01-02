@@ -1,14 +1,15 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { copyFile, mkdir, rename, rm, stat } from 'fs/promises';
 import { dirname, join, relative, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
+import type {
+  InstalledFolderPackRecord,
+  InstalledPluginRecord,
+} from '../schemas/installed-pack-record';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { resolveBundledScope, writeBundledScope } from './bundled-scope';
-import {
-  listInstalledPacks,
-  type InstalledFolderPackRecord,
-  type InstalledPluginRecord,
-} from './installed-packs';
+import { listInstalledPacks } from './installed-packs';
 import { isSystemError, WorkflowSourceUnavailableError } from './integrity';
 import {
   digestEntries,
@@ -373,6 +374,9 @@ function logCaptured(
     getLog().warn(
       { sourceRoot, captureRoot, fileCount, byteCount, limitBytes: CAPTURE_WARN_BYTES },
       'workflow.source_capture_large'
+    );
+    tellOperator(
+      `The workflow source at ${sourceRoot} is large: each run copies ${String(fileCount)} files, ${String(byteCount)} bytes.`
     );
   }
   getLog().debug(

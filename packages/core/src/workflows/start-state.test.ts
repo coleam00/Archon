@@ -31,6 +31,7 @@ const binding = (over: Partial<StartBindingInspection>): StartBindingInspection 
   status: 'complete',
   ownerId: null,
   error: null,
+  retry: null,
   forgeRefusal: null,
   intent: null,
   requestId: null,
@@ -57,7 +58,12 @@ const receipt = (over: Partial<StartReceiptInspection>): StartReceiptInspection 
   damagedBindings: [],
   ...over,
 });
-const WAITS = { status: 'pending', receiptId: 'receipt-1', bindingId: 'asked' } as const;
+const WAITS = {
+  status: 'pending',
+  receiptId: 'receipt-1',
+  bindingId: 'asked',
+  retry: null,
+} as const;
 const blocker = { kind: 'run', id: 'holder' } as const;
 
 test.each<[string, Partial<StartBindingInspection>, StartState]>([
@@ -112,6 +118,25 @@ test.each<[string, Partial<StartBindingInspection>, StartState]>([
 ])('reads a binding that is %s, not its sibling', (_name, over, state) => {
   const sibling = binding({ bindingId: 'another', withdrawn: true });
   expect(startStateOf(receipt({ bindings: [sibling, binding(over)] }), 'asked')).toEqual(state);
+});
+
+test.each([
+  ['records what failed', { reason: 'checkout_refused', problem: 'the branch is taken' }],
+  [
+    'names its binding',
+    {
+      reason: 'inputs_unmapped',
+      binding: { file: 'a.yaml', reason: 'the branch is taken', fix: 'edit it' },
+    },
+  ],
+  ['an older binary recorded without what failed', { reason: 'checkout_refused' }],
+])('a refusal that %s says it once', (_name, refusal) => {
+  const error = 'the branch is taken';
+  const { refused } = startStateOf(
+    receipt({ bindings: [binding({ status: 'rejected', error, refusal })] }),
+    'asked'
+  ) as Extract<StartState, { status: 'refused' }>;
+  expect(refused.reason.split(error)).toHaveLength(2);
 });
 
 test.each<[string, StartReceiptInspection | null, string]>([
@@ -390,7 +415,7 @@ describe('the start an id names', () => {
     };
   }
 
-  const PENDING = { status: 'pending', preparing: false, problem: null } as const;
+  const PENDING = { status: 'pending', preparing: false, problem: null, retry: null } as const;
 
   test('is one start from its recording to its run, however often it is sent back', async () => {
     const { store, origin, prepare, sendBack, freeSlot, read, inspected } = queue;

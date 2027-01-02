@@ -2,7 +2,7 @@
  * The one decision whether a start may run now. A store reads the facts under its locks and
  * asks `decideStart`, so the order of what holds a start is written only here:
  *
- * holds → item → older request of the same host → checkout → resource → usage limit → run limit
+ * holds → item → request of the same host ahead in queue order → checkout → resource → usage limit → run limit
  *
  * A fact that does not apply to a caller is absent, and its step is skipped. Refusals that
  * belong to one path (a run no longer pending, retired files, a released or moved checkout, a
@@ -14,7 +14,6 @@
 import { checkoutHolder } from './checkout-keys';
 import {
   compareCapacityWaiters,
-  hasPriority,
   queuedItemHolder,
   runnableQueue,
   type QueuedStart,
@@ -39,9 +38,11 @@ export interface ResourceFacts {
   launch: QueuedStart['launch'];
   hostId: string;
   itemId: string | null;
+  /** The rank the start has or would queue with (`QueuedStart.rank`). */
+  rank: number;
   /**
-   * A queued start decided in its host's queue order (`decideHostStarts`). Its older requests
-   * were decided before it and its guard was read with the queue, so it has no turn step.
+   * A queued start decided in its host's queue order (`decideHostStarts`). The requests ahead
+   * of it were decided before it and its guard was read with the queue, so it has no turn step.
    */
   queued?: true;
 }
@@ -49,12 +50,12 @@ export interface ResourceFacts {
 /**
  * The run limit as one start meets it. Absent when no limit is set or the start's tree already
  * counts. `ahead` lists the host's starts its own decision admits on other resources: they go
- * first, as an older request of the host does on the same resource. A config that cannot be
+ * first, as a request of the host ahead of it does on the same resource. A config that cannot be
  * read is carried, and thrown only when the decision reaches the limit.
  */
 export type RunLimitFact =
   | { unreadable: unknown }
-  | (CountedRunLimit & { ahead?: readonly Pick<QueuedStart, 'id' | 'itemId'>[] });
+  | (CountedRunLimit & { ahead?: readonly Pick<QueuedStart, 'id' | 'rank'>[] });
 
 /**
  * An admitted resumable run taking a unit of its resource back, with the resource as its
@@ -129,11 +130,11 @@ export function decideStart(facts: StartFacts): StartHeldBy | null {
 
 /**
  * The item, turn and checkout steps. A live run of the same workflow on the start's item holds
- * it whatever the capacity or queue: one item is worked by one run of a workflow at a time. An
- * older request of the same host that could run keeps FIFO even when a slot is free: that host
- * is acting now, and its own queue goes first. A start on an item with priority
- * (`hasPriority`) is held only by an older priority request, and passes ordinary ones. A
- * request of another host waits only for that host to drain it, so it holds nothing here.
+ * it whatever the capacity or queue: one item is worked by one run of a workflow at a time. A
+ * queued request of the same host that could run and is ahead of it in queue order goes first even
+ * when a slot is free: that host is acting now. Every queued request is older than a new start, so
+ * one of its own rank or a lower one is ahead, and it passes the rest. A request of another host
+ * waits only for that host to drain it, so it holds nothing here.
  */
 function itemTurnOrCheckout(
   facts: StartFacts,
@@ -143,11 +144,10 @@ function itemTurnOrCheckout(
   if (item !== undefined) return { kind: 'run', id: item, holds: 'item' };
   if (start && !start.queued) {
     const { slot, hostId } = start;
-    const priority = hasPriority(slot, start.itemId);
-    const older = runnableQueue(slot).find(
-      other => other.hostId === hostId && (!priority || hasPriority(slot, other.itemId))
+    const ahead = runnableQueue(slot).find(
+      other => other.hostId === hostId && other.rank <= start.rank
     );
-    if (older) return { kind: 'request', id: older.id, holds: 'turn' };
+    if (ahead) return { kind: 'request', id: ahead.id, holds: 'turn' };
   }
   const checkout = facts.checkoutHolder ?? (start && checkoutHolder(start.slot, start.launch));
   return checkout === undefined ? null : { kind: 'run', id: checkout, holds: 'checkout' };
@@ -219,8 +219,7 @@ export function resumeRunHolder(
 
 /**
  * The run-limit step: full once `limit` trees count, its blocker the oldest of them; else
- * held by the host's first start admitted on another resource. Only a priority start there
- * holds a start on an item with priority.
+ * held by the host's first start admitted on another resource that is ahead of it in queue order.
  */
 function runLimitHold(fact: RunLimitFact, resource: ResourceFacts | undefined): StartHeldBy | null {
   if ('unreadable' in fact) throw fact.unreadable;
@@ -228,9 +227,7 @@ function runLimitHold(fact: RunLimitFact, resource: ResourceFacts | undefined): 
   const held = { holds: 'run-limit' as const, runLimit: { limit, live: trees.length }, trees };
   // A limit is at least 1, so a full one has an oldest tree.
   if (trees.length >= limit) return { ...held, blocker: { kind: 'run', id: trees[0] } };
-  const priority =
-    resource && hasPriority(resource.slot, resource.itemId) ? resource.slot : undefined;
-  const first = fact.ahead?.find(start => !priority || hasPriority(priority, start.itemId));
+  const first = fact.ahead?.find(start => !resource || start.rank <= resource.rank);
   return first ? { ...held, blocker: { kind: 'request', id: first.id } } : null;
 }
 

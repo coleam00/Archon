@@ -275,7 +275,7 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
     const loop = wf('loop', [
       {
         id: 'rounds',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [

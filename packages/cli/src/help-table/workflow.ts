@@ -79,6 +79,10 @@ total counts them, next is not null, and the rest, with the same project or --al
       'runListEnded',
       'List the runs that failed since a time, by status or by the boolean outcome they completed\nwith, each with why; or, with --outcome, those that completed with that named outcome'
     ),
+    operationEntry(
+      'runListLimitWaits',
+      "List the waits for a provider's limit in a window, over or not: how often and how long runs\nwaited, and for which provider. The time counts only the part inside the window, and runs that\nwaited side by side add up. Starts that a limit held back are not listed"
+    ),
     {
       kind: 'command',
       command: 'workflow',
@@ -229,7 +233,9 @@ total counts them, next is not null, and the rest, with the same project or --al
           description:
             'Repeat a pass every 5 seconds; on shutdown, finish the runs it resumed;\n' +
             'exit 75 when Archon changes: the installed job starts its watch again, and a\n' +
-            'watch you ran by hand stays stopped until you start it',
+            'watch you ran by hand stays stopped until you start it.\n' +
+            'With ARCHON_WEBHOOK_PORT and ARCHON_WEBHOOK_KEY set, also listen for signed\n' +
+            'webhooks that only make it read at once',
         },
         {
           spec: '--sources <file>',
@@ -378,7 +384,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'landingRecord',
-      "Record the branch an item's change lands on. Every fresh run on the item, and on\nan item part_of it that records none, is cut from it and proposes against it.\nRecording again replaces it. With --from, first create the branch on the remote"
+      "Record the branch an item's change lands on. Fresh runs on the item, and on an item\npart_of it that records none, get it as $BASE_BRANCH, and their worktrees are cut from it.\nA run in the project's own checkout is refused, unless its workflow declares\nmutates_checkout: false; the files it reads are then that checkout's, not the branch's.\nRecording again replaces it. With --from, first create the branch on the remote"
     ),
     operationEntry(
       'itemConfigSet',
@@ -390,7 +396,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of ordinary queued starts on each resource at the next drain; a held\nslot is never taken'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain; a held\nslot is never taken'
     ),
     operationEntry(
       'itemPriorityWithdraw',
@@ -398,7 +404,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemChangeRecord',
-      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it"
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. So does a\nwaker while the item has no merge, no active run and no end. Once the item has a\nmerge, that of a later pull request needs a run's end or item merge-record.\nRecording again replaces it"
     ),
     {
       kind: 'command',

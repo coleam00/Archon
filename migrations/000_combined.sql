@@ -1068,6 +1068,11 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_i
 -- The project the start is in, so placing it needs no folder. No foreign key: a start outlives
 -- its project's registration. NULL when its folder gave none, and on an older binary's start.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS codebase_id UUID;
+-- How many preparations of a waiting start failed, and before when no next one begins; both NULL
+-- when none failed. Read only while the start is owed. An older binary ignores them: it may prepare
+-- the start before its time, or refuse it at its first failure.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS preparation_attempts INTEGER;
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS preparation_retry_at TIMESTAMP WITH TIME ZONE;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1389,12 +1394,13 @@ CREATE TABLE IF NOT EXISTS remote_agent_until_holds (
 );
 ALTER TABLE remote_agent_until_holds ADD COLUMN IF NOT EXISTS pull_request TEXT;
 
--- What the forge last said of each pull request a condition waits for: one a condition names, or
--- the recorded change of an item another one waits for. pull_request is the URL as awaited, url the
+-- What the forge last said of each pull request Archon reads without a run: one a condition names,
+-- the recorded change of an item another one waits for, or the recorded change of an item with no
+-- merge on record and no live step. pull_request is the URL as awaited, url the
 -- forge's own. state ('open', 'closed', 'merged') is its last answer, null before the first; a
 -- failed read changes only failure_kind, failure and failures, the failures in a row. asks_since is
 -- set once those need a person. A reader takes a read by moving next_read_at. The row goes when
--- nothing waits for the pull request any more.
+-- there is no such reason to read the pull request any more.
 CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
   pull_request TEXT PRIMARY KEY,
   url TEXT,

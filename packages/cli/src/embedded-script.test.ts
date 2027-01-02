@@ -234,6 +234,7 @@ test("an error the script throws reaches the script's own uncaughtException hand
     run(script(tempRoot(), 'handled.ts', source)),
   ]) {
     expect(result.stdout.trim()).toBe('handled');
+    expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
   }
 });

@@ -14,7 +14,12 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
-import { readItemStopped, runInputsMetadata } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTINUATION_MODES,
+  readItemStopped,
+  runInputsMetadata,
+} from '@archon/workflows/schemas/run-metadata';
+import { operatorStart } from '../workflows/operator-start';
 import { RunActionForbiddenError } from './run-authorization';
 import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
 import type { RunAbandoned } from './run-operations';
@@ -421,6 +426,88 @@ export function runRestartConformance(host: ConformanceHost): void {
       expect(none.ok ? '' : none.refusal.message).toStartWith(
         `No run on item '${item}' is listed in attention as stopped, so there is nothing on it to act on.`
       );
+    });
+
+    /** Restart `item`, and expect that `repair` already does the work of failed run `runId` again. */
+    const expectUnderRepair = async (item: string, runId: string, repair: object) => {
+      const outcome = await call('runRestart', { project: 'restart-conformance', item });
+      expect(outcome).toEqual(refused('under_repair', { repairs: [{ runId, repair }] }));
+      // Restarting the failed run by its id would do the work twice.
+      expect(JSON.stringify(outcome)).not.toContain('workflow restart');
+    };
+
+    test('restart by item names the superseding start that waits to be prepared, and restarts once it is withdrawn', async () => {
+      const item = newItem();
+      const failed = await failedRun({ item });
+      const startId = randomUUID();
+      const accepted = operatorStart({
+        startId,
+        // No drain of this install prepares another host's start.
+        hostId: 'another-host',
+        runAsUserId: 'operator',
+        cwd: join(host.home, 'restart-project'),
+        discoveryCwd: undefined,
+        workflowName: failed.workflow,
+        inputs: {},
+        isolation: { kind: 'in-place' },
+        itemKey: item,
+        checkoutFrom: undefined,
+        checkoutPr: undefined,
+        startOverrides: {
+          continuation: { runId: failed.runId, mode: CONTINUATION_MODES.supersede },
+        },
+      });
+      await host.store.acceptStartReceipt(accepted);
+      const receiptId = accepted.receipt.id;
+      await expectUnderRepair(item, failed.runId, {
+        by: 'start',
+        start: {
+          startId,
+          receiptId,
+          status: 'pending',
+          runId: null,
+          withdrawCommand: `archon start withdraw --start ${startId}`,
+        },
+      });
+
+      expect(await call('startWithdraw', { start: startId })).toMatchObject({ ok: true });
+      const outcome = await call('runRestart', { project: 'restart-conformance', item });
+      expect(outcome).toEqual(restarted(failed.runId, failed.workflow));
+      await admitted(outcome);
+    });
+
+    test('restart by item names the superseding start that is queued, then its run once that is live', async () => {
+      const item = newItem();
+      const failed = await failedRun({ item });
+      // A start by hand waits only on a slot its workflow names, and reads the project's own file.
+      const workflows = join(host.home, 'restart-project', '.archon', 'workflows');
+      await mkdir(workflows, { recursive: true });
+      await writeFile(
+        join(workflows, `${failed.workflow}.yaml`),
+        `${PROBE(failed.workflow)}resource: ${failed.workflow}\n`
+      );
+      const holder = await holdSlot(failed, 1);
+      const started = await call('runStart', {
+        workflow: failed.workflow,
+        project: 'restart-conformance',
+        supersedes: failed.runId,
+      });
+      expect(started).toMatchObject({ ok: true, result: { status: 'queued' } });
+      const { startId } = (started as { result: { startId: string } }).result;
+      await expectUnderRepair(
+        item,
+        failed.runId,
+        expect.objectContaining({
+          by: 'start',
+          start: expect.objectContaining({ startId, status: 'queued', runId: startId }),
+        })
+      );
+      expect(await queuedOn(failed.workflow)).toEqual([startId]);
+
+      await host.store.cancelWorkflowRun(holder);
+      await host.deps.drainQueuedStarts();
+      await expectUnderRepair(item, failed.runId, { by: 'run', runId: startId });
+      await host.store.cancelWorkflowRun(startId);
     });
 
     test('an item with two stops listed is refused several_runs, without offering all', async () => {

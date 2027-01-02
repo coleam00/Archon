@@ -5,7 +5,7 @@
  * keeps both, so an older engine still loads a newer pack's slug; a misspelling is caught
  * here, where an author looks, instead of silently dropping a count.
  */
-import type { DagNode, ResolvedWorkflow } from './schemas';
+import { outputContractNode, type DagNode, type ResolvedWorkflow } from './schemas';
 import { DISPLAY_MARK_MEANINGS } from './schemas/display';
 
 export interface DisplayDeclarationFinding {
@@ -72,7 +72,8 @@ function resultsFindings(workflow: ResolvedWorkflow): DisplayDeclarationFinding[
   // `replaces[].results` points into a retired workflow's results, which has no YAML here.
   const results = Object.entries(workflow.display?.results ?? {});
   if (results.length === 0) return [];
-  const node: DagNode | undefined = workflow.nodes.find(n => n.id === workflow.returns);
+  const returned = workflow.nodes.find(n => n.id === workflow.returns);
+  const node: DagNode | undefined = returned && outputContractNode(returned);
   const schema = node?.output_format;
   const missing =
     node === undefined
@@ -83,7 +84,7 @@ function resultsFindings(workflow: ResolvedWorkflow): DisplayDeclarationFinding[
   return results
     .filter(([, pointer]) => missing !== undefined || !reaches(schema, tokensOf(pointer)))
     .map(([name, pointer]) => ({
-      message: `Workflow '${workflow.name}' display.results '${name}' points at '${pointer}', ${missing === undefined ? `which node '${workflow.returns ?? ''}' output_format does not declare` : `but ${missing}`}`,
+      message: `Workflow '${workflow.name}' display.results '${name}' points at '${pointer}', ${missing === undefined ? `which node '${node?.id ?? ''}' output_format does not declare` : `but ${missing}`}`,
       hint: "Point at a property the returns node's output_format declares, through its properties and items.",
     }));
 }

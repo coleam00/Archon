@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { liveRunCondition } from './workflow-run-reads';
 import {
@@ -31,7 +32,7 @@ import {
 } from '@archon/workflows/provider-usage-limits';
 import { readCredentialChoices } from '../credentials/selection';
 import { runEventsSql } from './run-events-sql';
-import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
+import { queueOrderSql, queueRankCtes, queueRankSql } from './item-priorities';
 import { readHoldCover, type HoldCover } from './holds';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
@@ -570,6 +571,7 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
     return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
   } catch {
     getLog().warn({ runId }, 'db.usage_limit_failure_data_unreadable');
+    tellOperator(`The usage limit run ${runId} met cannot be read.`);
     return {};
   }
 }
@@ -578,7 +580,7 @@ function eventData(runId: string, value: unknown): Record<string, unknown> {
  * The install-wide facts every slot of one admission decides with, read once per transaction:
  * under `lockAdmission` by an admission, or in a read-only snapshot by a report. They are the
  * concurrency config, the active worktrees a start
- * can name by branch, the items with priority, the live runs and the slots they hold, the items
+ * can name by branch, the live runs and the slots they hold, the items
  * they hold (`itemHolders`), the holds, and the live usage limits. A start a hold keeps is out
  * of its slot's queue (`resourceStartOccupancy`).
  */
@@ -586,8 +588,6 @@ export interface AdmissionFacts {
   /** Checked under the lock (`checkedAdmissionConfig`). */
   config: AdmissionConfig;
   reusableCheckouts: readonly ReusableCheckout[];
-  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
-  priorityItems: ReadonlySet<string>;
   live: readonly LiveAdmissionRun[];
   heldItems: ReadonlyMap<string, string>;
   holds: HoldCover;
@@ -609,7 +609,6 @@ export async function readAdmissionFacts(
   return {
     config: await checkedAdmissionConfig(config),
     reusableCheckouts: await readReusableCheckouts(query),
-    priorityItems: await readPriorityItems(query),
     live,
     heldItems: itemHolders(itemRuns),
     holds: await readHoldCover(query),
@@ -622,6 +621,27 @@ export async function readAdmissionFacts(
       paused.length === 0 ? NO_STORED_CREDENTIALS : await readCredentialChoices(query)
     ),
   };
+}
+
+/**
+ * The queued requests of `resource` in queue order, each with its `queue_rank`, as
+ * `parseQueuedResourceStart` reads them; locked unless `readOnly`.
+ */
+export async function readQueuedRows(
+  query: TransactionQuery,
+  resource: string,
+  options: { readOnly?: boolean }
+): Promise<readonly Record<string, unknown>[]> {
+  const queued = await query<Record<string, unknown>>(
+    `WITH RECURSIVE ${queueRankCtes()}
+     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id,
+            ${queueRankSql('r')} AS queue_rank
+       FROM remote_agent_resource_start_requests r
+      WHERE r.resource_key = $1 AND r.status = 'queued'
+      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
+    [resource]
+  );
+  return queued.rows;
 }
 
 /**
@@ -641,14 +661,7 @@ export async function resourceStartOccupancy(
 ): Promise<ResourceSlotOccupancy> {
   const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
-  const queued = await query<Record<string, unknown>>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-     SELECT r.id, r.host_id, r.resource_key, r.status, r.launch, r.item_id
-       FROM remote_agent_resource_start_requests r
-      WHERE r.resource_key = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}${options.readOnly ? '' : getDialect().rowLock()}`,
-    [resource]
-  );
+  const queued = await readQueuedRows(query, resource, options);
   const isLocal = (run: LiveAdmissionRun): boolean => belongsTo(run, resource, holding);
   const liveRuns = facts.live.filter(isLocal).map(run => {
     if (run.resource_key !== resource)
@@ -672,6 +685,9 @@ export async function resourceStartOccupancy(
       if (row.launch === null) {
         if (holdsElsewhere(row, resource) && !row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_missing_checkout_unknown');
+          tellOperator(
+            `Run ${run.id} holds a checkout that is not recorded, so new starts may wait for it to end.`
+          );
           unknownForeignCheckoutHolder ??= run.id;
         }
         return run;
@@ -683,9 +699,15 @@ export async function resourceStartOccupancy(
         // aliases when a foreign launch is corrupt. Never guess without that path.
         if (row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_invalid_using_working_path');
+          tellOperator(
+            `The launch of run ${run.id} cannot be read; its working path is taken as the checkout it holds.`
+          );
           return run;
         }
         getLog().error({ runId: run.id }, 'db.foreign_launch_invalid_checkout_unknown');
+        tellOperator(
+          `Run ${run.id} holds a checkout that cannot be read, so new starts may wait for it to end.`
+        );
         unknownForeignCheckoutHolder ??= run.id;
         return run;
       }
@@ -695,14 +717,14 @@ export async function resourceStartOccupancy(
   // ahead of a start no hold keeps, so a held project does not stall another on the resource.
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
-  for (const row of queued.rows) {
+  for (const row of queued) {
     try {
       const start = parseQueuedResourceStart(row, resource);
       const holds = await facts.holds.keeping({
         codebaseId: start.launch.run.codebase_id,
         itemId: start.itemId,
       });
-      if (holds.length === 0) queue.push(start);
+      if (holds.length === 0) queue.push({ ...start, rank: Number(row.queue_rank) });
     } catch (error) {
       if (!(error instanceof z.ZodError || error instanceof SyntaxError)) throw error;
       queueError = new Error(`Invalid queued request '${String(row.id)}'`, { cause: error });
@@ -710,6 +732,7 @@ export async function resourceStartOccupancy(
         { requestId: row.id, err: queueError },
         'db.queued_request_invalid_drain_prefix_only'
       );
+      tellOperator(`${queueError.message}; the starts queued after it wait until it is withdrawn.`);
       break;
     }
   }
@@ -724,7 +747,6 @@ export async function resourceStartOccupancy(
     foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
     unknownForeignCheckoutHolder,
     heldItems: facts.heldItems,
-    priorityItems: facts.priorityItems,
     usageLimits: facts.usageLimits,
   };
 }

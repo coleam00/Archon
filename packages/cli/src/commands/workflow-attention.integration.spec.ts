@@ -659,7 +659,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
   });
 });
 
-test('watch streams the queue by project, refuses a run id or a stray cursor, and exits 4 on a foreign cursor', async () => {
+test('watch streams the queue by project, refuses a stray cursor, and exits 4 on a foreign cursor', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
   const host = await createHost();
@@ -761,17 +761,12 @@ test('watch streams the queue by project, refuses a run id or a stray cursor, an
     ])
   );
 
-  // `--sort` and `--count-by` are refused before dispatch (`modeOf`); see cli.test.ts.
+  // A run id, `--sort` and `--count-by` are refused before dispatch (`modeOf`); see
+  // dispatch-guards.test.ts and cli.test.ts.
   const refused = await captured(() =>
     workflowAttentionCommand(host, alphaDir, undefined, { json: true, labels: [], after: 'x' })
   );
   expect(refused).toMatchObject({ code: 1, json: { ok: false } });
-  expect(
-    await captured(() =>
-      workflowAttentionCommand(host, alphaDir, alpha, { json: true, labels: [], watch: true })
-    )
-  ).toMatchObject({ code: 1, json: { ok: false } });
-
   expect(
     await captured(() =>
       workflowAttentionCommand(host, alphaDir, undefined, {
@@ -1477,11 +1472,6 @@ test.each([
     runId: 'run-1',
     flags: { notices: true, since: '1h' },
     message: '--notices --since takes no run id or --sort',
-  },
-  {
-    runId: 'run-1',
-    flags: { watch: true },
-    message: '--watch takes no run id',
   },
   {
     runId: undefined,

@@ -245,7 +245,15 @@ function foldRefusedStartsOntoStops(
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
-    if (stops.some(stop => recordsRefusal(stop, entry.start))) continue;
+    if (
+      stops.some(
+        stop =>
+          !isAttentionDegraded(stop) &&
+          stop.item?.key === entry.start.itemKey &&
+          recordsRefusal(stop, entry.start)
+      )
+    )
+      continue;
     const at = entry.item === undefined ? undefined : stopAt.get(entry.item.id);
     const stop = at === undefined ? undefined : folded[at];
     if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
@@ -264,15 +272,13 @@ function foldRefusedStartsOntoStops(
 }
 
 /**
- * Whether listed stop `stop` records refused start `start` of its own item: as a refused start, or
- * as its limit. A limit an older binary recorded names no receipt, only its binding.
+ * Whether stop `stop` records refused start `start` of its own item: as a refused start, or as its
+ * limit. A limit an older binary recorded names no receipt, only its binding.
  */
-function recordsRefusal(
-  stop: AttentionRead<StoppedQueueItem>,
-  { receiptId, bindingId, itemKey }: RefusedStartQueueItem['start']
+export function recordsRefusal(
+  { limit, refused = [] }: Pick<StoppedQueueItem, 'limit' | 'refused'>,
+  { receiptId, bindingId }: RefusedStartQueueItem['start']
 ): boolean {
-  if (isAttentionDegraded(stop) || stop.item?.key !== itemKey) return false;
-  const { limit, refused = [] } = stop;
   return (
     refused.some(entry => entry.receiptId === receiptId && entry.bindingId === bindingId) ||
     (limit?.bindingId === bindingId &&

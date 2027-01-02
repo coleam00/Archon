@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import type { MessageChunk } from '@archon/provider-contract';
 import { executeDagWorkflow } from '../dag-executor';
 import type { RunChildWorkflowFn } from './child-run';
 import { rootLogger, setLogSink } from '@archon/paths/logger';
@@ -181,8 +182,13 @@ describe('the text of a failure', () => {
       nodes: [
         {
           id: 'work',
-          kind: 'loop',
-          loop: { fresh_context: false, prompt: 'Work.', until_bash: 'false', max_iterations: 1 },
+          kind: 'loop_group',
+          loop_group: {
+            fresh_context: false,
+            until_bash: 'false',
+            max_iterations: 1,
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
+          },
         },
       ],
     });
@@ -205,6 +211,51 @@ describe('the text of a failure', () => {
     expect(texts.log).toContain('invalid key [REDACTED]');
     for (const place of ['recorded', 'runError', 'transcript', 'chat', 'live', 'log'] as const)
       expect(texts[place], place).not.toContain(SECRET);
+  });
+
+  /** Run an agent on Claude Opus: `firstAttempt` fails, the retry succeeds. Returns the chat's retry notice. */
+  async function retryNotice(firstAttempt: () => MessageChunk): Promise<string> {
+    let attempts = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      if (++attempts === 1) {
+        yield firstAttempt();
+        return;
+      }
+      yield { type: 'agent_message_chunk', text: 'Done.' };
+      yield { type: 'result', sessionId: 'session' };
+    });
+    const { chat } = await runFailing({
+      nodes: [
+        {
+          id: 'work',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'Work.' },
+          provider: 'claude',
+          model: 'opus',
+          retry: { max_attempts: 1, delay_ms: 1, on_error: 'all' },
+        },
+      ],
+    });
+    expect(attempts).toBe(2);
+    return chat.slice(chat.indexOf('⚠️'));
+  }
+
+  it('of a retried attempt names what it ran on and why, without a secret', async () => {
+    const notice = await retryNotice(() => ({
+      type: 'result',
+      isError: true,
+      errors: [`refused ${SECRET}`],
+      failure: { class: 'transient', evidence: `refused ${SECRET}` },
+    }));
+    for (const fact of ['claude', 'opus', 'refused [REDACTED]']) expect(notice).toContain(fact);
+    expect(notice).not.toContain(SECRET);
+  });
+
+  it('of a retried attempt without any text names its class', async () => {
+    const notice = await retryNotice(() => {
+      throw new Error('');
+    });
+    for (const fact of ['claude', 'opus', 'unknown']) expect(notice).toContain(fact);
   });
 
   describe('of a fan-out slot that failed before it had a node record', () => {

@@ -22,13 +22,12 @@ A node gets data from the run through variables such as `$ARGUMENTS`, and from o
 | `$NODE_SCRATCH_DIR` | A directory for this node only, removed when the node ends |
 | `$STATE_DIR` | The project's directory for files that outlive a run; see [state](/reference/state/) |
 | `$PACK_DIR` | The folder of the pack this workflow file is in, as the run copied it. Read only. An error outside a pack |
-| `$BASE_BRANCH` | The branch the work goes back to |
+| `$BASE_BRANCH` | The branch the work goes back to. In a run in the project's own checkout, the files on disk need not be from it |
 | `$RUN_START_COMMIT` | The commit the run started from; see [below](#run_start_commit) |
 | `$DOCS_DIR` | `docs.path` from the config, or `docs/` |
 | `$WORKFLOW_ID` | The run's id |
 | `$ADOPTED_RUN_DIR` | The files of the run this one continues with `--adopt`. An error otherwise |
-| `$LOOP_PREV_OUTPUT` | In a `loop:`, the last round's output. Empty in round one |
-| `$LOOP_PREV.<id>.output` | In a `loop_group:`, what body node `<id>` returned last round. Empty in round one, and when that round skipped the node |
+| `$LOOP_PREV.<id>.output` | Inside a `loop:`, what the loop's node `<id>` returned last round. Empty in round one, and when that round skipped the node |
 | `$TYPED_ARTIFACTS_FILE` | A JSON file that lists every output with an `output_type` |
 | `$NODE_OUTCOMES_FILE` | A JSON file that lists what each node did; see [below](#report-what-other-nodes-did) |
 
@@ -57,7 +56,7 @@ git ls-files --others --exclude-standard   # new files not added to Git
 
 ## Read another node's output
 
-**Put the node you read in `depends_on`,** directly or through other nodes. Otherwise the workflow does not load, and the error names the dependency to add. A node inside a `loop_group` that reads one outside needs the dependency on the group.
+**Put the node you read in `depends_on`,** directly or through other nodes. Otherwise the workflow does not load, and the error names the dependency to add. A node inside a `loop` that reads one outside needs the dependency on the loop.
 
 What you get depends on how it ended:
 
@@ -89,7 +88,7 @@ For anything long, such as a plan, have one node write a file to `$ARTIFACTS_DIR
 
 ## In `bash:`
 
-Two rules, for two kinds of value.
+Node outputs need care with quotes. Everything else is an environment variable.
 
 **Node outputs: assign, then quote.** Archon puts its own quotes around the value, so yours become part of the data.
 
@@ -102,9 +101,13 @@ echo "$check.output.verdict"        # wrong: prints 'ok', with the quotes
 
 `archon validate workflows` warns about the wrong form.
 
-**Free text arrives as environment variables:** `$ARGUMENTS` and `$LOOP_PREV_OUTPUT`. Read them quoted, as `"$ARGUMENTS"`. Archon never puts these texts into the script itself, so a message cannot run as code.
+**Free text arrives as environment variables:** `$ARGUMENTS`, and in `until_bash` also `$LOOP_PREV_OUTPUT`, the output of the round before. Read them quoted, as `"$ARGUMENTS"`. Archon never puts these texts into the script itself, so a message cannot run as code.
 
-**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value. Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. There `$INPUTS.base-branch` is refused and the workflow does not load. `until_bash` follows the same rules.
+**Inputs arrive the same way.** An input `base-branch` is `"$INPUTS_BASE_BRANCH"`: upper case, with `_` for `-`. You can also write `$INPUTS.base-branch`, with or without double quotes: Archon turns it into a read of that variable, and the node fails when the input has no value.
+
+**So do Archon's own variables,** such as `$ARTIFACTS_DIR`, `$DOCS_DIR` and `$BASE_BRANCH`. You get the exact value with or without quotes, also for a path with spaces or backslashes.
+
+Inside single quotes or a heredoc with a quoted delimiter, such as `<<'EOF'`, bash expands nothing. An input or one of Archon's variables is refused there, and the workflow does not load. Text that a shell runs later reads its own environment, so write braces: `trap 'rm -rf "${NODE_SCRATCH_DIR}"' EXIT`. `until_bash` follows the same rules.
 
 ## In `script:`
 
@@ -165,7 +168,7 @@ On a `command` or `script` node every object value is read as this form. On `inc
 ```yaml
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 4
       until_bash: 'ready=$review.output.ready; [ "$ready" = true ]'
       nodes:

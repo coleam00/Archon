@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   queuedRequestSchema,
   requestSchema,
@@ -174,6 +175,8 @@ export function createFileAdmissionStore(
         requestId: id,
         hostId: request.hostId,
         workflowName: request.launch.run.workflow_name,
+        // This store holds no items, so every start is new.
+        rank: 'new',
       });
     }
     return {
@@ -196,6 +199,7 @@ export function createFileAdmissionStore(
       const receipt = await queueCandidate(path, schema);
       if ('error' in receipt) {
         log.error({ document: path }, 'queued_start_receipt_invalid_attribution_unknown');
+        tellOperator(`${path} cannot be read, so the starts it holds are not found.`);
         continue;
       }
       if (receipt.data.bindings.some(binding => binding.requestIds.includes(id)))

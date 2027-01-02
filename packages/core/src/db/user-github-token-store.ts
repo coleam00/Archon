@@ -11,6 +11,7 @@
  * blocks basenames ending in `token(s).ts`; the table is
  * `remote_agent_user_github_tokens`.)
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -160,6 +161,7 @@ async function resolveAccessToken(userId: string): Promise<string | null> {
 
   if (!row.refresh_token_encrypted) {
     getLog().warn({ userId }, 'user_github_token.expired_no_refresh');
+    tellOperator('Your GitHub connection has expired. Connect again with `archon auth github`.');
     return null;
   }
 
@@ -173,6 +175,9 @@ async function resolveAccessToken(userId: string): Promise<string | null> {
     registerSecret(refreshToken);
   } catch (err) {
     getLog().error({ err: err as Error, userId }, 'user_github_token.decrypt_failed');
+    tellOperator(
+      `Your stored GitHub connection could not be decrypted, so it is not used: ${(err as Error).message}`
+    );
     return null;
   }
   let refreshed: DeviceAccessToken;
@@ -181,6 +186,7 @@ async function resolveAccessToken(userId: string): Promise<string | null> {
     refreshed = await refreshUserToken(clientId, refreshToken);
   } catch (err) {
     getLog().warn({ err: err as Error, userId }, 'user_github_token.refresh_failed');
+    tellOperator(`Your GitHub connection could not be refreshed: ${(err as Error).message}`);
     // A concurrent process (or prior call) may have already refreshed — re-read
     // once and use the fresh token if it's now valid.
     return rereadRefreshedAccessToken(userId, key);
@@ -211,6 +217,9 @@ function decryptStoredToken(
   } catch (err) {
     // Wrong keys or damaged ciphertext mean unconnected to the requires:[github] gate.
     getLog().error({ err: err as Error, userId }, 'user_github_token.decrypt_failed');
+    tellOperator(
+      `Your stored GitHub connection could not be decrypted, so it is not used: ${(err as Error).message}`
+    );
     return null;
   }
 }
@@ -270,6 +279,9 @@ async function persistRefreshedToken(
     // Surface loudly (distinct from refresh_failed) so the broken-on-next-read
     // state is visible, but still return the valid token for the current call.
     getLog().error({ err: err as Error, userId }, 'user_github_token.persist_failed');
+    tellOperator(
+      `Your refreshed GitHub connection could not be saved, so the next command may ask you to connect again: ${(err as Error).message}`
+    );
   }
   return false;
 }

@@ -324,7 +324,7 @@ export function registerAuthoredConfigTests() {
         [
           {
             id: 'group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'body', prompt: 'body work' }],
@@ -429,16 +429,14 @@ export function registerRuntimeBoundariesTests() {
           const block = buildWf(
             'input-loop',
             [
-              kind === 'loop'
-                ? { id: 'poll', loop: { prompt: 'work', until_bash: predicate, max_iterations: 2 } }
-                : {
-                    id: 'poll',
-                    loop_group: {
-                      until_bash: predicate,
-                      max_iterations: 2,
-                      nodes: [{ id: 'work', prompt: 'work' }],
-                    },
-                  },
+              {
+                id: 'poll',
+                loop: {
+                  until_bash: predicate,
+                  max_iterations: 2,
+                  nodes: [{ id: 'work', prompt: 'work' }],
+                },
+              },
             ],
             { inputs: { target: { required: true }, payload: { required: true } } }
           );
@@ -493,7 +491,11 @@ export function registerRuntimeBoundariesTests() {
           {
             id: 'poll',
             depends_on: ['echo'],
-            loop: { prompt: 'work', until_bash: '[ $INPUTS.target = done ]', max_iterations: 2 },
+            loop: {
+              until_bash: '[ $INPUTS.target = done ]',
+              max_iterations: 2,
+              nodes: [{ id: 'step', prompt: 'work' }],
+            },
           },
         ],
         { inputs: { target: { required: true }, payload: { required: true } } }

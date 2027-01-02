@@ -6,7 +6,6 @@ import * as subprocess from '../../../subprocess';
 import { recordNodeProcessTrees } from '../../../subprocess';
 import { delimiter, join, resolve } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
-import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
 import type { SendQueryOptions } from '@archon/provider-contract';
 import * as git from '@archon/git';
@@ -138,6 +137,29 @@ describe('executeDagWorkflow -- bash nodes', () => {
     );
     expect(result).toBe('complete');
   }, 20_000);
+
+  it('gives a path variable exactly, quoted or not', async () => {
+    const result = await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(),
+        cwd: testDir,
+        docsDir: 'C:\\a  b\\docs',
+        workflowRun: makeWorkflowRun('path-variable'),
+        workflow: {
+          name: 'path-variable',
+          nodes: [
+            {
+              id: 'paths',
+              kind: 'exec',
+              runtime: 'sh',
+              script: `printf '[%s]' $DOCS_DIR/out.md "$DOCS_DIR/out.md"`,
+            },
+          ],
+        },
+      })
+    );
+    expect(result).toBe('[C:\\a  b\\docs/out.md][C:\\a  b\\docs/out.md]');
+  });
 
   it('reads an input at the env limit literally, and refuses a literal read one byte over', async () => {
     const deps = createMockDeps();
@@ -411,19 +433,6 @@ describe('executeDagWorkflow -- bash nodes', () => {
       'loop until_bash',
       {
         id: 'shell',
-        kind: 'loop',
-        loop: {
-          prompt: 'Work.',
-          until_bash: 'exit 0',
-          max_iterations: 1,
-          fresh_context: false,
-        },
-      },
-    ],
-    [
-      'loop_group until_bash',
-      {
-        id: 'shell',
         kind: 'loop_group',
         loop_group: {
           until_bash: 'exit 0',
@@ -440,9 +449,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
       const marker = join(testDir, 'nul-prefix');
       const source = `printf before > ${JSON.stringify(marker)} # '\0'\nexit 7`;
       if (node.kind === 'exec') node = { ...node, script: source };
-      else if (node.kind === 'loop') {
-        node = { ...node, loop: { ...node.loop, until_bash: source } };
-      } else if (node.kind === 'loop_group') {
+      else if (node.kind === 'loop_group') {
         node = { ...node, loop_group: { ...node.loop_group, until_bash: source } };
       } else throw new Error('Expected a Bash invocation fixture');
       const deps = createMockDeps();
@@ -1007,27 +1014,6 @@ describe('executeDagWorkflow -- env var injection', () => {
       expect(env.ARCHON_INSTALL_HOME).toBe(process.env.ARCHON_HOME ?? '');
       expect(env.ARCHON_DOCKER).toBe('false');
       expect(execution).toMatchObject({ runId: 'identity-run', path: 'notes' });
-    });
-
-    it("a loop node's iterations carry the loop's run and node", async () => {
-      mockSendQueryDag.mockImplementationOnce(async function* () {
-        yield { type: 'result', sessionId: 's', text: 'Done.' };
-      });
-      const { env, execution } = await runIdentityEnv(
-        {
-          id: 'iterate',
-          kind: 'loop',
-          loop: { prompt: 'Work.', until_bash: 'true', max_iterations: 2, fresh_context: false },
-        },
-        shadowingEnv
-      );
-      expect(env.MY_VAR).toBe('keep-me');
-      expect(env.WORKFLOW_ID).toBe('identity-run');
-      expect(env.ARTIFACTS_DIR).toBe(runArtifactsDir());
-      expect(env.ARCHON_CLI_COMMAND).toBe(cliCommand);
-      expect(env.ARCHON_HOME).toBe('');
-      expect(envPath(env)?.split(delimiter)[0]).toBe(shimDir());
-      expect(execution).toMatchObject({ runId: 'identity-run', path: 'iterate' });
     });
 
     async function shellNodeEnv(envVars: Record<string, string>): Promise<NodeJS.ProcessEnv> {

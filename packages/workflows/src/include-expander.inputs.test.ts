@@ -289,14 +289,6 @@ describe('expandWorkflowIncludes — with input mapping', () => {
   test('substitutes inputs across every other supported inline node surface', () => {
     const block = wf('parameterized', [
       { id: 'shell', bash: 'echo $INPUTS.value' },
-      {
-        id: 'loop',
-        loop: {
-          prompt: 'Do $INPUTS.value',
-          max_iterations: 1,
-          until_bash: 'test $INPUTS.value = done',
-        },
-      },
       { id: 'cancel', cancel: 'Stop: $INPUTS.value' },
       {
         id: 'subrun',
@@ -306,7 +298,7 @@ describe('expandWorkflowIncludes — with input mapping', () => {
       },
       {
         id: 'group',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'test $INPUTS.value = done',
           nodes: [{ id: 'body', bash: 'echo $INPUTS.value' }],
@@ -320,15 +312,11 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toHaveLength(0);
     const expanded = workflows.get('parent')!;
-    const loop = nodeById(expanded, 'review__loop');
     const group = nodeById(expanded, 'review__group');
     // Shell slots keep the reference, which the executor renders as an env read.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
       script: 'echo $INPUTS.value',
       runtime: 'sh',
-    });
-    expect(loop).toMatchObject({
-      loop: { prompt: 'Do done', until_bash: 'test $INPUTS.value = done' },
     });
     expect(nodeById(expanded, 'review__cancel')).toMatchObject({ reason: 'Stop: done' });
     expect(nodeById(expanded, 'review__subrun')).toMatchObject({
@@ -625,18 +613,18 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       node: {
         id: 'shell',
         loop: {
-          prompt: 'go',
           max_iterations: 1,
           until_bash: 'test -n "${INPUTS_TONE}"',
+          nodes: [{ id: 'step', prompt: 'go' }],
         },
       },
       read: 'shell',
     },
     {
-      surface: 'loop_group until_bash',
+      surface: 'loop until_bash',
       node: {
         id: 'shell',
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'test -n "$INPUTS_TONE"',
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -645,10 +633,10 @@ describe("expandWorkflowIncludes — an included block's raw reads of its pack s
       read: 'shell',
     },
     {
-      surface: 'loop_group body',
+      surface: 'loop body',
       node: {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'shell', bash: 'echo "$INPUTS_TONE"' }],
@@ -855,6 +843,71 @@ describe('expandWorkflowIncludes — a block included from its own pack reads it
   });
 });
 
+describe('expandWorkflowIncludes — a with: value for a setting of the block', () => {
+  const pack: WorkflowPack = {
+    key: 'kit',
+    source: 'project',
+    settings: {
+      version: { type: 'string' },
+      tracker: { type: 'enum', values: ['github', 'linear'] },
+    },
+  };
+  const block = wf(
+    'block',
+    [{ id: 'say', prompt: '$INPUTS.version $INPUTS.tracker $INPUTS.own' }],
+    {
+      pack,
+    }
+  );
+  const errorOf = (...workflows: Parameters<typeof mapOf>) =>
+    expandWorkflowIncludes(mapOf(...workflows)).errors.find(error => error.filename === 'parent')
+      ?.error;
+  const include = (values: Record<string, unknown>, fields = {}) =>
+    wf('parent', [{ id: 'blk', include: 'block', with: values, ...fields }]);
+
+  test('refuses a number, and keeps the number of an input that is no setting', () => {
+    const own = 1.1;
+    const refused = errorOf(block, include({ version: 1.1, tracker: 'github', own }));
+    expect(refused).toContain("Node 'blk'");
+    expect(refused).toContain("input 'version' must be a string (quote it in YAML)");
+
+    const { workflows, errors } = expandWorkflowIncludes(
+      mapOf(block, include({ version: '1.10', tracker: 'github', own }))
+    );
+    expect(errors).toEqual([]);
+    const say = nodeById(workflows.get('parent')!, 'blk__say');
+    expect(composedInputs(say)).toEqual({ version: '1.10', tracker: 'github', own });
+  });
+
+  test('refuses a literal a fan-out include passes, and leaves the item to the run', () => {
+    const fanOut = { fan_out: { items: '["github"]', as: 'tracker' } };
+    expect(errorOf(block, include({ version: 1.1, own: 'x' }, fanOut))).toContain("'version'");
+    expect(errorOf(block, include({ version: '1.1', own: 'x' }, fanOut))).toBeUndefined();
+  });
+
+  test('refuses a value that reaches the setting through an include in between, in a loop too', () => {
+    const inner = {
+      id: 'inner',
+      include: 'block',
+      with: { version: '1', tracker: '$INPUTS.choice', own: 'x' },
+    };
+    const middles = [
+      wf('middle', [inner]),
+      wf('middle', [
+        { id: 'loop', loop: { max_iterations: 1, until_bash: 'true', nodes: [inner] } },
+      ]),
+    ];
+    const parent = (choice: string) =>
+      wf('parent', [{ id: 'mid', include: 'middle', with: { choice } }]);
+    for (const middle of middles) {
+      const refused = errorOf(block, middle, parent('jira'));
+      expect(refused).toContain("Node 'mid'");
+      expect(refused).toContain("input 'tracker' must be one of github, linear");
+      expect(errorOf(block, middle, parent('linear'))).toBeUndefined();
+    }
+  });
+});
+
 describe('expandWorkflowIncludes — a binding directive in with: (#5760)', () => {
   const directive = { from: '$a.output', if_skipped: null };
 
@@ -960,7 +1013,7 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
   };
   const loopOn = (command: string) => ({
     id: 'repeat',
-    loop: { command, until_bash: 'true', max_iterations: 1 },
+    loop: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'step', command }] },
   });
   const fanOutOf = (bound: Record<string, string>) => ({
     id: 'fan',

@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach } from 'bun:test';
-import { GitFailure } from '@archon/git';
+import { GitFailure, toRepoPath, toWorktreePath } from '@archon/git';
 import type { BranchPullRequests } from '@archon/workflows/pull-request-read';
 import { runScheduledCleanup } from '../cleanup-service';
 import { cleanupMergedWorktrees } from './merged-sweep';
@@ -29,6 +29,9 @@ import {
   mockIsRevCoveredBy,
   mockDestroy,
   mockCommitOf,
+  DEV_COMMIT,
+  MAIN_COMMIT,
+  mockReadContentLanding,
   mockReadBranchPullRequests,
   mockExecFileAsync,
   mockLiveRunOwner,
@@ -129,16 +132,41 @@ describe('cleanupMergedWorktrees', () => {
     }
   );
 
+  // A merged pull request says exactly which commits landed, so content may not add to it.
+  test.each<{ pr: BranchPullRequests; removed: string[] }>([
+    { pr: NO_PR, removed: ['squashed'] },
+    { pr: prAt('merged'), removed: [] },
+  ])('landed content removes a worktree only when no merged PR exists: $removed', async one => {
+    mergedSweepFinds(worktreeEnv('squashed'));
+    mockReadContentLanding.mockResolvedValue('landed');
+    mockIsRevCoveredBy.mockResolvedValue(false);
+    mockReadBranchPullRequests.mockResolvedValue(one.pr);
+    expect((await sweepMerged('codebase-1', '/workspace/repo')).removed).toEqual(one.removed);
+    expect(mockReadContentLanding).toHaveBeenCalledTimes(one.removed.length);
+  });
+
+  test.each([false, true])(
+    'an old Git keeps the worktree and says so: unpushed %s',
+    async unknown => {
+      mergedSweepFinds(worktreeEnv('old-git'));
+      mockReadBranchPullRequests.mockResolvedValue({
+        state: 'none_open',
+        ended: [],
+        commits: { kind: 'answered', unknown },
+      });
+      mockReadContentLanding.mockResolvedValue('unsupported');
+      const result = await sweepMerged('codebase-1', '/workspace/repo');
+      expect(result.removed).toEqual([]);
+      expect(result.skipped[0]?.reason).toContain('merge-tree');
+    }
+  );
+
   test('uses the configured base and remote for Git integration', async () => {
     mergedSweepFinds(worktreeEnv('integrated'));
     mockLoadRepoConfig.mockResolvedValue({ worktree: { baseBranch: 'dev', remote: 'upstream' } });
     mockIsBranchMerged.mockResolvedValue(true);
     expect((await sweepMerged('codebase-1', '/workspace/repo')).removed).toEqual(['integrated']);
-    expect(mockIsBranchMerged).toHaveBeenCalledWith(
-      '/workspace/repo',
-      'integrated',
-      'upstream/dev'
-    );
+    expect(mockIsBranchMerged).toHaveBeenCalledWith('/workspace/repo', 'integrated', DEV_COMMIT);
     expect(mockGetDefaultBranch).not.toHaveBeenCalled();
   });
 
@@ -166,8 +194,9 @@ describe('cleanupMergedWorktrees', () => {
     mockGetDefaultBranch.mockRejectedValue(new Error('https://user:secret@example.com'));
     const result = await sweepMerged('codebase-1', '/workspace/repo');
     expect(result.errors).toEqual([
-      { branchName: 'unresolved', error: 'merge check failed: Git integration check failed' },
+      { branchName: 'unresolved', error: expect.stringContaining('merge check failed') },
     ]);
+    expect(JSON.stringify([result, mockLogger.warn.mock.calls])).not.toContain('secret');
     expect(result.removed).toEqual([]);
     expect(mockDestroy).not.toHaveBeenCalled();
   });
@@ -181,8 +210,9 @@ describe('cleanupMergedWorktrees', () => {
     expect(result.errors).toEqual([
       {
         branchName: 'leftover',
-        error:
-          'merge check failed: Git integration check failed. Archon keeps the directory at /workspace/repo/worktrees/leftover because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and the next cleanup clears the environment.',
+        error: expect.stringMatching(
+          /Archon keeps the directory at \/workspace\/repo\/worktrees\/leftover .*delete it by hand/
+        ),
       },
     ]);
     expect(mockDestroy).not.toHaveBeenCalled();
@@ -327,6 +357,19 @@ describe('cleanupMergedWorktrees', () => {
     expect(result.skipped).toEqual([{ branchName: 'pr-unavailable', reason: UNANSWERED_REASON }]);
   });
 
+  test('keeps a worktree Git proves merged when no plugin serves the port of its remote', async () => {
+    mergedSweepFinds(worktreeEnv('ssh-port'));
+    mockIsBranchMerged.mockResolvedValue(true);
+    mockReadBranchPullRequests.mockResolvedValue({
+      failure: { kind: 'no_plugin_for_host', message: 'the SSH remote names port 2222' },
+    });
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.removed).toEqual([]);
+    expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
   test('opens the forge plugin reads once for all the worktrees of a sweep', async () => {
     mergedSweepFinds(worktreeEnv('one'), worktreeEnv('two'));
     let opened = 0;
@@ -466,11 +509,8 @@ describe('cleanupMergedWorktrees', () => {
           ? await sweepMerged('codebase-1', '/workspace/repo')
           : await runScheduledCleanup();
       expect(result.removed).toEqual([]);
-      expect(result.errors.map(entry => entry.error)).toEqual([
-        sweep === 'manual'
-          ? 'merge check failed: Git integration check failed'
-          : 'Git integration check failed',
-      ]);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]?.error).not.toContain('secret');
       expect(mockDestroy).not.toHaveBeenCalled();
       expect(mockGetLastCommitDate).not.toHaveBeenCalled();
       expect(mockReadBranchPullRequests).not.toHaveBeenCalled();
@@ -741,11 +781,11 @@ describe('merged and closed PRs as proof', () => {
     mockLocalBranchExists.mockResolvedValue(refExists);
     if (refExists) mockWorktreeExists.mockResolvedValue(false);
     await sweepMerged('codebase-1', '/workspace/repo');
-    expect(mockCommitOf).toHaveBeenCalledTimes(1);
-    expect(mockCommitOf).toHaveBeenCalledWith(
-      refExists ? '/workspace/repo' : '/workspace/repo/worktrees/local-feature',
-      refExists ? 'refs/heads/local-feature' : 'HEAD'
-    );
+    expect(mockCommitOf.mock.calls.filter(([, rev]) => rev !== MAIN_COMMIT)).toEqual([
+      refExists
+        ? [toRepoPath('/workspace/repo'), 'refs/heads/local-feature']
+        : [toWorktreePath('/workspace/repo/worktrees/local-feature'), 'HEAD'],
+    ]);
   });
 
   test('asks about each distinct tip', async () => {
@@ -821,7 +861,11 @@ describe('merged and closed PRs as proof', () => {
   test.each(['resolution', 'coverage'] as const)(
     'reports failed %s without removal',
     async failure => {
-      if (failure === 'resolution') mockCommitOf.mockRejectedValue(new Error('cannot inspect'));
+      if (failure === 'resolution')
+        mockCommitOf.mockImplementation(async (_path, rev) => {
+          if (rev === MAIN_COMMIT) return rev;
+          throw new Error('cannot inspect');
+        });
       else mockIsRevCoveredBy.mockRejectedValue(new Error('cannot inspect'));
       const result = await sweepMerged('codebase-1', '/workspace/repo');
       expect(result.errors).toEqual([

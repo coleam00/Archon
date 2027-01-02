@@ -181,7 +181,7 @@ describe('a loop ends in a dry run as it does in a run', () => {
   ] as const)('when its check %s', async (_what, control, state, rounds) => {
     const { run, ending } = await both({
       timeout: 300,
-      loop_group: {
+      loop: {
         max_iterations: 3,
         ...control,
         nodes: [{ id: 'body', bash: 'printf x >> ran; cat ran' }],
@@ -205,7 +205,7 @@ describe('a loop ends in a dry run as it does in a run', () => {
         },
         {
           id: 'rounds',
-          loop_group: {
+          loop: {
             max_iterations: 1,
             until_bash: 'true',
             nodes: [

@@ -48,7 +48,7 @@ implement: Added the flag.
 test: { passed: true, output: 12 pass }
 ```
 
-The trace shows for each node whether it ran, why it was skipped, its text with everything filled in, and the provider and model it would use. It ends with two results. `Simulation outcome` says whether the walk completed, failed, paused or was cancelled. `Authored outcome` says what the workflow decided, if it declares an [outcome](/guides/results/#give-the-workflow-a-result).
+The trace shows for each node whether it ran, why it was skipped, its text, and the provider and model it would use. A prompt's text has every value filled in. In a `bash` node, Archon's variables and `$INPUTS.<name>` show as reads of the environment, such as `${BASE_BRANCH+"$BASE_BRANCH"}`, not as their values. `$ARGUMENTS` stays as written in `bash` and `script`. It ends with two results. `Simulation outcome` says whether the walk completed, failed, paused or was cancelled. `Authored outcome` says what the workflow decided, if it declares an [outcome](/guides/results/#give-the-workflow-a-result).
 
 - A node that is reached without a stub fails the dry run. `--default-stubs` fills in placeholders for agent, `bash` and `script` nodes.
 - A `workflow:` node always needs a stub that you write: the scaffold leaves it out. With `fan_out`, give a list with one result per item.
@@ -91,10 +91,10 @@ The `fixture:` block takes these keys:
 | Key | What it checks or sets |
 |---|---|
 | `expect` | How the walk ends: `completed` (default), `failed`, `paused` or `cancelled` |
-| `fail-node` | Needed with `expect: failed`: the node that must fail, or the exact list. A failure in a loop body is two: the node and its group |
+| `fail-node` | Needed with `expect: failed`: the node that must fail, or the exact list. A failure in a loop body is two: the node and its loop |
 | `authored` | The outcome the workflow must decide |
 | `reached` | Nodes that must complete. A node that is meant to fail goes in `fail-node`, not here |
-| `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check |
+| `resolved-text-contains` | A text that must reach a node: `{ fix: "expected 1.2.0" }`. A `workflow:` node has no text to check. To check a [value that a `bash` node reads from the environment](#dry-run), run the node with `exec-code: true` and check its `outputs` |
 | `outputs` | What a `bash` or `script` node that ran must return, or part of it; [see below](#check-what-a-script-returned) |
 | `returns` | What the workflow must return, or part of it; [see below](#check-what-a-script-returned) |
 | `inputs` | Values for the workflow's inputs |
@@ -130,7 +130,7 @@ node 'check' output.answer: expected "", got "Refused answer"
 - In a loop, the last round counts.
 - Values that Archon knows as secrets are masked in the message.
 
-Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop_group`, check the node in its body. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
+Only what code computed in this test is checked, so the node must be a `bash` or `script` node without a stub, under `exec-code: true`. The fixture fails with the reason when the node was stubbed, skipped, failed or not reached. For a `loop`, check the node inside it. `returns` also fails when the workflow declares no `returns:` or the walk does not complete. `authored` is different: it accepts the outcome from a stub.
 
 ### Loops
 

@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import { spawnOwnedTree } from '@archon/paths/owned-tree';
-import * as processTools from '@archon/paths/plugin-process';
 import * as windowsTree from '@archon/paths/windows-process-tree';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
@@ -70,17 +69,19 @@ posixOnly('an owned probe group reports a surviving tree even after root success
 
 /**
  * The Windows process table showing `pids`: the root of the stubbed tree, or children of it.
- * They stay for `reads` reads, always by default. Each read takes 2 s on a clock the caller
+ * They started as the first read began and stay for `reads` reads, always by default. Each read takes 2 s on a clock the caller
  * restores with `setSystemTime()`, so the wait for them to leave ends without passing.
  */
 function listsWindowsProcesses(pids: readonly number[], reads = Infinity) {
   let read = 0;
+  let created: bigint | undefined;
   return spyOn(windowsTree, 'readWindowsProcesses').mockImplementation(() => {
+    const startedAt = (created ??= windowsTree.toFileTime(Date.now()));
     setSystemTime(new Date(Date.now() + 2000));
     const listed = read++ < reads ? pids : [];
     return {
       takenAt: windowsTree.toFileTime(Date.now()),
-      rows: listed.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: null })),
+      rows: listed.map(pid => ({ pid, parentPid: 424242, name: 'node.exe', created: startedAt })),
     };
   });
 }
@@ -94,6 +95,7 @@ async function endWindowsLeftover(reads?: number): Promise<{ left: string[]; rea
   });
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
   const table = listsWindowsProcesses([77], reads);
+  setSystemTime(new Date('2027-01-01T18:49:40.123Z'));
   Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
   const run = { runId: 'windows-leftover', nodeId: 'build' };
   try {
@@ -114,10 +116,10 @@ test('a Windows leftover that is only exiting is confirmed gone at the run end',
   expect(await endWindowsLeftover(2)).toEqual({ left: [], read: 3 });
 });
 
-test('a Windows leftover still listed after the wait is reported with its pid', async () => {
+test('a Windows leftover still listed after the wait is reported with its pid, program and start time', async () => {
   const { left, read } = await endWindowsLeftover();
   expect(left).toEqual([
-    'process group 424242 of node build (its root exited, and the tree can no longer be reached: 77)',
+    'process group 424242 of node build (its root exited, and the tree can no longer be reached: 77 (node.exe, started 2027-01-01T18:49:40.123Z))',
   ]);
   // Read as the node ended, then more than once while the run's end waited.
   expect(read).toBeGreaterThan(2);
@@ -140,7 +142,7 @@ test.each([
     stderr: { value: null },
   });
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
-  const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
+  const terminate = spyOn(windowsTree, 'terminateWindowsTree').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
   const table = listsWindowsProcesses(left);
@@ -165,15 +167,13 @@ test.each([
       ? 'its root exited, and the tree can no longer be reached'
       : 'termination failed';
     expect(await trees.end()).toEqual(
-      left.map(pid => `process group 424242 (${reason}: ${String(pid)})`)
+      left.map(pid =>
+        expect.stringContaining(`process group 424242 (${reason}: ${String(pid)} (node.exe`)
+      )
     );
     if (exited) {
       expect(terminate).not.toHaveBeenCalled();
-    } else
-      expect(terminate).toHaveBeenCalledWith(
-        expect.objectContaining({ pid: 424242 }),
-        expect.any(Number)
-      );
+    } else expect(terminate).toHaveBeenCalledWith(424242, expect.any(Number));
 
     await expect(run()).rejects.toThrow(
       'The run owner is terminating; node subprocess not started'
@@ -205,7 +205,7 @@ test.each([false, true])(
     );
     const [older, live] = children;
     const spawn = spyOn(childProcess, 'spawn').mockReturnValueOnce(older).mockReturnValueOnce(live);
-    const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
+    const terminate = spyOn(windowsTree, 'terminateWindowsTree').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
     const table = listsWindowsProcesses(terminationFails ? [424242] : []);
@@ -228,13 +228,12 @@ test.each([false, true])(
       expect(spawn).toHaveBeenCalledTimes(2);
 
       expect(await trees.end()).toEqual(
-        terminationFails ? ['process group 424242 (termination failed: 424242)'] : []
+        terminationFails
+          ? [expect.stringContaining('process group 424242 (termination failed: 424242 (node.exe')]
+          : []
       );
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(
-        expect.objectContaining({ pid: 424242 }),
-        expect.any(Number)
-      );
+      expect(terminate).toHaveBeenCalledWith(424242, expect.any(Number));
     } finally {
       for (const child of children) child.emit('close', 0, null);
       trees.release();

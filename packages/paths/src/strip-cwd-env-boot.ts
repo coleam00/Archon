@@ -14,6 +14,8 @@
  * 3. Refuses to start when Bun may have autoloaded those CWD files and they name an
  *    install-only key (see `refuseAutoloadedInstallKeys`): the value in the process may then
  *    be the target repo's rather than the operator's export.
+ * 4. Makes this process's git, and every git a run starts, do automatic maintenance with
+ *    `git gc` (see `useGcForGitMaintenance`).
  *
  * Imports no logger, directly or indirectly: the logger reads LOG_LEVEL when it loads.
  *
@@ -22,6 +24,7 @@
  * import '@archon/paths/strip-cwd-env-boot';
  */
 import { BUNDLED_IS_BINARY } from './bundled-build';
+import { useGcForGitMaintenance } from './git-config-env';
 import { refuseAutoloadedInstallKeys, refuseCheckoutInstallKeys } from './install-only-keys';
 import { getSourceRepoRoot } from './source-root';
 import { type CwdEnvStrip, stripCwdEnv } from './strip-cwd-env';
@@ -32,3 +35,5 @@ if (!BUNDLED_IS_BINARY) refuseCheckoutInstallKeys(getSourceRepoRoot());
 export const cwdEnvStrip: CwdEnvStrip = stripCwdEnv();
 
 refuseAutoloadedInstallKeys(cwdEnvStrip);
+
+useGcForGitMaintenance();

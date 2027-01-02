@@ -67,8 +67,6 @@ export interface StateCommandOptions {
 // Scripts branch on these, never on message text.
 const EXIT = COMMAND_EXITS.state;
 const commands = OWN_DOCUMENT_SUBCOMMANDS.state;
-/** Commands that address the scope, not one document. */
-const unnamed: readonly StateCommand[] = ['list', 'claim'];
 
 type StateHost = Pick<CliCommandHost, 'deps' | 'records' | 'writers'>;
 /** The state documents as `archon state` uses them: the store's reads and the named writes. */
@@ -76,7 +74,7 @@ type StateDocuments = Omit<
   IStateDocumentStore,
   'pruneStateRevisions' | 'countPrunableStateRevisions'
 >;
-type StateCommand = (typeof commands)[number];
+type StateCommand = keyof typeof commands;
 type StateInput = z.infer<typeof stateWriteScopeSchema>;
 type StateWriteInput = StateInput & { lease?: StateLeaseChange | undefined };
 
@@ -122,18 +120,19 @@ function parseRevision(text: string): number {
   return parseArgument(what, stateRevisionNumberSchema, Number(text));
 }
 
+function isStateCommand(word: string | undefined): word is StateCommand {
+  return word !== undefined && Object.hasOwn(commands, word);
+}
+
 function parseStateArguments(
-  subcommand: string | undefined,
+  command: string | undefined,
   args: string[],
   options: StateCommandOptions
 ) {
-  const command = commands.find(candidate => candidate === subcommand);
-  if (!command) throw new Error(wordRefusal(['state'], subcommand));
-  const named = !unnamed.includes(command);
-  if (args.length !== (named ? 1 : 0))
-    throw new Error(
-      named ? 'Expected one document name' : `state ${command} takes no document name`
-    );
+  if (!isStateCommand(command)) throw new Error(wordRefusal(['state'], command));
+  // `list` and `claim` address the scope, not one document, so they read no word.
+  const named = commands[command] > 0;
+  if (named && args.length === 0) throw new Error('Expected one document name');
   validateStateOptions(command, options);
   const name = named
     ? parseArgument(`document name '${args[0]}'`, stateDocumentNameSchema, args[0])

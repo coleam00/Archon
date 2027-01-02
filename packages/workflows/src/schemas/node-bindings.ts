@@ -136,7 +136,7 @@ export const INPUT_NAME_RULE =
  * {@link INPUT_ENV_PREFIX} + UPPER_SNAKE(name) (hyphens → underscores, uppercased). Because `-` and
  * `_` both fold to `_`, two distinct names (`foo-bar`, `foo_bar`) can collide on one
  * env key — the loader rejects that at load time (all names for one workflow are
- * visible there). Bash and script bodies read the variable; exec-input-references.ts says
+ * visible there). Bash and script bodies read the variable; exec-references.ts says
  * what `$INPUTS.<name>` does in them.
  */
 export function inputEnvKey(name: string): string {

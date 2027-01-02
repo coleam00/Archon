@@ -1,6 +1,6 @@
 ## An agent whose output does not fit its format runs once more (issue 9126)
 
-**What breaks.** An agent node, or a round of a `loop`, whose output does not fit its
+**What breaks.** An agent node whose output does not fit its
 `output_format` used to fail the run at once. Now it starts again once, also with a `retry:` that
 has no `on_error`. What such a node does outside the run, such as posting a comment, can then
 happen twice. Files it changed stay in the folder, and the next try is told so.

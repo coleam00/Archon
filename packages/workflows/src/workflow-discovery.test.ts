@@ -170,7 +170,7 @@ nodes:
 description: Home declaration
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 1
       nodes:
@@ -425,7 +425,14 @@ nodes:
           inputs: { item: { required: false } },
           nodes: [
             { id: 'ask', command: 'plan' },
-            { id: 'repeat', loop: { command: 'plan', until_bash: 'true', max_iterations: 2 } },
+            {
+              id: 'repeat',
+              loop: {
+                until_bash: 'true',
+                max_iterations: 2,
+                nodes: [{ id: 'step', command: 'plan' }],
+              },
+            },
           ],
         })
       );
@@ -452,9 +459,9 @@ nodes:
       const message = 'Command file is empty: plan.md';
       expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
         { nodeId: 'inc__ask', field: 'command', message },
-        { nodeId: 'inc__repeat', field: 'loop.command', message },
+        { nodeId: 'inc__repeat/step', field: 'command', message },
         { nodeId: 'fan/fan__ask', field: 'command', message },
-        { nodeId: 'fan/fan__repeat', field: 'loop.command', message },
+        { nodeId: 'fan/fan__repeat/step', field: 'command', message },
       ]);
       const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
       expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
@@ -462,7 +469,7 @@ nodes:
 
     const group = (id: string, nodes: unknown[]) => ({
       id,
-      loop_group: { until_bash: 'true', max_iterations: 1, nodes },
+      loop: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const fanOut = { id: 'fan', include: 'block', fan_out: { items: '["x"]', as: 'item' } };
     const ask = { id: 'ask', command: 'plan' };

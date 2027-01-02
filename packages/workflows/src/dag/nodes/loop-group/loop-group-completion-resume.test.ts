@@ -60,7 +60,7 @@ for (const rejectStatus of [false, true]) {
           nodes: [
             dagNodeSchema.parse({
               id: 'grp',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 until_bash: 'true',
                 nodes: [
@@ -154,7 +154,7 @@ for (const pause of [false, true]) {
           nodes: [
             dagNodeSchema.parse({
               id: 'grp',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 until_bash: `test $work.output = second && test $LOOP_PREV.work.output = first && test "$(printenv LOOP_PREV_OUTPUT)" = first`,
                 nodes: [
@@ -214,7 +214,7 @@ test('nested wait completion restores both full spills', async () => {
         nodes: [
           dagNodeSchema.parse({
             id: 'outer',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'test $outerWork.output = new',
               nodes: [
@@ -222,7 +222,7 @@ test('nested wait completion restores both full spills', async () => {
                 {
                   id: 'grp',
                   depends_on: ['outerWork'],
-                  loop_group: {
+                  loop: {
                     max_iterations: 2,
                     until_bash: `test $data.output.previous = $LOOP_PREV.work.output &&
                 case $data.output.tail in *second-tail) true;; *) false;; esac &&
@@ -299,7 +299,7 @@ for (const missingHistory of [false, true]) {
           nodes: [
             dagNodeSchema.parse({
               id: 'grp',
-              loop_group: {
+              loop: {
                 max_iterations: 3,
                 until_bash: `if test $work.output = second; then printf ran > '${marker}'; fi
             test $work.output = third && test $LOOP_PREV.work.output = second`,
@@ -386,7 +386,7 @@ test('nested wait in outer iteration two resumes that iteration', async () => {
         nodes: [
           dagNodeSchema.parse({
             id: 'outer',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash: 'test $outerWork.output = b',
               nodes: [
@@ -394,7 +394,7 @@ test('nested wait in outer iteration two resumes that iteration', async () => {
                 {
                   id: 'grp',
                   depends_on: ['outerWork'],
-                  loop_group: {
+                  loop: {
                     max_iterations: 2,
                     until_bash: 'case $work.output in *-second) true;; *) false;; esac',
                     nodes: [

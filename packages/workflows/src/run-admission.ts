@@ -36,6 +36,7 @@ import {
   isTerminalRunStatus,
   type WorkflowRunOrigin,
 } from './schemas/workflow-run';
+import { SETTINGS_CHECKED_METADATA } from './schemas/given-inputs';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { pendingStartRefusal } from './start-refusal';
 import {
@@ -281,6 +282,7 @@ async function createWorkflowRunRow(
           : {}),
         ...freshInvocationMetadata(opts, dispatch),
         ...observesItemMetadata(workflow),
+        ...SETTINGS_CHECKED_METADATA,
         // `abandon` shows this record when no owner answers (#2325). The pending claim
         // records it again, in the update that makes the run `running`.
         [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),

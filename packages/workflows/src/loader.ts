@@ -62,9 +62,11 @@ export interface ParseContext {
   /**
    * The workflow is read to continue a run already admitted. Its graph is returned as
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
-   * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name) is not
-   * applied, and the run meets it at the node instead. An input declaration that cannot be
-   * honoured is dropped with a warning.
+   * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name, an engine
+   * variable where bash expands nothing) is not applied, and the run meets it at the node
+   * instead. An input declaration that cannot be honoured is dropped with a warning. A default
+   * or `with:` value that the type of its pack setting refuses is kept, and a run accepted
+   * before that rule goes on with it (`checksSettings`).
    */
   admittedRun?: boolean;
 }
@@ -313,8 +315,9 @@ function parseWorkflowFields(
     raw.webSearchMode,
     webSearchModeSchema,
     filename,
+    'webSearchMode',
     'invalid_web_search_mode',
-    { valid: webSearchModeSchema.options }
+    webSearchModeSchema.options
   );
 
   const worktree = parseWorktreePolicy(raw.worktree, filename);
@@ -338,6 +341,7 @@ function parseWorkflowFields(
     raw.sandbox,
     sandboxSettingsSchema,
     filename,
+    'sandbox',
     'invalid_workflow_sandbox_value_ignored'
   );
 

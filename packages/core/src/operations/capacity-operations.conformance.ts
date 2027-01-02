@@ -58,6 +58,7 @@ export function capacityConformance(host: ConformanceHost): void {
       requestId,
       hostId,
       workflowName: 'build',
+      rank: 'new' as const,
     });
 
     test('a list is what admission reads: the slot, and a configured number no start used yet', async () => {
@@ -159,6 +160,7 @@ export function capacityConformance(host: ConformanceHost): void {
           previous: null,
           drainedHosts: [host.hostId],
           refusedStarts: [],
+          retryingStarts: [],
           failures: [],
           slot: {
             resource: 'raised',
@@ -196,6 +198,7 @@ export function capacityConformance(host: ConformanceHost): void {
           previous: 2,
           drainedHosts: [host.hostId],
           refusedStarts: [],
+          retryingStarts: [],
           failures: [],
           slot: {
             resource: 'lowered',

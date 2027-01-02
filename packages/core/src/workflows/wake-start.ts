@@ -43,7 +43,7 @@ export const wakeStart: WakeStart = (wake, { runId, run, item }) => {
   if (wake.checkout === undefined) return { inputs: mapped.inputs };
   const checkout = recordedCheckout(runId, run, wake.workflowName, 'wait');
   return 'refused' in checkout
-    ? { refused: { detail: `Checkout: ${checkout.refused}`, reason: 'checkout_refused' } }
+    ? { refused: { detail: checkout.refused, reason: 'checkout_refused' } }
     : { inputs: mapped.inputs, handoff: checkout.handoff };
 };
 

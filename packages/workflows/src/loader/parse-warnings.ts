@@ -44,7 +44,7 @@ function unknownNodeKeyHint(key: string): string {
  *
  * `id` is the bare node or workflow id — a stable value a log consumer can
  * filter on. `label` is its human rendering (it may carry a breadcrumb, e.g.
- * `Node 'refine' → loop_group node 'check'`) and appears only inside the
+ * `Node 'refine' → loop node 'check'`) and appears only inside the
  * message prose, never as a structured field.
  */
 function pushUnknownKeyWarning(
@@ -69,7 +69,7 @@ function pushUnknownKeyWarning(
 /**
  * Warn about keys Zod silently stripped from a nested config object, recursing
  * through the sub-objects `spec` describes. `keyPath` is the dotted prefix that
- * locates the key inside the node (e.g. `loop_group.`).
+ * locates the key inside the node (e.g. `loop.`).
  */
 function collectUnknownConfigKeys(
   raw: unknown,
@@ -131,7 +131,7 @@ function collectUnknownConfigKeys(
  * typos (`contxt:` instead of `context:`), and the same mistakes one level down
  * inside `approval:` / `retry:` / `loop:` / `agents:`.
  *
- * Recurses into a `loop_group` body: those entries are full DAG nodes parsed by
+ * Recurses into a `loop:` body: those entries are full DAG nodes parsed by
  * the same schema, so they strip unknown keys just as silently.
  */
 export function collectUnknownNodeKeys(
@@ -169,13 +169,13 @@ export function collectUnknownNodeKeys(
     }
   }
 
-  const group = obj.loop_group;
-  if (group === null || typeof group !== 'object' || Array.isArray(group)) return;
-  const body = (group as Record<string, unknown>).nodes;
+  const { loop } = obj;
+  if (loop === null || typeof loop !== 'object' || Array.isArray(loop)) return;
+  const body = (loop as Record<string, unknown>).nodes;
   if (!Array.isArray(body)) return;
   body.forEach((bodyNode: unknown, i: number) => {
     const bodyId = nodeIdForMessages(bodyNode, i);
-    collectUnknownNodeKeys(bodyNode, bodyId, `${label} → loop_group node '${bodyId}'`, warnings);
+    collectUnknownNodeKeys(bodyNode, bodyId, `${label} → loop node '${bodyId}'`, warnings);
   });
 }
 
@@ -220,7 +220,7 @@ export function collectConditionalJoinWarnings(
  *
  * The check below reads resolved nodes only — `depends_on` edges and node kinds —
  * never the raw YAML, so they describe the graph the executor will run rather than
- * what the author typed. That is the point: an `include:` is a legal `loop_group`
+ * what the author typed. That is the point: an `include:` is a legal loop
  * body entry, and before expansion it is an opaque target name no sink check can
  * classify, so a composed terminal sink is invisible at parse time. This therefore
  * runs once per workflow AFTER `expandWorkflowIncludes`, from the discovery site
@@ -262,18 +262,16 @@ function collectTerminalPauseCompletionWarning(
     soleSink.when === undefined
   ) {
     const untilBash = node.loop_group.until_bash;
-    const untilBashRefsPause =
-      untilBash !== undefined &&
-      Array.from(untilBash.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))).some(
-        m => m[1] === soleSink.id
-      );
+    const untilBashRefsPause = Array.from(
+      untilBash.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))
+    ).some(m => m[1] === soleSink.id);
     if (!untilBashRefsPause) {
       const pauseRef = `$${soleSink.id}.output`;
       const message =
-        `Node '${soleSink.id}': this pause is the loop_group's terminal sink, but ` +
-        `'loop_group.until_bash' does not reference '${pauseRef}' — the answer is ` +
+        `Node '${soleSink.id}': this pause is the loop's terminal sink, but ` +
+        `'loop.until_bash' does not reference '${pauseRef}' — the answer is ` +
         'recorded but never consulted for completion, so the loop only ends via ' +
-        `max_iterations. Declare 'until_bash' checking '${pauseRef}' (e.g. ` +
+        `max_iterations. Make 'until_bash' check '${pauseRef}' (e.g. ` +
         `'decision=${pauseRef}.decision; [ "$decision" = "approve" ]') so the answer ` +
         'drives completion.';
       warnings.push(message);

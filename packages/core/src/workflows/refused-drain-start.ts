@@ -3,6 +3,7 @@
  * binding records is the fact, never the error its preparation threw, which may mean no refusal
  * was recorded.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { refusedStartFields, type RefusedStartFields } from '@archon/workflows/refused-start';
 import type {
@@ -70,6 +71,9 @@ export async function reportRefusedStart(
     refused = refusedStartOf(await host.deps.store.getStartReceipt(receiptId), bindingId);
   } catch (error) {
     log.warn({ err: error as Error, receiptId, bindingId }, 'resource_start.refusal_unread');
+    tellOperator(
+      `Whether start ${receiptId}/${bindingId} was refused could not be read: ${(error as Error).message}`
+    );
     return false;
   }
   if (refused === undefined) return false;

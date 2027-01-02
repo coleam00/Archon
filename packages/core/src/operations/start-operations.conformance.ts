@@ -148,6 +148,7 @@ export function startConformance(host: ConformanceHost): void {
             workflow: 'build',
             status: 'pending',
             error: null,
+            retry: null,
             retryable: false,
             refusal: null,
             disposition: null, // Not yet prepared, so admission has decided nothing.

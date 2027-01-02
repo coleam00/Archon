@@ -411,9 +411,7 @@ function rejectConflictingAttentionOptions(
   const shaped = opts.sort !== undefined || opts.countBy !== undefined;
   if (opts.notices && !opts.watch && (runId !== undefined || opts.sort !== undefined))
     throw new Error('workflow attention --notices --since takes no run id or --sort');
-  // The flags `--watch` does not read are refused before dispatch (`modeOf`).
-  if (opts.watch && runId !== undefined)
-    throw new Error('workflow attention --watch takes no run id');
+  // A run id or a flag that `--watch` does not read is refused before dispatch (`modeOf`).
   const scoped = opts.project !== undefined || opts.all || opts.labels.length > 0;
   if (runId !== undefined && (scoped || shaped))
     throw new Error(
@@ -448,7 +446,7 @@ async function attentionRunCommand(
 function printAttentionDegraded(reports: readonly AttentionDegraded[]): void {
   for (const report of reports) {
     console.log(
-      `Attention coverage incomplete: ${report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read. Check operator logs, repair the stored run, then read again.`
+      `Attention coverage incomplete: ${report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read. Repair the stored run, then read again.`
     );
   }
 }

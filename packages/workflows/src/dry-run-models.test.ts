@@ -112,12 +112,12 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
     });
   });
 
-  test('reports a loop_group body node against the group own resolved model', async () => {
+  test('reports a loop body node against the group own resolved model', async () => {
     const byId = await trace([
       {
         id: 'group',
         model: 'large',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [{ id: 'body', prompt: 'p' }],

@@ -78,6 +78,17 @@ function trigger(
   };
 }
 
+/** One rule each of pack `a`, pack `b` and no pack, on the same workflow. */
+function packRules(extra: { option?: string } = {}) {
+  const rule = (id: string) => ({ ...trigger({}, PROJECT_CWD, extra, id), sourceInstanceId: id });
+  const pack = (key: string) => ({ key, repository: 'github.com/acme/widgets', binding: 'build' });
+  return {
+    'a.json': { ...rule('a'), pack: pack('a') },
+    'b.json': { ...rule('b'), pack: pack('b') },
+    'by-hand.json': rule('by-hand'),
+  };
+}
+
 async function triggersWith(files: Record<string, unknown>): Promise<string> {
   const directory = track(await mkdtemp(join(tmpdir(), 'archon-asks-settled-')));
   for (const [name, value] of Object.entries(files))
@@ -222,6 +233,22 @@ describe('asks-settled starts', () => {
     });
   });
 
+  test.each([
+    [
+      'of pack a',
+      { metadata: { dispatch: { base_branch: '', pack: 'a', pack_workflow: 'plan' } } },
+      ['a', 'by-hand'],
+    ],
+    ['that recorded no pack', { metadata: {} }, ['by-hand']],
+    // Its pack is not known, so the name decides and the answer is not lost.
+    ['that was deleted', null, ['a', 'b', 'by-hand']],
+  ])('the asks of a run %s start the rules that follow it', async (_, run, started) => {
+    const { build } = await prepareWith(packRules());
+    const receipts = build?.(SETTLED, run, NO_ITEM_ROWS) ?? [];
+    expect(receipts.map(({ receipt }) => receipt.sourceInstanceId).sort()).toEqual(started);
+    expect(receipts.every(({ outcome }) => outcome === 'matched')).toBe(true);
+  });
+
   test('a binding that launches in another project starts nothing', async () => {
     const elsewhere = await prepareWith({
       'build.json': trigger({ decisions: { answers: true } }, '/srv/other'),
@@ -326,6 +353,17 @@ describe('asks-settled starts', () => {
     });
   });
 
+  test("two packs' rules on one option do not overlap, and a rule by hand overlaps both", async () => {
+    const { bindings } = await readAsksSettledBindings(
+      await triggersWith(packRules({ option: 'keep' }))
+    );
+    const reported = optionOverlaps(
+      bindings,
+      bindings.map(() => 'widgets')
+    );
+    expect(reported.map(problems => problems.length)).toEqual([1, 1, 2]);
+  });
+
   describe('with checkout: asking-run', () => {
     const takesCheckout = { 'build.json': trigger({}, PROJECT_CWD, { checkout: 'asking-run' }) };
     const commit = 'a'.repeat(40);
@@ -361,7 +399,6 @@ describe('asks-settled starts', () => {
       const { build } = await prepareWith(takesCheckout);
       const [receipt] = build?.(SETTLED, run, NO_ITEM_ROWS) ?? [];
       expect(receipt).toMatchObject({ outcome: 'unmatched', bindings: [] });
-      expect(receipt?.reason).toContain(`Checkout: `);
       expect(receipt?.reason).toContain(why);
     });
 

@@ -14,6 +14,7 @@ import {
 import { readContinuationGiveUp } from './schemas/continuation-give-up';
 import {
   isRemovedPauseReason,
+  takesOnlyAbandon,
   type RunAttention,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
@@ -41,7 +42,7 @@ function unreadableMoves(
   checkoutGone = false
 ): readonly UnreadableMove[] {
   // A resume would run it from a workflow that no longer loads.
-  if (isRemovedPauseReason(reason)) return ['abandon'];
+  if (takesOnlyAbandon(reason)) return ['abandon'];
   switch (reason) {
     // The run is running and nothing proves its process gone, so a resume is refused.
     case 'malformed_tool_call_attention':

@@ -1,4 +1,4 @@
-import { describe, expect, mock, spyOn, test } from 'bun:test';
+import { describe, expect, mock, test } from 'bun:test';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -31,16 +31,6 @@ function route(positionals: string[], values: Record<string, unknown>) {
   return { context, commands };
 }
 
-async function refusal(run: () => Promise<number>): Promise<{ code: number; message: string }> {
-  const errorSpy = spyOn(console, 'error').mockImplementation(() => {});
-  try {
-    const code = await run();
-    return { code, message: String(errorSpy.mock.calls[0]?.[0]) };
-  } finally {
-    errorSpy.mockRestore();
-  }
-}
-
 test('the resume owner continues the run its flag names', async () => {
   const { context, commands } = route(['run'], { 'internal-resume-run': 'run-1' });
   expect(await runResumeOwner(context)).toBe(0);
@@ -56,15 +46,6 @@ describe('workflow try', () => {
       cwd: '/launch',
       source: '.',
     });
-  });
-
-  test('refuses a positional workflow name without starting anything', async () => {
-    const { context, commands } = route(['try', 'probe'], {});
-    expect(await refusal(() => runWorkflowTry(context))).toEqual({
-      code: 1,
-      message: "'probe' does not apply to this command; name the workflow with --workflow.",
-    });
-    expect(commands.workflowTryCommand).not.toHaveBeenCalled();
   });
 });
 
@@ -96,12 +77,9 @@ describe('workflow dry-run', () => {
     expect(await runWorkflowDryRun(context)).toBe(1);
   });
 
-  test.each([[['dry-run']], [['dry-run', 'probe', 'extra']]])(
-    'refuses %j as a wrong use',
-    async positionals => {
-      const { context, commands } = route(positionals, {});
-      await expect(runWorkflowDryRun(context)).rejects.toBeInstanceOf(WrongUse);
-      expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
-    }
-  );
+  test('refuses a call without a workflow as a wrong use', async () => {
+    const { context, commands } = route(['dry-run'], {});
+    await expect(runWorkflowDryRun(context)).rejects.toBeInstanceOf(WrongUse);
+    expect(commands.workflowDryRunCommand).not.toHaveBeenCalled();
+  });
 });

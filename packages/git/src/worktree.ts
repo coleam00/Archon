@@ -19,7 +19,7 @@ import { removeTree } from '@archon/paths/writable-tree';
 import { readIndexHiding, readRemovalWork, removalWorkReason } from './branch';
 import { execFileAsync } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
-import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
+import type { RepoPath, WorktreePath, WorktreeInfo } from './types';
 import { toRepoPath, toBranchName, toWorktreePath } from './types';
 import {
   nothingAt,
@@ -206,34 +206,6 @@ export async function listWorktrees(repoPath: RepoPath): Promise<WorktreeInfo[]>
 }
 
 /**
- * Find an existing worktree by branch name pattern.
- * Useful for discovering skill-created worktrees when app receives GitHub event.
- *
- * Matches by exact name first, then by slash-to-dash slugification
- * (e.g., "feature/auth" matches a worktree on branch "feature-auth")
- * since some tools slugify branch names when creating worktree directories.
- */
-export async function findWorktreeByBranch(
-  repoPath: RepoPath,
-  branchPattern: BranchName
-): Promise<WorktreePath | null> {
-  const worktrees = await listWorktrees(repoPath);
-
-  // Exact match first
-  const exact = worktrees.find(wt => wt.branch === branchPattern);
-  if (exact) return exact.path;
-
-  // Partial match (e.g., "feature-auth" matches "feature/auth" after slugification)
-  const slugified = branchPattern.replace(/\//g, '-');
-  const partial = worktrees.find(
-    wt => wt.branch.replace(/\//g, '-') === slugified || wt.branch === slugified
-  );
-  if (partial) return partial.path;
-
-  return null;
-}
-
-/**
  * Check if a path is inside a git worktree (vs main repo)
  * Worktrees have a .git FILE, main repos have a .git DIRECTORY
  *
@@ -283,6 +255,14 @@ export async function unlockWorktree(
  */
 export function unlockWorktreeCommand(worktreePath: WorktreePath): string {
   return `git -C ${shellWord(worktreePath)} worktree unlock .`;
+}
+
+/**
+ * The command an operator runs, from any directory, to clear the entry of a worktree whose
+ * directory is gone. It keeps the branch. Git refuses it while the entry is locked.
+ */
+export function removeWorktreeCommand(repoPath: RepoPath, worktreePath: WorktreePath): string {
+  return `git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}`;
 }
 
 /**
@@ -346,7 +326,7 @@ export async function worktreeRemovalBlocker(
           message:
             'it is missing from disk but Git still registers it. If its disk is only unmounted, ' +
             'mount it again. Only if the folder is gone for good, drop its registration: run ' +
-            `\`git -C ${shellWord(repoPath)} worktree remove ${shellWord(worktreePath)}\``,
+            `\`${removeWorktreeCommand(repoPath, worktreePath)}\``,
         }
       : null;
   }
@@ -598,111 +578,6 @@ export async function getCanonicalRepoPath(path: string): Promise<RepoPath> {
 }
 
 /**
- * Whether the Git directory a worktree's `.git` file names is gone, as after its repository
- * moved. Git reports that with the same exit code as a repository it will not read.
- */
-async function linkTargetMissing(worktreePath: string, gitContent: string): Promise<boolean> {
-  try {
-    await stat(resolve(worktreePath, gitContent.slice('gitdir:'.length).trim()));
-    return false;
-  } catch (error) {
-    return isMissingPathError(error);
-  }
-}
-
-/**
- * Verify that the worktree at the given path belongs to the expected repo.
- *
- * Throws if the worktree's parent repo doesn't match the request, or if
- * ownership cannot be determined. The caller relies on the throw-or-return
- * contract: a successful return means the caller may safely adopt the
- * worktree. This is intentionally strict — a permissive fallback here
- * would re-introduce the cross-checkout bug this guard exists to prevent.
- *
- * The failure's kind says whether there was an answer. `ownership_unverified` means there was
- * none: Git timed out, did not start or failed for a reason nobody classified, or the link could
- * not be read, so asking again may work. Every other kind is the answer no: the link or a
- * repository is not there (`not_repository`), the path is no linked worktree
- * (`adoption_refused`), or it is another clone's (`different_clone`).
- *
- * Git's common-directory paths are normalized with `resolve()` before
- * comparison to handle trailing slashes and relative components.
- */
-export async function verifyWorktreeOwnership(
-  worktreePath: WorktreePath,
-  expectedRepo: RepoPath
-): Promise<void> {
-  let gitContent: string;
-  try {
-    gitContent = await readFile(join(worktreePath, '.git'), 'utf-8');
-  } catch (error) {
-    const err = error as NodeJS.ErrnoException;
-    // EISDIR: .git is a directory — path holds a full checkout, not a
-    // worktree. Refusing adoption prevents accidentally treating an
-    // unrelated repo at this path as ours.
-    if (err.code === 'EISDIR') {
-      throw new GitFailure(
-        'adoption_refused',
-        `Cannot adopt ${worktreePath}: path contains a full git checkout, not a worktree.`,
-        err
-      );
-    }
-    // ENOENT: .git file missing despite worktreeExists() reporting true —
-    // a TOCTOU race or filesystem corruption. Fail fast.
-    // EACCES/EIO/etc.: cannot verify ownership — fail fast rather than
-    // defaulting to permissive adoption.
-    throw new GitFailure(
-      isMissingPathError(err) ? 'not_repository' : 'ownership_unverified',
-      `Cannot verify worktree ownership at ${worktreePath}: ${err.message}`,
-      err
-    );
-  }
-
-  if (!gitContent.startsWith('gitdir:')) {
-    throw new GitFailure(
-      'adoption_refused',
-      `Cannot adopt ${worktreePath}: .git pointer is not a git-worktree reference.`
-    );
-  }
-
-  let worktreeIdentity: GitCheckoutIdentity;
-  let expectedIdentity: GitCheckoutIdentity;
-  try {
-    [worktreeIdentity, expectedIdentity] = await Promise.all([
-      getGitCheckoutIdentity(worktreePath),
-      getGitCheckoutIdentity(expectedRepo),
-    ]);
-  } catch (error) {
-    const absent =
-      (error instanceof GitFailure && error.kind === 'not_repository') ||
-      (await linkTargetMissing(worktreePath, gitContent));
-    throw new GitFailure(
-      absent ? 'not_repository' : 'ownership_unverified',
-      `Cannot verify worktree ownership at ${worktreePath}: ${(error as Error).message}`,
-      error
-    );
-  }
-  if (!worktreeIdentity.linkedWorktree) {
-    // Not a git-worktree pointer (e.g., submodule pointer, or malformed).
-    // We cannot confirm this is our worktree, so refuse adoption.
-    throw new GitFailure(
-      'adoption_refused',
-      `Cannot adopt ${worktreePath}: .git pointer is not a git-worktree reference.`
-    );
-  }
-
-  // Compare resolved common-directory paths: the primary checkout and every
-  // linked worktree share this Git identity, while separate clones differ.
-  if (resolve(worktreeIdentity.commonGitDir) !== resolve(expectedIdentity.commonGitDir)) {
-    throw new GitFailure(
-      'different_clone',
-      `Worktree at ${worktreePath} belongs to a different clone (${worktreeIdentity.commonGitDir}). ` +
-        'Remove it from that clone or use a different codebase registration.'
-    );
-  }
-}
-
-/**
  * Convert a path from `git worktree list` to the form Node builds for the same
  * checkout, which is what Archon uses as a worktree environment's id.
  *
@@ -762,18 +637,26 @@ export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
-  const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
+  const records = await readWorktreeRecords(repoPath);
   // Resolved before the loop, so a path whose form cannot be known fails even when Git lists none.
   const target = await canonicalPath(worktreePath);
-  // -z ends each field with NUL and each record with an extra NUL.
-  for (const record of stdout.split('\0\0')) {
-    const fields = record.split('\0');
-    const listedPath = fields.find(field => field.startsWith('worktree '));
-    if (!listedPath) continue;
-    const listed = await canonicalPath(listedPath.slice('worktree '.length));
-    if (!isSameWorktreePath(listed, target)) continue;
+  for (const { path, fields } of records) {
+    if (!isSameWorktreePath(await canonicalPath(path), target)) continue;
     const locked = fields.find(field => field === 'locked' || field.startsWith('locked '));
     return { lockReason: locked === undefined ? null : locked.slice('locked '.length) };
   }
   return null;
+}
+
+/** What `git worktree list` prints, one record per checkout, with the path as Git spells it. */
+export async function readWorktreeRecords(
+  repoPath: RepoPath
+): Promise<{ path: string; fields: string[] }[]> {
+  const stdout = await runWorktreeCommand(repoPath, { run: 'list' });
+  // -z ends each field with NUL and each record with an extra NUL.
+  return stdout.split('\0\0').flatMap(record => {
+    const fields = record.split('\0');
+    const listed = fields.find(field => field.startsWith('worktree '));
+    return listed === undefined ? [] : [{ path: listed.slice('worktree '.length), fields }];
+  });
 }

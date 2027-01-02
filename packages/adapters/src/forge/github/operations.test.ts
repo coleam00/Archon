@@ -90,6 +90,7 @@ describe('GitHub outbound producer', () => {
         'pr.ready',
         'pr.draft',
         'pr.close',
+        'pr.push',
         'comment.upsert',
         'pr.merge',
         'checks.rerun',
@@ -1732,7 +1733,6 @@ test('dispatch resolves HTTPS default ports through exact or bare host claims', 
     `http://${host}:80/team/repo.git`,
     `http://${host}:443/team/repo.git`,
     `https://${host}:8443/team/repo.git`,
-    `ssh://git@${host}:443/team/repo.git`,
   ]) {
     const result = await dispatchForge(
       { operationId: 'unclaimed-port', op: 'resolve', remote },
@@ -1887,7 +1887,7 @@ test("an exact host claim wins plugin and credential selection over the plugin's
     ok: false,
     error: { kind: 'no_credential' },
     // `GH_TOKEN` is configured here, and setting it beside App credentials stops the server.
-    remedy: expect.stringMatching(/GH_TOKEN.*does not start.*GitHub App credentials/),
+    remedy: expect.stringMatching(/only on an install with no GitHub App, set `GH_TOKEN`/),
   });
 });
 

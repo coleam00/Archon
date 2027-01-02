@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { access } from 'fs/promises';
 import { basename, join } from 'path';
 import { createLogger, getProjectRoot, sanitizeScopeSegment } from '@archon/paths';
@@ -26,20 +27,16 @@ export async function maybeWarnLegacyCwdStoragePath(cwd: string, newRoot: string
     if (warnedCwds.has(cwd)) return;
     warnedCwds.add(cwd);
     getLog().warn({ err, legacyPath }, 'workflow.legacy_cwd_storage_probe_error');
+    tellOperator(`${legacyPath} could not be checked for output of earlier runs: ${err.message}`);
     return;
   }
   if (warnedCwds.has(cwd)) return;
   warnedCwds.add(cwd);
-  getLog().warn(
-    {
-      legacyPath,
-      newPath: newRoot,
-      message:
-        `Legacy unregistered-directory output remains at ${legacyPath}. ` +
-        'It may contain data from multiple directories with the same name. Nothing was moved or copied. ' +
-        `Inspect ${join(legacyPath, 'state')} and manually move only state belonging to this directory ` +
-        `into ${join(newRoot, 'state')}. New runs do not read the legacy tree.`,
-    },
-    'workflow.legacy_cwd_storage_detected'
-  );
+  const message =
+    `Legacy unregistered-directory output remains at ${legacyPath}. ` +
+    'It may contain data from multiple directories with the same name. Nothing was moved or copied. ' +
+    `Inspect ${join(legacyPath, 'state')} and manually move only state belonging to this directory ` +
+    `into ${join(newRoot, 'state')}. New runs do not read the legacy tree.`;
+  getLog().warn({ legacyPath, newPath: newRoot, message }, 'workflow.legacy_cwd_storage_detected');
+  tellOperator(message);
 }

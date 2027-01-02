@@ -10,19 +10,20 @@
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
 import './boot/load-env';
-import { BUNDLED_IS_BINARY } from '@archon/paths';
+import { BUNDLED_IS_BINARY, getArchonConfigPath, getPluginsPath } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs. A release server takes both from `bin.ts`.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { recordLoadedEngine } from '@archon/paths/engine-fingerprint';
+import { archonBuild } from '@archon/git/archon-build';
 import type { ServerLaunchOptions } from '@archon/paths/server-launch';
 if (!BUNDLED_IS_BINARY) {
   publishArchonCliCommand();
   recordLoadedEngine();
 }
+await archonBuild(); // Each run this server executes records it; the checkout can move later.
 
-import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { checkAiAuth } from './boot/ai-auth-check';
 import { assertPublicUrlAtBoot } from './boot/public-url-check';
@@ -123,7 +124,6 @@ import {
   removeServerRecord,
   writeServerRecord,
 } from '@archon/paths/server-discovery';
-import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { setServerForgeSources } from './services/forge-sources';
 import { serverOperatorDeps } from './services/operator-deps';
@@ -156,7 +156,7 @@ export async function exitAfterTelemetryFlush(code: number): Promise<never> {
 }
 
 /** The launch options `archon serve` passes, plus options only in-process callers set. */
-export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion'> {
+export interface ServerOptions extends Omit<ServerLaunchOptions, 'cliVersion' | 'logLevel'> {
   /** Run in standalone web-only mode (no platform adapters or chat plugins). */
   skipPlatformAdapters?: boolean;
 }
@@ -281,7 +281,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     drainQueuedStarts: resourceStarts.drain,
     operatorDeps,
     webDistPath: opts.webDistPath,
-    commit: await readArchonCommit(),
+    commit: (await archonBuild()).commit,
   });
 
   warnWebAuthHeaderTrust(bind);
@@ -441,7 +441,7 @@ async function startWebAdapter(): Promise<WebPlatform> {
     // Flush (not clear!) — the orchestrator/workflow may still be writing messages
     // even though the SSE stream disconnected. Clearing the dbId mapping would cause
     // all subsequent messages to be lost (never persisted to DB).
-    void persistence.flush(conversationId).catch((e: unknown) => {
+    void persistence.flush(conversationId, 'interim').catch((e: unknown) => {
       getLog().error({ conversationId, err: e }, 'transport_cleanup_flush_failed');
     });
   });
@@ -561,7 +561,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
-  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  /** Ask the forge about the pull requests due a read; the next drain starts what merged. */
   readPullRequests: () => void;
   /** Starts the clock and attention rules. */
   rules: RuleStarts;
@@ -682,7 +682,7 @@ function createShutdown(services: ServerServices): () => void {
 
     // Flush all buffered messages before stopping adapters
     services.web.persistence
-      .flushAll()
+      .flushAll('final')
       .catch((e: unknown) => {
         getLog().error({ err: e }, 'shutdown_flush_failed');
       })

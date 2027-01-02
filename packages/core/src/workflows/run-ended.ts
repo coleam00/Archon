@@ -17,6 +17,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { RunEnd, RunEndedFacts, RunEndedStarts } from '@archon/workflows/deps';
 import { resolveJsonPointer } from '@archon/workflows/json-pointer';
+import { runPackKey } from '@archon/workflows/run-pack';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import {
   RUN_ENDED_SOURCE_ACTOR,
@@ -39,7 +40,7 @@ import {
 import { outcomeValues } from '@archon/workflows/completed-outcome';
 import type { EndedCheckout } from '@archon/workflows/schemas/resource-start';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
-import { maskedAcceptance } from '@archon/workflows/schemas/binding-refusal';
+import { maskedAcceptance, storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import {
   type StartRefusalReason,
@@ -64,22 +65,21 @@ import { readItemAnswers, type ItemAnswers } from './item-answers';
 export {
   getTriggersPath,
   type OnBindingFile,
-  type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
   readOnBindings,
-  readTriggerFileHosts,
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
 import { bindingReport } from './trigger-fixes';
 import {
   fileOn,
+  followsWorkflow,
   mayBindEnd,
   readOnBindings,
   type OnBinding,
-  type OnBindingFile,
   type RunEndedBinding,
+  type StartFile,
 } from './trigger-files';
 
 /**
@@ -228,7 +228,7 @@ export function createRunEndedStarts(
 /**
  * What the end of `ended` on its item starts through the run-ended bindings of `candidates`
  * (those the completion read, or those a hand-off retry reads, `retry-handoff.ts`): a receipt
- * per binding that names the run's workflow and outcome in the item's project, keyed by the
+ * per binding that follows the run's workflow and outcome in the item's project, keyed by the
  * binding's source and the run so it is written once, or with `linked`, a linked start the
  * completing write resolves. A binding whose inputs do not map refuses only its own start.
  */
@@ -238,10 +238,9 @@ export async function runEndStarts(
   dependencies: RunEndedStartsDependencies
 ): Promise<Pick<RunEndedStarts, 'receipts' | 'linked'>> {
   const { run } = ended;
+  const ran = { workflowName: run.workflow_name, pack: runPackKey(run) };
   const named = candidates.flatMap(candidate =>
-    candidate.kind === 'runEnded' && candidate.trigger.workflowName === run.workflow_name
-      ? [candidate]
-      : []
+    candidate.kind === 'runEnded' && followsWorkflow(candidate, ran) ? [candidate] : []
   );
   if (!run.item_id || named.length === 0) return { receipts: [], linked: [] };
   const item = await dependencies.getItem(run.item_id);
@@ -304,8 +303,9 @@ async function bindingMatches(
   // A binding that launches in another project is not about this item, even when a
   // workflow there has the same name.
   const launchProject = await bindingProjectKey(candidate, dependencies);
-  return bindsRunEnd(candidate.trigger, launchProject, {
+  return bindsRunEnd(candidate, launchProject, {
     workflowName: ended.run.workflow_name,
+    pack: runPackKey(ended.run),
     outcome: ended.outcome.value,
     projectKey: item.projectKey,
   });
@@ -313,18 +313,18 @@ async function bindingMatches(
 
 /**
  * Whether a run-ended binding launching in `launchProject` is about the end of a run of
- * `workflowName` with `outcome` on an item of `projectKey`: the matcher's rule, which the
- * rebuild of a waiting start (`rebuildRunEndedStart`) applies again.
+ * `workflowName` of `pack` with `outcome` on an item of `projectKey`: the matcher's rule, which
+ * the rebuild of a waiting start (`rebuildRunEndedStart`) and the `stops` report apply too.
  */
 export function bindsRunEnd(
-  runEnded: RunEndedTrigger,
+  file: RunEndedBinding,
   launchProject: string | null,
-  end: { workflowName: string; outcome: string; projectKey: string }
+  end: { workflowName: string; pack: string | null; outcome: string; projectKey: string }
 ): boolean {
   return (
     launchProject === end.projectKey &&
-    runEnded.workflowName === end.workflowName &&
-    runEnded.outcome === end.outcome
+    followsWorkflow(file, end) &&
+    file.trigger.outcome === end.outcome
   );
 }
 
@@ -425,12 +425,11 @@ async function boundRunEnd(
   if (!run || !item) return undefined;
   const end = {
     workflowName: run.workflow_name,
+    pack: runPackKey(run),
     outcome: receipt.sourceActor?.display ?? '',
     projectKey: item.projectKey,
   };
-  return bindsRunEnd(file.trigger, await bindingProjectKey(file, reads), end)
-    ? { run, item }
-    : undefined;
+  return bindsRunEnd(file, await bindingProjectKey(file, reads), end) ? { run, item } : undefined;
 }
 
 /**
@@ -646,7 +645,7 @@ export function launchProjectKey(
 
 /** The project a binding launches in; a failure to resolve it names the file. */
 export async function bindingProjectKey(
-  candidate: OnBindingFile,
+  candidate: Pick<StartFile, 'file' | 'binding'>,
   dependencies: Pick<RunEndedStartsDependencies, 'projectKeyOf'>
 ): Promise<string | null> {
   try {
@@ -720,7 +719,7 @@ function startRefusal(
   if (checkout && 'refused' in checkout)
     return {
       reason: 'checkout_refused',
-      detail: `Checkout: ${checkout.refused}`,
+      detail: checkout.refused,
       mapped: mapped.inputs,
     };
   return undefined;
@@ -769,13 +768,16 @@ export function refusedAcceptance(
 
 /**
  * Why the hand-off refused `candidate`'s start. An input the binding maps that names nothing
- * is the binding's own fault: the file that made this start, why, and its fix (`binding`).
+ * is the binding's own fault: the file that made this start, why, and its fix (`binding`). Any
+ * other refusal records what failed as its `problem`. Never both: each says the same `detail`.
  */
 function handoffRefusal(candidate: OnBinding, reason: StartRefusalReason, detail: string) {
   return {
     workflow: candidate.binding.launch.workflowName,
     reason,
-    ...(reason === 'inputs_unmapped' ? { binding: bindingReport(candidate, detail) } : {}),
+    ...(reason === 'inputs_unmapped'
+      ? { binding: bindingReport(candidate, detail) }
+      : { problem: storedProblem(detail) }),
   };
 }
 

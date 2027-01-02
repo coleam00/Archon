@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   evaluatedBindingRefusal,
   maskedAcceptance,
@@ -343,6 +344,9 @@ async function startProjects(
       getLog().warn(
         { err, cwd, receiptId: receipt.id, bindingId },
         'start_receipt.project_unresolved'
+      );
+      tellOperator(
+        `The project at ${cwd} could not be resolved, so its start is recorded without one: ${(err as Error).message}`
       );
     }
   }

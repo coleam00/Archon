@@ -19,7 +19,6 @@ import {
 import { sameRepo, type ForgeSubjectRef, type PrRef } from './identity';
 import type { DispatchHosts } from './discovery';
 import { normalizeHost } from './plugin-config';
-import { httpsDefaultPortRemoteHost } from './remote-url';
 
 type ForgeOp = ForgeRequest['op'];
 type OpRequest<Op extends ForgeOp> = Extract<ForgeRequest, { op: Op }>;
@@ -74,22 +73,9 @@ function newerAttempt(observed: SelectedCheck, selected: SelectedCheck): boolean
   );
 }
 
-function matchesResolvedHost(
-  request: ForgeRequest,
-  observed: string,
-  hosts: DispatchHosts
-): boolean {
+function matchesResolvedHost(observed: string, hosts: DispatchHosts): boolean {
   const answer = normalizeHost(observed);
-  if (answer === hosts.repository) return true;
-  // Released resolvers normalize HTTPS :443 through WHATWG URL.host. An alias's answer is its
-  // canonical host, which no default-port normalization of the remote's authority produces.
-  return !hosts.aliased && answer === httpsDefaultPortHost(request);
-}
-
-/** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
-function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
-  if (request.op !== 'resolve' || !request.remote) return undefined;
-  return httpsDefaultPortRemoteHost(request.remote);
+  return answer === hosts.repository || answer === hosts.normalized;
 }
 
 function matchesMergeEvidence(
@@ -260,6 +246,15 @@ function closeChange(request: OpRequest<'pr.close'>, value: OpValue<'pr.close'>)
   );
 }
 
+function matchesPush(request: OpRequest<'pr.push'>, value: OpValue<'pr.push'>): boolean {
+  return (
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.state === 'open' &&
+    value.pr.head_revision === request.commit
+  );
+}
+
 function matchesPrView(request: OpRequest<'pr.view'>, value: OpValue<'pr.view'>): boolean {
   const selector = request.selector;
   // Only a head selector may find nothing; an explicit number must resolve.
@@ -401,7 +396,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.kind === 'none' ||
     // A resolved issue or pull request URL is only an answer when it names the subject.
     ((request.web !== true || value.subject !== undefined) &&
-      matchesResolvedHost(request, value.repo.host, hosts) &&
+      matchesResolvedHost(value.repo.host, hosts) &&
       value.forge === metadata.forge &&
       value.plugin.name === metadata.name &&
       value.plugin.version === metadata.version),
@@ -513,6 +508,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
+  'pr.push': matchesPush,
   'pr.thread.reply': (request, value) =>
     sameTarget(value.target, request.ref) &&
     value.thread === request.thread &&

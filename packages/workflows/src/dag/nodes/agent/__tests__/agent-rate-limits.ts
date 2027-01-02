@@ -37,7 +37,11 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'rate-reset-run',
         expect.objectContaining({ kind: 'quota', nodeId: 'investigate', resumeAt: resetAt }),
-        { kind: 'started', stepName: 'investigate' }
+        {
+          kind: 'started',
+          stepName: 'investigate',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
     },
     testTimeout(10_000)
@@ -219,7 +223,11 @@ export function registerRateLimitTests(fixture: ReturnType<typeof setupCreditExh
       expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
         'mixed-reset-group',
         expect.objectContaining({ resumeAt: new Date(now + 12 * 60_000).toISOString() }),
-        { kind: 'started', stepName: 'refine' }
+        {
+          kind: 'started',
+          stepName: 'refine',
+          limit: { provider: 'claude', limit_class: 'rate_limited' },
+        }
       );
     } finally {
       Date.now = realNow;

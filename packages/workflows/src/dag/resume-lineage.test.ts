@@ -195,7 +195,7 @@ describe('resolveResumeLineage', () => {
     return makeTestResolvedNode({
       id,
       depends_on,
-      loop_group: { max_iterations: 2, until_bash: 'true', nodes: body },
+      loop: { max_iterations: 2, until_bash: 'true', nodes: body },
     });
   }
 
@@ -209,7 +209,7 @@ describe('resolveResumeLineage', () => {
         [
           {
             id: 'inner',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'true',
               nodes: [{ id: 'owner', prompt: 'o', context: { resume: 'source' } }],

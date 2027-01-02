@@ -4,6 +4,7 @@
  * columns must be added via ALTER TABLE for databases created before the columns
  * were added to createSchema().
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
@@ -13,13 +14,6 @@ import { addSettledEnds } from './settled-ends-columns';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
-
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('db.sqlite');
-  return cachedLog;
-}
 
 /**
  * One upgrade step. A `tolerated` step logs its failure and lets the database open,
@@ -60,7 +54,8 @@ export function migrateColumns(
       migration.apply(db, resourceSlotHoldersTable);
     } catch (e: unknown) {
       if (isSqliteBusy(e)) throw e;
-      getLog().warn({ err: e as Error }, migration.failureEvent);
+      createLogger('db.sqlite').warn({ err: e as Error }, migration.failureEvent);
+      tellOperator(`The database could not be brought up to date in full: ${(e as Error).message}`);
       allApplied = false;
     }
   }
@@ -673,11 +668,12 @@ function addReceiptBindingColumns(db: Database): void {
     'replaced_by',
     'start_id',
     'codebase_id',
+    'preparation_retry_at',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
-  // Set by the refusal's write, with the runs and item ends it saw; see migrations/000_combined.sql.
-  for (const column of ['runs_seen_recorded', 'item_ends_seen'])
+  // How many preparations failed, and what the refusal's write saw; see migrations/000_combined.sql.
+  for (const column of ['preparation_attempts', 'runs_seen_recorded', 'item_ends_seen'])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} INTEGER`);
   // The starts withdrawn unprepared or refused; see migrations/000_combined.sql.

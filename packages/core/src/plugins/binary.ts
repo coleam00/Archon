@@ -36,15 +36,20 @@ import {
   providerVersionMismatchMessage,
 } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
-import type { ProviderPluginDescriptor } from '@archon/provider-contract/plugin';
+import {
+  PluginProtocolMismatchError,
+  type ProviderPluginDescriptor,
+} from '@archon/provider-contract/plugin';
 import {
   RESERVED_CHAT_PLATFORMS,
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
 import { maintainedDescriptors } from '@archon/providers';
+import { describePluginCheckFailure } from '@archon/paths/plugin-process';
 import { bunTarget } from '@archon/paths/release-asset';
 import type { PluginRef, ResolvedBinarySource } from './source';
 import { downloadVerifiedAsset, githubRelease } from './github-release';
+import { PluginCheckError } from '../inspect-plugin';
 import { inspectChatPlugin } from '../platforms/inspect-chat-plugin';
 import { changeInstalledFiles, mutationWorkPath } from './publish';
 import {
@@ -239,6 +244,24 @@ async function inspectStagedBinary(
 }
 
 /**
+ * A failed check as the install reports it: by the plugin's name, because the staged file the
+ * check names is removed. Any other refusal keeps its text.
+ */
+function installRefusal(name: string, error: unknown): unknown {
+  if (error instanceof PluginCheckError) {
+    return new Error(
+      `Plugin ${name} ${describePluginCheckFailure(error.failure)}. Nothing was installed.`
+    );
+  }
+  if (error instanceof PluginProtocolMismatchError) {
+    return new Error(
+      `Plugin ${name}: ${error.detail}. Nothing was installed. Choose a release of the plugin that speaks protocol ${error.hostProtocol}, or update Archon if the plugin is newer.`
+    );
+  }
+  return error;
+}
+
+/**
  * Installs what `acquire` gives; returns what it did, a line each. Call it under the plugin
  * mutation lock, which owns the folder the files are staged in.
  */
@@ -253,7 +276,8 @@ export async function installBinaryPlugin(
   expectedChatDescriptor?: ChatPluginDescriptor
 ): Promise<string[]> {
   const { tag, commit, manifest } = source;
-  assertCompatible(`${ref.id}@${tag}`, manifest, env.archonVersion);
+  const name = `${ref.id}@${tag}`;
+  assertCompatible(name, manifest, env.archonVersion);
   const platform = env.platform ?? process.platform;
   // The executable first, then the manifest's companion files.
   const files = pluginInstalledFiles(manifest, platform);
@@ -288,7 +312,9 @@ export async function installBinaryPlugin(
     receipts,
     ref.id,
     env.archonVersion
-  );
+  ).catch((error: unknown) => {
+    throw installRefusal(name, error);
+  });
   if (expectedChatDescriptor && !isDeepStrictEqual(descriptor, expectedChatDescriptor)) {
     throw new Error(`Chat plugin ${ref.id}: initialized descriptor does not match image receipt`);
   }

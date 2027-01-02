@@ -13,6 +13,7 @@
  * (`recordRefusalFacts`), and the refusal stands, whatever else goes on there, until it is retried,
  * withdrawn or replaced, or an operator ends the item after it.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import {
   storedBindingRefusalSchema,
@@ -324,6 +325,9 @@ async function storedRefusedStart(
     getLog().warn(
       { receiptId: row.receipt_id, bindingId: row.binding_id },
       'refused_start.refusal_unreadable'
+    );
+    tellOperator(
+      `A refused start could not be read and is left out: receipt ${String(row.receipt_id)}, binding ${String(row.binding_id)}.`
     );
     return null;
   }

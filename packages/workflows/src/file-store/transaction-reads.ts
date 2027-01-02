@@ -37,7 +37,7 @@ type TransactionReads = Pick<
   | 'listEventsForRuns'
   | 'listUsageHistories'
   | 'listMetricRecords'
-  | 'listAttentionWaitStarts'
+  | 'listWaitStarts'
   | 'listWorkflowNoticeRows'
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
@@ -202,20 +202,23 @@ export function createTransactionReads(
     listEventsForRuns: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
     // File-store event data is always a parsed object, so the general read returns it as stored.
     listUsageHistories: async (ids, types) => new Map(ids.map(id => [id, listEvents(id, types)])),
-    listAttentionWaitStarts: async () =>
+    listWaitStarts: async ({ kind, codebaseId }) =>
       events
-        .filter(
-          event =>
-            event.event_type === 'wait_started' &&
-            event.data.kind === 'attention' &&
-            runs.has(event.workflow_run_id)
-        )
+        .filter(event => event.event_type === 'wait_started' && event.data.kind === kind)
         .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-        .map(event => ({
-          runId: event.workflow_run_id,
-          startedAt: event.created_at,
-          data: structuredClone(event.data),
-        })),
+        .flatMap(event => {
+          const run = runs.get(event.workflow_run_id);
+          if (!run || (codebaseId !== undefined && run.codebase_id !== codebaseId)) return [];
+          return [
+            {
+              runId: run.id,
+              workflowName: run.workflow_name,
+              codebaseId: run.codebase_id,
+              startedAt: event.created_at,
+              data: structuredClone(event.data),
+            },
+          ];
+        }),
     listWorkflowNoticeRows: async () =>
       events
         .filter(event => event.event_type === 'workflow_notice' && runs.has(event.workflow_run_id))

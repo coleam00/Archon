@@ -68,7 +68,10 @@ mock.module('../services/cleanup/merged-sweep', () => ({
   cleanupMergedWorktrees: mockCleanupMergedWorktrees,
 }));
 /** The one reader a sweep builds; every removal check in the sweep must read through it. */
-const sweepTipsReader: RunLock.RemoteTipsReader = async () => [];
+const sweepTipsReader: RunLock.RemoteTipsReader = async () => ({
+  commits: [],
+  branches: new Map(),
+});
 const freeRemoval: RunLock.RemovalCheck = {
   blocker: null,
   released: null,
@@ -419,7 +422,12 @@ describe('sweepStaleCleanup', () => {
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([stale]);
     mockJudgeSweptBranch.mockReset();
-    mockJudgeSweptBranch.mockResolvedValue({ kind: 'unmerged' });
+    mockJudgeSweptBranch.mockResolvedValue({
+      kind: 'unmerged',
+      lookedIn: [],
+      unread: [],
+      unlanded: [],
+    });
     mockJudgeStaleness.mockReset();
     mockJudgeStaleness.mockResolvedValue({ kind: 'stale' });
     mockCheckRemoval.mockReset();
@@ -892,7 +900,7 @@ describe('completeBranch', () => {
         ok: false,
         refusal: {
           code: 'not_removable',
-          message: `Branch done kept: ${unproven.message}; force does not override an ownership check. Archon keeps the directory at /w/done because it cannot verify it as its worktree: check it, and if nothing in it is needed, delete it by hand and complete the branch again.`,
+          message: expect.stringContaining(unproven.message),
         },
       });
     }

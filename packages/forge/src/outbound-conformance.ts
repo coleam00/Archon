@@ -20,7 +20,7 @@ import {
 
 /** A repository-addressed fixture names its own host as both the identity and the claim. */
 function repositoryHosts(host: string): DispatchHosts {
-  return { repository: host, selected: host, aliased: false };
+  return { repository: host, selected: host };
 }
 
 type ChecksReadRequest = Extract<ForgeRequest, { op: 'checks.state' | 'checks.commit' }>;

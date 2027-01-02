@@ -117,7 +117,7 @@ While a restart, a resume or a run that `--supersedes` the failed one waits or r
 
 ### Processes a run left running
 
-An agent can start a server or a watcher in its shell and leave it running. When a run ends, and about once a minute while a [waker](/guides/starts/#who-starts-the-work) runs, Archon looks for such processes. It never ends one by itself. Attention shows each with its process id, start time, command line and folder.
+An agent can start a server or a watcher in its shell and leave it running. On Windows everything an agent leaves running ends with its turn, except a run it started. On macOS and Linux it can stay. When a run ends there, and about once a minute while a [waker](/guides/starts/#who-starts-the-work) runs, Archon looks for such processes. It never ends one by itself. Attention shows each with its process id, start time, command line and folder.
 
 ```bash
 archon workflow end-processes --run <run-id>                  # all that attention lists for the run

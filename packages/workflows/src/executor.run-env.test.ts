@@ -471,12 +471,39 @@ describe('GitHub credentials', () => {
     expect(config?.providerCredentials).toEqual({
       claude: { env: { ANTHROPIC_API_KEY: 'provider-token' }, userCredentials: [] },
     });
-    const gitCredential = config?.envVars?.ARCHON_GIT_CREDENTIAL;
-    expect(gitCredential).toStartWith(`${makeRun().id}.`);
-    expect(config?.protectedCredentialValues).toEqual(['provider-token', gitCredential ?? '']);
+    expect(config?.protectedCredentialValues).toEqual(['provider-token']);
     expect(getUserGithubAuthor).toHaveBeenCalledTimes(1);
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
   });
+
+  it.each([
+    ['connected their account', 'user-token'],
+    ['has no usable token', undefined],
+  ])(
+    "gives no App git credential, nor the engine's, when the user %s",
+    async (_case, userToken) => {
+      const store = makeStore({ getCodebase: demoCodebase('https://github.com/acme/demo') });
+      await startWorkflow({
+        deps: {
+          ...makeDeps(store),
+          githubApp: () => ({
+            resolveInstallationToken: mock(async () => 'bot-token'),
+            installCliShim: () => '/archon/bin/gh-shim',
+            ...repositoryOnlyApp,
+          }),
+          isPerUserGitHubEnabled: () => true,
+          getUserGithubToken: mock(async () => userToken),
+        },
+        origin: asUser,
+        options: { codebaseId: 'codebase-1' },
+      });
+      // Empty rather than absent: a run's processes inherit what is absent.
+      expect(dagCall()?.config.envVars?.ARCHON_GIT_CREDENTIAL).toBe('');
+      expect(store.updateWorkflowRunMetadataIfRunning).toHaveBeenCalledWith(makeRun().id, {
+        git_credential_sha256: null,
+      });
+    }
+  );
 
   it("a connected user's run starts on their token while the App's token lookup fails", async () => {
     const resolveInstallationToken = mock(async (): Promise<string> => {

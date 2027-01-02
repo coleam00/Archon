@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import {
   nodeTemplateReferences,
   type ShellInputContext,
-  type TextSurface,
   type RequiredOutputRefContext,
 } from '../dag/references';
 import type { InvocationListings } from '../invocation-listings';
@@ -18,14 +17,13 @@ import type { InputScope, JsonValue } from '../output-ref';
 import type { NodeArtifactLoopFrame } from '../schemas/node-artifact';
 import type { RecordedTypedOutput } from '../typed-output-bindings';
 import { loadCommandPrompt } from '../load-command-prompt';
-import { substituteWorkflowVariables } from '../workflow-variables';
+import { substituteWorkflowVariables, type TextSurface } from '../workflow-variables';
 import { resolveNodeModelScope, type WorkflowModelScope } from '../node-model-resolution';
 import type { ResolvedAiProfile } from '../model-validation';
 import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../workflow-source';
 import {
   isAgentNode,
   isExecNode,
-  isLoopNode,
   type DagNode,
   type SessionCursor,
   type NodeOutput,
@@ -197,12 +195,16 @@ export async function loadDryRunCommand(
   return resolveIncludeOutputAliases(node, result.content);
 }
 
+/** `$DOCS_DIR`: in the workspace for code the dry run executes, else in the project. */
+export function dryRunDocsDir(ctx: DryRunContext, surface: TextSurface): string {
+  return join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
+}
+
 export function resolveText(
   text: string,
   ctx: DryRunContext,
   outputs: Map<string, NodeOutput>,
   surface: TextSurface = 'prompt',
-  loopPrevOutput = '',
   // The `$INPUTS` bag for this text — run-level inputs unless the node carries
   // node-local `with:` bindings, which merge OVER them (#2637; nearest wins,
   // matching the executor's command-prompt path).
@@ -214,17 +216,14 @@ export function resolveText(
     loopBodyScopes?: readonly LoopBodyScope[];
   }
 ): string {
-  const docsDir = join(ctx.execCode && surface !== 'prompt' ? ctx.execWorkspace : ctx.cwd, 'docs');
   return substituteWorkflowVariables(
     text,
     DRY_RUN_ID,
     ctx.userMessage,
     ctx.artifactsDir,
     'dry-run-base',
-    docsDir,
-    loopPrevOutput,
+    dryRunDocsDir(ctx, surface),
     {
-      shellSafe: surface !== 'prompt',
       stateDir: ctx.stateDir,
       typedArtifactsFile: executed?.listings.typedArtifactsFile ?? '',
       nodeOutcomesFile: executed?.listings.nodeOutcomesFile ?? '',
@@ -256,7 +255,7 @@ export function bindingShellContext(
     artifactsDir: ctx.artifactsDir,
     stateDir: ctx.stateDir,
     baseBranch: 'dry-run-base',
-    docsDir: join(ctx.execCode ? ctx.execWorkspace : ctx.cwd, 'docs'),
+    docsDir: dryRunDocsDir(ctx, 'shell'),
     nodeOutputs: outputs,
     loopBodyScopes: ctx.loopBodyScopes,
   };
@@ -272,7 +271,7 @@ export function bindingShellContext(
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
   const type = nodeTypeName(node);
-  if (type !== 'command' && type !== 'prompt' && type !== 'loop' && type !== 'loop_group') {
+  if (type !== 'command' && type !== 'prompt' && type !== 'loop_group') {
     return undefined;
   }
   const resolved = resolveNodeModelScope(node, ctx.scope, ctx.assistantModels, ctx.aiProfile);
@@ -365,8 +364,6 @@ export function firstOperationalFailure(
 
 /**
  * Trace reason for a missing stub that `trigger_rule: all_done` tolerated (#2869).
- * Shared by the single-node gate and by `simulateLoop`, which resolves its own stub
- * and so never reaches that gate (#2966).
  */
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
@@ -412,13 +409,11 @@ export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
 
 /**
  * Whether a run records a structured value for this node whenever it has one. The engine makes
- * the value of a wait, a child run or a group; an agent, a loop, a `bash` or a `script` node
+ * the value of a wait, a child run or a group; an agent, a `bash` or a `script` node
  * has one only by its `output_format`, also where an object stub gave the simulation one.
  */
 export function recordsStructuredOutput(node: DagNode): boolean {
-  return (
-    node.output_format !== undefined || !(isAgentNode(node) || isLoopNode(node) || isExecNode(node))
-  );
+  return node.output_format !== undefined || !(isAgentNode(node) || isExecNode(node));
 }
 
 /** Whether the dry run runs this node's own code, rather than reading a stub for it. */

@@ -68,6 +68,7 @@ export * from './pr-view-capabilities';
 export * from './repo-overview';
 export * from './repo-identity';
 export * from './commit-pull-requests';
+export * from './pr-push';
 export * from './checks';
 import {
   checkLogSchema,
@@ -372,6 +373,11 @@ export const forgeErrorSchema = z.object({
     'duplicate_host',
     'process_failed',
     'timeout',
+    // Why a pull request's head cannot take a `pr.push`.
+    'maintainer_edits_disabled',
+    'organization_fork',
+    'head_moved',
+    'head_branch_deleted',
   ]),
   message: z.string().min(1),
   status: z.number().int().optional(),
