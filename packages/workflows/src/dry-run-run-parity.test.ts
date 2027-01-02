@@ -194,7 +194,7 @@ describe('a loop ends in a dry run as it does in a run', () => {
     if (error !== undefined) expect(ending.error).toStartWith(error);
   });
 
-  test('reports a failing loop-group body before a slower failing sibling in both run and dry run', async () => {
+  test('reports a failing loop body before a slower failing sibling in both run and dry run', async () => {
     const workflow = makeTestWorkflow({
       name: 'parity-first-failed-loop-peer',
       nodes: [

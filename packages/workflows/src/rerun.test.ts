@@ -153,26 +153,30 @@ test('a refused request leaves the run as it was', async () => {
 
 test('a loop that runs again starts fresh: the unfinished steps of its body are forgotten', async () => {
   const nodeOf = (node: object) => workflowOf([node]).nodes[0];
-  const started = (path: string, node: DagNode, groups: string[]) => {
-    const loopPath = groups.map(groupId => ({ groupId, iteration: 1 }));
+  const started = (path: string, node: DagNode, loops: string[]) => {
+    const loopPath = loops.map(groupId => ({ groupId, iteration: 1 }));
     const invocation = newNodeInvocation(loopPath);
     return serializeNodeStateRecord(startNodeExecution({ runId: 'run', path, node, invocation }));
   };
-  const loop = { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'draft', prompt: 'Write' }] };
-  const write = nodeOf({ id: 'write', loop });
-  const group = nodeOf({
+  const settings = {
+    until_bash: 'true',
+    max_iterations: 2,
+    nodes: [{ id: 'draft', prompt: 'Write' }],
+  };
+  const write = nodeOf({ id: 'write', loop: settings });
+  const prep = nodeOf({
     id: 'prep',
-    loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'write', loop }] },
+    loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'write', loop: settings }] },
   });
   const rows = [
-    started('prep', group, []),
+    started('prep', prep, []),
     started('prep.write', write, ['prep']),
     // A step of the run's own graph whose id only looks like one of the body.
-    started('prep.note', nodeOf({ id: 'prep.note', loop }), []),
+    started('prep.note', nodeOf({ id: 'prep.note', loop: settings }), []),
     serializeNodeStateRecord({
       runId: 'run',
       path: 'prep',
-      node: describeExecutionNode(group),
+      node: describeExecutionNode(prep),
       cache: { action: 'invalidated', invalidatingDeps: [], requestedBy: 'operator' },
     }),
   ].map(row => ({ ...row, created_at: '2026-01-01T00:00:00.000Z' }));

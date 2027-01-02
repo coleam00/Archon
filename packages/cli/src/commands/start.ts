@@ -17,9 +17,10 @@ import { type NamedStart, startNamed } from '@archon/core/workflows/start-state'
 import { readStartUsageLimit } from '@archon/core/workflows/waiting-start-read';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import type {
-  StartBindingInspection,
-  StartReceiptInspection,
+import {
+  itemsLimitOf,
+  type StartBindingInspection,
+  type StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import { requestingRun } from '@archon/workflows/schemas/resource-start';
 import { CLIAdapter } from '../adapters/cli-adapter';
@@ -178,6 +179,10 @@ async function inspectedStart(store: Store, named: NamedStart) {
     requestedBy: requestingRun(receipt?.sourceActor ?? null),
     usageLimit:
       start.status === 'queued' ? await readStartUsageLimit(store, start.requestId) : null,
+    itemsLimit:
+      start.status === 'queued'
+        ? itemsLimitOf(await store.listItemsLimitedStarts(), start.requestId)
+        : null,
     run:
       runId === null
         ? null

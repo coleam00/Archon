@@ -1,7 +1,7 @@
-import { nodeInvocationKey, readNodeRecordEvent } from '../node-record-reader';
-import type { SerializedNodeData } from '../node-record-serialization';
-import type { LoopCheckpoint } from '../schemas/node-execution';
-import type { RunLayersContext } from './run-context';
+import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import type { SerializedNodeData } from '../../../node-record-serialization';
+import type { LoopCheckpoint } from '../../../schemas/node-execution';
+import type { RunLayersContext } from '../../run-context';
 
 /** Where a paused loop goes on, and the record it was suspended with. */
 export interface SavedLoopCheckpoint extends LoopCheckpoint {
@@ -14,10 +14,10 @@ export interface SavedLoopCheckpoint extends LoopCheckpoint {
  * checkpoint cannot be read fails: starting over would run finished rounds again.
  */
 export async function readLoopCheckpoint(
-  ctx: Pick<RunLayersContext, 'deps' | 'workflowRun' | 'unfinishedInvocations' | 'loopGroupPath'>,
+  ctx: Pick<RunLayersContext, 'deps' | 'workflowRun' | 'unfinishedInvocations' | 'loopPath'>,
   stepName: string
 ): Promise<SavedLoopCheckpoint | undefined> {
-  const suspended = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopGroupPath));
+  const suspended = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopPath));
   if (suspended?.lifecycle.status !== 'suspended' || suspended.lifecycle.point !== 'iteration')
     return undefined;
   const runId = ctx.workflowRun.id;

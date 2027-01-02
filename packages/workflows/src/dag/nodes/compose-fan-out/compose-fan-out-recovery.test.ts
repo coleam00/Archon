@@ -1103,13 +1103,13 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       expect(fanOutput(store)).toEqual([['x', 'y']]);
     });
 
-    it('runs again inside a loop_group', async () => {
+    it('runs again inside a loop', async () => {
       await twoSteps();
       const nodes: DagNode[] = [
         {
           id: 'grp',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: true,
@@ -1314,10 +1314,10 @@ nodes:
   });
 
   describe('an instance whose step failed once', () => {
-    const inLoopGroup = (node: DagNode): DagNode => ({
+    const inLoop = (node: DagNode): DagNode => ({
       id: 'grp',
       kind: 'loop_group',
-      loop_group: {
+      loop: {
         until_bash: 'exit 0',
         max_iterations: 1,
         fresh_context: true,
@@ -1335,7 +1335,7 @@ nodes:
 
     it.each([
       ['at the top level', (node: DagNode) => node],
-      ['inside a loop_group', inLoopGroup],
+      ['inside a loop', inLoop],
     ])('reads the same declared fields as an uninterrupted run, %s', async (_where, place) => {
       await writeBlock(
         `
@@ -1438,7 +1438,7 @@ nodes:
     });
   });
 
-  it('does not reuse a composed child workflow from an earlier loop_group iteration', async () => {
+  it('does not reuse a composed child workflow from an earlier loop iteration', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1488,7 +1488,7 @@ nodes:
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash:
                   'n=$(cat .compose-child-loop 2>/dev/null || echo 0); ' +
                   'n=$((n + 1)); echo "$n" > .compose-child-loop; test "$n" -eq 2',
@@ -1750,7 +1750,7 @@ nodes:
     await writeBlock(
       [
         'name: compose-blk',
-        'description: loop group block',
+        'description: loop block',
         'mutates_checkout: false',
         'nodes:',
         '  - id: group',
@@ -1919,10 +1919,10 @@ nodes:
     ).toBe(false);
   });
 
-  it('does not resume-skip instances inside a loop_group from another iteration’s rows', async () => {
+  it('does not resume-skip instances inside a loop from another iteration’s rows', async () => {
     // Rows outside the engine-owned scope must not satisfy
     // iteration N's identity lookup: the whole-run snapshot has no iteration filter, so
-    // the instance prefix carries the group + iteration disambiguator.
+    // the instance prefix carries the loop + iteration disambiguator.
     await writeBlock(
       [
         'name: compose-blk',
@@ -1963,7 +1963,7 @@ nodes:
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash:
                   'n=$(cat .compose-loop-iteration 2>/dev/null || echo 0); ' +
                   'n=$((n + 1)); echo "$n" > .compose-loop-iteration; test "$n" -eq 2',

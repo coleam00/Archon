@@ -24,6 +24,7 @@ import {
 } from '@archon/workflows/failed-run-way-on';
 import { launchError } from '@archon/workflows/run-failure-reason';
 import { readWindowItemOfRun } from '@archon/workflows/item-read';
+import { messagesLeftByRunEnd } from '@archon/workflows/operator-message';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { FailedResumeRefusal, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -418,6 +419,7 @@ export function registerWorkflowRunReadRoutes(
         .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
         .map(adopter => adopter.id);
       const owner = await observeRunOwner(store, run);
+      const leftByRunEnd = messagesLeftByRunEnd(run, events);
       return c.json({
         run: {
           ...toApiWorkflowRun(await withLoadRefusal(run)),
@@ -457,7 +459,7 @@ export function registerWorkflowRunReadRoutes(
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },
-        events: events.map(toApiWorkflowEvent),
+        events: events.map(event => toApiWorkflowEvent(event, leftByRunEnd)),
       });
     } catch (error) {
       getLog().error({ err: error }, 'get_workflow_run_failed');

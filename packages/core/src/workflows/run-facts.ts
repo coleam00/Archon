@@ -20,7 +20,7 @@ import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import { type SubRun, subRunsOf } from '@archon/workflows/sub-runs';
-import { attentionQueueSource } from '../operations/attention-queue';
+import { attentionQueueSource, recordsRefusal } from '../operations/attention-queue';
 import type { WorkflowHostRecordsReader } from './host-store';
 
 /** Every run that adopted or replaced `run`, in any project, newest first. */
@@ -74,8 +74,8 @@ export async function readRequestingRun(
 /**
  * What `run` records about the starts its end caused that were refused. A completed run's is its
  * stop as stored. A failed run's is what attention still tells of them: its stop as attention reads
- * it now (`listStoppedItemRuns`), without the refusals later work answered, and the refused starts
- * attention lists by themselves (`refusedStarts`). A refusal is on one of the two, never on both.
+ * it now (`listStoppedItemRuns`), without the refusals that were answered, and the other refused
+ * starts attention lists (`refusedStarts`). One the stop records is there alone (`recordsRefusal`).
  */
 export async function readRefusalsOf(
   store: Pick<
@@ -90,11 +90,12 @@ export async function readRefusalsOf(
     throw new Error(`The stop of run ${run.id} does not read: ${stopped.reason}`);
   const item = await store.getItem(run.item_id);
   const listed = item === null ? [] : await refusedStartItems(store, item.key);
+  const stop = (stopped && readItemStopped(stopped.metadata)) ?? {};
   return {
-    ...(stopped && readItemStopped(stopped.metadata)),
+    ...stop,
     refusedStarts: listed
       .map(({ start }) => start)
-      .filter(start => start.causedBy?.runId === run.id),
+      .filter(start => start.causedBy?.runId === run.id && !recordsRefusal(stop, start)),
   };
 }
 

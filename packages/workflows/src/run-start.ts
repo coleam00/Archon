@@ -10,7 +10,7 @@ import { sendCriticalMessage, type SendMessageContext } from './platform-message
 import type { RunDispatch } from './run-dispatch';
 import {
   isExecNode,
-  isLoopGroupNode,
+  isLoopNode,
   runMayPersistSessions,
   type ResolvedWorkflow,
   type WorkflowRun,
@@ -114,7 +114,7 @@ function captureRunTelemetry(
     provider: dispatch.prepared.scope.provider,
     model: dispatch.prepared.scope.model,
     nodeCount: telemetryNodes.length,
-    usesLoopGroup: telemetryNodes.some(isLoopGroupNode),
+    usesLoop: telemetryNodes.some(isLoopNode),
     usesScript: telemetryNodes.some(n => isExecNode(n) && n.runtime !== 'sh'),
     usesBash: telemetryNodes.some(n => isExecNode(n) && n.runtime === 'sh'),
     usesOutputFormat: telemetryNodes.some(n => n.output_format !== undefined),
@@ -122,7 +122,7 @@ function captureRunTelemetry(
     usesPersistSession: runMayPersistSessions(workflow),
     usesMcp: telemetryNodes.some(n => n.mcp !== undefined),
     usesSkills: telemetryNodes.some(n => n.skills !== undefined),
-    usesFreshContext: telemetryNodes.some(n => isLoopGroupNode(n) && n.loop_group.fresh_context),
+    usesFreshContext: telemetryNodes.some(n => isLoopNode(n) && n.loop.fresh_context),
     usedIsolation: opts.isolationContext !== undefined,
     isResume: dispatch.isContinuation,
     ...workflowTelemetryShape(deps.providers, workflow, runSource),

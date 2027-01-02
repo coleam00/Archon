@@ -20,7 +20,7 @@ const archonHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
 );
 
-describe('gh shim activation', () => {
+describe('GitHub App token refresh', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
     previousPort = process.env[GIT_CREDENTIAL_PORT_ENV];
@@ -56,36 +56,33 @@ describe('gh shim activation', () => {
     } satisfies Parameters<typeof resolveWorkflowGithubEnvironment>[0];
   }
 
-  it.skipIf(process.platform === 'win32')(
-    'puts the shim first on PATH when a credential source port is set',
-    async () => {
-      process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
-      const deps = githubDeps();
-      const environment = await resolveWorkflowGithubEnvironment(
-        deps,
-        'codebase-1',
-        undefined,
-        {
-          envVars: { PATH: '/run/bin' },
-        },
-        { unselectedGitHubGit: 'inherit' }
-      );
-      expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: archonHelper,
-        GH_TOKEN: 'ghs_dispatch',
-        GITHUB_TOKEN: 'ghs_dispatch',
-        PATH: `/archon/bin/gh-shim${delimiter}/run/bin`,
-        [GIT_CREDENTIAL_PORT_ENV]: '3090',
-        ARCHON_GITHUB_APP_REPO: 'acme/demo',
-        ARCHON_GITHUB_APP_URL: 'https://github.com',
-      });
-      expect(environment.protectedEnvKeys).toEqual([
-        'GH_TOKEN',
-        'GITHUB_TOKEN',
-        'GIT_CONFIG_PARAMETERS',
-      ]);
-    }
-  );
+  it('gives a run what a fresh token is asked with, and off Windows the shim first on PATH', async () => {
+    process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
+    const deps = githubDeps();
+    const environment = await resolveWorkflowGithubEnvironment(
+      deps,
+      'codebase-1',
+      undefined,
+      {
+        envVars: { PATH: '/run/bin' },
+      },
+      { unselectedGitHubGit: 'inherit' }
+    );
+    expect(environment.envVars).toEqual({
+      GIT_CONFIG_PARAMETERS: archonHelper,
+      GH_TOKEN: 'ghs_dispatch',
+      GITHUB_TOKEN: 'ghs_dispatch',
+      PATH: process.platform === 'win32' ? '/run/bin' : `/archon/bin/gh-shim${delimiter}/run/bin`,
+      [GIT_CREDENTIAL_PORT_ENV]: '3090',
+      ARCHON_GITHUB_APP_REPO: 'acme/demo',
+      ARCHON_GITHUB_APP_URL: 'https://github.com',
+    });
+    expect(environment.protectedEnvKeys).toEqual([
+      'GH_TOKEN',
+      'GITHUB_TOKEN',
+      'GIT_CONFIG_PARAMETERS',
+    ]);
+  });
 
   it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
     process.env[GIT_CREDENTIAL_PORT_ENV] = '3090';
@@ -126,23 +123,20 @@ describe('gh shim activation', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')(
-    'fails the run, naming why, when this process serves no credential source',
-    async () => {
-      delete process.env[GIT_CREDENTIAL_PORT_ENV];
-      const deps = githubDeps();
-      await expect(
-        resolveWorkflowGithubEnvironment(
-          deps,
-          'codebase-1',
-          undefined,
-          {},
-          { unselectedGitHubGit: 'inherit' }
-        )
-      ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
-      expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
-    }
-  );
+  it('fails the run, naming why, when this process serves no credential source', async () => {
+    delete process.env[GIT_CREDENTIAL_PORT_ENV];
+    const deps = githubDeps();
+    await expect(
+      resolveWorkflowGithubEnvironment(
+        deps,
+        'codebase-1',
+        undefined,
+        {},
+        { unselectedGitHubGit: 'inherit' }
+      )
+    ).rejects.toThrow('serves no git credential source (ARCHON_GIT_CREDENTIAL_PORT is unset)');
+    expect(deps.githubApp().installCliShim).not.toHaveBeenCalled();
+  });
 
   for (const [name, token, expected] of [
     ['a per-user token', 'gho_user', 'gho_user'],

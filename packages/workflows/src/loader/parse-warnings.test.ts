@@ -11,8 +11,8 @@ import { describe, it, expect } from 'bun:test';
 
 /**
  * Most warnings are raised by `parseWorkflow` and are asserted on its result. The
- * loop_group sink-shape warnings (#2756) are raised only by discovery, on the
- * EXPANDED graph, so a fixture containing a `loop_group` asserts its warnings through
+ * loop sink-shape warnings (#2756) are raised only by discovery, on the
+ * EXPANDED graph, so a fixture containing a loop asserts its warnings through
  * `discoveredWarnings`: a parse-only assertion that no warning fires would pass while
  * discovery added one.
  */
@@ -361,7 +361,7 @@ describe('unknown key warnings (#2213)', () => {
       expect(pw[0]).toContain("unknown key 'contxt'");
     });
 
-    it('should warn on an unknown key inside the loop_group control block', async () => {
+    it('should warn on an unknown key inside the loop control block', async () => {
       const pw = await discoveredWarnings([
         'nodes:',
         '  - id: refine',
@@ -427,7 +427,7 @@ describe('unknown key warnings (#2213)', () => {
   });
 });
 
-describe('loop_group pause-sink warnings (#2707, #4043)', () => {
+describe('loop pause-sink warnings (#2707, #4043)', () => {
   const root = useTempWorkflowRoot();
 
   const discoveredWarnings = async (yaml: string): Promise<string[]> => {
@@ -437,10 +437,10 @@ describe('loop_group pause-sink warnings (#2707, #4043)', () => {
     return [...(result.workflows[0].parseWarnings ?? [])];
   };
 
-  it('should accept an attention-terminated loop_group whose completion reads the answer, with no warning', async () => {
+  it('should accept an attention-terminated loop whose completion reads the answer, with no warning', async () => {
     expect(
       await discoveredWarnings(`
-name: loop-group-attention-terminal
+name: loop-attention-terminal
 description: An attention wait as the body's sole terminal sink, completion reading its decision
 nodes:
   - id: grp
@@ -462,7 +462,7 @@ nodes:
   it('does not ask until_bash to read a terminal pause that its own when: can skip', async () => {
     expect(
       await discoveredWarnings(`
-name: loop-group-conditional-attention
+name: loop-conditional-attention
 description: Ask only when blocked
 nodes:
   - id: grp
@@ -481,10 +481,10 @@ nodes:
     ).toEqual([]);
   });
 
-  it("warns when until_bash does not reference the loop_group's terminal attention wait", async () => {
+  it("warns when until_bash does not reference the loop's terminal attention wait", async () => {
     const pw = (
       await discoveredWarnings(`
-name: loop-group-pause-completion-not-referenced
+name: loop-pause-completion-not-referenced
 description: A pause-terminated body whose completion channel ignores the answer
 nodes:
   - id: grp
@@ -506,7 +506,7 @@ nodes:
   });
 });
 
-describe('loop_group sinks and the attention wait migration', () => {
+describe('loop sinks and the attention wait migration', () => {
   const root = useTempWorkflowRoot();
 
   const discoveredWarnings = async (lines: string[]): Promise<string[]> => {
@@ -516,7 +516,7 @@ describe('loop_group sinks and the attention wait migration', () => {
   };
 
   it("a rework that repeats reads $LOOP_PREV, keeping the wait as the body's sink", async () => {
-    const groupLines = (bodyLines: string[]): string[] => [
+    const loopLines = (bodyLines: string[]): string[] => [
       'nodes:',
       '  - id: grp',
       '    loop:',
@@ -527,7 +527,7 @@ describe('loop_group sinks and the attention wait migration', () => {
     ];
     expect(
       await discoveredWarnings(
-        groupLines([
+        loopLines([
           '        - id: rework',
           '          prompt: "Revise. Feedback, if any: $LOOP_PREV.review.output.text"',
           '        - id: review',
@@ -541,7 +541,7 @@ describe('loop_group sinks and the attention wait migration', () => {
     expect(
       parseError(
         workflowLines(
-          groupLines([
+          loopLines([
             '        - id: review',
             '          wait: { attention: ok?, form: approval }',
             '        - id: rework',
@@ -575,7 +575,7 @@ describe('loop_group sinks and the attention wait migration', () => {
 
   /**
    * The sink-shape checks judge the EXPANDED graph (#2756). An `include:` is a
-   * legal loop_group body entry, so the shape these checks exist to catch can
+   * legal loop body entry, so the shape these checks exist to catch can
    * arrive through composition — and pre-expansion there is nothing but an
    * unresolved include id to look at.
    */
@@ -591,7 +591,7 @@ describe('loop_group sinks and the attention wait migration', () => {
       expect(found).toBeDefined();
       return [...(found?.parseWarnings ?? [])];
     };
-    /** A parent whose loop_group body ends in `review`, an include of `target`. */
+    /** A parent whose loop body ends in `review`, an include of `target`. */
     const parentIncluding = (target: string, untilBash = '"exit 0"'): string[] => [
       'name: parent',
       'description: composes a block as the loop sink',
@@ -642,7 +642,7 @@ describe('loop_group sinks and the attention wait migration', () => {
       );
     });
 
-    it("accepts a composed wait sink whose decision the group's until_bash reads", async () => {
+    it("accepts a composed wait sink whose decision the loop's until_bash reads", async () => {
       // The wait is the expanded body's sole terminal sink and 'until_bash' reaches it
       // through the include alias, which expansion rewrites to the namespaced id — the
       // completion-reference half of the #2707 step 3 check has to see it rewritten.

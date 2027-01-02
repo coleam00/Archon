@@ -1,11 +1,11 @@
 import type { AuthoredNode } from './schemas';
-import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isAgentNode, isIncludeDirective, isLoopNode } from './schemas';
 import { readComposedFanOutBody } from './compiled-command';
 
 /** One command node's use of a command file: where it is, and the name. */
 export interface CommandFileUse {
   /**
-   * The node's id, or for a node inside a loop group or a composed fan-out body, its path
+   * The node's id, or for a node inside a loop or a composed fan-out body, its path
    * from the top level with ids joined by `/`. A block reached through two wrappers is
    * named once under each, such as `a__fan/fan__ask` and `b__fan/fan__ask`.
    */
@@ -21,7 +21,7 @@ export interface CommandFileUse {
 }
 
 /**
- * Every command-file use in a node list, loop_group bodies and composed fan-out bodies
+ * Every command-file use in a node list, loop bodies and composed fan-out bodies
  * included. Include directives are skipped: their commands are read once they expand.
  */
 export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[] {
@@ -37,8 +37,8 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
         inFanOutBody,
       });
     }
-    if (isLoopGroupNode(node)) {
-      for (const child of node.loop_group.nodes) visit(child, `${nodeId}/`, inFanOutBody);
+    if (isLoopNode(node)) {
+      for (const child of node.loop.nodes) visit(child, `${nodeId}/`, inFanOutBody);
     }
     for (const child of readComposedFanOutBody(node) ?? []) visit(child, `${nodeId}/`, true);
   };

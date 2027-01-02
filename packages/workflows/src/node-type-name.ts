@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { WORKFLOW_NODE_TYPES, type WorkflowNodeType } from '@archon/paths/telemetry-events';
 import { z } from 'zod';
 import type { NodeDescriptor } from './schemas/node-execution';
@@ -8,8 +9,9 @@ import type { NodeDescriptor } from './schemas/node-execution';
  */
 export const workflowNodeKindSchema = z.enum(WORKFLOW_NODE_TYPES).meta({ id: 'WorkflowNodeKind' });
 
-/** The word an author writes for a stored node type: a `loop_group` is a `loop:` in the YAML. */
-export const authoredNodeWord = (type: string): string => (type === 'loop_group' ? 'loop' : type);
+/** The word an author writes for a stored node type: {@link STORED_LOOP_KIND} is a `loop:` in the YAML. */
+export const authoredNodeWord = (type: string): string =>
+  type === STORED_LOOP_KIND ? 'loop' : type;
 
 /**
  * The one classifier from node kind to node type name, for telemetry, the dry-run trace
@@ -25,8 +27,8 @@ export function nodeTypeName(node: NodeDescriptor): WorkflowNodeType {
       return node.runtime === 'sh' ? 'bash' : 'script';
     case 'loop':
       return 'loop';
-    case 'loop_group':
-      return 'loop_group';
+    case STORED_LOOP_KIND:
+      return STORED_LOOP_KIND;
     case 'gate':
       return 'approval';
     case 'wait':

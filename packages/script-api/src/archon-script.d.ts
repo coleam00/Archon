@@ -2963,6 +2963,16 @@ declare module 'archon:script' {
             readonly workflowName: string | null;
             readonly rank: 'priority' | 'underway' | 'new';
           }>;
+          readonly items: {
+            readonly limit: number;
+            readonly inWork: ReadonlyArray<{
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+              readonly runId: string;
+            }>;
+          } | null;
         };
         readonly ahead: {
           readonly runId: string;
@@ -3149,6 +3159,10 @@ declare module 'archon:script' {
         };
       } | null;
       readonly waitsForRunLimit: boolean;
+      readonly waitsForItemsLimit: {
+        readonly limit: number;
+        readonly inWork: number;
+      } | null;
       readonly movesItem: boolean;
     }>;
     readonly skipped: ReadonlyArray<{
@@ -3819,7 +3833,7 @@ declare module 'archon:script' {
         readonly restartOf?: string;
         readonly timer?: boolean;
         readonly standsAlone?: boolean;
-        readonly laterRun?: string;
+        readonly withdrawable?: boolean;
         readonly retryable: boolean;
       }>;
       readonly cause?: string;
@@ -3974,7 +3988,7 @@ declare module 'archon:script' {
         readonly restartOf?: string;
         readonly timer?: boolean;
         readonly standsAlone?: boolean;
-        readonly laterRun?: string;
+        readonly withdrawable?: boolean;
         readonly retryable: boolean;
       };
       readonly messages?: {
@@ -4867,6 +4881,16 @@ declare module 'archon:script' {
               readonly workflowName: string | null;
               readonly rank: 'priority' | 'underway' | 'new';
             }>;
+            readonly items: {
+              readonly limit: number;
+              readonly inWork: ReadonlyArray<{
+                readonly id: string;
+                readonly projectKey: string;
+                readonly key: string;
+                readonly title?: string | null;
+                readonly runId: string;
+              }>;
+            } | null;
           };
           readonly ahead: {
             readonly runId: string;
@@ -5053,6 +5077,10 @@ declare module 'archon:script' {
           };
         } | null;
         readonly waitsForRunLimit: boolean;
+        readonly waitsForItemsLimit: {
+          readonly limit: number;
+          readonly inWork: number;
+        } | null;
         readonly movesItem: boolean;
       }>;
       readonly skipped: ReadonlyArray<{
@@ -5723,7 +5751,7 @@ declare module 'archon:script' {
           readonly restartOf?: string;
           readonly timer?: boolean;
           readonly standsAlone?: boolean;
-          readonly laterRun?: string;
+          readonly withdrawable?: boolean;
           readonly retryable: boolean;
         }>;
         readonly cause?: string;
@@ -5878,7 +5906,7 @@ declare module 'archon:script' {
           readonly restartOf?: string;
           readonly timer?: boolean;
           readonly standsAlone?: boolean;
-          readonly laterRun?: string;
+          readonly withdrawable?: boolean;
           readonly retryable: boolean;
         };
         readonly messages?: {

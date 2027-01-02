@@ -40,6 +40,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
 | Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. The reason names what failed. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
 | Pending, prepared again at a time | Its preparation failed without a known reason. The start says what failed, and when it is prepared again | Nothing: [Archon tries it again](#a-start-whose-preparation-failed) |
+| Queued for the items limit | As many items are in work on its resource as it allows | It can start once the number in work is below the limit: items end, or come to rest. `archon capacity list` [names them](/reference/capacity/#limit-the-items-in-work) |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
@@ -80,7 +81,9 @@ A [message that did not fit its event binding](/guides/event-sources/#when-a-mes
 ### What replaces a refused start
 
 - A start that an event of a source made, such as a GitHub label or a webhook: nothing. Later work cannot read the event, so the start stays in attention until you retry or [withdraw it](#withdraw-a-start).
-- Any other start on an item: a run that starts or resumes there later. A start with the same cause does not count, and neither does a run of a workflow with `observes: true`.
+- Any other start on an item: a later run of the same workflow there, or one that resumes. Other work on the item does not replace it, so a missing step stays in attention while the item goes on, and after it merged. A run with the same cause does not count.
+- A start on an item that a run's end, its failure or its settled asks made: also the next start of its rule on that item.
+- A restart of a failed run: also [what closes the failure](/getting-started/operate/#when-a-failure-on-an-item-closes), such as a later step that completes, or the item's merge. The state is then `withdrawn`.
 - A [timer's start](/guides/triggers/#what-a-timer-needs): the next start of its rule on the same item, or on no item. A timer refused on every tick is one entry in attention, its newest.
 - Any other start on no item: nothing. Each start stays in attention until you retry or withdraw it.
 
@@ -94,9 +97,7 @@ archon start withdraw --start <start-id>
 
 This drops a start that has no run yet. `workflow cancel` refuses such a start, because there is no run to cancel.
 
-It also takes a refused start off attention when that start stops no item. One that stops its item is refused with `stops_item`, also while the project's folder is gone: retry it, or end the item with `archon item end`, which hides the start until work opens the item.
-
-A refused start that an event made stays after later runs on its item, for example when you started the right workflow by hand. Once there is such a run, you can withdraw the start.
+It also takes a refused start off attention. Only a start that is the newest thing on a quiet item is refused, with `stops_item`, also while the project's folder is gone: without it, nothing would show that the item stands still. Retry it, or end the item with `archon item end`, which hides the start until work opens the item. Once a later step has started there, or while a run or a question is open, or after the item merged or ended, you can withdraw the start.
 
 With `--same-fault`, it closes a whole entry of [messages that did not fit their binding](/guides/event-sources/#when-a-message-does-not-fit-its-binding).
 
@@ -147,14 +148,15 @@ The limit comes from the first of these that is set:
 
 Removing `capacity` from a rule therefore does not lower the limit. Set the new number. Lowering a limit ends no run; it only keeps new ones out until enough have finished.
 
-Two things can keep a start waiting while a slot is free:
+Three things can keep a start waiting while a slot is free:
 
 - **The item.** Only one run of a workflow works on an item at a time, also while that run is paused.
 - **The checkout.** Two runs that change files never share a worktree.
+- **The items limit.** When one is set on the resource and is full, a [new item](/reference/capacity/#limit-the-items-in-work) waits.
 
 A run that pauses at a question, a time or an event gives its slot back and keeps its item and checkout. When it is ready again, it takes a slot before queued new starts. `archon capacity list` shows such runs as waiting to continue. A container run and a parent waiting for a sub-run ([useful around a question](/guides/waits/#keep-others-out-while-an-operator-decides)) keep their slot while they are paused, and so does a run you paused with `workflow pause`.
 
-`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that waits only for a provider's usage limit is kept under both.
+`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that nothing holds but a provider's usage limit or the [items limit](/reference/capacity/#limit-the-items-in-work) is kept under both.
 
 Queued starts on an item with priority go first, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To give an item priority: `archon item priority-set --project <project> --item <key>`.
 

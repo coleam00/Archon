@@ -311,7 +311,7 @@ describe('hydrateResumableRun', () => {
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes).toBe(priorNodes);
     expect(result.priorUsage).toBe(snapshot);
-    // Forwarded whole: restoreRunState keeps only rows whose node or group completed.
+    // Forwarded whole: restoreRunState keeps only rows whose node or loop completed.
     expect(result.priorNodeSessions.map(row => row.node_id)).toEqual(['n1', 'not-completed']);
     expect(store.listWorkflowRunNodeSessions).toHaveBeenCalledWith('prior-failed');
     expect(store.resumeWorkflowRun).toHaveBeenCalledWith(

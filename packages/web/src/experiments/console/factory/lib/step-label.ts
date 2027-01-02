@@ -6,7 +6,7 @@
 import type { CuratedView } from './curated-view';
 
 /**
- * An unnamed id made readable: loop group prefixes (`rounds.`) are dropped, a doubled include
+ * An unnamed id made readable: loop prefixes (`rounds.`) are dropped, a doubled include
  * name collapses (`build__build` reads "build"), an include reads "include: inner", and `_`
  * and `-` become spaces. An id that cleans to nothing reads as itself.
  */

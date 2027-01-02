@@ -359,7 +359,7 @@ describe('limitFailure', () => {
     ).toBeUndefined();
   });
 
-  it('names the provider and credential a loop group recorded for the body failure it forwarded', () => {
+  it('names the provider and credential a loop recorded for the body failure it forwarded', () => {
     const events = new Map([
       [
         'run',

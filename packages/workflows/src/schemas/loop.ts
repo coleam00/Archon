@@ -1,6 +1,6 @@
 /**
  * When a `loop:` repeats its nodes, when it stops, and what running out of rounds means.
- * `loopGroupNodeConfigSchema` (dag-node.ts) adds the `nodes:` it repeats.
+ * `loopNodeConfigSchema` (dag-node.ts) adds the `nodes:` it repeats.
  */
 import { z } from 'zod';
 

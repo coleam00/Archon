@@ -7,13 +7,12 @@ import {
   nodeById,
   composedInputs,
   composedOrigin,
-  loopGroupOf,
-  loopGroupNodes,
+  loopOf,
   inlinePrompt,
   bashScript,
 } from './include-expander.fixtures';
 
-describe('expandWorkflowIncludes — loop_group in an included block', () => {
+describe('expandWorkflowIncludes — loop in an included block', () => {
   test('renames outer-sibling refs but leaves body ids and $LOOP_PREV refs body-local', () => {
     const block = wf('lgblk', [
       { id: 'seed', bash: 'echo seed' },
@@ -40,7 +39,7 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     const expanded = workflows.get('parent')!;
     expect(expanded.nodes.map(n => n.id)).toContain('rev__lg');
     const lg = nodeById(expanded, 'rev__lg');
-    const body = loopGroupNodes(lg)?.[0];
+    const body = loopOf(lg)?.nodes[0];
     expect(body?.id).toBe('inner');
     expect(inlinePrompt(body)).toBe('prev=$LOOP_PREV.inner.output outer=$rev__seed.output');
   });
@@ -97,9 +96,9 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
         nodes: [{ id: 'deeper', loop: readsOutput }],
       },
     ],
-  ])("a caller's include id cannot capture %s to a block's own body node", (_reads, group) => {
+  ])("a caller's include id cannot capture %s to a block's own body node", (_reads, loop) => {
     const talk = wf('talk', [{ id: 'chat', prompt: 'hello' }]);
-    const block = wf('b', [{ id: 'lg', loop: group }]);
+    const block = wf('b', [{ id: 'lg', loop }]);
     const parent = wf('parent', [
       { id: 'local', include: 'talk' },
       { id: 'b', include: 'b', depends_on: ['local'] },
@@ -138,9 +137,9 @@ describe('expandWorkflowIncludes — loop_group in an included block', () => {
     ]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(talk, block, parent));
     expect(errors).toEqual([]);
-    const group = nodeById(workflows.get('parent')!, 'b__lg');
-    expect(loopGroupOf(group)?.until_bash).toBe('test "$local.output" = done');
-    const use = loopGroupNodes(group)?.find(n => n.id === 'use');
+    const loop = nodeById(workflows.get('parent')!, 'b__lg');
+    expect(loopOf(loop)?.until_bash).toBe('test "$local.output" = done');
+    const use = loopOf(loop)?.nodes.find(n => n.id === 'use');
     expect(inlinePrompt(use)).toBe('read $local.output');
     expect(use).toMatchObject({ context: { resume: 'local' } });
   });
@@ -197,22 +196,22 @@ describe('expandWorkflowIncludes — loop body composition (#2623)', () => {
 
     expect(errors.map(e => e.error)).toEqual([]);
     const expanded = workflows.get('parent')!;
-    const group = nodeById(expanded, 'group');
-    const groupConfig = loopGroupOf(group);
-    expect(groupConfig?.nodes.map(node => node.id)).toEqual([
+    const loop = nodeById(expanded, 'group');
+    const loopConfig = loopOf(loop);
+    expect(loopConfig?.nodes.map(node => node.id)).toEqual([
       'seed',
       'review__decide',
       'review__cleanup',
       'consume',
     ]);
-    expect(groupConfig?.nodes.some(node => 'include' in node)).toBe(false);
-    expect(groupConfig?.until_bash).toBe(
+    expect(loopConfig?.nodes.some(node => 'include' in node)).toBe(false);
+    expect(loopConfig?.until_bash).toBe(
       'test "$review__decide.output.done" = true || test -n "$LOOP_PREV.review__decide.output"'
     );
 
-    const decide = groupConfig?.nodes.find(node => node.id === 'review__decide');
-    const cleanup = groupConfig?.nodes.find(node => node.id === 'review__cleanup');
-    const consume = groupConfig?.nodes.find(node => node.id === 'consume');
+    const decide = loopConfig?.nodes.find(node => node.id === 'review__decide');
+    const cleanup = loopConfig?.nodes.find(node => node.id === 'review__cleanup');
+    const consume = loopConfig?.nodes.find(node => node.id === 'consume');
     expect(decide?.depends_on).toEqual(['seed']);
     expect(cleanup?.depends_on).toEqual(['review__decide']);
     expect(bashScript(cleanup) ?? '').toBe('echo $LOOP_PREV.review__decide.output.done');
@@ -226,7 +225,7 @@ describe('expandWorkflowIncludes — loop body composition (#2623)', () => {
     expect(expanded.requires).toEqual(['github']);
   });
 
-  test('expands independent includes in nested loop_group scopes without leaking directives', () => {
+  test('expands independent includes in nested loop scopes without leaking directives', () => {
     const block = wf('block', [{ id: 'work', prompt: 'work' }]);
     const parent = wf('parent', [
       {
@@ -255,7 +254,7 @@ describe('expandWorkflowIncludes — loop body composition (#2623)', () => {
 
     expect(errors).toHaveLength(0);
     const outer = nodeById(workflows.get('parent')!, 'outer');
-    const outerConfig = loopGroupOf(outer);
+    const outerConfig = loopOf(outer);
     expect(outerConfig?.nodes.map(node => node.id)).toEqual([
       'first__work',
       'second__work',
@@ -265,7 +264,7 @@ describe('expandWorkflowIncludes — loop body composition (#2623)', () => {
       'first__work',
     ]);
     const inner = outerConfig?.nodes.find(node => node.id === 'inner');
-    const innerConfig = loopGroupOf(inner);
+    const innerConfig = loopOf(inner);
     expect(innerConfig?.nodes.map(node => node.id)).toEqual(['third__work']);
     expect(innerConfig?.until_bash).toBe('test -n "$third__work.output"');
   });
@@ -308,11 +307,11 @@ describe('named loop owner ancestry after composition', () => {
     const parent = wf('parent', [{ id: 'delivery', include: 'correction-block' }]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toEqual([]);
-    const group = workflows.get('parent')?.nodes.find(n => n.id === 'delivery__corrections');
-    if (group?.kind !== 'loop_group') throw new Error('missing expanded group');
-    expect(group.loop_group.nodes[0]?.context).toEqual({
+    const loop = workflows.get('parent')?.nodes.find(n => n.id === 'delivery__corrections');
+    if (loop?.kind !== 'loop_group') throw new Error('missing expanded loop');
+    expect(loop.loop.nodes[0]?.context).toEqual({
       resume: 'delivery__implement',
     });
-    expect(group.depends_on).toEqual(['delivery__implement']);
+    expect(loop.depends_on).toEqual(['delivery__implement']);
   });
 });

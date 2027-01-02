@@ -100,8 +100,8 @@ export interface LayerNodeResult {
 export interface PersistScope {
   key: string;
   /**
-   * The run's workflow, captured when the scope opens. A loop_group body context names
-   * its group in `workflowName`, so rows are read and written under this name instead.
+   * The run's workflow, captured when the scope opens. A loop body context names
+   * its loop in `workflowName`, so rows are read and written under this name instead.
    */
   workflowName: string;
   sessionsAtStart: Promise<readonly WorkflowNodeSession[]>;
@@ -120,8 +120,8 @@ export interface RunInputs {
    * Injected closure that starts a child sub-run for a `workflow:` node (#2121
    * Phase 2). Undefined when the caller (e.g. a unit test) doesn't wire it — a
    * `workflow:` node then fails fast rather than silently no-op'ing. Forwarded
-   * into loop_group body contexts too, though a `workflow:` node inside a
-   * loop_group body is rejected at load time.
+   * into loop body contexts too, though a `workflow:` node inside a
+   * loop body is rejected at load time.
    */
   runChildWorkflow?: RunChildWorkflowFn;
   workflowRun: WorkflowRun;
@@ -135,7 +135,7 @@ export interface RunInputs {
    * The run holds its registered worktree alone, so a `mutates_checkout: false` node
    * whose only change is new untracked files has them moved out instead of failing
    * (#6750). Computed once per run pass by `executeWorkflow` and read by the top-level
-   * walk only: a loop_group body or composed fan-out instance can run beside other nodes
+   * walk only: a loop body or composed fan-out instance can run beside other nodes
    * that write the same checkout, so neither context carries it.
    */
   guardedScratchCleanup?: boolean;
@@ -153,7 +153,7 @@ export interface RunInputs {
   /**
    * `$STATE_DIR` — the per-PROJECT cross-run state directory (#2200), shared by
    * every workflow in the project and pre-created by the executor. A run-level
-   * invariant like `artifactsDir`; forwarded unchanged into loop_group bodies.
+   * invariant like `artifactsDir`; forwarded unchanged into loop bodies.
    */
   stateDir: string;
   logDir: string;
@@ -200,7 +200,7 @@ export interface RunDerived {
   /**
    * The run's item scope (`item:<item_id>`) that `context: same` nodes continue from and
    * write to, or undefined when the run has no item or no node could use it. Forwarded
-   * unchanged into loop_group bodies and composed fan-out instances.
+   * unchanged into loop bodies and composed fan-out instances.
    */
   itemScope: PersistScope | undefined;
   /** Workflow-level default for per-node `persist_session` (opt-in). */
@@ -211,7 +211,7 @@ export interface RunDerived {
    * which also counts composed fan-out bodies). When set,
    * persistence-participating nodes with `output_type` mirror their typed sidecars
    * here, and a cold session resume points the user at the prior invocation's
-   * artifacts by reference (#1846). Always undefined for loop_group bodies
+   * artifacts by reference (#1846). Always undefined for loop bodies
    * (which also run with `persistScope: undefined`).
    */
   scopeArtifactsDir: string | undefined;
@@ -230,9 +230,9 @@ export interface RunDerived {
  * mutable state (the node set + its pre-computed topological layers, the shared output map,
  * session threading, usage accumulators, and resume cache).
  *
- * The top-level DAG and each `loop_group` body iteration construct their own context: the
- * top-level call uses `workflow.nodes` / a fresh `nodeOutputs`; a loop-group body uses the
- * group's `nodes` / a per-iteration scoped `nodeOutputs` (reset each iteration) and a
+ * The top-level DAG and each loop body iteration construct their own context: the
+ * top-level call uses `workflow.nodes` / a fresh `nodeOutputs`; a loop body uses the
+ * loop's `nodes` / a per-iteration scoped `nodeOutputs` (reset each iteration) and a
  * `stepNamePrefix` of `'{groupId}.'` that namespaces the persisted `step_name` of EVERY
  * body event — runLayers' own control events (skip/trigger_rule/when) AND the lifecycle
  * events its node executors emit. Body lifecycle rows additionally carry `iteration`
@@ -258,20 +258,20 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   unattributedChildUsagePaths?: DagResumeSnapshot['unattributedChildUsagePaths'];
   /**
    * Where the run stops for an operator's pause request; set for the top-level walk only. A
-   * loop_group body and a composed fan-out instance leave it unset, so a round or an item
+   * loop body and a composed fan-out instance leave it unset, so a round or an item
    * that has started is never cut: neither can resume in its middle.
    */
   operatorPause?: OperatorPauseBoundary;
   /** The run budget's live ledger; set only when the workflow declares `budget:`. */
   runBudget?: RunBudgetLedger;
-  // --- per-subgraph mutable state (varies between top-level DAG and loop_group body) ---
+  // --- per-subgraph mutable state (varies between top-level DAG and loop body) ---
   /** Pre-computed topological layers (caller builds once — body shape is static). runLayers walks ONLY these; there is deliberately no flat node list here. */
   layers: GraphPlan['layers'];
   /** A settled enclosing body failure prevents later interactions, including nested ones. */
   interactionAdmission?: InteractionAdmission;
   /** Shared node-output map (caller owns; runLayers writes node results here). */
   nodeOutputs: Map<string, NodeOutput>;
-  /** Prior body outputs available to a loop-group iteration's `when:` conditions. */
+  /** Prior body outputs available to a loop iteration's `when:` conditions. */
   loopPrevOutputs?: ReadonlyMap<string, NodeOutput>;
   /**
    * Finish an already-claimed deterministic subgraph when a sibling pauses the parent.
@@ -297,7 +297,7 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /** Nodes whose completed session a later named resume may fork; see `collectForkableSessionNodes`. */
   forkableSessionNodeIds?: ReadonlySet<string>;
   /**
-   * Inside a loop_group body: per source outside the body, the lineage the group was
+   * Inside a loop body: per source outside the body, the lineage the loop was
    * reached with, which a body owner's first turn continues. Undefined at top level.
    */
   resumeEntryLineages?: ReadonlyMap<string, ResumeLineage>;
@@ -319,7 +319,7 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    * `declared|resolved|modelRef`. A conflict the author wrote once at workflow level is
    * collapsed onto every node (#1764), so without this one mistake produces one message
    * per node. Genuinely distinct per-node conflicts still each get their own. Shared by
-   * reference with loop_group body contexts so an iteration cannot re-report.
+   * reference with loop body contexts so an iteration cannot re-report.
    */
   warnedProviderConflicts: Set<string>;
   /** Run-level usage accumulators (mutated by runLayers; caller reads after). */
@@ -327,15 +327,15 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   totalCostPartial?: boolean;
   totalTokens: TokenUsage | undefined;
   totalTokensUnknown?: boolean;
-  /** Prefix prepended to every persisted `step_name` ('' for top-level, '{groupId}.' for a loop_group body). */
+  /** Prefix prepended to every persisted `step_name` ('' for top-level, '{groupId}.' for a loop body). */
   stepNamePrefix: string;
-  /** Complete runtime loop_group lineage for typed body artifacts; empty at top level. */
-  loopGroupPath: NodeArtifactLoopFrame[];
+  /** Complete runtime loop lineage for typed body artifacts; empty at top level. */
+  loopPath: NodeArtifactLoopFrame[];
   /** The composed fan-out instances this walk runs in, outermost first; empty outside one. */
   fanOutPath: readonly FanOutFrame[];
   /**
-   * One {@link LoopBodyScope} per enclosing loop_group iteration, outermost first; empty
-   * outside a loop_group body. Every body node template resolves its `$LOOP_PREV.*`
+   * One {@link LoopBodyScope} per enclosing loop iteration, outermost first; empty
+   * outside a loop body. Every body node template resolves its `$LOOP_PREV.*`
    * references against these, in the same pass as its other references.
    */
   loopBodyScopes: readonly LoopBodyScope[];
@@ -400,15 +400,13 @@ function spentCredential(
 }
 
 /** A new invocation of a node in this walk, naming the loop frames and instances it runs in. */
-function newWalkInvocation(
-  ctx: Pick<RunLayersContext, 'loopGroupPath' | 'fanOutPath'>
-): NodeInvocation {
-  return { ...newNodeInvocation(ctx.loopGroupPath), fanOutPath: [...ctx.fanOutPath] };
+function newWalkInvocation(ctx: Pick<RunLayersContext, 'loopPath' | 'fanOutPath'>): NodeInvocation {
+  return { ...newNodeInvocation(ctx.loopPath), fanOutPath: [...ctx.fanOutPath] };
 }
 
 /** The invocation a node of this walk runs under: one a prior pass left unfinished, or new. */
 export function walkInvocation(ctx: RunLayersContext, nodeId: string): NodeInvocation {
-  const key = nodeInvocationKey(ctx.stepNamePrefix + nodeId, ctx.loopGroupPath);
+  const key = nodeInvocationKey(ctx.stepNamePrefix + nodeId, ctx.loopPath);
   return ctx.unfinishedInvocations?.get(key)?.invocation ?? newWalkInvocation(ctx);
 }
 
@@ -475,7 +473,7 @@ export function takeLatestTurn(
 
 /**
  * The session a named resume in this scope may fork under `key`: a completed node's, or a
- * group's export. Inside a body an export lives with the owner cursors, which every pause
+ * loop's export. Inside a body an export lives with the owner cursors, which every pause
  * persists; an owner's own cursor is never found this way, so a body walk sees only the
  * turns of the current iteration.
  */

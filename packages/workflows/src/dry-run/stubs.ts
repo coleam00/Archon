@@ -7,7 +7,7 @@ import { canonicalValueText, COMPOSITION_KEYWORDS } from '../output-ref';
 import {
   isHaltNode,
   isComposeFanOutNode,
-  isLoopGroupNode,
+  isLoopNode,
   definedOutputPaths,
   isWaitNode,
   isWorkflowNode,
@@ -352,7 +352,7 @@ function collectsStub(node: DagNode): boolean {
     isHaltNode(node) ||
     isWorkflowNode(node) ||
     isComposeFanOutNode(node) ||
-    isLoopGroupNode(node)
+    isLoopNode(node)
   );
 }
 
@@ -371,7 +371,7 @@ export async function createDryRunStubScaffold(workflow: ResolvedWorkflow): Prom
           existing.consumers.push(node);
         }
       }
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   visit(workflow.nodes);

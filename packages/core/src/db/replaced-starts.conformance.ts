@@ -5,7 +5,6 @@
  */
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
@@ -104,8 +103,14 @@ const standing = async (harness: Harness, receiptId: string, itemId: string) =>
     receiptId,
     bindingId: BINDING,
     itemId,
-    workflow: 'triage',
   });
+
+/** As a binary from before `item_ends_seen` recorded the refusal. */
+const byOlderBinary = ({ db }: Harness, receiptId: string) =>
+  db.query(
+    'UPDATE remote_agent_start_receipt_bindings SET item_ends_seen = NULL WHERE receipt_id = $1',
+    [receiptId]
+  );
 
 const itemOf = async ({ store }: Harness, runId: string) =>
   String((await store.getWorkflowRun(runId))?.item_id);
@@ -121,7 +126,7 @@ export async function expectOverlappingRetryStands(harness: Harness): Promise<vo
   let retry = '';
   await db.withTransaction(async query => {
     await insertWorkflowRun(query, {
-      workflow_name: 'build',
+      workflow_name: 'triage',
       user_message: '',
       codebase_id: CONFORMANCE_CODEBASE_ID,
       item_key: 'pr-1',
@@ -147,11 +152,30 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
     }
   };
 
-  // What moves an item on from the start refused on it. `run` answers with the run that did.
-  test.each<{ by: string; run: (harness: Harness, seen: string) => Promise<string> }>([
-    { by: 'a step', run: harness => createOnItem(harness, 'build', 'pr-1') },
+  // What answers a start of `triage` refused on an item where a run of it had failed. `run` gives the
+  // run that did. An older binary's refusal is answered by any work on the item.
+  test.each<{
+    by: string;
+    older?: true;
+    run: (harness: Harness, seen: string) => Promise<string>;
+  }>([
+    { by: 'a step of its workflow', run: harness => createOnItem(harness, 'triage', 'pr-1') },
     {
-      by: 'a sub-run below a step it saw',
+      by: 'a run of its workflow that observes the item',
+      run: harness => createOnItem(harness, 'triage', 'pr-1', true),
+    },
+    {
+      by: 'a resume of a run of its workflow it saw',
+      run: async ({ store }, seen) => (await store.resumeWorkflowRun(seen)).id,
+    },
+    {
+      by: 'any step, recorded by an older binary,',
+      older: true,
+      run: harness => createOnItem(harness, 'build', 'pr-1'),
+    },
+    {
+      by: 'a sub-run below a step it saw, recorded by an older binary,',
+      older: true,
       run: async ({ store }, seen) =>
         (
           await store.createWorkflowRun({
@@ -163,11 +187,8 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         ).id,
     },
     {
-      by: 'a resume of a run it saw',
-      run: async ({ store }, seen) => (await store.resumeWorkflowRun(seen)).id,
-    },
-    {
-      by: 'a recovered fan-out child it saw',
+      by: 'a recovered fan-out child it saw, recorded by an older binary,',
+      older: true,
       run: async ({ store, db }, seen) => {
         await db.query(
           "UPDATE remote_agent_workflow_runs SET status = 'cancelled', metadata = $2 WHERE id = $1",
@@ -176,14 +197,15 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         return (await store.recoverCancelledFanOutRun(seen)).id;
       },
     },
-  ])('$by closes a refused start on its item, and every read of it says so', ({ run }) =>
+  ])('$by closes a refused start on its item, and every read of it says so', ({ older, run }) =>
     withHarness(async harness => {
       const { store } = harness;
-      const seen = await failOnItem(harness, 'plan', 'pr-1');
+      const seen = await failOnItem(harness, 'triage', 'pr-1');
       const itemId = await itemOf(harness, seen);
       const start = await refused(harness, { item: 'pr-1' });
       const elsewhere = await refused(harness, { item: 'pr-2' });
-      expect(await standing(harness, start, itemId)).toEqual({ state: 'outstanding' });
+      if (older) await byOlderBinary(harness, start);
+      expect(await standing(harness, start, itemId)).toMatchObject({ state: 'outstanding' });
 
       const by = await run(harness, seen);
       expect(await stateOf(harness, start)).toEqual({ status: 'replaced', by });
@@ -209,17 +231,15 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       const { store, db } = harness;
       const itemId = await itemOf(harness, await failOnItem(harness, 'plan', 'pr-1'));
       const start = await refused(harness, { item: 'pr-1', actor: EVENT });
-      const step = await failOnItem(harness, 'unrelated-lint', 'pr-1');
-      const laterRun = step;
-      expect(await standing(harness, start, itemId)).toEqual({ state: 'outstanding', laterRun });
+      const step = await failOnItem(harness, 'triage', 'pr-1');
       expect(await store.listRefusedStarts()).toMatchObject([
-        { receiptId: start, standsAlone: true, laterRun },
+        { receiptId: start, standsAlone: true, withdrawable: true },
       ]);
 
       // One an older binary refused still leaves the list by that binary's rule, with no end stored.
       await db.query(
         `UPDATE remote_agent_start_receipt_bindings
-            SET runs_seen_recorded = NULL, updated_at = '2020-01-01 00:00:00' WHERE receipt_id = $1`,
+            SET runs_seen_recorded = NULL, item_ends_seen = NULL, updated_at = '2020-01-01 00:00:00' WHERE receipt_id = $1`,
         [start]
       );
       await store.resumeWorkflowRun(step);
@@ -250,27 +270,18 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
     withHarness(async harness => {
       const seen = await failOnItem(harness, 'plan', 'pr-1');
       const start = await refused(harness, { item: 'pr-1' });
-      const by = await failOnItem(harness, 'build', 'pr-1');
+      const by = await failOnItem(harness, 'triage', 'pr-1');
       await deleteByAge(harness, by);
       const itemId = await itemOf(harness, seen);
       expect(await standing(harness, start, itemId)).toEqual({ state: 'replaced', by });
       expect(await listed(harness)).toEqual([]);
     }));
 
-  test('a run that observes the item, a hold on it and its end store no end', () =>
+  test('an operator ending the item after the refusal hides it and stores no end; work that opens the item shows it again', () =>
     withHarness(async harness => {
       const { store } = harness;
       const itemId = await itemOf(harness, await failOnItem(harness, 'plan', 'pr-1'));
       const start = await refused(harness, { item: 'pr-1' });
-      const observer = await store.createWorkflowRun({
-        workflow_name: 'triage',
-        user_message: '',
-        codebase_id: CONFORMANCE_CODEBASE_ID,
-        item_key: 'pr-1',
-        metadata: observesItemMetadata({ observes: true }),
-      });
-      expect((await standing(harness, start, itemId)).state).toBe('held');
-      await store.cancelWorkflowRun(observer.id);
       await store.recordItemEnd({
         itemId,
         key: 'pr-1',
@@ -281,7 +292,10 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         fromRun: null,
       });
       expect((await standing(harness, start, itemId)).state).toBe('ended');
+      expect(await listed(harness)).toEqual([]);
       expect((await stateOf(harness, start)).status).toBe('refused');
+      await createOnItem(harness, 'build', 'pr-1');
+      expect(await listed(harness)).toEqual([start]);
     }));
 
   test.each<{ item: string | undefined }>([{ item: undefined }, { item: 'pr-1' }])(
@@ -323,6 +337,24 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       })
   );
 
+  test.each([RUN_ENDED_SOURCE_ACTOR, RUN_FAILED_SOURCE_ACTOR, ASKS_SETTLED_SOURCE_ACTOR])(
+    'a start of %s refused on an item is replaced by the next start of its rule there, and by none on another item',
+    source =>
+      withHarness(async harness => {
+        const start = (minute: number, item: string) =>
+          received(harness.store, { minute, item, actor: { source, id: randomUUID() } });
+        const first = await refuse(harness, await start(1, 'pr-1'));
+        await start(2, 'pr-2');
+        expect(await listed(harness)).toEqual([first]);
+        const next = await start(3, 'pr-1');
+        expect(await stateOf(harness, first)).toEqual({
+          status: 'replaced',
+          by: await startIdOf(harness, next),
+        });
+        expect(await listed(harness)).toEqual([]);
+      })
+  );
+
   test('a later start of its rule does not answer a refused event, fire or run-caused start on no item', () =>
     withHarness(async harness => {
       const starts: string[] = [];
@@ -346,7 +378,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       for (const start of starts) expect((await stateOf(harness, start)).status).toBe('refused');
     }));
 
-  test('a step on its item never closes a message its source refused, which its kept content still starts', () =>
+  test('a run of its workflow on its item never closes a message its source refused, which its kept content still starts', () =>
     withHarness(async harness => {
       const { store } = harness;
       const seen = await failOnItem(harness, 'plan', 'pr-1');
@@ -365,7 +397,26 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         outcome: 'unmatched',
         bindings: [],
         evaluatedBindings: [
-          { bindingId: BINDING, bindingRevision: null, status: 'rejected', reason: 'no field' },
+          {
+            bindingId: BINDING,
+            bindingRevision: null,
+            status: 'rejected',
+            reason: 'no field',
+            intent: {
+              bindingId: BINDING,
+              bindingRevision: null,
+              hostId: 'host',
+              runAsUserId: 'operator',
+              resource: 'alerts',
+              overlap: 'queue',
+              launch: {
+                cwd: '/c',
+                workflowName: 'triage',
+                inputs: {},
+                isolation: { kind: 'in-place' },
+              },
+            },
+          },
         ],
       };
       await store.acceptStartReceipt(message, { body: '{}', headers: {} });
@@ -373,7 +424,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         'UPDATE remote_agent_start_receipt_bindings SET codebase_id = $1 WHERE receipt_id = $2',
         [CONFORMANCE_CODEBASE_ID, id]
       );
-      const step = await createOnItem(harness, 'build', 'pr-1');
+      const step = await createOnItem(harness, 'triage', 'pr-1');
       expect(await standing(harness, id, await itemOf(harness, seen))).toEqual({
         state: 'moved_on',
         runId: step,
@@ -396,7 +447,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
         );
       const itemId = await itemOf(harness, await failOnItem(harness, 'plan', 'pr-1'));
       const onItem = await refused(harness, { item: 'pr-1' });
-      const step = await createOnItem(harness, 'build', 'pr-1');
+      const step = await createOnItem(harness, 'triage', 'pr-1');
       await forgetEnd(onItem);
       // At the very time of the refusal: no clock tells them apart.
       await db.query(
@@ -414,7 +465,7 @@ export function describeReplacedStartConformance(makeHarness: () => Promise<Harn
       // On no item, a refusal with no runs-seen mark keeps the rule of the binary that wrote it.
       const old = await refused(harness, { minute: 3 });
       await db.query(
-        'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = NULL WHERE receipt_id = $1',
+        'UPDATE remote_agent_start_receipt_bindings SET runs_seen_recorded = NULL, item_ends_seen = NULL WHERE receipt_id = $1',
         [old]
       );
       expect(await listed(harness)).toEqual([old]);

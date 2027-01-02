@@ -56,15 +56,12 @@ export function composedBindings(node: DagNode | undefined): ComposedBindings | 
   return node === undefined ? undefined : readComposedBindings(node);
 }
 
-export function loopGroupOf(
+/** A loop's settings, its nodes as the engine runs them. */
+export function loopOf(
   node: DagNode | undefined
 ): { nodes: DagNode[]; until_bash?: string } | undefined {
-  if (!node || !('loop_group' in node)) return undefined;
-  return { ...node.loop_group, nodes: [...node.loop_group.nodes] };
-}
-
-export function loopGroupNodes(node: DagNode | undefined): DagNode[] | undefined {
-  return loopGroupOf(node)?.nodes;
+  if (!node || !('loop' in node)) return undefined;
+  return { ...node.loop, nodes: [...node.loop.nodes] };
 }
 
 export function inlinePrompt(node: DagNode | undefined): string | undefined {

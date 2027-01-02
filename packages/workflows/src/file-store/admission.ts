@@ -186,6 +186,7 @@ export function createFileAdmissionStore(
       holders: holders.flatMap(({ kind, id }) => (kind === 'run' ? [inspectRun(id)] : [])),
       waiters: waiters.map(({ id, since }) => ({ ...inspectRun(id), since })),
       queued,
+      items: null,
     };
   }
   async function receiptIdForRequest(id: string): Promise<string | undefined> {
@@ -334,6 +335,8 @@ export function createFileAdmissionStore(
       query(async tx =>
         usageLimitedStarts(await drainVerdicts(tx)).map(start => ({ ...start, queuedAt: null }))
       ),
+    // No item, so no items limit: `assertFileStoreConfiguration` refuses the key.
+    listItemsLimitedStarts: async () => [],
     listRunHeldStarts: () => query(async tx => runHeldStarts(await drainVerdicts(tx))),
     listDrainableStarts: () =>
       query(async tx => admittedStarts(await drainVerdicts(tx)).map(start => start.id)),

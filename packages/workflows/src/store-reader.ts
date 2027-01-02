@@ -56,6 +56,7 @@ export type WorkflowStoreReadMethod =
   | 'listItemRulings'
   | 'listItemStarts'
   | 'listItemsInWindow'
+  | 'listItemsLimitedStarts'
   | 'listMetricRecords'
   | 'listOpenItemAsks'
   | 'listOpenItemWaits'

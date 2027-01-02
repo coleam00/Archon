@@ -69,7 +69,7 @@ import {
 } from '../db/workflow-run-lists';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
-import { laterWorkOn } from '../db/replaced-starts';
+import { answeredBy } from '../db/replaced-starts';
 import { searchStarts } from '../db/run-search';
 import { listStoredStartsWithoutRun } from '../db/starts-without-run';
 import { pendingRunSlotFull } from '../db/resource-slots';
@@ -271,11 +271,10 @@ async function itemIn(
 }
 
 /**
- * The refused starts listed on their own item that still stop it, each placed in its project
- * and on its item when those resolve. `refusalStanding` decides: only an `outstanding` one is
- * listed, not one later work replaced, one that work on the item holds, or one an end holds
- * over. One whose item does not resolve has no standing and is listed, as is one that names no
- * item, which `listStoredRefusedStarts` alone decides. With `itemKey`, those naming it.
+ * The refused starts that still stand, each placed in its project and on its item when those
+ * resolve. `refusalStanding` decides: only an `outstanding` one is listed. One whose item does not
+ * resolve has no standing and is listed, as is one that names no item, which
+ * `listStoredRefusedStarts` alone decides. With `itemKey`, those naming it.
  */
 async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
   const starts: RefusedStart[] = [];
@@ -287,31 +286,32 @@ async function listRefusedStarts(itemKey?: string): Promise<RefusedStart[]> {
       item === null
         ? null
         : await refusedStartsDb.refusalStanding(processDatabase.query, {
-            ...start,
+            receiptId: start.receiptId,
+            bindingId: start.bindingId,
             itemId: item.id,
           });
     if (standing !== null && standing.state !== 'outstanding') continue;
-    const laterRun = standing?.laterRun ?? null;
-    starts.push({ ...start, laterRun, codebase, item });
+    starts.push({ ...start, withdrawable: standing?.withdrawable ?? true, codebase, item });
   }
   return starts;
 }
 
 /**
  * See `IResourceStartStore.listStartsWithoutRun`: each placed in its project and on its item, where
- * a refused one is asked whether later work answered it (`laterWorkOn`).
+ * a refused one is asked whether a run answers it (`answeredBy`).
  */
 async function listStartsWithoutRun(search?: string): Promise<StartWithoutRun[]> {
   const projectOf = startProjects();
   const placed = await Promise.all(
     (await listStoredStartsWithoutRun()).map(async stored => {
-      const { cwd: _cwd, causeCodebaseId: _cause, ...start } = stored;
+      const { cwd: _cwd, causeCodebaseId: _cause, refusal, ...start } = stored;
       const { codebase, item } = await placeStart(stored, projectOf);
-      const later =
-        start.refusedAt === null || start.origin === null || item === null
-          ? null
-          : await laterWorkOn(processDatabase.query, start.origin, item.id);
-      if (later?.answers) return [];
+      if (
+        refusal !== null &&
+        item !== null &&
+        (await answeredBy(processDatabase.query, refusal, item.id)) !== null
+      )
+        return [];
       return [{ ...start, codebaseId: codebase?.id ?? null, itemId: item?.id ?? null }];
     })
   );
@@ -334,7 +334,8 @@ async function refusedStartStanding(
   const { item } = await placeStart(stored, projectOf);
   if (item === null) return null;
   const standing = await refusedStartsDb.refusalStanding(processDatabase.query, {
-    ...stored,
+    receiptId,
+    bindingId,
     itemId: item.id,
   });
   return { item: { id: item.id, projectKey: item.projectKey, key: item.key }, standing };

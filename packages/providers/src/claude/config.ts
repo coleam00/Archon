@@ -27,9 +27,9 @@ const localFields = {
       )
     )
     .optional(),
-  /** Absolute path to the Claude Code SDK's `cli.js`. Required in compiled
-   *  Archon builds when `CLAUDE_BIN_PATH` is not set; optional in dev mode
-   *  (SDK resolves from node_modules). */
+  /** Absolute path to the Claude Code executable; `CLAUDE_BIN_PATH` wins over it. When
+   *  neither is set, a compiled Archon searches for Claude Code and a source install uses
+   *  the Claude Agent SDK's own binary. */
   claudeBinaryPath: configStringSchema.optional(),
 };
 const fields = { ...portableFields, ...localFields };

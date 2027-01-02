@@ -4,7 +4,8 @@
  * step's agent (`./agent-messenger`) and writes what became of it. A request's outcome is a
  * second row that names the same message, so a request without one is what is left to do.
  * When the owning process dies, nobody guesses that it is gone: the request stays without an
- * outcome until another attempt of the step runs.
+ * outcome until another attempt of the step runs. Once the run has ended, a read says that the
+ * message was not delivered (`messagesLeftByRunEnd`).
  */
 import { createLogger } from '@archon/paths';
 import { LAST_ANSWER_RULE } from '@archon/provider-contract';
@@ -18,6 +19,7 @@ import {
   type UndeliveredOperatorMessage,
   type WorkflowEventRow,
 } from './schemas/workflow-event';
+import { isTerminalRunStatus, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
 /** The step whose messages a process handles, and where its records go. */
@@ -57,6 +59,23 @@ function recordedOperatorMessages(rows: readonly WorkflowEventRow[]): RecordedOp
   return [...recorded.values()];
 }
 
+/**
+ * The ids of the messages that `run` ended without an outcome for. Worked out on each read and
+ * never written: an owner that is still alive can record an outcome later, and that one then
+ * counts. A failed run that is resumed has not ended, so its messages wait again.
+ */
+export function messagesLeftByRunEnd(
+  run: Pick<WorkflowRun, 'status'>,
+  events: readonly WorkflowEventRow[]
+): ReadonlySet<string> {
+  if (!isTerminalRunStatus(run.status)) return new Set();
+  return new Set(
+    recordedOperatorMessages(events)
+      .filter(({ outcome }) => outcome === undefined)
+      .map(({ message }) => message.messageId)
+  );
+}
+
 const { attemptId: _attemptId, ...shownMessageFields } = operatorMessageFields;
 
 /** One message as a read of the run answers it: who sent it, its text and what became of it. */
@@ -67,9 +86,12 @@ export const shownOperatorMessageSchema = z.object({
   state: z
     .enum(['requested', 'delivered', 'not_delivered'])
     .describe(
-      "`requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`"
+      "`requested` until the run's owner has handled it or the run has ended; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`, which is `run_ended` when the run ended and no handover was recorded"
     ),
-  /** When it was handed over, or found not to be; null while it is `requested`. */
+  /**
+   * When it was handed over, or found not to be; for `run_ended`, when the run ended, if that
+   * is recorded. Null while it is `requested`.
+   */
   settledAt: z.string().nullable(),
   reason: z.string().nullable(),
   /** The provider's report, when it refused the message. */
@@ -78,20 +100,24 @@ export const shownOperatorMessageSchema = z.object({
 
 /** Every message operators sent the run's steps, oldest first. */
 export function shownOperatorMessages(
+  run: Pick<WorkflowRun, 'status' | 'completed_at'>,
   events: readonly WorkflowEventRow[]
 ): z.infer<typeof shownOperatorMessageSchema>[] {
+  const leftByRunEnd = messagesLeftByRunEnd(run, events);
   return recordedOperatorMessages(events).map(({ node, sentAt, message, outcome }) => {
     const undelivered = outcome?.data.state === 'not_delivered' ? outcome.data : undefined;
     const { messageId, text, via, by, byProof, fromRun } = message;
+    const shown = { messageId, node, text, via, by, byProof, fromRun, sentAt };
+    if (leftByRunEnd.has(messageId))
+      return {
+        ...shown,
+        state: 'not_delivered',
+        settledAt: run.completed_at?.toISOString() ?? null,
+        reason: 'run_ended',
+        error: null,
+      };
     return {
-      messageId,
-      node,
-      text,
-      via,
-      by,
-      byProof,
-      fromRun,
-      sentAt,
+      ...shown,
       state: outcome?.data.state ?? 'requested',
       settledAt: outcome?.at ?? null,
       reason: undelivered?.reason ?? null,

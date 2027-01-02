@@ -3477,7 +3477,7 @@ export interface paths {
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the start startId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
-         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stands on its item can be, once. Nothing was written; the message says why.
          */
         409: {
           headers: {
@@ -3531,7 +3531,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that is not the newest thing on a quiet item, which leaves attention */
     post: {
       parameters: {
         query?: never;
@@ -3587,7 +3587,7 @@ export interface paths {
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
-         *     - `stops_item`: The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `stops_item`: The start was refused and is the newest thing on its item, with no later step and nothing open there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          */
@@ -4352,7 +4352,7 @@ export interface paths {
          *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
          *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
          *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
-         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
+         *     - `checkout_released`: The run's worktree or container was removed (gone is true), or its worktree is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_unlinked`: Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.
          *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.
@@ -7213,7 +7213,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it and its queue, and every provider attempt that holds capacity, with its id and owner */
+    /** List each resource's limit, where it comes from, its holders, the paused runs waiting for it, its queue and the items in work under its items limit, and every provider attempt that holds capacity, with its id and owner */
     get: {
       parameters: {
         query?: {
@@ -7280,7 +7280,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Set how many runs a resource admits at once, and admit the starts that now fit */
+    /** Set how many runs a resource admits at once, or how many items may be in work on it, and admit the starts that now fit */
     post: {
       parameters: {
         query?: never;
@@ -10210,7 +10210,7 @@ export interface paths {
     };
     /**
      * Get the nodes and dependencies of the workflow a run ran
-     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup, and the loop group carries its round limit as maxIterations. The states of the nodes are in the run detail.
+     * @description Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop follow it, with its id as their loopGroup, and the loop carries its round limit as maxIterations. The states of the nodes are in the run detail.
      */
     get: {
       parameters: {
@@ -13710,10 +13710,21 @@ export interface components {
     /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
-      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+      kind:
+        | 'checkout'
+        | 'resource'
+        | 'item'
+        | 'install_hold'
+        | 'hold'
+        | 'run_limit'
+        | 'items_limit';
       heldBy?: string;
       /** Format: date-time */
       since: string;
+      itemsLimit?: {
+        limit: number;
+        inWork: number;
+      };
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
@@ -14470,7 +14481,7 @@ export interface components {
       restartOf?: string;
       timer?: boolean;
       standsAlone?: boolean;
-      laterRun?: string;
+      withdrawable?: boolean;
       retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
@@ -14536,7 +14547,7 @@ export interface components {
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run of its workflow on the item closes it, unless an event made it (`standsAlone`), and so does the next start of its rule on the item when a run or a timer (`timer`) made it; other work on the item does not. An end of the item that an operator recorded after it hides it until work opens the item. `startWithdraw` closes it when it is `withdrawable`. `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /** @enum {string} */
       kind: 'refused_start';
@@ -16827,7 +16838,7 @@ export interface components {
           start: string;
           /** @description The refused binding; needed only when start is a receipt that refused several */
           binding?: string;
-          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
+          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stands on its item, once per refusal */
           grant?: boolean;
         }
       | {
@@ -21047,6 +21058,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -21281,7 +21302,7 @@ export interface components {
         node: string;
         sentAt: string;
         /**
-         * @description `requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`
+         * @description `requested` until the run's owner has handled it or the run has ended; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`, which is `run_ended` when the run ended and no handover was recorded
          * @enum {string}
          */
         state: 'requested' | 'delivered' | 'not_delivered';
@@ -21628,6 +21649,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           } | null;
           blocker: {
             /** @enum {string} */
@@ -21813,6 +21844,10 @@ export interface components {
             provider: string;
             resetAt: string;
             runId: string;
+          } | null;
+          itemsLimit: {
+            limit: number;
+            inWork: number;
           } | null;
         }
       | {
@@ -23709,7 +23744,18 @@ export interface components {
             workflow: string | null;
             ahead?: number;
             /** @enum {string} */
-            waitsFor?: 'checkout' | 'resource' | 'item' | 'install_hold' | 'hold' | 'run_limit';
+            waitsFor?:
+              | 'checkout'
+              | 'resource'
+              | 'item'
+              | 'install_hold'
+              | 'hold'
+              | 'run_limit'
+              | 'items_limit';
+            itemsLimit?: {
+              limit: number;
+              inWork: number;
+            };
           }
         | {
             id: string;
@@ -24389,6 +24435,16 @@ export interface components {
           /** @enum {string} */
           rank: 'priority' | 'underway' | 'new';
         }[];
+        items: {
+          limit: number;
+          inWork: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+            runId: string;
+          }[];
+        } | null;
       }[];
       attempts: (
         | {
@@ -24432,8 +24488,12 @@ export interface components {
         };
     CapacitySetResult: {
       resource: string;
-      limit: number;
+      limit: number | null;
       previous: number | null;
+      items: {
+        limit: number | null;
+        previous: number | null;
+      } | null;
       drainedHosts: string[];
       refusedStarts: {
         /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -24535,7 +24595,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -24579,13 +24639,35 @@ export interface components {
           /** @enum {string} */
           rank: 'priority' | 'underway' | 'new';
         }[];
+        items: {
+          limit: number;
+          inWork: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+            runId: string;
+          }[];
+        } | null;
       } | null;
       undrainedHosts: string[];
     };
-    CapacitySetInput: {
-      resource: string;
-      limit: number;
-    };
+    CapacitySetInput:
+      | {
+          resource: string;
+          limit: number;
+          items?: number;
+        }
+      | {
+          resource: string;
+          items: number;
+        }
+      | {
+          resource: string;
+          /** @enum {boolean} */
+          clearItems: true;
+          limit?: number;
+        };
     CapacityReleaseResult: {
       attempt: string;
     };
@@ -25843,7 +25925,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -26374,7 +26456,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -26814,7 +26896,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -27500,6 +27582,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -27737,6 +27829,10 @@ export interface components {
           };
         } | null;
         waitsForRunLimit: boolean;
+        waitsForItemsLimit: {
+          limit: number;
+          inWork: number;
+        } | null;
         movesItem: boolean;
       }[];
       skipped: {
@@ -28638,6 +28734,16 @@ export interface components {
               /** @enum {string} */
               rank: 'priority' | 'underway' | 'new';
             }[];
+            items: {
+              limit: number;
+              inWork: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+                runId: string;
+              }[];
+            } | null;
           };
           ahead: {
             runId: string;
@@ -28875,6 +28981,10 @@ export interface components {
           };
         } | null;
         waitsForRunLimit: boolean;
+        waitsForItemsLimit: {
+          limit: number;
+          inWork: number;
+        } | null;
         movesItem: boolean;
       }[];
       skipped: {
@@ -30925,7 +31035,7 @@ export interface components {
             )[];
           };
         }[];
-        /** @description Each round of each loop_group the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop. */
+        /** @description Each round of each loop the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop. */
         loop_rounds?: {
           loop_group_path: {
             groupId: string;

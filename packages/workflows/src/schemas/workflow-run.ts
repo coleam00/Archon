@@ -221,7 +221,7 @@ export function recordedResumeRefusal(
 
 /**
  * Why a failed run cannot be resumed from this host (`readFailedResume`): what its
- * record refuses, its worktree was released (`checkout_released`) or is not on this host
+ * record refuses, its worktree or container was released (`checkout_released`) or is not on this host
  * (`checkout_missing`), its workflow files are another Archon home's (`other_home`) or are not
  * here with no record of whose they are (`source_home_unknown`), or a plain resume would only
  * fail again, at its run budget (`budget_refused`) or at a loop's used-up `max_iterations`, or

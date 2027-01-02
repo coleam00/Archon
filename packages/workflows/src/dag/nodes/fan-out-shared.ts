@@ -42,11 +42,11 @@ export interface FanOutPass {
  * item again.
  */
 export function readFanOutPass(
-  ctx: Pick<RunLayersContext, 'unfinishedInvocations' | 'loopGroupPath'>,
+  ctx: Pick<RunLayersContext, 'unfinishedInvocations' | 'loopPath'>,
   stepName: string
 ): FanOutPass {
   const prior = ctx.unfinishedInvocations?.get(
-    nodeInvocationKey(stepName, ctx.loopGroupPath)
+    nodeInvocationKey(stepName, ctx.loopPath)
   )?.lifecycle;
   if (prior?.status !== 'suspended' || prior.point !== 'fan_out')
     return { continuing: false, keepsFailure: () => false };

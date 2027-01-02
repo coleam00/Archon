@@ -418,7 +418,7 @@ test('nested wait in outer iteration two resumes that iteration', async () => {
     expect([outerCount, innerCount]).toEqual([2, 4]);
     await answerAndResume(store, options);
     expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
-    // Re-entering iteration two re-runs its pre-group work once; nothing from iteration one.
+    // Re-entering iteration two re-runs its pre-loop work once; nothing from iteration one.
     expect([outerCount, innerCount]).toEqual([3, 4]);
     const outerIterations = (await store.listWorkflowEvents(run.id))
       .filter(e => e.step_name === 'outer' && e.event_type === 'loop_iteration_started')

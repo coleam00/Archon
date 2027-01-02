@@ -335,7 +335,7 @@ const failed = stopped(
   'stage-build',
   [
     'stage-build failed: provider stream ended before settled',
-    'it cannot be resumed: its worktree was removed or is being removed',
+    'it cannot be resumed: its worktree or container was removed or is being removed',
     'to clear this, start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-1',
   ],
   true

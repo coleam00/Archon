@@ -1328,7 +1328,7 @@ describe('model effort preflight', () => {
     );
   });
 
-  test("a loop body that inherits its group's tier is blamed on that tier", async () => {
+  test("a loop body that inherits its loop's tier is blamed on that tier", async () => {
     const { deps } = effortFixture();
     const workflow = makeTestResolvedWorkflow({
       name: 'looped',

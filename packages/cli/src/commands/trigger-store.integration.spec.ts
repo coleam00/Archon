@@ -1938,5 +1938,6 @@ test('a start held for a usage limit shows in inspect and attention as admission
   expect(await inspect(full.requestId)).toMatchObject({
     start: { status: 'queued' },
     usageLimit: null,
+    itemsLimit: null,
   });
 });

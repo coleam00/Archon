@@ -971,7 +971,7 @@ describe('workflow-events', () => {
       expect(mockLogger.warn).toHaveBeenCalledTimes(2);
     });
 
-    // #2469: a loop_group writes a roll-up node_completed row whose cost_usd restates
+    // #2469: a loop writes a roll-up node_completed row whose cost_usd restates
     // what its own `<groupId>.<nodeId>` body rows already carry. Summing both counted
     // that group twice — the same silently-wrong number this work exists to remove,
     // pointing the other way. The roll-up is marked `aggregate: true` and skipped here.
@@ -991,7 +991,7 @@ describe('workflow-events', () => {
         ])
       );
 
-      const result = await getDagResumeSnapshot('run-loop-group');
+      const result = await getDagResumeSnapshot('run-loop');
 
       // The leaves are authoritative: 0.01 total, not 0.02.
       expect(result.costUsd).toBeCloseTo(0.01, 10);

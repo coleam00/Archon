@@ -115,7 +115,8 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * null.
  * `holds` are the holds that keep the receipt's waiting starts (a binding not yet prepared,
  * or a queued request), each once; empty when none does. `runLimit` is the run limit while one of the
- * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
+ * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null. `itemsLimits` are
+ * its queued starts that the items limit of their resource holds, each with that limit and number.
  * `damagedBindings` are its bindings that do not read, never prepared or run.
  */
 async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise<void> {
@@ -124,6 +125,7 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
   );
   const held = await host.deps.store.listHeldStarts();
   const runLimit = await host.deps.store.getRunLimit();
+  const itemsLimited = await host.deps.store.listItemsLimitedStarts();
   await writeJsonLine(
     await Promise.all(
       receipts.map(async receipt => {
@@ -144,6 +146,12 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           )
             ? runLimit && { limit: runLimit.limit, live: runLimit.live }
             : null,
+          itemsLimits: itemsLimited.filter(({ requestId }) =>
+            bindings.some(
+              binding =>
+                binding.requestStatus === 'queued' && binding.disposition?.requestId === requestId
+            )
+          ),
         };
       })
     )

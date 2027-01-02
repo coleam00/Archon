@@ -504,7 +504,7 @@ async function assertAskingWorktree(
 /** Where a run works. The worktree fields are absent for an in-place or container run. */
 export interface ExecutionLane extends Partial<WorktreeLane> {
   cwd: string;
-  /** The container a container lane runs in; the engine tears it down when the run ends. */
+  /** The container a container lane runs in; the engine settles it when the run ends. */
   container?: RunContainer;
 }
 

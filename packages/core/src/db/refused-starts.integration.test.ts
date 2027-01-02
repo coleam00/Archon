@@ -116,7 +116,7 @@ const refused = async () =>
     )
   ).filter(item => 'kind' in item && item.kind === 'refused_start');
 
-test('a start refused at its limit lists its item with the limit until a step starts on it, in the same second too', async () => {
+test('a start refused at its limit lists its item with the limit until a run of its workflow starts on it, in the same second too', async () => {
   const limit = { limit: { name: 'rounds', starts: 1 } };
   const first = await claimed(intent(limit));
   const admitted = await store().completeStartBindingPreparation({ ...first, launch: launch() });
@@ -142,28 +142,18 @@ test('a start refused at its limit lists its item with the limit until a step st
     }),
   ]);
 
-  // A run that observes the item after the refusal moves nothing on; a step does.
-  await store().createWorkflowRun({
-    workflow_name: 'shadow',
-    user_message: '',
-    codebase_id: CODEBASE_ID,
-    item_key: 'issue-1',
-    metadata: observesItemMetadata({ observes: true }),
-  });
-  expect(await refused()).toHaveLength(1);
-  // One of its own workflow holds it back while live, as work on the item does, and moves
-  // nothing on once it ends.
-  const same = await store().createWorkflowRun({
-    workflow_name: 'build',
-    user_message: '',
-    codebase_id: CODEBASE_ID,
-    item_key: 'issue-1',
-    metadata: observesItemMetadata({ observes: true }),
-  });
-  expect(await refused()).toEqual([]);
-  await store().cancelWorkflowRun(same.id);
-  expect(await refused()).toHaveLength(1);
-  // No clock decides: a step created in the refusal's own second is work it did not see.
+  // Another workflow's run on the item leaves it, as a step and as an observer.
+  for (const observes of [true, false]) {
+    await store().createWorkflowRun({
+      workflow_name: 'other',
+      user_message: '',
+      codebase_id: CODEBASE_ID,
+      item_key: 'issue-1',
+      metadata: observesItemMetadata({ observes }),
+    });
+    expect(await refused()).toHaveLength(1);
+  }
+  // No clock decides: a run created in the refusal's own second is one it did not see.
   await store().createWorkflowRun({
     workflow_name: 'build',
     user_message: '',
@@ -173,7 +163,7 @@ test('a start refused at its limit lists its item with the limit until a step st
   expect(await refused()).toEqual([]);
 });
 
-test('a run-caused stop names each refusal by its own standing: one held refusal leaves the other on the stop', async () => {
+test('a run-caused stop names each refusal by its own standing: one that was replaced leaves the other on the stop', async () => {
   const limit = { limit: { name: 'rounds', starts: 1 } };
   const round = await claimed(intent(limit));
   const admitted = await store().completeStartBindingPreparation({ ...round, launch: launch() });
@@ -238,18 +228,15 @@ test('a run-caused stop names each refusal by its own standing: one held refusal
       item_key: 'issue-1',
       metadata: observesItemMetadata({ observes: true }),
     });
-  // A run of report that observes the item holds only report's refusal: build's limit stays.
-  const reporting = await observe('report');
+  // A run of report that observes the item stands in for report's refusal alone: build's limit stays.
+  await observe('report');
   expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 0 });
-  // With build held too, nothing on the stop still asks for a decision.
-  const building = await observe('build');
+  // With build started too, nothing on the stop still asks for a decision.
+  await observe('build');
   expect(await stop()).toBeNull();
-  await store().cancelWorkflowRun(reporting.id);
-  await store().cancelWorkflowRun(building.id);
-  expect(await stop()).toEqual({ runId: causing.id, limit: true, refused: 1 });
 });
 
-test('refusalStanding, the stop list and the item read agree on a refusal before, during and after each blocker', async () => {
+test('refusalStanding, the stop list and the item read agree on a refusal beside other work, and once it is replaced', async () => {
   const causing = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -277,27 +264,30 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
     listActive: async () => [],
   });
   const db = getDatabase();
-  /** What each reader says: the refusal's state, the stop listed, the item read's stop. */
+  /** What each reader says: the refusal's state, and where the list and the item read show it. */
   const readers = async () => {
-    const isStop = (item: object) => 'kind' in item && item.kind === 'stopped';
-    const [listed] = (await listAttentionQueue(source)).filter(isStop) as { refused?: unknown[] }[];
+    const shownIn = (entries: readonly object[]) =>
+      (entries as { kind?: string; refused?: unknown[] }[]).flatMap(entry =>
+        entry.kind === 'refused_start' ? ['self'] : (entry.refused ?? []).map(() => 'stop')
+      );
     const read = await readItem(source, projectKey, 'issue-1');
-    const [onItem] = (read?.questions ?? []).filter(isStop) as { refused?: unknown[] }[];
     const standing = await refusalStanding(db.query.bind(db), {
-      ...report,
+      receiptId: report.receiptId,
+      bindingId: report.bindingId,
       itemId,
-      workflow: 'report',
     });
     return {
       state: standing.state,
-      listed: listed?.refused?.length ?? 0,
-      onItem: onItem?.refused?.length ?? 0,
+      listed: shownIn(await listAttentionQueue(source)),
+      onItem: shownIn(read?.questions ?? []),
     };
   };
-  const stands = { state: 'outstanding', listed: 1, onItem: 1 } as const;
+  const alone = { state: 'outstanding' as const, listed: ['self'], onItem: ['self'] };
+  const stands = { state: 'outstanding' as const, listed: ['stop'], onItem: ['stop'] };
   expect(await readers()).toEqual(stands);
 
-  // An open item it depends on holds it in every reader; ending that item releases it.
+  // An open item it depends on holds the stop back, so the refusal shows by itself; ending that item
+  // releases the stop.
   const blocker = await store().createWorkflowRun({
     workflow_name: 'plan',
     user_message: '',
@@ -312,7 +302,7 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
     kind: 'depends_on',
     ...act,
   });
-  expect(await readers()).toEqual({ state: 'held', listed: 0, onItem: 0 });
+  expect(await readers()).toEqual(alone);
   await store().cancelWorkflowRun(blocker.id);
   await store().recordItemEnd({
     itemId: String(blocker.item_id),
@@ -322,14 +312,20 @@ test('refusalStanding, the stop list and the item read agree on a refusal before
   });
   expect(await readers()).toEqual(stands);
 
-  // A start in preparation holds nothing: its project is not known inside a transaction, so
-  // the refusal stands until the start's step runs.
+  // So does a start of another workflow, in preparation and once it runs.
   const next = await claimed(intent());
-  expect(await readers()).toEqual(stands);
+  expect(await readers()).toEqual(alone);
   expect(
     await store().completeStartBindingPreparation({ ...next, launch: launch() })
   ).toMatchObject({ status: 'admitted' });
-  expect(await readers()).toEqual({ state: 'replaced', listed: 0, onItem: 0 });
+  expect(await readers()).toEqual(alone);
+  await store().createWorkflowRun({
+    workflow_name: 'report',
+    user_message: '',
+    codebase_id: CODEBASE_ID,
+    item_key: 'issue-1',
+  });
+  expect(await readers()).toEqual({ state: 'replaced', listed: [], onItem: [] });
 });
 
 test('an item with an open part reads resting only when attention lists no stop for it', async () => {
@@ -412,7 +408,11 @@ test('an item with an open part reads resting only when attention lists no stop 
   expect(
     await store().completeStartBindingPreparation({ ...over, launch: launch() })
   ).toMatchObject({ status: 'refused' });
-  expect(await readers()).toEqual({ listed: ['refused_start'], standing: 'stopped' });
+  // The earlier refusal still stands beside it.
+  expect(await readers()).toEqual({
+    listed: ['refused_start', 'refused_start'],
+    standing: 'stopped',
+  });
 
   // A failed step: listed, so failed.
   const failing = await step('build');
@@ -420,53 +420,7 @@ test('an item with an open part reads resting only when attention lists no stop 
   expect(await readers()).toEqual({ listed: ['failed'], standing: 'failed' });
 });
 
-test('the refused-start list and the retry read one standing while a dependency that recorded its merge still runs', async () => {
-  const limit = { limit: { name: 'rounds', starts: 1 } };
-  const first = await claimed(intent(limit));
-  const admitted = await store().completeStartBindingPreparation({ ...first, launch: launch() });
-  if (admitted?.status !== 'admitted') throw new Error('the first round was not admitted');
-  await store().claimPendingWorkflowRun(admitted.runId);
-  await store().completeWorkflowRun(admitted.runId, { duration_ms: 1 });
-  const second = await claimed(intent(limit));
-  expect(
-    await store().completeStartBindingPreparation({ ...second, launch: launch() })
-  ).toMatchObject({ status: 'refused' });
-  const itemId = String((await store().getWorkflowRun(admitted.runId))?.item_id);
-  const projectKey = String((await store().getItem(itemId))?.projectKey);
-  // The landing run of the item issue-1 depends on records its merge while it runs.
-  const landing = await store().createWorkflowRun({
-    workflow_name: 'land',
-    user_message: '',
-    codebase_id: CODEBASE_ID,
-    item_key: 'landing',
-  });
-  await store().claimPendingWorkflowRun(landing.id);
-  const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
-  await store().recordItemLink({
-    projectKey,
-    fromKey: 'issue-1',
-    toKey: 'landing',
-    kind: 'depends_on',
-    ...act,
-  });
-  await store().recordItemMerge({
-    projectKey,
-    key: 'landing',
-    change: 'https://example.test/pull/1',
-    commit: null,
-    at: new Date().toISOString(),
-    ...act,
-  });
-  const readers = async () => ({
-    listed: (await store().listRefusedStarts()).map(start => start.receiptId),
-    retry: (await store().refusedStartStanding(second.receiptId, 'build'))?.standing.state,
-  });
-  expect(await readers()).toEqual({ listed: [], retry: 'held' });
-  await store().completeWorkflowRun(landing.id, { duration_ms: 1 });
-  expect(await readers()).toEqual({ listed: [second.receiptId], retry: 'outstanding' });
-});
-
-test('a start refused in preparation names its reason and detail, and leaves attention while a start of a step waits behind an observer', async () => {
+test('a start refused in preparation names its reason and detail', async () => {
   const failed = await claimed(intent());
   const fileSetting = { setting: 'policy', path: '/p/docs/policy.md', origin: 'project' } as const;
   await store().failStartBindingPreparation({
@@ -486,21 +440,6 @@ test('a start refused in preparation names its reason and detail, and leaves att
     }),
   ]);
   expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
-
-  // The same binding starting a workflow that observes the item leaves it listed. A start of a
-  // step queued behind that observer holds it back: the item waits for that start.
-  const observer = await claimed(intent());
-  const base = launch();
-  await store().completeStartBindingPreparation({
-    ...observer,
-    launch: { ...base, run: { ...base.run, metadata: observesItemMetadata({ observes: true }) } },
-  });
-  expect(await refused()).toHaveLength(1);
-  const next = await claimed(intent());
-  expect(
-    await store().completeStartBindingPreparation({ ...next, launch: launch() })
-  ).toMatchObject({ status: 'queued' });
-  expect(await refused()).toEqual([]);
 });
 
 test('a linked start refused before launch also stops its own item, naming the run that caused it, until a step starts there', async () => {
@@ -704,6 +643,8 @@ test('a start a run caused is shown on that run, and a source rejection on no it
     item_key: 'issue-1',
   });
   const caused = await claimed(intent(), { source: RUN_ENDED_SOURCE_ACTOR, id: run.id });
+  await store().claimPendingWorkflowRun(run.id);
+  await store().completeWorkflowRun(run.id, { duration_ms: 1 });
   await store().failStartBindingPreparation({
     ...caused,
     error: 'launch_preparation_failed',

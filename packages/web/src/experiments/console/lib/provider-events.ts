@@ -148,7 +148,7 @@ export interface ProviderEventStore {
   catchUp(runId: string): void;
   /**
    * A node finished: fetch what it may have missed at its end. `nodeId` is the live
-   * frame's bare node id, which names a node inside a loop group or fan-out only by
+   * frame's bare node id, which names a node inside a loop or fan-out only by
    * its prefixed step name, so every other loaded node with an open hole is caught up
    * too; their tails are left to `catchUp`.
    */

@@ -3,13 +3,10 @@ import { promisify } from 'node:util';
 import { z } from 'zod';
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { envPath } from '@archon/paths/env-path';
-import {
-  GH_DOTCOM_TOKEN_KEYS,
-  GH_ENTERPRISE_TOKEN_KEYS,
-  GIT_CREDENTIAL_PORT_ENV,
-} from '@archon/paths/github-token-env';
+import { GH_DOTCOM_TOKEN_KEYS, GH_ENTERPRISE_TOKEN_KEYS } from '@archon/paths/github-token-env';
 import type { RepoRef } from './identity';
 import type { ForgeError, ForgeResponse } from './operations';
+import { appProjectOf, appToken } from './run-app-token';
 
 const execFileAsync = promisify(execFile);
 
@@ -36,43 +33,60 @@ type ResolvedForgeCredential =
   | { kind: 'none' }
   | { kind: 'missing' | 'failed'; message: string };
 
+/** What one call's credential is selected from. */
+interface CredentialSelection {
+  /** The variables the plugin reads its token from, in order. */
+  names: readonly string[];
+  /** Whether the plugin is GitHub's own, with GitHub's variables. */
+  github: boolean;
+  host: string;
+  /** The `owner/repo` the call is about; undefined for a check that names none yet. */
+  repository: string | undefined;
+  credentialEnv: NodeJS.ProcessEnv;
+  hostEnv: NodeJS.ProcessEnv;
+  /** Where the App project, its source's port and the credential for it are read from. */
+  appEnv: NodeJS.ProcessEnv;
+  appForHost: () => GitHubAppCredential | undefined;
+}
+
 /**
- * The credential of one call: the environment's token, then the machine's `gh` login, then,
- * only where the machine has no login for the host, the GitHub App `appForHost` gives. A login
- * that fails is reported, never replaced, so the identity does not change silently.
+ * The credential of one call: where the env names an App project, a current App token; else the
+ * environment's token, then the machine's `gh` login, then, only where the machine has no login
+ * for the host, the GitHub App `appForHost` gives. A credential that fails is reported, never
+ * replaced, so the identity does not change silently.
  */
-export async function selectCredential(
-  names: readonly string[],
-  github: boolean,
-  host: string,
-  credentialEnv: NodeJS.ProcessEnv,
-  hostEnv: NodeJS.ProcessEnv,
-  appRefreshInCredentialEnv = false,
-  appForHost?: () => GitHubAppCredential | undefined
-): Promise<ResolvedForgeCredential> {
-  // The App-owned PATH shim refreshes installation tokens per operation for the
-  // run's GitHub host (github.com, or an Enterprise Server). Preserve its dispatch
-  // token so the shim recognizes App mode; personal tokens bypass it.
-  const refreshApp =
-    github &&
-    host === appHostName(credentialEnv) &&
-    Boolean(credentialEnv.ARCHON_GITHUB_APP_REPO && credentialEnv[GIT_CREDENTIAL_PORT_ENV]) &&
-    credentialEnv.GH_TOKEN?.startsWith('ghs_') === true;
+export async function selectCredential({
+  names,
+  github,
+  host,
+  repository,
+  credentialEnv,
+  hostEnv,
+  appEnv,
+  appForHost,
+}: CredentialSelection): Promise<ResolvedForgeCredential> {
+  // The environment's installation token is the one the work started with, and it expires. A
+  // personal token or an emptied variable is not the App's and is read as it is.
+  const app =
+    github && credentialEnv.GH_TOKEN?.startsWith('ghs_') ? appProjectOf(appEnv) : undefined;
+  if (app?.url.hostname === host) {
+    const answer = await appToken(app, appEnv, repository ?? app.project);
+    return 'token' in answer
+      ? { kind: 'selected', token: answer.token, source: "the project's GitHub App" }
+      : { kind: 'failed', message: answer.message };
+  }
   for (const name of names) {
     const token = credentialEnv[name];
-    if (token && !refreshApp) return selected(token, name);
+    if (token) return selected(token, name);
   }
   // Empty values are also the engine's per-user credential scrub. Never borrow
   // the host login when a run was explicitly denied a credential.
-  if (!refreshApp && names.some(name => credentialEnv[name] !== undefined)) {
+  if (names.some(name => credentialEnv[name] !== undefined)) {
     return { kind: 'missing', message: `credential environment ${names.join(' or ')} is empty` };
   }
   if (github) {
-    const login = await readGhCredential(host, credentialEnv, hostEnv, {
-      refreshApp,
-      appRefreshInCredentialEnv,
-    });
-    const credential = refreshApp ? login : await appWithoutLogin(login, appForHost, host, hostEnv);
+    const login = await readGhCredential(host, hostEnv);
+    const credential = await appWithoutLogin(login, appForHost, host, hostEnv);
     if (credential) return credential;
   }
   if (names.length === 0) return { kind: 'none' };
@@ -88,24 +102,17 @@ function selected(token: string, source: string): ResolvedForgeCredential {
   return { kind: 'selected', token, source };
 }
 
-/** The host name of the run's App-mode GitHub host, as the run's `gh` shim serves it. */
-function appHostName(credentialEnv: NodeJS.ProcessEnv): string | undefined {
-  const url = credentialEnv.ARCHON_GITHUB_APP_URL;
-  // Archon writes it from a parsed GitHub host, so it is always a URL.
-  return url ? new URL(url).hostname : undefined;
-}
-
 /**
  * `login`, what `gh auth token` gave (`undefined`: `gh` is not installed), or the App when the
  * machine has no login for `host`. The App is looked up only once there is no working login.
  */
 async function appWithoutLogin(
   login: ResolvedForgeCredential | undefined,
-  appForHost: (() => GitHubAppCredential | undefined) | undefined,
+  appForHost: () => GitHubAppCredential | undefined,
   host: string,
   hostEnv: NodeJS.ProcessEnv
 ): Promise<ResolvedForgeCredential | undefined> {
-  const app = login?.kind === 'selected' ? undefined : appForHost?.();
+  const app = login?.kind === 'selected' ? undefined : appForHost();
   if (!app) return login;
   switch (login === undefined ? 'none' : await ghLoginState(host, hostEnv)) {
     case 'none':
@@ -156,12 +163,8 @@ async function ghLoginState(
   }
 }
 
-/** Run `gh` in `env` with no token variable but `tokens`; returns its stdout. */
-async function runGh(
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-  tokens: NodeJS.ProcessEnv = {}
-): Promise<string> {
+/** Run `gh` in `env` with no token variable, so it answers for its login; returns its stdout. */
+async function runGh(args: readonly string[], env: NodeJS.ProcessEnv): Promise<string> {
   const { stdout } = await execFileAsync('gh', args, {
     env: {
       ...env,
@@ -171,7 +174,6 @@ async function runGh(
       ...Object.fromEntries(
         [...GH_ENTERPRISE_TOKEN_KEYS, ...GH_DOTCOM_TOKEN_KEYS].map(key => [key, ''])
       ),
-      ...tokens,
     },
     timeout: 30_000,
     maxBuffer: 1024 * 1024,
@@ -183,31 +185,16 @@ async function runGh(
 
 async function readGhCredential(
   host: string,
-  credentialEnv: NodeJS.ProcessEnv,
-  hostEnv: NodeJS.ProcessEnv,
-  {
-    refreshApp,
-    appRefreshInCredentialEnv,
-  }: { refreshApp: boolean; appRefreshInCredentialEnv: boolean }
+  hostEnv: NodeJS.ProcessEnv
 ): Promise<ResolvedForgeCredential | undefined> {
-  // An App refresh runs `gh` in the host environment unless the caller says its
-  // credential environment is a resolved run environment (see DispatchOptions).
-  const ghEnv = refreshApp && appRefreshInCredentialEnv ? credentialEnv : hostEnv;
   try {
-    const stdout = await runGh(
-      ['auth', 'token', '--hostname', host],
-      ghEnv,
-      refreshApp
-        ? Object.fromEntries(GH_DOTCOM_TOKEN_KEYS.map(key => [key, credentialEnv[key]]))
-        : {}
-    );
-    const token = stdout.trim();
+    const token = (await runGh(['auth', 'token', '--hostname', host], hostEnv)).trim();
     return token
       ? selected(token, 'gh auth token')
       : { kind: 'failed', message: `gh auth token --hostname ${host} returned an empty token` };
   } catch (error) {
     // gh's stdout, stderr and error message may contain credentials.
-    if (refreshApp || !(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') {
       return {
         kind: 'failed',
         message: `gh auth token --hostname ${host} failed; repair the gh login`,

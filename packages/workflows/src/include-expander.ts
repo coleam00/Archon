@@ -15,7 +15,7 @@
  *     to the sub-DAG's SINKS and `$I.output` to its PRIMARY sink. The primary sink is
  *     the block's declared `returns:` node when it sets one (#2470) — which may be a
  *     NON-sink node — otherwise the first sink in definition order. `returns:` moves
- *     ONLY the primary sink; `depends_on: [I]` still waits on every sink. (loop_group's
+ *     ONLY the primary sink; `depends_on: [I]` still waits on every sink. (loop's
  *     own first-sink terminal rule is deliberately unchanged.)
  *
  * Targets are resolved recursively (a target may itself `include:` others),
@@ -47,11 +47,11 @@ import type {
   WorkflowRequirement,
   ResolvedWorkflow,
   ComposeFanOutNode,
-  AuthoredLoopGroupNode,
+  AuthoredLoopNode,
 } from './schemas';
 import { validateTypedOutputOrder } from './loader/typed-output-order';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { isIncludeDirective, isLoopGroupNode, isComposeFanOutNode } from './schemas';
+import { isIncludeDirective, isLoopNode, isComposeFanOutNode } from './schemas';
 import { checkNodeIds, validateDagStructure } from './loader/dag-structure';
 import { sessionInputNames } from './workflow-inputs';
 import { validateSessionArguments } from './include/inputs-macro';
@@ -231,7 +231,7 @@ function expandOne(expansion: IncludeExpansion, name: string, stack: string[]): 
 
   // Re-validate the fully-flattened DAG. Catches a namespaced id colliding with a
   // hand-written node, cycles introduced by edge rewiring, unknown deps, and the
-  // equivalent failures inside every recursively expanded loop_group body.
+  // equivalent failures inside every recursively expanded loop body.
   const structureError =
     validateDagStructure(expanded.nodes, {
       includeAliases: expanded.includeAliases,
@@ -320,7 +320,7 @@ function missingTargetError(
 
 /**
  * Expand one statically scoped node list. The workflow's top-level DAG and every
- * loop_group body each own an independent include-id namespace: dependencies and
+ * loop body each own an independent include-id namespace: dependencies and
  * `$include.output` refs bind only to directives in that list.
  */
 function expandNodeList(
@@ -356,16 +356,8 @@ function expandNodeList(
         sessionInputs,
         authoredIds
       );
-    } else if (isLoopGroupNode(node)) {
-      expandLoopGroupBody(
-        expansion,
-        list,
-        node,
-        workflowName,
-        stack,
-        declarationScope,
-        authoredIds
-      );
+    } else if (isLoopNode(node)) {
+      expandLoopBody(expansion, list, node, workflowName, stack, declarationScope, authoredIds);
     } else {
       // Already a private clone — `collapseWorkflowScope` cloned every node before
       // writing this workflow's config onto it, so the second pass below can mutate
@@ -496,10 +488,10 @@ function expandIncludeDirective(
   list.expandedNodes.push(...inlined.namespaced);
 }
 
-function expandLoopGroupBody(
+function expandLoopBody(
   expansion: IncludeExpansion,
   list: NodeListExpansion,
-  node: AuthoredLoopGroupNode,
+  node: AuthoredLoopNode,
   workflowName: string,
   stack: string[],
   declarationScope: string,
@@ -507,7 +499,7 @@ function expandLoopGroupBody(
 ): void {
   const body = expandNodeList(
     expansion,
-    node.loop_group.nodes,
+    node.loop.nodes,
     workflowName,
     stack,
     `${declarationScope}${boundaryIdComponent(node.id)}.`,
@@ -517,16 +509,16 @@ function expandLoopGroupBody(
   for (const [sink, alias] of body.includeAliases) list.includeAliases.set(sink, alias);
   list.expandedNodes.push({
     ...node,
-    loop_group: {
-      ...node.loop_group,
+    loop: {
+      ...node.loop,
       // The completion script runs against THIS body's output map. Rebind an
       // authored `$include.output` (and `$LOOP_PREV.<include>.output`) to the included
       // workflow's declared return, just as refs on ordinary sibling body nodes are
       // rebound below.
-      ...(node.loop_group.until_bash !== undefined
+      ...(node.loop.until_bash !== undefined
         ? {
             until_bash: applyLoopPrevOutputRefRename(
-              applyOutputRefRename(node.loop_group.until_bash, body.renameIncludeRef),
+              applyOutputRefRename(node.loop.until_bash, body.renameIncludeRef),
               body.renameIncludeRef
             ),
           }
@@ -538,7 +530,7 @@ function expandLoopGroupBody(
 
 /**
  * Rewrite only aliases owned by this list. `rewriteNodeOutputRefs` deliberately
- * recurses into nested loop_group bodies because their text may read enclosing
+ * recurses into nested loop bodies because their text may read enclosing
  * outputs, while their sealed depends_on edges remain local to their own list.
  */
 function bindIncludeRefs(list: NodeListExpansion): ExpandedNodeList {

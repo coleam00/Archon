@@ -205,7 +205,7 @@ export const WORKFLOW_EVENT_TYPES = [
   'node_session_not_continued',
   // Container isolation backend lifecycle (folder-project container runs).
   // `container_created`/`container_destroyed` bracket the run; `container_stopped`/
-  // `container_resumed` bracket a suspend/resume across a pause (Phase C).
+  // `container_resumed` bracket a suspend/resume across a pause or a failure.
   'container_created',
   'container_stopped',
   'container_resumed',

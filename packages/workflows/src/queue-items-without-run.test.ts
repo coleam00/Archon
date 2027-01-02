@@ -292,7 +292,7 @@ describe('a refused restart', () => {
           restartOf: 'run-1',
           timer: false,
           standsAlone: false,
-          laterRun: null,
+          withdrawable: false,
           retryable: true,
           codebase: null,
           item: null,
@@ -445,7 +445,7 @@ describe('a refused start on an item that may end', () => {
     restartOf: null,
     timer: false,
     standsAlone: false,
-    laterRun: null,
+    withdrawable: false,
     retryable: true,
     codebase: null,
     item,
@@ -458,7 +458,7 @@ describe('a refused start on an item that may end', () => {
     });
     if (item === undefined) throw new Error('The refused start is not listed.');
     expect(attentionItemWithoutRunLines(item).join('\n')).toContain(
-      'or, when nothing more will happen on item ITEM-1, end it, which takes this start out of attention until work opens the item: archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
+      'or, when nothing more will happen on item ITEM-1, end it, which takes this start out of attention until work opens the item (once a later step has started there, it can be withdrawn instead): archon item end --project acme/web --item ITEM-1 --reason <why> --as <name>'
     );
   });
 });
@@ -478,7 +478,7 @@ describe("a refused start's cause", () => {
     restartOf: null,
     timer: false,
     standsAlone: false,
-    laterRun: null,
+    withdrawable: false,
     retryable: true,
     codebase: null,
     item: null,
