@@ -43,6 +43,32 @@ function renameText(result: ResultOf<ProjectEntries['projectRename']>): string {
   return `${named}\nIt follows the repository ${repository}. ${changed}`;
 }
 
+/**
+ * A move to the path a project already has still reconnects its worktrees, and records a Git
+ * remote that lost its SSH port.
+ */
+function moveText(result: ResultOf<ProjectEntries['projectMove']>): string {
+  const { project, previousPath, moved, remote, reconnectedWorktrees, unlinkedWorktrees } = result;
+  const unchanged = remote === undefined && reconnectedWorktrees === undefined;
+  return [
+    moved
+      ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
+      : `Project ${project.name} is already at ${project.path}${unchanged ? '; nothing changed' : ''}.`,
+    ...(remote === undefined
+      ? []
+      : [`Its recorded Git remote was ${remote.from} and is now ${remote.to}.`]),
+    ...(reconnectedWorktrees === undefined
+      ? []
+      : ['Worktrees reconnected to it:', ...reconnectedWorktrees.map(path => `  ${path}`)]),
+    ...(unlinkedWorktrees === undefined
+      ? []
+      : [
+          'Worktrees not connected to it, left as they are:',
+          ...unlinkedWorktrees.map(({ path, reason }) => `  ${path}: ${reason}`),
+        ]),
+  ].join('\n');
+}
+
 function removeText(result: ResultOf<ProjectEntries['projectRemove']>): string {
   const { removed, keptCheckout, keptStorage, keptWorktrees } = result;
   return [
@@ -86,15 +112,7 @@ export const PROJECT_OPERATION_TEXT: {
   },
   projectAdd: { text: async result => addText(result) },
   projectRename: { text: async result => renameText(result) },
-  projectMove: {
-    text: async ({ project, previousPath, moved, remote }) =>
-      [
-        moved
-          ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
-          : `Project ${project.name} is already at ${project.path}.`,
-        ...(remote ? [`Its recorded Git remote was ${remote.from} and is now ${remote.to}.`] : []),
-      ].join('\n'),
-  },
+  projectMove: { text: async result => moveText(result) },
   projectSet: {
     text: async result =>
       [

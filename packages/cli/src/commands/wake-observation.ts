@@ -123,7 +123,7 @@ export async function wakeWatcherReport(schedules: NativeScheduleOptions) {
 
 /**
  * What `workflow wake` observes: every owned source that declares `observe`, as the files
- * stand at each pass and when a delivery to a watch's own address rings, the pull requests held items wait for, and the clock and attention rules. `sources` is a `--sources`
+ * stand at each pass and when a delivery to a watch's own address rings, the pull requests due a read, and the clock and attention rules. `sources` is a `--sources`
  * argument, which names the old file and reads nothing.
  */
 export async function wakeObservation(

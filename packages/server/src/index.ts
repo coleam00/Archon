@@ -561,7 +561,7 @@ async function createResourceStarts(platforms: RunDeliveryPlatforms): Promise<{
   /** Drain this server's hosts and say how it went: what a capacity change waits on. */
   drain: () => Promise<QueuedStartDrain>;
   observeWaits: () => void;
-  /** Ask the forge about the pull requests held items wait for; the next drain starts what merged. */
+  /** Ask the forge about the pull requests due a read; the next drain starts what merged. */
   readPullRequests: () => void;
   /** Starts the clock and attention rules. */
   rules: RuleStarts;

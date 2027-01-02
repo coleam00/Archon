@@ -5,7 +5,7 @@
 import * as codebaseDb from '@archon/core/db/codebases';
 import { closeDatabase } from '@archon/core/db/connection';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime, spyOn } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
@@ -27,7 +27,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { ConfiguredBinding } from '@archon/workflows/webhook-source-plugin';
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
-import { readOrderBindings } from '@archon/core/workflows/trigger-files';
+import { readOrderBindings, readWatchedBindings } from '@archon/core/workflows/trigger-files';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   readAsksSettledBindings,
@@ -1600,6 +1600,78 @@ describe('archon pack bindings --apply: --out, timers and event bindings', () =>
     await expect(apply(schedules)).rejects.toThrow('does not read as a timer');
   });
 
+  describe('a pack that moves its bindings between timers and clock rules', () => {
+    const CLOCKS = PACK.replaceAll(/schedule: \{.*\}/g, 'clock: { at: "08:00", days: daily }');
+    const clockFiles = async () =>
+      (await readWatchedBindings(join(root, 'home', 'triggers'))).clock.map(({ file }) => file);
+    /** Raises the capacity in a file of the pack's, as an operator might by hand. */
+    const edit = async (file: string) => {
+      const document = JSON.parse(await readFile(file, 'utf8')) as { binding: object };
+      const binding = { ...document.binding, capacity: 3 };
+      await writeFile(file, fileText({ ...document, binding }));
+    };
+    /** An apply and its dry run are refused, name `commands`, and change nothing. */
+    const refused = async (schedules: NativeScheduleOptions, commands: string[]) => {
+      const before = [await clockFiles(), await firedFiles(schedules)];
+      for (const dryRun of [true, false]) {
+        const refusal = await apply(schedules, { dryRun, schedule: true }).catch(String);
+        for (const command of [...commands, '--only sweep --force'])
+          expect(refusal).toContain(command);
+      }
+      expect([await clockFiles(), await firedFiles(schedules)]).toEqual(before);
+    };
+    /** The step that writes the pack's own file over the edited one. */
+    const rewrite = (schedules: NativeScheduleOptions) =>
+      apply(schedules, { apply: false, only: 'sweep', force: true });
+
+    it.each([
+      ['whose job is installed', true],
+      ['that was never installed', false],
+    ])(
+      'refuses an edited timer %s, and the steps it prints leave only the clock rules',
+      async (_case, schedule) => {
+        const { schedules } = scheduler();
+        await writePack(PACK);
+        await apply(schedules, { schedule });
+        await edit(join(out, await fileFor('sweep')));
+        await writePack(CLOCKS);
+        await refused(schedules, []);
+
+        await rewrite(schedules);
+        await apply(schedules);
+        expect([(await clockFiles()).length, await firedFiles(schedules)]).toEqual([2, []]);
+      }
+    );
+
+    it('refuses an edited clock rule, and the steps it prints leave only the timers', async () => {
+      const { schedules } = scheduler();
+      await writePack(CLOCKS);
+      await apply(schedules);
+      const sweep = join(out, await fileFor('sweep'));
+      const id = basename(sweep, '.json');
+      await edit(join(root, 'home', 'triggers', basename(sweep)));
+      await writePack(PACK);
+      const commands = [
+        `trigger remove ${id}`,
+        `trigger schedule install --config ${shellWord(sweep)}`,
+      ];
+      await refused(schedules, commands);
+
+      expect((await captureCli(['trigger', 'remove', id, '--cwd', cwd])).status).toBe(0);
+      await rewrite(schedules);
+      await scheduleTimer({
+        operation: 'install',
+        config: triggerConfigSchema.parse(JSON.parse(await readFile(sweep, 'utf8'))),
+        configPath: sweep,
+        schedules,
+        assertKnownRunAsUser: async () => {},
+      });
+      await apply(schedules, { schedule: true });
+      const nightly = join(out, await fileFor('nightly'));
+      expect([await clockFiles(), await firedFiles(schedules)]).toEqual([[], [nightly, sweep]]);
+    });
+  });
+
   it('leaves the schedule of a kept timer whose file changed at the same interval', async () => {
     const { calls, schedules } = scheduler();
     await writePack(UPDATED);
@@ -2387,6 +2459,126 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
         rule: `${bindingId ?? ''}.json`,
       },
     ]);
+  });
+});
+
+describe('archon pack bindings --apply: clock rules', () => {
+  const triggers = () => join(root, 'home', 'triggers');
+  const report = (at: string, days: string, mode: string) => `bindings:
+  report:
+    workflow: fixture-sweep
+    resource: report
+    overlap: queue
+    clock: { at: "${at}", days: ${days} }
+    inputs: { mode: ${mode} }
+`;
+  const applied = (extra: Partial<PackBindingsOptions> = {}) =>
+    appliedOf(() =>
+      packCommand('bindings', ['fixture'], options({ apply: true, json: true, ...extra }))
+    );
+  const rule = async () => {
+    const [entry, ...others] = (await readWatchedBindings(triggers())).clock;
+    expect(others).toEqual([]);
+    if (entry === undefined) throw new Error('Expected a clock rule');
+    return entry;
+  };
+  const trigger = async (...words: string[]) => {
+    const { status, output } = await captureCli(['trigger', ...words, '--cwd', cwd]);
+    if (status !== 0) throw new Error(output);
+  };
+  // No machine that runs this is there, so a zone an apply took from the machine would show.
+  const ZONE = 'Pacific/Chatham';
+
+  it('registers it and prints its next time and zone; --time-zone needs a clock binding', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    const next = '2027-01-04T08:00:00+13:45';
+    // Monday 07:59:59 there.
+    setSystemTime(new Date('2027-01-03T18:14:59.999Z'));
+    try {
+      const { clocks, added } = await applied({ timeZone: ZONE });
+      expect(added).toHaveLength(1);
+      expect((await rule()).clock).toEqual({ at: '08:00', days: 'weekdays', timeZone: ZONE });
+      const { bindingId } = (await rule()).binding;
+      expect(clocks).toEqual([{ bindingId, name: 'report', next, timeZone: ZONE }]);
+      logSpy.mockClear();
+      await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
+    } finally {
+      setSystemTime();
+    }
+    const printed = logSpy.mock.calls.flat().join('\n');
+    for (const said of [next, ZONE, 'archon trigger set', 'archon workflow wake schedule install'])
+      expect(printed).toContain(said);
+
+    await writePack(RUN_ENDED_DECLARATION);
+    await asKnownUser();
+    await expect(applied({ timeZone: ZONE })).rejects.toThrow('none of the bindings written');
+  });
+
+  it("keeps what the operator chose while the pack's changes arrive, also after a rename", async () => {
+    git(root, 'init', '-q', cwd);
+    git(cwd, 'remote', 'add', 'origin', 'https://github.com/acme/widgets');
+    const acme = { repo: 'github.com/acme/widgets', out: undefined };
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ ...acme, timeZone: ZONE });
+    await trigger('set', (await rule()).binding.bindingId, '--at', '07:30');
+
+    await writePack(report('09:00', 'daily', 'slow'));
+    const { edited, replaced } = await applied(acme);
+    expect([edited, replaced.length]).toEqual([[], 1]);
+    const chosen = { at: '07:30', days: 'daily', timeZone: ZONE };
+    const after = await rule();
+    expect(after.clock).toEqual(chosen as typeof after.clock);
+    expect(after.binding.launch.inputs).toEqual({ mode: 'slow' });
+    expect((await applied(acme)).unchanged).toHaveLength(1);
+
+    git(cwd, 'remote', 'set-url', 'origin', 'https://github.com/new-owner/widgets');
+    await applied({ ...acme, repo: 'github.com/new-owner/widgets' });
+    const renamed = await rule();
+    expect(renamed.pack?.repository).toBe('github.com/new-owner/widgets');
+    expect(renamed.clock).toEqual(chosen as typeof renamed.clock);
+  });
+
+  it('writes the chosen time without --apply too, so registering that file loses nothing', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ timeZone: ZONE });
+    await trigger('set', (await rule()).binding.bindingId, '--at', '07:30');
+    await packCommand('bindings', ['fixture'], options({ force: true }));
+    await trigger('add', join(out, await fileFor('report')));
+    expect((await rule()).clock).toMatchObject({ at: '07:30', timeZone: ZONE });
+  });
+
+  it('keeps the chosen time of a rule that is turned off and on again', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ timeZone: ZONE });
+    const { bindingId } = (await rule()).binding;
+    await trigger('set', bindingId, '--at', '07:30');
+    await trigger('remove', bindingId);
+    const { left } = await applied();
+    await trigger('add', left[0]?.file ?? '');
+    expect((await rule()).clock).toMatchObject({ at: '07:30', timeZone: ZONE });
+  });
+
+  it('keeps one the operator removed off, whatever the pack changes', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied();
+    await trigger('remove', (await rule()).binding.bindingId);
+    await writePack(report('09:00', 'daily', 'fast'));
+    const { left, clocks } = await applied();
+    expect([left.length, clocks]).toEqual([1, []]);
+    expect(await readdir(triggers())).toEqual([]);
+  });
+
+  it('refuses a zone for a file someone edited, which it keeps, until trigger set gives it', async () => {
+    await writePack(report('08:00', 'weekdays', 'fast'));
+    await applied({ timeZone: ZONE });
+    const { file, binding } = await rule();
+    const document = JSON.parse(await readFile(file, 'utf8')) as { binding: object };
+    await writeFile(file, fileText({ ...document, binding: { ...document.binding, capacity: 3 } }));
+    await writePack(report('09:00', 'weekdays', 'fast'));
+    await expect(applied({ timeZone: 'UTC' })).rejects.toThrow('archon trigger set');
+    await trigger('set', binding.bindingId, '--time-zone', 'UTC');
+    const { edited, clocks } = await applied({ timeZone: 'UTC' });
+    expect([edited.length, clocks[0]?.timeZone]).toEqual([1, 'UTC']);
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * Is a pack wired on this install? The page reads the pack graph and shows what the pack
  * declares against what the install has: the bindings between stages that are registered,
- * missing or left over, and the bindings work enters by.
+ * missing or left over, the bindings work enters by, and the model each stage's roles run on.
  *
  * Every row is the engine's own data and no pack is named. A check with no server read yet
  * (forge operations, versions) is not drawn.
@@ -28,6 +28,7 @@ import { useProviders } from '../lib/use-providers';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { projectPath } from '../primitives/run';
+import { stageModels } from './pack-setup-roles';
 
 type Arrow = PackGraph['arrows'][number];
 
@@ -546,6 +547,54 @@ export function CapacitySection({
   );
 }
 
+/** Which model each role of a stage runs on for the rules that start it, and what set it. */
+export function RolesSection({
+  graph,
+  heading,
+}: {
+  graph: Pick<PackGraph, 'pack' | 'stages' | 'rules' | 'timerRulesRead' | 'entries'>;
+  heading: string;
+}): ReactElement | null {
+  const stages = stageModels(graph);
+  if (stages.length === 0) return null;
+  const timersMissing =
+    !graph.timerRulesRead && graph.entries.some(entry => entry.kind === 'timer');
+  return (
+    <section data-setup="roles" className="mb-8">
+      <h2 className={heading}>Which model each role runs on</h2>
+      <p className="mt-1 text-console-12 text-text-tertiary">
+        For a new start by a registered rule. An item that already has a run config keeps its own.
+      </p>
+      <p className="mt-1 text-console-12 text-text-tertiary">
+        A rule whose file does not read is not shown here:{' '}
+        <span className="font-mono">archon trigger check</span> lists such files with their fix.
+      </p>
+      {timersMissing ? (
+        <p data-timer-rules className="mt-1 text-console-12 text-text-tertiary">
+          Rules that a timer fires may be missing here:{' '}
+          <span className="font-mono">archon pack graph {graph.pack}</span> shows them too.
+        </p>
+      ) : null}
+      <ul className="mt-2 flex flex-col gap-2 text-console-12 text-text-secondary">
+        {stages.map(({ stage, answers, unstarted }) => (
+          <li key={stage} data-roles={stage}>
+            <span className="font-mono text-text-primary">{stage}</span>
+            {unstarted === null ? null : `: no rule shown here starts it. It names ${unstarted}`}
+            <ul className="ml-4">
+              {answers.map(({ text, problem, rules }) => (
+                <li key={text} className={problem ? 'text-error' : undefined}>
+                  {text}
+                  {rules.length === 0 ? '' : ` (rule ${rules.join(', ')})`}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function PackSetup({
   graph,
   projectId,
@@ -592,7 +641,7 @@ export function PackSetup({
         <h2 className={heading}>How work gets in</h2>
         {graph.entries.length === 0 ? (
           <p className="mt-1 text-console-12 text-text-tertiary">
-            The pack declares no timer, event or fire binding: a stage is started by hand.
+            The pack declares no timer, clock, event or fire binding: a stage is started by hand.
           </p>
         ) : (
           <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
@@ -607,26 +656,7 @@ export function PackSetup({
         )}
         <EventsCheck projectId={projectId} />
       </section>
-      {graph.stages.some(stage => stage.inFlow && stage.roles.length > 0) ? (
-        <section data-setup="roles" className="mb-8">
-          <h2 className={heading}>Which roles each stage names</h2>
-          <p className="mt-1 text-console-12 text-text-tertiary">
-            A role is a model alias. A binding's run config, the project or the install can set it;
-            this page does not resolve which one does. Unset, the stage runs on the tier or model
-            shown.
-          </p>
-          <ul className="mt-2 flex flex-col gap-1 text-console-12 text-text-secondary">
-            {graph.stages
-              .filter(stage => stage.inFlow && stage.roles.length > 0)
-              .map(stage => (
-                <li key={stage.name} data-roles={stage.workflow}>
-                  <span className="font-mono text-text-primary">{stage.workflow}</span>:{' '}
-                  {stage.roles.map(({ role, fallback }) => `${role} (else ${fallback})`).join(', ')}
-                </li>
-              ))}
-          </ul>
-        </section>
-      ) : null}
+      <RolesSection graph={graph} heading={heading} />
       <CapacitySection pack={graph.capacity} heading={heading} />
       {graph.discoveryErrors.length > 0 ? (
         <section data-setup="errors" className="mb-8">

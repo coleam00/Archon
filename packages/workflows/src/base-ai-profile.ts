@@ -119,9 +119,36 @@ export async function readUserAiPrefs<Prefs extends UserAiPrefsLayer>(
   }
 }
 
+/** The merged file config's part of a profile (`WorkflowConfig`). */
+interface FileModelConfig {
+  assistant?: string;
+  tiers?: RawTiersConfig;
+  aliases?: RawAliasesConfig;
+  projectBindings?: readonly string[];
+}
+
+/** The merged file config's bindings as the two layers they came from. */
+function fileLayers({ tiers, aliases, projectBindings = [] }: FileModelConfig) {
+  const split = <Bindings extends RawTiersConfig | RawAliasesConfig>(
+    bindings: Bindings | undefined,
+    ofProject: boolean
+  ): Bindings =>
+    Object.fromEntries(
+      Object.entries(bindings ?? {}).filter(
+        ([name]) => projectBindings.includes(name) === ofProject
+      )
+    ) as Bindings;
+  return {
+    globalTiers: split(tiers, false),
+    repoTiers: split(tiers, true),
+    globalAliases: split(aliases, false),
+    repoAliases: split(aliases, true),
+  };
+}
+
 export function buildBaseAiProfile(
   userPrefs: UserAiPrefsLayer | UserAiPrefsError,
-  config: { assistant?: string; tiers?: RawTiersConfig; aliases?: RawAliasesConfig },
+  config: FileModelConfig,
   runLayer?: Pick<WorkflowRunConfigLayer, 'assistant' | 'tiers' | 'aliases'>
 ): ResolvedAiProfile {
   const runBindings = { runTiers: runLayer?.tiers, runAliases: runLayer?.aliases };
@@ -129,7 +156,7 @@ export function buildBaseAiProfile(
     // Only what the run layer binds is known: the user could have replaced every name below it.
     return {
       ...(runLayer?.assistant !== undefined ? { defaultProvider: runLayer.assistant } : {}),
-      aliases: buildAiProfile(undefined, runBindings).aliases,
+      ...buildAiProfile(undefined, runBindings),
       userPrefsError: userPrefs,
     };
   }
@@ -140,8 +167,7 @@ export function buildBaseAiProfile(
       ? undefined
       : (runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant),
     {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
+      ...fileLayers(config),
       userTiers: userPrefs.tiers,
       userAliases: userPrefs.aliases,
       ...runBindings,
