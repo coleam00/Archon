@@ -12,6 +12,7 @@ import { BUNDLED_WORKFLOWS, BUNDLED_WORKFLOW_OWNERS } from '../defaults/bundled-
 import { parseBundledWorkflow } from '../workflow-discovery/scopes';
 import { resolveWorkflowName } from '../router';
 import type { JsonValue } from '../output-ref';
+import { isWrittenValue } from '../pack-setting-value';
 import { validateProjectPackSettings } from '../pack-settings';
 import {
   resolveCallerInputs,
@@ -178,7 +179,9 @@ export async function childSettingsIssues(
  * Why `node` could not start its child as the child is now: the child does not load, or it would
  * refuse the inputs and message the node authors, by the contract the start itself runs. A
  * warning, because the target is resolved when the node runs, and the run may have rewritten it
- * by then. A reference is a value here: only text that is blank as written counts as missing.
+ * by then. A value its pack setting refuses is an error, as in `childSettingsIssues`: the pack's
+ * declaration is not what a run rewrites. A reference is a value here, whose type only the run
+ * knows: only text that is blank as written counts as missing.
  */
 function childStartIssue(
   node: WorkflowNode,
@@ -206,12 +209,14 @@ function childStartIssue(
       child,
       "The child's start would be refused",
       `sub-run workflow '${child.name}'`,
-      message
+      message,
+      (value, name) => name !== node.fan_out?.as && isWrittenValue(value)
     );
     return [];
   } catch (error) {
     if (!(error instanceof WorkflowInputContractError)) throw error;
-    return [{ level: 'warning', nodeId: node.id, field: 'workflow', message: error.message }];
+    const level = error.mistypedSettings.length > 0 ? 'error' : 'warning';
+    return [{ level, nodeId: node.id, field: 'workflow', message: error.message }];
   }
 }
 

@@ -64,7 +64,9 @@ export interface ParseContext {
    * recorded: a refusal newer than the run (an empty command file, a reference to a node
    * that is not upstream, `$INPUTS.<name>` in a script or with an undeclared name) is not
    * applied, and the run meets it at the node instead. An input declaration that cannot be
-   * honoured is dropped with a warning.
+   * honoured is dropped with a warning. A default or `with:` value that the type of its pack
+   * setting refuses is kept, and a run accepted before that rule goes on with it
+   * (`checksSettings`).
    */
   admittedRun?: boolean;
 }
