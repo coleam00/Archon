@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
-import type { MessagesStoredSseEvent } from './conversation-event.schemas';
+import type { MessagesStoredSseEvent, WarningSseEvent } from './conversation-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -234,7 +234,7 @@ export class MessagePersistence {
           type: 'warning',
           message: 'Assistant response could not be saved to history',
           timestamp: Date.now(),
-        })
+        } satisfies WarningSseEvent)
       );
     }
     if (stored) {

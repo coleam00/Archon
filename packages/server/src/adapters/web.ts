@@ -7,6 +7,7 @@ import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
+import type { ConversationLockSseEvent } from './web/conversation-event.schemas';
 import { MessagePersistence } from './web/persistence';
 import { SSETransport, type SSEWriter } from './web/transport';
 import { WorkflowEventBridge } from './web/workflow-bridge';
@@ -16,6 +17,18 @@ let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('adapter.web');
   return cachedLog;
+}
+
+function lockEvent(conversationId: string, locked: boolean, turnId: string | undefined): string {
+  return JSON.stringify({
+    type: 'conversation_lock',
+    conversationId,
+    locked,
+    // Not a conditional spread: the type-check does not see a renamed field inside one.
+    // JSON leaves an undefined value out.
+    turnId,
+    timestamp: Date.now(),
+  } satisfies ConversationLockSseEvent);
 }
 
 export class WebAdapter implements IPlatformAdapter {
@@ -263,14 +276,7 @@ export class WebAdapter implements IPlatformAdapter {
       );
     else this.lockedConversations.delete(conversationId);
     // Use transport.emit() directly so the lock event is fully awaited and ordered after tool_results
-    const lockEvent = JSON.stringify({
-      type: 'conversation_lock',
-      conversationId,
-      locked,
-      ...(turnId !== undefined ? { turnId } : {}),
-      timestamp: Date.now(),
-    });
-    await this.transport.emit(conversationId, lockEvent);
+    await this.transport.emit(conversationId, lockEvent(conversationId, locked, turnId));
   }
 
   /** Whether the conversation's last emitted lock event was `locked: true`. */
@@ -284,14 +290,11 @@ export class WebAdapter implements IPlatformAdapter {
    * knows a reply is still running even though the turn's earlier events were delivered.
    */
   lockSnapshotEvent(conversationId: string): string {
-    const turnId = this.lockedConversations.get(conversationId);
-    return JSON.stringify({
-      type: 'conversation_lock',
+    return lockEvent(
       conversationId,
-      locked: this.isConversationLocked(conversationId),
-      ...(turnId !== undefined ? { turnId } : {}),
-      timestamp: Date.now(),
-    });
+      this.isConversationLocked(conversationId),
+      this.lockedConversations.get(conversationId)
+    );
   }
 
   hasActiveStream(conversationId: string): boolean {

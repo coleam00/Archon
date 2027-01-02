@@ -27,9 +27,15 @@ import { attentionChanged, runChanged, runProgressed, startsChanged } from './ch
 import { providerEventStore, type ProviderEventRecord } from './provider-events';
 import { createThrottledInvalidator } from './throttled-invalidator';
 
+type ConversationLock = components['schemas']['ConversationLockSseEvent'];
+type Warning = components['schemas']['WarningSseEvent'];
+
 /** The server's own names for the events, so a rename there fails the type-check here. */
+const CONVERSATION_LOCK: ConversationLock['type'] = 'conversation_lock';
+const DAG_NODE: components['schemas']['DagNodeSseEvent']['type'] = 'dag_node';
 const MESSAGES_STORED: components['schemas']['MessagesStoredSseEvent']['type'] = 'messages_stored';
 const STARTS_CHANGED: components['schemas']['StartsChangedSseEvent']['type'] = 'starts_changed';
+const WARNING: Warning['type'] = 'warning';
 const WORKFLOW_STEP: components['schemas']['WorkflowStepSseEvent']['type'] = 'workflow_step';
 
 interface ParsedEvent {
@@ -39,11 +45,11 @@ interface ParsedEvent {
   /** On an `attention` line: the queue item, whose `ref` the attention list also holds. */
   item?: { ref?: string };
   runId?: string;
-  locked?: boolean;
+  locked?: ConversationLock['locked'];
   /** On a `conversation_lock` that a starting reply emits: the turn a Stop names. */
-  turnId?: string;
+  turnId?: ConversationLock['turnId'];
   /** On a `warning`: the text to show. */
-  message?: string;
+  message?: Warning['message'];
   nodeId?: string;
   status?: string;
 }
@@ -101,7 +107,7 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
       const ev = parse(e.data);
       if (ev?.type === undefined || ev.type === 'heartbeat') return;
       if (ev.type === STARTS_CHANGED) startsChanged(throttled.invalidate);
-      if (ev.type === 'workflow_status' || ev.type === 'dag_node' || ev.type === WORKFLOW_STEP) {
+      if (ev.type === 'workflow_status' || ev.type === DAG_NODE || ev.type === WORKFLOW_STEP) {
         if (typeof ev.runId !== 'string') return;
         // A status change refreshes the attention lists too: a run can stop waiting for an
         // owner, which the attention stream sends no line for.
@@ -288,7 +294,7 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
         case MESSAGES_STORED:
           messagesDirty = true;
           break;
-        case 'dag_node':
+        case DAG_NODE:
           if (
             typeof ev.nodeId === 'string' &&
             (ev.status === 'completed' || ev.status === 'failed')
@@ -359,10 +365,10 @@ export function useConversationSSE(
             invalidate(K.messages(conversationPlatformId));
           }, 100);
           break;
-        case 'warning':
+        case WARNING:
           if (typeof ev.message === 'string') onWarning?.(ev.message);
           break;
-        case 'conversation_lock':
+        case CONVERSATION_LOCK:
           // The turn's last save is done before the unlock, so this read covers a
           // `messages_stored` still waiting here, and one a dropped stream missed.
           if (ev.locked === false) {

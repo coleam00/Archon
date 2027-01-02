@@ -12324,6 +12324,20 @@ export interface components {
       type: 'messages_stored';
       timestamp: number;
     };
+    WarningSseEvent: {
+      /** @enum {string} */
+      type: 'warning';
+      message: string;
+      timestamp: number;
+    };
+    ConversationLockSseEvent: {
+      /** @enum {string} */
+      type: 'conversation_lock';
+      conversationId: string;
+      locked: boolean;
+      turnId?: string;
+      timestamp: number;
+    };
     MessageAttachments: {
       files: {
         name: string;
