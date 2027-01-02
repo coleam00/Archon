@@ -96,7 +96,7 @@ async function runLayer(
   // Build a thunk per node so the layer can run either concurrently or strictly
   // sequentially within an admission phase. The `mutates_checkout: false` assertion snapshots before and
   // asserts after a node's own execution, so when a guarded node shares the layer
-  // with any node that isn't checkout-guarded (including loop/loop_group/workflow
+  // with any node that isn't checkout-guarded (including loop/workflow
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would fail the guarded node: such a mixed layer runs
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in

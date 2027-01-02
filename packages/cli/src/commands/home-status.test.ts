@@ -59,6 +59,7 @@ function inspection(): StoreInspection {
   return {
     kind: 'sqlite',
     store: {
+      canBeShared: () => false,
       listRunFilesRetention: async () => ({
         eligible: [{ id: id(1), output_root: root, codebase_id: null }],
         kept: [],
@@ -73,6 +74,9 @@ function inspection(): StoreInspection {
       getCodebase: async () => null,
       getProjectByKey: async key =>
         key === 'owner/repo' ? { id: 'cb-1', name: 'owner/renamed' } : null,
+      findStart: async () => null,
+      getStartReceipt: async () => null,
+      getResourceStartRequest: async () => null,
       getWorkflowRun: async runId =>
         [id(1), id(2), id(3)].includes(runId) ? ({ id: runId } as never) : null,
     },

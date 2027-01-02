@@ -6,6 +6,7 @@
  * whatever kind of wait it was on. The mark names no resource or holder, and stays when the
  * resource frees, so both are read now.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { readContinuationGiveUp } from './schemas/continuation-give-up';
@@ -53,9 +54,19 @@ export async function readSlot(
   resource: string,
   alsoRunId?: string
 ): Promise<{ slot: ResourceSlotInspection | null; runHolds: Hold[] }> {
-  const [slot = null] = await store.listResourceSlots({ resources: [resource] });
+  const slots = await store.listResourceSlots({ resources: [resource] });
+  return slotOf({ slots, holds: (await store.listHolds()).holds }, resource, alsoRunId);
+}
+
+/** `readSlot` from the slots and holds already read, for a read that asks for many starts. */
+export function slotOf(
+  read: { slots: readonly ResourceSlotInspection[]; holds: readonly Hold[] },
+  resource: string,
+  alsoRunId?: string
+): { slot: ResourceSlotInspection | null; runHolds: Hold[] } {
+  const slot = read.slots.find(candidate => candidate.resource === resource) ?? null;
   const runs = [...fullSlotRuns(slot), alsoRunId];
-  const runHolds = (await store.listHolds()).holds.filter(
+  const runHolds = read.holds.filter(
     ({ target }) => target.scope === 'run' && runs.includes(target.runId)
   );
   return { slot, runHolds };
@@ -100,6 +111,7 @@ export async function readCapacityWaitNow(
     // This only adds to what the caller shows. A record that does not read must not fail the
     // read it is part of, nor end a follow, which may be the run's only waker.
     getLog().warn({ err: error as Error, runId: run.id }, 'workflow.capacity_wait_read_failed');
+    tellOperator(`What run ${run.id} waits for could not be read: ${(error as Error).message}`);
     return undefined;
   }
 }

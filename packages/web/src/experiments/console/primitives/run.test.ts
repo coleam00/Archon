@@ -14,6 +14,7 @@ import {
   detailRun,
   listedRun,
   type ListedRun,
+  withTokens,
 } from './run.test-fixtures';
 import { operatorPauseHint, runStatusLabel } from '../lib/run-status';
 
@@ -243,6 +244,22 @@ describe('a run read from the server — cost', () => {
       usd: null,
       state: 'unknown',
       gaps: [{ reason: 'total_unavailable' }],
+      cost: 'not_reported',
+    },
+    {
+      name: 'a run cancelled before any step ran',
+      status: 'cancelled',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'total_unavailable' }],
+      cost: null,
+    },
+    {
+      name: 'a run that still runs and has no cost yet',
+      status: 'running',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'run_not_ended' }],
       cost: null,
     },
   ] as const)(
@@ -253,6 +270,42 @@ describe('a run read from the server — cost', () => {
       ).toEqual(cost);
     }
   );
+});
+
+describe('a run read from the server — tokens', () => {
+  const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
+  const counts = { input: 1_200_000, output: 30_000 };
+  const notEnded = [{ reason: 'run_not_ended' }] as const;
+
+  test.each([
+    {
+      name: 'an ended run that knows its tokens and no cost',
+      status: 'completed',
+      usage: withTokens(noCost, counts, 'complete'),
+      cost: 'not_reported',
+      tokens: { ...counts, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run without a token total',
+      status: 'completed',
+      usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      cost: 'not_reported',
+      tokens: 'not_reported',
+    },
+    {
+      name: 'a run that still runs and has no figures yet',
+      status: 'running',
+      usage: withTokens(costReport(null, 'unknown', notEnded), null, 'unknown', notEnded),
+      cost: null,
+      tokens: null,
+    },
+  ] as const)('$name', ({ status, usage, cost, tokens }) => {
+    expect(toDetailRun(detailRun({ status, usage }))).toMatchObject({ cost, tokens });
+  });
+
+  test('a list row has none, and says nothing of a cost it does not store', () => {
+    expect(toListedRun(listedRun())).toMatchObject({ cost: null, tokens: null });
+  });
 });
 
 describe('a run read from the server — operator pause', () => {
@@ -376,7 +429,7 @@ describe('a run read from the server — durable wait', () => {
         message: 'Re-run CI, then resume.',
         answer: { decision: 'a', text: '' },
       },
-      label: 'Answered, continuing',
+      label: 'Answered',
     },
     {
       // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
@@ -664,6 +717,21 @@ describe('a run waiting to start', () => {
     const started = toListedRun(listedRun({ id: 'r', workflow_name: 'build', status: 'running' }));
     expect(runStatusLabel(started)).toBe('Running');
   });
+
+  // A setup that has begun has its own words, and is still not running work.
+  test.each(['starting', 'unknown', 'unowned'] as const)(
+    'with an executor the server finds %s, it is never live',
+    async state => {
+      const { isBeingSetUp, isRunLive, statusLabel } = await import('../lib/run-status');
+      const awaiting_execution = { requestId: 'p', hostId: 'mini', state, executor: null };
+      const run = toListedRun(
+        listedRun({ id: 'p', workflow_name: 'build', status: 'pending', awaiting_execution })
+      );
+      expect(isBeingSetUp(run)).toBe(state !== 'unowned');
+      expect(runStatusLabel(run) === statusLabel.pending).toBe(state === 'unowned');
+      expect(isRunLive(run)).toBe(false);
+    }
+  );
 
   // A cancelled or failed start may keep the record; only a pending run's counts.
   test('reads what it waits for only while it is pending', () => {

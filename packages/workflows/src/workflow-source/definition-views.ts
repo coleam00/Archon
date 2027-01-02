@@ -55,10 +55,12 @@ export type DefinitionView = Map<string, ViewEntry>;
 
 export type ViewChange = 'modified' | 'added' | 'deleted';
 
-/** A view could not be read: a submodule lacks a commit the definitions need. */
+/** A view could not be read, and what repairs it: a submodule lacks a commit the definitions need. */
 export class DefinitionViewError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
+  readonly fix: string;
+  constructor({ problem, fix }: { problem: string; fix: string }, options?: { cause?: unknown }) {
+    super(problem, options);
+    this.fix = fix;
     this.name = 'DefinitionViewError';
   }
 }
@@ -126,7 +128,11 @@ export async function readBlobs(
   while (at < data.length) {
     const end = data.indexOf(0x0a, at);
     const [oid, type, size] = data.subarray(at, end).toString('utf8').split(' ');
-    if (type === 'missing' || size === undefined) throw new Error(`git object ${oid} is missing`);
+    if (type === 'missing' || size === undefined) {
+      // `--batch` exits 0 for an object it cannot find; asked alone, git fails and says why.
+      await git(repo, ['cat-file', '-s', oid]);
+      throw new Error(`git object ${oid} is missing`);
+    }
     const start = end + 1;
     blobs.set(oid, data.subarray(start, start + Number(size)));
     at = start + Number(size) + 1;
@@ -161,8 +167,10 @@ async function submoduleRepo(
     await git(sub, ['cat-file', '-e', `${commit}^{commit}`]);
   } catch (error) {
     throw new DefinitionViewError(
-      `The submodule at ${path} lacks commit ${commit.slice(0, 12)}, which this run's definitions ` +
-        'need. Fetch it in the submodule (git submodule update), then start again.',
+      {
+        problem: `The submodule at ${path} lacks commit ${commit.slice(0, 12)}, which this run's definitions need: ${(error as Error).message}`,
+        fix: 'fetch it in the submodule (git submodule update), then start again',
+      },
       { cause: error }
     );
   }

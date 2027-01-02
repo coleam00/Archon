@@ -156,7 +156,7 @@ export function registerInPlaceTests(fixture: ReturnType<typeof setupAddressable
       ]);
     });
 
-    it('forks every round of a resumer inside a loop_group', async () => {
+    it('forks every round of a resumer inside a loop', async () => {
       await run([
         agent('implement'),
         {

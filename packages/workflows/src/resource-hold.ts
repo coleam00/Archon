@@ -5,7 +5,9 @@
  * whichever of the two comes first, and while the run limit is full, for a run to end.
  * A waiting start records what it waits for on its row (`START_WAIT_METADATA_KEY`).
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
+import { withLoadRefusal } from './captured-workflow-load';
 import { spellRunCommand, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import {
   checkoutInUseMessage,
@@ -82,7 +84,8 @@ export async function checkoutHold(
   workflowRun: WorkflowRun,
   holderRunId: string
 ): Promise<CheckoutHold> {
-  const holder = await deps.store.getWorkflowRun(holderRunId);
+  const row = await deps.store.getWorkflowRun(holderRunId);
+  const holder = row && (await withLoadRefusal(row));
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = spellRunCommand(platform, 'cancel', workflowRun.id);
   // A paused holder ends only once it is answered, so the wait says how; one asked to stop ends itself.
@@ -171,6 +174,9 @@ async function recordStartWait(
     });
   } catch (error) {
     getLog().warn({ err: error as Error, workflowRunId: runId }, 'workflow.start_wait_unrecorded');
+    tellOperator(
+      `That run ${runId} waits to start could not be recorded: ${(error as Error).message}`
+    );
   }
 }
 

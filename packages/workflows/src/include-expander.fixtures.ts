@@ -1,7 +1,6 @@
 import { dagNodeSchema } from './schemas';
 import type { WorkflowDefinition, WorkflowPack, ResolvedWorkflow, DagNode } from './schemas';
 import {
-  readCompiledLoopCommand,
   readComposedBindings,
   readComposedMeta,
   type ComposedBindings,
@@ -55,10 +54,6 @@ export function composedBoundaries(node: DagNode | undefined): ComposedBlockBoun
 
 export function composedBindings(node: DagNode | undefined): ComposedBindings | undefined {
   return node === undefined ? undefined : readComposedBindings(node);
-}
-
-export function compiledLoopPrompt(node: DagNode | undefined): string | undefined {
-  return node === undefined ? undefined : readCompiledLoopCommand(node)?.prompt;
 }
 
 export function loopGroupOf(

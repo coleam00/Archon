@@ -29,10 +29,7 @@ import type { StoreInspection } from './store-inspection';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
-    key,
-    process.env[key],
-  ])
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'].map(key => [key, process.env[key]])
 );
 let home: string;
 let repo: string;
@@ -43,8 +40,6 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = home;
   process.env.ARCHON_DOCKER = '';
   process.env.WORKSPACE_PATH = '';
-  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
-  process.env.DATABASE_URL = '';
   repo = join(getArchonWorkspacesPath(), 'owner', 'repo');
   other = join(getArchonWorkspacesPath(), 'owner', 'other');
   await writeFile(getArchonConfigPath(), 'retention:\n  days: 14\n');
@@ -113,6 +108,7 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
   const inspection: StoreInspection = {
     kind: 'sqlite',
     store: {
+      canBeShared: () => false,
       getProjectByKey: async () => null,
       listRunFilesRetention: async days => {
         const past = runs.filter(run => run.ended > days);
@@ -130,6 +126,9 @@ function inspectionOf(runs: StubRun[], events: Map<string, number> = new Map()) 
       countRunEventsPastRetention: async () => ({ kind: 'events', events: 9 }),
       deleteRunEventsPastRetention: async () => ({ kind: 'events', events: 9, next: null }),
       getCodebase: async () => null,
+      findStart: async () => null,
+      getStartReceipt: async () => null,
+      getResourceStartRequest: async () => null,
       getWorkflowRun: async runId =>
         Array.from({ length: 20 }, (_, n) => id(n + 1)).includes(runId)
           ? ({ id: runId } as never)

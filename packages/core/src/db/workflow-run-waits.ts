@@ -3,6 +3,7 @@
  * continuations that resume it, and the signal, answer and label writes that
  * satisfy it. Re-exported from the `./workflows` entry.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   answeredPauseContinuation,
   overduePause,
@@ -35,6 +36,7 @@ import {
   signalableEventWait,
   signaledEventWait,
   sitsAtConsumableWait,
+  takeDue,
   waitAnsweredEvent,
   waitCompletionEvents,
   waitContinuedEvent,
@@ -97,7 +99,7 @@ export async function pauseWorkflowRunForWait(
         throw new WorkflowRunPauseConflictError(id);
       }
       if (pause.kind === 'started') {
-        await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause.stepName));
+        await insertWorkflowEvent(query, waitStartedEvent(id, parsedWaitContext, pause));
         if (pause.nodeEvent) await insertWorkflowEvent(query, pause.nodeEvent);
       } else {
         await insertWorkflowEvent(query, waitContinuedEvent(id, parsedWaitContext));
@@ -202,11 +204,12 @@ export function dueWorkflowContinuationsSql(): string {
  * runs released for an unreadable source, but none asked to stop, nor one other runs keep out of
  * its slot (`keptFromSlot`). The deadline clause mirrors `pendingWorkflowWaitDeadline` and the
  * attention clause `continuablePause` and `overduePause`, which the host re-checks when it builds
- * the claim's cursor.
+ * the claim's cursor. With `takes`, only the runs it accepts count toward `limit`.
  */
 export async function listDueWorkflowContinuations(
   now: Date,
-  limit: number
+  limit: number,
+  takes?: (run: WorkflowRun) => Promise<boolean>
 ): Promise<WorkflowRun[]> {
   const sql = dueWorkflowContinuationsSql();
   try {
@@ -214,15 +217,16 @@ export async function listDueWorkflowContinuations(
     let offset = 0;
     let kept: ReadonlySet<string> | undefined;
     // SQL narrows the candidates; typed readers own the persisted cursor contract.
-    // Read past malformed and waiting candidates so they cannot consume the bounded due slots.
+    // Read past malformed, waiting and refused candidates so they cannot consume the bounded due slots.
     while (true) {
       const result = await pool.query<WorkflowRunRow>(sql, [now.toISOString(), limit, offset]);
       const runs = decodeDueCandidates(result.rows);
       const released = await releasedQuotaWaits(runs, now);
       // Read once per call, and only when a candidate waits for its slot.
       if (runs.some(run => readCapacityWait(run.metadata))) kept ??= await keptFromSlot();
-      due.push(...runs.filter(run => !kept?.has(run.id) && continuationDue(run, now, released)));
-      if (result.rows.length < limit || due.length >= limit) return due.slice(0, limit);
+      const ready = runs.filter(run => !kept?.has(run.id) && continuationDue(run, now, released));
+      due.push(...(await takeDue(ready, limit - due.length, takes)));
+      if (result.rows.length < limit || due.length >= limit) return due;
       offset += result.rows.length;
     }
   } catch (error) {
@@ -253,6 +257,7 @@ function decodeDueCandidates(rows: readonly WorkflowRunRow[]): WorkflowRun[] {
       return [normalizeWorkflowRun(row)];
     } catch {
       getLog().error({ workflowRunId: row.id }, 'db.workflow_continuation_due_row_unreadable');
+      tellOperator(`Run ${row.id} cannot be read, so it is not continued.`);
       return [];
     }
   });
@@ -268,6 +273,7 @@ async function keptFromSlot(): Promise<ReadonlySet<string>> {
     return await runsKeptFromSlot();
   } catch (error) {
     getLog().warn({ err: error as Error }, 'db.workflow_continuation_slots_unreadable');
+    tellOperator(`Which runs wait for a free slot could not be read: ${(error as Error).message}`);
     return new Set();
   }
 }

@@ -7,8 +7,9 @@
  * surface's `started` hook has its host drain it, and the drain admits, queues or refuses it
  * like every other start, then the operation reads the outcome back. Core spawns nothing.
  */
+import { randomUUID } from 'node:crypto';
 import { parseRunModelAssignments } from '@archon/workflows/model-validation';
-import { type JsonValue, jsonValueSchema } from '@archon/workflows/output-ref';
+import { jsonValueSchema } from '@archon/workflows/output-ref';
 import type { ProjectRef } from '@archon/workflows/project-ref';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
@@ -21,18 +22,19 @@ import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import { startStandingSchema } from '@archon/workflows/schemas/start-acceptance';
 import type { StartOverrides } from '@archon/workflows/schemas/start-overrides';
 import { givenInputNames } from '@archon/workflows/schemas/given-inputs';
-import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { itemKeySchema, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
-import { assertInputNames } from '@archon/workflows/workflow-inputs';
+import { assertInputNames, messageText } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import { parseWorkflowRunConfig } from '../config/run-config';
 import { isConversationVisible } from '../db/conversation-visibility';
 import type { Codebase } from '../schemas/codebase';
+import type { AttachedFile } from '../types';
 import type { WorkflowHost } from '../workflows/host-store';
 import { adoptionCheckout, operatorStart, type OperatorStart } from '../workflows/operator-start';
 import { resolveProjectRun } from '../workflows/run-id';
 import { INLINE_RUN_CONFIG_SOURCE } from '../workflows/start-configuration';
+import { givenToRun, recordWithFiles } from '../workflows/start-files';
 import type { RecordedHostsStore } from '../workflows/trigger-host';
 import { attentionStartSchema } from './attention-operations';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -46,6 +48,7 @@ import {
   RunActionForbiddenError,
   type NotPermittedRefusal,
   type RunActor,
+  type StartActor,
 } from './run-authorization';
 import {
   projectAmbiguousRefusalSchema,
@@ -109,6 +112,12 @@ export interface RunStartDeps extends RunTargetDeps, StartRetrierDeps {
      * (`launch.discoveryCwd`): only the CLI's `archon workflow try` names one.
      */
     discoveryCwd?: string;
+    /**
+     * The files sent with the message the start is made from, which its run gets copies of. Set
+     * only by the chat, and no part of the input: a path there would let a caller copy any file
+     * the server can read.
+     */
+    files?: readonly AttachedFile[];
     /**
      * The user an operator's start runs as: the install operator user the host finds or
      * creates. A signed-in user's start runs as that user, without asking.
@@ -324,9 +333,29 @@ export const runStartRefusals = refusalSet({
 const { refuse } = runStartRefusals;
 
 /**
+ * The user `actor`'s work runs as: a signed-in user as themselves, the operator as the user the
+ * host names, and nobody for a caller nobody identified. A chat turn gets its GitHub access as
+ * this user too, so it is the access a run by the same sender gets.
+ */
+export async function userRunAs(
+  runStart: Pick<RunStartDeps['runStart'], 'runAs'>,
+  actor: StartActor
+): Promise<string | undefined> {
+  switch (actor.kind) {
+    case 'user':
+      return actor.userId;
+    case 'operator':
+      return await runStart.runAs(actor);
+    case 'unidentified':
+      return undefined;
+  }
+}
+
+/**
  * Who the start runs as, or why the caller may not start it: a signed-in user as themselves,
- * when they may act on the run it continues; the operator as the user the host names. A
- * caller nobody identified starts nothing, since a run needs a user to run as.
+ * when they may act on the run it continues; the operator as the user the host names
+ * ({@link userRunAs}). A caller nobody identified starts nothing, since a run needs a user to
+ * run as.
  */
 async function runAsUser(
   deps: RunStartDeps,
@@ -335,7 +364,8 @@ async function runAsUser(
 ): Promise<{ ok: true; userId: string } | { ok: false; refusal: NotPermittedRefusal }> {
   // A caller who cannot be looked up throws `UserLookupFailedError`: a failure, not a refusal.
   const known = requireStartActor(actor);
-  if (known.kind === 'unidentified')
+  const userId = await userRunAs(deps.runStart, known);
+  if (userId === undefined)
     return {
       ok: false,
       refusal: {
@@ -352,19 +382,30 @@ async function runAsUser(
       throw error;
     }
   }
-  if (known.kind === 'user') return { ok: true, userId: known.userId };
-  return { ok: true, userId: await deps.runStart.runAs(known) };
+  return { ok: true, userId };
 }
 
 /**
- * The inputs a start takes over from the run it supersedes: those that run was given
- * (`givenInputNames`), with their types.
+ * What a start takes over from the run it supersedes: the inputs that run was given
+ * (`givenInputNames`), with their types, and the files sent with its message when the start also
+ * takes over the input that message filled, giving neither a message nor that input itself.
  */
-export function takenOverInputs(metadata: WorkflowRun['metadata']): Record<string, JsonValue> {
-  const { inputs = {} } = readSubrunMetadata(metadata);
-  const given = givenInputNames(metadata);
-  if (given === undefined) return inputs;
-  return Object.fromEntries(Object.entries(inputs).filter(([name]) => given.includes(name)));
+export function takenOver(
+  run: Pick<WorkflowRun, 'id' | 'user_message' | 'metadata'>,
+  start: Pick<RunStartInput, 'message' | 'inputs'>
+): Pick<StartOverrides, 'takenOverInputs' | 'files'> {
+  const { inputs, files, filled } = givenToRun(run);
+  const given = givenInputNames(run.metadata);
+  const takesMessage =
+    filled !== undefined &&
+    messageText({ text: start.message ?? '', implied: false }) === undefined &&
+    !Object.hasOwn(start.inputs ?? {}, filled);
+  return {
+    takenOverInputs: Object.fromEntries(
+      Object.entries(inputs).filter(([name]) => given === undefined || given.includes(name))
+    ),
+    ...(takesMessage ? { files } : {}),
+  };
 }
 
 /**
@@ -381,7 +422,7 @@ function overridesOf(
     declared?.stamp.mode === 'supersede' && declared.run.workflow_name === input.workflow;
   return {
     message: input.message ?? '',
-    ...(takesOver ? { takenOverInputs: takenOverInputs(declared.run.metadata) } : {}),
+    ...(takesOver ? takenOver(declared.run, input) : {}),
     ...(declared === undefined
       ? {}
       : { continuation: { runId: declared.run.id, mode: declared.stamp.mode } }),
@@ -504,7 +545,7 @@ async function resolveStart(
   deps: RunStartDeps,
   input: RunStartInput,
   actor: RunActor
-): Promise<Resolved<{ start: OperatorStart; projectName: string }>> {
+): Promise<Resolved<{ start: OperatorStart; codebase: Codebase; projectName: string }>> {
   const { runStart } = deps;
   const target = await resolveTargetProject(deps.runTargets.codebases, input.project);
   if (!target.ok) return target;
@@ -535,6 +576,7 @@ async function resolveStart(
   const lane = await startLane(runStart, input, declared, codebase);
   if (!lane.ok) return lane;
   const start: OperatorStart = {
+    startId: randomUUID(),
     hostId: await runStart.hostId(),
     runAsUserId: runAs.userId,
     cwd: codebase.default_cwd,
@@ -545,7 +587,7 @@ async function resolveStart(
     itemKey: item.key,
     startOverrides: overridesOf(input, declared, fromRun.value),
   };
-  return { ok: true, value: { start, projectName: target.project.name } };
+  return { ok: true, value: { start, codebase, projectName: target.project.name } };
 }
 
 /**
@@ -617,12 +659,24 @@ const runStart = operation(operatorDeclarations.runStart, {
   run: async (deps, input, actor) => {
     const resolved = await resolveStart(deps, input, actor);
     if (!resolved.ok) return refuse(resolved.refusal);
-    const { start, projectName } = resolved.value;
-    const acceptance = operatorStart(start);
+    const { start, codebase, projectName } = resolved.value;
+    const { store, codebases, files = [] } = deps.runStart;
+    const acceptance = await recordWithFiles(
+      { store: codebases },
+      codebase,
+      start.startId,
+      start.startOverrides.files,
+      files,
+      async needed => {
+        const startOverrides = { ...start.startOverrides, files: needed };
+        const written = operatorStart({ ...start, startOverrides });
+        await store.acceptStartReceipt(written);
+        return written;
+      }
+    );
     const receiptId = acceptance.receipt.id;
-    await deps.runStart.store.acceptStartReceipt(acceptance);
     await deps.runStart.started([acceptance]);
-    const read = await answerStart(deps, deps.runStart.store, receiptId, acceptance);
+    const read = await answerStart(deps, store, receiptId, acceptance);
     if ('notBegun' in read) return refuse(read.notBegun);
     if (read.refused !== undefined)
       return refuse(

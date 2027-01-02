@@ -9,7 +9,7 @@ sidebar:
   order: 22
 ---
 
-A rule says "when X happens, start this workflow on this item". Rules are JSON files on your install, not workflow YAML, because they name your machine, your checkout and the user whose credentials a run spends. Most of them you never write: a workflow pack declares its rules and one command registers them.
+A rule says "when X happens, start this workflow on this item". Rules are JSON files on your install, because they name your machine, your checkout and the user whose credentials a run spends. Most of them you never write: a workflow pack declares its rules and one command registers them.
 
 ## Where rules live
 
@@ -39,18 +39,16 @@ archon trigger check
 archon event list          # which watcher runs, and when each label was last read
 ```
 
-- The label rules start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
+- Label rules, and rules with a [time of day](/guides/workflow-packs/#set-the-time-of-a-rule), start nothing until a watcher runs: `archon serve`, or the job that `archon workflow wake schedule install` installs. `trigger check` exits 0 without one.
 - Without `--labellers`, anyone who may label an issue in the repository can start the pack's label rules.
 - Run it once per repository, and again after every pack update. It adds and replaces rules, removes those the pack dropped, and keeps files you edited and your labellers.
 - **A rule you removed stays off.** The output lists it as left out, with the command that brings it back. A rule the pack gained is added, marked `(new in the pack)`: read the dry run first.
 - The files in the `--out` folder record what you turned off. Keep them, use the same `--out` each time, and give the `trigger` and `event` commands those files.
-- Timers are installed only when you add `--schedule`.
-- When the install has no GitHub event source, the command adds one that polls every 60 seconds.
 - `archon pack graph <pack>` shows how the pack's stages connect.
 
 ## Write a rule
 
-This rule runs a workflow every 30 minutes. Save it anywhere, for example as `refresh.json`:
+This rule runs a workflow every 30 minutes. Save it as `refresh.json`, anywhere:
 
 ```json
 {
@@ -88,7 +86,7 @@ archon trigger fire --binding refresh.json
 archon trigger schedule install --config refresh.json
 ```
 
-`trigger schedule status` and `trigger schedule remove` take the same `--config`. Use `--binding` for a fire by hand: `trigger fire --config refresh.json` is how the timer's own job fires, so Archon counts it as [a run of the timer](#what-a-timer-needs).
+`trigger schedule status` and `trigger schedule remove` take the same `--config`. Fire by hand with `--binding`: Archon counts `trigger fire --config` as [a run of the timer](#what-a-timer-needs).
 
 ### At a time of day
 
@@ -114,9 +112,10 @@ archon event list                         # the next and the last time of every 
 - `days` is `"daily"`, `"weekdays"`, a list such as `["monday", "thursday"]`, or a day of the month: `{ "monthDay": 1 }` to `28`, or `{ "monthDay": "last" }`.
 - `timeZone` is an IANA name such as `UTC` or `Europe/Stockholm`, not an offset.
 - `input` is optional. It names an input the workflow declares, which receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
-- **A missed time starts once, late.** If nothing ran at 8, the work starts when a waker does. Of several missed times only the last one starts, however late. A workflow for which that matters reads `input` and decides.
-- **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also its owner or mode, and so does restoring a backup. A time that was missed and had not started is dropped. `trigger add` leaves a file with the same text alone.
-- **Moving a rule from `schedule` to `clock` does not remove its timer.** An installed timer keeps firing the file until you remove it. `archon trigger check` fails while one does, and its `fix` says how to remove that timer.
+- **A missed time starts once, late,** when a waker runs again. Of several only the last one starts. A workflow for which that is too late reads `input` and ends.
+- **A new or changed rule starts nothing for a time already past.** Any change to the file counts, also restoring a backup, and drops a time that has not started yet.
+- **Moving your own rule from `schedule` to `clock` does not remove its timer.** Remove it as the `fix` of `archon trigger check` says. A pack's `--apply` handles [moves both ways](/guides/workflow-packs/#set-the-time-of-a-rule).
+- **To change the time,** run `archon trigger set <binding-id> --at 07:30`, with `--days` or `--time-zone` too. A pack's rule [keeps your choice](/guides/workflow-packs/#set-the-time-of-a-rule).
 - **When the clocks change,** a time that is skipped starts at the change, and a time that comes twice starts once.
 - Several wakers, also on several machines with one database, start each time once if the files have the same `sourceInstanceId` and `timeZone`.
 - `archon serve` starts only rules whose `hostId` is the install's own, as `archon trigger whoami` prints it. The wake job starts every rule in the folder.
@@ -167,6 +166,8 @@ Replace `schedule` with `on` and the rule starts from a run on an item:
 | `asksSettled: { workflowName, settled: "answered" }` | The questions a run left are answered |
 | `runFailed: { workflowName }` | A run of that workflow fails after it began work. A pack cannot declare this one |
 
+A rule `pack bindings` wrote follows only its own pack's runs. One you wrote by hand follows every run of that name.
+
 With `inputs`, each of the three can pass on an input the run was given: `"inputs": { "issue": { "input": "issue" } }`. If the run's workflow does not declare the name you read, the start is refused and `archon workflow attention` lists it. Only that start: the run's end, its failure or your answer still goes through.
 
 A complete rule that reports a failed build:
@@ -209,7 +210,8 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` refuses a file that does not read, and says why. `trigger check` finds unread files (hand-placed or old) and what else keeps a rule from starting: a missing workflow, an undeclared input, and an unknown `runAsUserId`. It also lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- `trigger add` refuses a file that does not read, and says why. `trigger check` finds what keeps a rule from starting, such as another pack's workflow, and lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- The `fix` of each entry repairs what its problem names: the base branch, the checkout, the config, or the rule. It offers `archon trigger remove` only for a file that does not read, for two rules that do the same work, or, beside the repair, when a workflow or directory is gone.
 - A clean check does not prove that a start is accepted. It tests neither the forge access that a pack requires nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.
 - Removing a rule cancels nothing it already started. A pack's rule [stays off](#register-a-packs-rules) at the next `--apply`.
@@ -218,7 +220,7 @@ archon trigger remove report-failed-build       # by binding id
 
 - The failures of a timer are [one entry in attention](/getting-started/operate/#when-a-failure-on-no-item-closes), until a later run of it completes. A fire by hand with `--binding` or `--rule`, or from inside a run, does not count as the timer's: on no item, each of its failures is an entry that you close yourself.
 - To run the file from a scheduler of your own, such as cron, give the file a `schedule` and run `archon trigger fire --config <file>`. Only then does Archon count the fire as the timer's. Use full paths for `archon` and the file, and set the `PATH` that your workflow needs, and `ARCHON_HOME` if it is not `~/.archon`. Do not install the timer too: both would fire.
-- Missed ticks are not replayed, for example while the computer is off. Let the workflow read the current state instead of counting ticks.
+- Missed ticks are not replayed. Let the workflow read the current state instead of counting ticks.
 - On macOS and Windows, timers run only while you are logged in. On Linux they need a session, or `loginctl enable-linger`.
 - Windows takes whole minutes, so `intervalSeconds` must be a multiple of 60.
 - A tick knows only `ARCHON_HOME`, the working directory, the `PATH` recorded at install, and what `~/.archon/.env` holds. Put other variables in that file. After a changed `PATH` or interval, remove the timer and install it again.
@@ -248,7 +250,7 @@ archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --in
 - A rule that starts from an event cannot be fired.
 - `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.
 
-A rule file that you [wrote yourself](#write-a-rule) belongs to no pack. Fire it by its path, with `--binding <file>` or `trigger.fire('<file>')`.
+Fire a rule file that you [wrote yourself](#write-a-rule) by path, with `--binding <file>` or `trigger.fire('<file>')`.
 
 ## Fire a rule from a script
 
@@ -256,13 +258,13 @@ A rule file that you [wrote yourself](#write-a-rule) belongs to no pack. Fire it
 archon trigger fire --binding process-order.json --delivery-id order-123 --input order_id=123
 ```
 
-`--delivery-id` makes a repeat safe. For one rule, the same id with the same inputs starts nothing new and [says what became of the first start](#fire-a-delivery-again). With other inputs it is refused. Without it, every fire is a new start. A script that fires can run again on a resume, so give it an id made from values that stay the same.
+`--delivery-id` makes a repeat safe. For one rule, the same id with the same inputs starts nothing new and [says what became of the first start](#fire-a-delivery-again). With other inputs it is refused. Without it, every fire is a new start. A script can run again on a resume, so make the id from values that stay the same.
 
 Values given with `--input` and `--inputs` reach only inputs that the workflow declares. They stay in the start's record, which nothing deletes, so never pass a secret.
 
 Inside a workflow, call `archon trigger fire` in a `bash:` node, or `trigger.fire` from `archon:script` in a Bun script. The new run is on the same item as the run that fired it, unless you pass `--item` or `--no-item`. It uses the rule's user and not the credentials of the calling run. In a dry run it starts nothing and is [listed instead](/guides/testing-workflows/#test-steps-that-fire-a-rule).
 
-When a rule started nothing, [starts](/guides/starts/#why-a-start-has-not-run) has the steps to find out why.
+When a rule started nothing, [find out why](/guides/starts/#why-a-start-has-not-run).
 
 ### Fire a delivery again
 
@@ -271,7 +273,8 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 | The start | The fire | What starts the work |
 |---|---|---|
 | Waits, or its run is waiting, running, paused or completed | Succeeds. `run` holds the run's id and status, once there is a run | Nothing to do |
-| Did not begin, because a fault stopped its preparation | Fails with the fault | The `archon trigger drain` it prints; do not start it again |
+| Could not be prepared | Waits while Archon [prepares it again](/guides/starts/#a-start-whose-preparation-failed). If that keeps failing, it is refused | Archon, unless it was refused (below) |
+| Still waits after such a fault when the fire ends | Fails with the fault | The `archon trigger drain` it prints, from any time it names; do not start it again |
 | Was refused | Fails with the refusal | The command it prints, usually `archon start retry` |
 | Its run failed | Fails with the run and its error | The commands it prints: `archon workflow resume` when the run can go on, or `archon workflow restart`. When the run's record [refuses a restart](/guides/stop-and-resume/#the-run-failed), what it names instead |
 | Its run was cancelled | Fails, and names the run | `archon workflow restart`, or what it names instead when the run's record refuses one |
@@ -282,5 +285,5 @@ A fire answers for where its start stands now, and a repeat of a delivery id ans
 - A fire that fails prints no receipt. It exits 2 when its start was refused, withdrawn or replaced, and with `--json` `refusal.code` says which. It exits 1 when its run failed or was cancelled, or a fault stopped its preparation. `trigger.fire` throws `HostCommandError` with the same text and exit code.
 - A repeat never tries a refused start again by itself, so a node's `retry:` or a timer cannot turn a refusal into a loop.
 - After a retry or a restart, the same id answers for the new start, with that start's receipt. After a resume, it answers for the same run.
-- A retry starts the work as it was recorded. To start it from a rule file you have corrected, fire that file with a new delivery id. The old id keeps answering for the old start.
+- A retry starts the work as it was recorded. To use a corrected rule file, fire it with a new delivery id.
 - A run that its own `cancel:` node ended counts as completed, and one that failed on a usage limit and resumes by itself counts as waiting. When the run was deleted, the fire succeeds with `run` null.

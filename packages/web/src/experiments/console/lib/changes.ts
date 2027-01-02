@@ -24,6 +24,11 @@ export function runProgressed(runId: string, refresh: Refresh): void {
   refresh(K.run(runId));
 }
 
+/** A start or a run row may have changed (`starts_changed`), and the cue does not say which. */
+export function startsChanged(refresh: Refresh): void {
+  refresh('runs');
+}
+
 /** The run started, paused or ended, or an operator acted on it. */
 export function runChanged(runId: string, refresh: Refresh = invalidate): void {
   runProgressed(runId, refresh);

@@ -101,7 +101,7 @@ export interface RetryableFailure {
 
 /**
  * The retry class of a failure that warrants another attempt, or `undefined` when it does
- * not. The one place a retry is decided, for every node type and for a `loop:` iteration.
+ * not. The one place a retry is decided, for every node type.
  * The class comes from {@link retryClassOf}: the kind recorded where the attempt failed
  * decides, never its error text, and {@link onErrorSelects} decides whether the node's
  * `on_error` re-runs it. Fatal failures (credentials, quota and spend windows, config
@@ -160,7 +160,7 @@ interface RetryTarget {
   workflowRun: WorkflowRun;
   store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>;
   stepName: string;
-  /** The `loop:` iteration whose attempts these are. */
+  /** The round whose attempts these are, inside a loop. */
   iteration?: number;
   /** The checkout an agent's attempts work in; absent for a bash or script node, which keeps its files. */
   checkout?: AttemptCheckout;
@@ -239,9 +239,8 @@ function retryPolicy({
 
 /**
  * Run attempts with the shared retry loop: which failures are retried, how often, the
- * exponential backoff and the widened rate-limit budget. An agent node, a deterministic node
- * and a `loop:` iteration all retry through here, in a run and in a dry run; `beforeRetry` is
- * what differs. `failure` reads a failed result; `undefined` means it succeeded.
+ * exponential backoff and the widened rate-limit budget. Agent and deterministic
+ * nodes retry through here, in a run and in a dry run; `beforeRetry` is what differs. `failure` reads a failed result; `undefined` means it succeeded.
  */
 export async function runAttemptsWithRetry<R>(
   retryConfig: RetryConfig,

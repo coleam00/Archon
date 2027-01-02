@@ -19,6 +19,24 @@ const unknownCoverage: Detail['run']['usage']['coverage']['usd'] = {
 type RunUsage = Detail['run']['usage'];
 type CostCoverage = RunUsage['coverage']['usd'];
 
+/** `usage` with these token totals, each covered as `state` and `gaps` say. */
+export function withTokens(
+  usage: RunUsage,
+  tokens: { input: number; output: number } | null,
+  state: CostCoverage['state'],
+  gaps: readonly CostCoverage['gaps'][number][] = []
+): RunUsage {
+  const coverage = { state, recordedNodes: 0, expectedNodes: null, gaps: [...gaps] };
+  return {
+    totals: {
+      usd: usage.totals.usd,
+      inputTokens: tokens?.input ?? null,
+      outputTokens: tokens?.output ?? null,
+    },
+    coverage: { usd: usage.coverage.usd, inputTokens: coverage, outputTokens: coverage },
+  };
+}
+
 /** A usage report that says this much about the run's cost, and nothing about its tokens. */
 export function costReport(
   usd: number | null,
@@ -84,7 +102,13 @@ const SENT_BY_LISTS = {
 
 /** A run as the run list sends it, with `over` in place of the neutral values. */
 export function listedRun(over: Partial<ListedRun> = {}): ListedRun {
-  return { ...SENT_BY_LISTS, start_origin: null, ...over };
+  return {
+    ...SENT_BY_LISTS,
+    start_origin: null,
+    awaiting_execution: null,
+    launch_error: null,
+    ...over,
+  };
 }
 
 /** A run as the attention list sends it, with `over` in place of the neutral values. */
@@ -99,6 +123,7 @@ export function detailRun(over: Partial<DetailRun> = {}): DetailRun {
     supplied_inputs: {},
     usage: costReport(null, 'unknown', unknownCoverage.gaps),
     conversation_platform_id: null,
+    awaiting_execution: null,
     terminal_record: null,
     continued_from_run_id: null,
     adopted_by: [],

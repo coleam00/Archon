@@ -88,7 +88,7 @@ async function commitProject(projectRoot: string): Promise<void> {
 describe('trigger durable execution', () => {
   // That inspect and `workflow get --json` carry a failed launch's whole error is proved on
   // the file store (trigger-store.integration.spec.ts); this is the worktree-setup failure.
-  test('a launch whose worktree setup fails is admitted with a caveat and exposes its full error', async () => {
+  test('a launch whose worktree setup fails is admitted and exposes its full error', async () => {
     const fixture = await heldTriggerRun('launch-failure');
     fixture.writeWorkflow('echo unreachable');
     // A project with a base to read its definitions from, so the start is admitted and
@@ -110,7 +110,6 @@ describe('trigger durable execution', () => {
     const failed = fixture.runs()[0];
     expect(failed?.status).toBe('failed');
     if (!failed) throw new Error('Expected the failed run');
-    expect(fired.stderr).toContain(`Run ${failed.id} is admitted; its checkout is prepared`);
     expect(fired.stderr).toContain(`archon workflow get ${failed.id}`);
     const metadata = JSON.parse(failed.metadata);
     expect(metadata.error).toContain('exit code 3');
@@ -158,7 +157,10 @@ describe('trigger durable execution', () => {
   test.each([
     ['ambiguous remotes', 'multiple remotes exist (feb, jan)'],
     ['a local base that does not exist', "Base branch 'does-not-exist' does not exist"],
-    ['a start point that does not exist', "Start point 'missing-start' does not exist"],
+    [
+      'a new branch and a start point that does not exist',
+      "Start point 'missing-start' does not exist",
+    ],
   ])(
     'a start with %s fails the fire and takes no slot',
     async (state, reason) => {
@@ -176,10 +178,11 @@ describe('trigger durable execution', () => {
           join(fixture.projectRoot, '.archon', 'config.yaml'),
           'worktree:\n  baseBranch: does-not-exist\n'
         );
+      else await publishProject(fixture.projectRoot);
       fixture.editConfig(config => {
         config.binding.launch.isolation =
-          state === 'a start point that does not exist'
-            ? { kind: 'worktree', fromBranch: 'missing-start' }
+          state === 'a new branch and a start point that does not exist'
+            ? { kind: 'worktree', branch: 'new-branch', fromBranch: 'missing-start' }
             : { kind: 'default' };
       });
       await inProcess(fixture.archonHome, async host => {
@@ -272,6 +275,7 @@ describe('trigger durable execution', () => {
       holds: [],
       startedRuns: [{ runId: follow.id, hostId: fixture.hostId }],
       refusedStarts: [],
+      retryingStarts: [],
     });
     expect(runs().map(run => run.status)).toEqual(['completed', 'completed']);
     expect(runs().map(run => run.id)).toContain(follow.id);
@@ -372,10 +376,34 @@ describe('trigger durable execution', () => {
     expect(JSON.parse(failed.metadata).error).toContain("'feat/missing' is not on remote 'origin'");
     expect(readFileSync(out, 'utf8')).toBe('untouched');
 
-    // An in-place stage cannot be cut from the landing branch, so it is refused too.
+    // A stage its workflow pins in place cannot be cut from the landing branch. One that
+    // declares it does not mutate the checkout runs there, and is told the branch.
     fixture.editConfig(config => {
-      config.binding.launch.isolation = { kind: 'in-place' };
+      config.binding.launch.isolation = { kind: 'default' };
     });
+    writeFileSync(
+      fixture.workflowPath,
+      `name: landing-proof
+description: landing proof.
+mutates_checkout: false
+worktree: { enabled: false }
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      import { existsSync, writeFileSync } from 'node:fs';
+      import { item } from 'archon:script';
+      const files = existsSync('on-feat') ? 'from-feat' : 'from-base';
+      writeFileSync(${JSON.stringify(out)}, [item()?.landing?.branch, process.env.BASE_BRANCH, files].join(' '));
+`
+    );
+    expect((await fireAndRun('member')).value).toBe(true);
+    expect(readFileSync(out, 'utf8')).toBe('feat/order feat/order from-base');
+
+    // One that may mutate it is refused.
+    const declared = readFileSync(fixture.workflowPath, 'utf8');
+    writeFileSync(fixture.workflowPath, declared.replace('mutates_checkout: false\n', ''));
+    writeFileSync(out, 'untouched');
     expect((await fireAndRun('member')).value).toBe(false);
     const inPlace = fixture
       .runs()

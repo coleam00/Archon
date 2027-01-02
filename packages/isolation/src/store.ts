@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { randomUUID } from 'node:crypto';
 import {
   isSameWorktreePath,
@@ -148,6 +149,9 @@ export async function registerWorktree(
           { err: lookupError, worktreePath: env.workingPath },
           'isolation_store_rollback_unconfirmed'
         );
+        tellOperator(
+          `The worktree ${env.workingPath} was kept, because whether it is in use could not be read: ${(lookupError as Error).message}`
+        );
         throw storeError;
       }
       const retained = active.find(
@@ -179,8 +183,8 @@ export async function registerWorktree(
  * Logs and returns false on any failure instead of throwing.
  *
  * The creation id proves only that the caller created the checkout, not the branch:
- * a same-repo PR or a reused branch name checks out a local branch that may already
- * exist and hold unpushed work. Callers pass `branchName` only when the provider
+ * a reused branch name checks out a local branch that may already exist and hold
+ * unpushed work. Callers pass `branchName` only when the provider
  * reports `branchCreated`.
  */
 export async function removeCreatedWorktree(
@@ -204,6 +208,7 @@ export async function removeCreatedWorktree(
       { err, errorType: err.constructor.name, worktreePath },
       'isolation_orphan_cleanup_failed'
     );
+    tellOperator(`The worktree ${worktreePath} was left behind: ${err.message}`);
     return false;
   }
 }

@@ -247,6 +247,7 @@ describe('createWorkflowDeps', () => {
     expect(createWorkflowDeps().completedRunWorktree).toEqual({
       assess: expect.any(Function),
       release: expect.any(Function),
+      assessChildren: expect.any(Function),
     });
     expect(createWorkflowDeps(createWorkflowStore(), 'files').completedRunWorktree).toBeUndefined();
   });

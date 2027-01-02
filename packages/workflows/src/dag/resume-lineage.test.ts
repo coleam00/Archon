@@ -196,7 +196,7 @@ describe('resolveResumeLineage', () => {
     return makeTestResolvedNode({
       id,
       depends_on,
-      loop_group: { max_iterations: 2, until_bash: 'true', nodes: body },
+      loop: { max_iterations: 2, until_bash: 'true', nodes: body },
     });
   }
 
@@ -210,7 +210,7 @@ describe('resolveResumeLineage', () => {
         [
           {
             id: 'inner',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'true',
               nodes: [{ id: 'owner', prompt: 'o', context: { resume: 'source' } }],
@@ -253,7 +253,7 @@ describe('isOnlyConsumer', () => {
     makeTestResolvedNode({
       id,
       depends_on,
-      loop_group: {
+      loop: {
         max_iterations: 2,
         until_bash: 'true',
         nodes: [{ id: `${id}-owner`, prompt: 'owner', context: { resume } }],
@@ -261,7 +261,7 @@ describe('isOnlyConsumer', () => {
     });
   const loop = makeTestResolvedNode({
     id: 'implement',
-    loop: { prompt: 'work', until_bash: 'true', max_iterations: 2 },
+    loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'work', prompt: 'work' }] },
   });
   const agent = (id: string, depends_on: string[], fields: object): DagNode =>
     makeTestResolvedNode({ id, prompt: id, depends_on, ...fields });
@@ -315,7 +315,7 @@ describe('isOnlyConsumer', () => {
       { layers: [[implement], [fix], [report, node('other', ['fix'], 'fix')]], nodeId: 'report' },
     ],
     [
-      'a loop_group resuming the source beside the node',
+      'a loop resuming the source beside the node',
       asFix([[implement], [fix, group('rounds', ['implement'], 'implement')]]),
     ],
     [
@@ -329,7 +329,7 @@ describe('isOnlyConsumer', () => {
     ],
     ['a loop source', asFix([[loop], [fix]])],
     [
-      "a loop_group's export",
+      "a loop's export",
       asFix([
         [implement],
         [group('rounds', ['implement'], 'implement')],

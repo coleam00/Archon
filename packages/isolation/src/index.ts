@@ -2,7 +2,6 @@
 export type {
   IsolationWorkflowType,
   TaskBranchSelection,
-  TaskIsolationRequest,
   IsolationRequest,
   WorktreeCreationEnvironment,
   DestroyResult,
@@ -52,17 +51,22 @@ export { recordWorktreeAdoption, registerWorktree } from './store';
 // --- Errors ---
 export {
   IsolationFailure,
+  MissingLocalBaseError,
   MissingProjectDirectoryError,
   WorktreeUncommittedChangesError,
   classifyIsolationError,
 } from './errors';
 
 // --- Factory ---
-export { getIsolationProvider, configureIsolation, checkWorktreeStartable } from './factory';
+export { getIsolationProvider, configureIsolation } from './factory';
 
 // --- Provider ---
 export { WorktreeProvider, resolveRepoLocalOverride } from './providers/worktree';
-export { generatedTaskBranch, isGeneratedTaskBranch } from './providers/worktree/branches';
+export {
+  generatedTaskBranch,
+  isGeneratedTaskBranch,
+  refuseMissingStartPoint,
+} from './providers/worktree/branches';
 export { refuseUnappliedStartPoint } from './providers/worktree/adopt';
 export {
   resolveWorktreeBase,

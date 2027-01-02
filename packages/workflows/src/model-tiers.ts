@@ -5,6 +5,7 @@
  */
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { NoDefaultProviderError } from '@archon/provider-contract';
+import { RunPreflightRefusedError } from './run-preflight-refusal';
 import {
   TIER_NAMES,
   type ModelAliasPreset,
@@ -69,6 +70,11 @@ export class TierResolutionError extends Error {
     super(message);
     this.name = 'TierResolutionError';
   }
+}
+
+/** A tier or alias rebound for one run to something it cannot be. */
+export class ModelBindingError extends RunPreflightRefusedError {
+  override name = 'ModelBindingError';
 }
 
 /** The console page whose Model Tiers section sets tiers. */

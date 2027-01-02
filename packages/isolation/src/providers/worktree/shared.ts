@@ -1,13 +1,8 @@
 import { lstat } from 'fs/promises';
 
 import { createLogger } from '@archon/paths';
-import {
-  getCanonicalRepoPath,
-  toBranchName,
-  toRepoPath,
-  CanonicalRepoPathUnavailableError,
-} from '@archon/git';
-import type { BranchName, RepoPath } from '@archon/git';
+import { getCanonicalRepoPath, toRepoPath, CanonicalRepoPathUnavailableError } from '@archon/git';
+import type { RepoPath } from '@archon/git';
 
 /**
  * The remote a new worktree fetches its base from, or none: a local repository with no
@@ -90,10 +85,6 @@ export async function getGitCommandAnchors(path: string): Promise<GitCommandAnch
     }
     throw error;
   }
-}
-
-export function getForkReviewBranch(prNumber: string): BranchName {
-  return toBranchName(`pr-${prNumber}-review`);
 }
 
 /**

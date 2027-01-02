@@ -70,7 +70,6 @@ import {
   closedWithoutRun,
 } from './attention-watch-events';
 import {
-  LIVE_WORKFLOW_STATUSES,
   attentionAnsweringRunSchema,
   terminalRunStatusForEventType,
   type AttentionAnsweringRun,
@@ -94,7 +93,6 @@ function getLog(): ReturnType<typeof createLogger> {
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 const DEFAULT_READ_CHECK_INTERVAL_MS = 10_000;
-const UNFINISHED_PAGE_LIMIT = 100;
 
 /**
  * Watches one execution claim until its owner is lost (what its row said then), the claim
@@ -130,7 +128,7 @@ export type AttentionWatchStore = Pick<
   | 'getItem'
   | 'getItemPriority'
   | 'getItemAsk'
-  | 'listWorkflowRuns'
+  | 'listUnfinishedRuns'
   | 'listEventsForRuns'
   | 'listAttentionClaims'
   | 'subscribeAttention'
@@ -354,16 +352,11 @@ export async function watchAttentionQueue(
   };
   const armUnfinished = async (rescan = false): Promise<void> => {
     if (host.ownerLoss === undefined) return;
-    for (let offset = 0; ; offset += UNFINISHED_PAGE_LIMIT) {
-      const page = await store.listWorkflowRuns({
-        status: [...LIVE_WORKFLOW_STATUSES],
-        limit: UNFINISHED_PAGE_LIMIT,
-        offset,
-      });
-      for (const run of page.runs) if (!closed && !isWatched(run)) await armScanned(run, rescan);
-      if (page.runs.length < UNFINISHED_PAGE_LIMIT || offset + UNFINISHED_PAGE_LIMIT >= page.total)
-        break;
-    }
+    const { values, degraded } = splitAttentionRead(await store.listUnfinishedRuns());
+    // The store logs each row it could not read.
+    if (degraded.length > 0 && !rescan)
+      throw new Error(`Run ${degraded[0]?.runId ?? ''} is unfinished and cannot be read`);
+    for (const run of values) if (!closed && !isWatched(run)) await armScanned(run, rescan);
   };
 
   // The tail. Caches live for one page: a run is read once per page, after the page

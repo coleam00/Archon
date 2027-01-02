@@ -53,15 +53,23 @@ describe('a name the workflow does not declare', () => {
     ['with.v', 'n', { include: 'block', with: { v: '$INPUTS.nope' } }],
     ['when', 'n', { include: 'block', when: "$INPUTS.nope == 'x'" }],
     ['bash', 'n', { bash: 'echo "$INPUTS.nope"' }],
-    ['loop.until_bash', 'n', { loop: { ...once, prompt: 'p', until_bash: 'test $INPUTS.nope' } }],
+    [
+      'loop.until_bash',
+      'n',
+      { loop: { ...once, until_bash: 'test $INPUTS.nope', nodes: [{ id: 'step', prompt: 'p' }] } },
+    ],
     ['wait.attention', 'n', { wait: { attention: 'Go $INPUTS.nope?', form: 'approval' } }],
     ['command', 'n', { command: 'reader' }],
-    ['loop.command', 'n', { loop: { ...once, command: 'reader', until_bash: 'true' } }],
+    [
+      'command',
+      'n/step',
+      { loop: { ...once, until_bash: 'true', nodes: [{ id: 'step', command: 'reader' }] } },
+    ],
     [
       'prompt',
       'n/body',
       {
-        loop_group: {
+        loop: {
           ...once,
           until_bash: 'true',
           nodes: [{ id: 'body', prompt: 'Do $INPUTS.nope' }],

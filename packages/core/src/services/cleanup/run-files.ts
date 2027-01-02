@@ -6,7 +6,7 @@
  * artifacts directory, its JSONL log and its frozen workflow source, which for a recorded start
  * has the capture's id after the run's (`getCaptureSourceDir`). The store deletes
  * rows and records retired files; this removes those paths for the runs it returned
- * (`removeRunFiles`), and finds the ones whose row was deleted before anything removed them
+ * (`removeRunFiles`), and finds the ones no run and no waiting start owns any more
  * (`findOrphanRunFiles`).
  *
  * A current run's frozen source path is a link into the project's shared source store, and
@@ -41,6 +41,7 @@ import {
 import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 
 import type { RunFilesReport } from '../../schemas/run-files';
+import { type NamedRunReads, readNamedRun } from '../../workflows/start-state';
 import type { LinkedPath, OrphanRunFile, OrphanRunFiles, RunFileKind } from './reports';
 
 export type { RunFilesReport };
@@ -318,7 +319,8 @@ export async function removeRunFiles(
 /**
  * Younger than this, a run-id path may belong to a run whose row does not exist yet: a
  * container run's frozen source moves to `workflow-source/runs/<id>` before its row is
- * written. The same margin the engine gives an unadopted source capture.
+ * written, and the files sent with a chat message are copied before its start is recorded. The
+ * same margin the engine gives an unadopted source capture.
  */
 export const ORPHAN_MIN_AGE_MS = STAGED_SOURCE_TTL_MS;
 
@@ -332,19 +334,20 @@ async function children(path: string): Promise<Dirent[]> {
 }
 
 /**
- * Run-id paths under every project's run directories whose id has no row in `store`, and
+ * Run-id paths under every project's run directories whose id names no run and no start that
+ * still waits (`readNamedRun`), which has its message's files and its source before its run, and
  * source store entries that no run's link would name once those paths are removed.
  * Projects sit two levels under the workspaces root (`owner/repo`, `_folder/<slug>`,
  * `@cwd/<name>`); symlinked entries are never followed (a run's source link is listed, and
  * removing it unlinks it), and a project root or run directory that links elsewhere is
- * reported in `linked`, not scanned, as is any run-id path, with or without a row, that is
+ * reported in `linked`, not scanned, as is any run-id path, owned or not, that is
  * or holds a link out of the workspace. A run-id path that cannot be classified is in
  * `failed` and listed nowhere else. A run path that changed within
  * {@link ORPHAN_MIN_AGE_MS} is counted in `deferred`, not listed. `projects` scans only
  * those roots, so a caller can keep the projects whose scan succeeded.
  */
 export async function findOrphanRunFiles(
-  store: Pick<IWorkflowStore, 'getWorkflowRun'>,
+  store: NamedRunReads,
   now: number = Date.now(),
   projects?: readonly string[]
 ): Promise<OrphanRunFiles> {
@@ -364,10 +367,10 @@ export async function findOrphanRunFiles(
     roots = workspace.roots;
   }
   const known = new Map<string, boolean>();
-  const hasRow = async (id: string): Promise<boolean> => {
+  const isOwned = async (id: string): Promise<boolean> => {
     let value = known.get(id);
     if (value === undefined) {
-      value = (await store.getWorkflowRun(id)) !== null;
+      value = (await readNamedRun(store, id)).kind !== 'missing';
       known.set(id, value);
     }
     return value;
@@ -376,7 +379,7 @@ export async function findOrphanRunFiles(
     for (const directory of runDirectories(project)) {
       const where = await containment(directory.parent);
       if (where === 'missing') continue;
-      if (where === 'contained') await scanRunDirectory(project, directory, hasRow, now, result);
+      if (where === 'contained') await scanRunDirectory(project, directory, isOwned, now, result);
       else result.linked.push({ path: directory.parent, linksTo: where.linksTo });
     }
     await scanSourceStore(project, result);
@@ -558,12 +561,12 @@ function sourceRunsDir(project: string): string {
 
 /**
  * `removalCandidate` for a run path the orphan scan meets, with when the path last changed. A
- * run with a row may be live, and a recent path may belong to one just starting: a command of
- * either may rely on its locked folder, so only an old path without a row has its opened.
+ * run that is owned may be live, and a recent path may belong to one just starting: a command of
+ * either may rely on its locked folder, so only an old path no run or start owns has its opened.
  */
 async function scannedCandidate(
   path: string,
-  recorded: boolean,
+  owned: boolean,
   now: number
 ): Promise<'missing' | (({ bytes: number } | { outside: LinkedPath[] }) & { changed: number })> {
   let changed;
@@ -573,7 +576,7 @@ async function scannedCandidate(
     if (isMissingPathError(error)) return 'missing';
     throw error;
   }
-  const open = !recorded && now - changed >= ORPHAN_MIN_AGE_MS;
+  const open = !owned && now - changed >= ORPHAN_MIN_AGE_MS;
   const candidate = await removalCandidate(path, { open });
   return candidate === 'missing' ? candidate : { ...candidate, changed };
 }
@@ -581,12 +584,12 @@ async function scannedCandidate(
 /**
  * Add one run directory's entries to `result`: those that are or hold links out of the
  * workspace as `linked`, those that could not be classified as `failed`, and those with no
- * row as orphans or deferred.
+ * owner as orphans or deferred.
  */
 async function scanRunDirectory(
   project: string,
   { parent, kind, idOf }: RunDirectory,
-  hasRow: (id: string) => Promise<boolean>,
+  isOwned: (id: string) => Promise<boolean>,
   now: number,
   result: OrphanRunFiles
 ): Promise<void> {
@@ -594,13 +597,14 @@ async function scanRunDirectory(
     const id = idOf(entry.name);
     if (id === null || !RUN_ID_PATTERN.test(id)) continue;
     const path = join(parent, entry.name);
-    const recorded = await hasRow(id);
     // A path that is, or holds, a link out of the workspace is shown and never removed,
-    // whether or not its run has a row: the check retention reads too
+    // whether or not a run or start owns it: the check retention reads too
     // (`runPathsOutsideWorkspace`). An orphan is listed only when its removal could go ahead.
+    let owned;
     let candidate;
     try {
-      candidate = await scannedCandidate(path, recorded, now);
+      owned = await isOwned(id);
+      candidate = await scannedCandidate(path, owned, now);
     } catch (error) {
       result.failed.push({ path, file: kind, error: describe(error) });
       continue;
@@ -610,7 +614,7 @@ async function scanRunDirectory(
       result.linked.push(...candidate.outside);
       continue;
     }
-    if (recorded) continue;
+    if (owned) continue;
     const { changed } = candidate;
     const found = { path, project, file: kind, bytes: candidate.bytes };
     if (now - changed >= ORPHAN_MIN_AGE_MS) {

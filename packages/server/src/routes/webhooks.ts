@@ -9,11 +9,10 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { GitHubAdapter } from '@archon/adapters';
 import { createLogger } from '@archon/paths';
+import { readSignedBody } from '@archon/core/utils/signed-body';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import type {
-  WebhookSourceOutcome,
-  WebhookSourcePluginHost,
-} from '@archon/core/workflows/source-plugins';
+import type { WebhookSourceOutcome } from '@archon/core/workflows/source-deliveries';
+import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -24,82 +23,6 @@ function getLog(): ReturnType<typeof createLogger> {
 
 // GitHub caps deliveries at 25 MB; leave headroom without changing API body limits.
 export const MAX_WEBHOOK_BODY_BYTES = 32 * 1024 * 1024;
-
-type BoundedBody =
-  | { kind: 'ok'; bytes: Uint8Array }
-  | { kind: 'too_large' }
-  | { kind: 'read_failed'; error: unknown };
-
-type SignedBody =
-  | { kind: 'ok'; body: string }
-  | { kind: 'invalid_utf8' }
-  | { kind: 'too_large' }
-  | { kind: 'read_failed'; error: unknown };
-
-async function cancelOversizedBody(
-  body: Pick<ReadableStreamDefaultReader<Uint8Array>, 'cancel'>
-): Promise<void> {
-  try {
-    await body.cancel();
-  } catch (error) {
-    getLog().warn({ err: error }, 'webhook_body_cancel_failed');
-  }
-}
-
-async function readBoundedBody(request: Request): Promise<BoundedBody> {
-  const declaredLength = Number(request.headers.get('content-length'));
-  if (Number.isSafeInteger(declaredLength) && declaredLength > MAX_WEBHOOK_BODY_BYTES) {
-    if (request.body) await cancelOversizedBody(request.body);
-    return { kind: 'too_large' };
-  }
-
-  return readBodyStream(request.body);
-}
-
-async function readBodyStream(body: ReadableStream<Uint8Array> | null): Promise<BoundedBody> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  if (body) {
-    const reader = body.getReader();
-    try {
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_WEBHOOK_BODY_BYTES) {
-          await cancelOversizedBody(reader);
-          return { kind: 'too_large' };
-        }
-        chunks.push(value);
-      }
-    } catch (error) {
-      return { kind: 'read_failed', error };
-    } finally {
-      reader.releaseLock();
-    }
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return { kind: 'ok', bytes };
-}
-
-async function readSignedBody(request: Request): Promise<SignedBody> {
-  const body = await readBoundedBody(request);
-  if (body.kind !== 'ok') return body;
-  try {
-    // Signatures cover bytes: preserve the BOM and reject lossy UTF-8 decoding.
-    return {
-      kind: 'ok',
-      body: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body.bytes),
-    };
-  } catch {
-    return { kind: 'invalid_utf8' };
-  }
-}
 
 /** The slice of GitHubAdapter the webhook route depends on. */
 export type GithubWebhookTarget = Pick<GitHubAdapter, 'receiveWebhook'>;
@@ -115,7 +38,7 @@ export function registerGithubWebhookRoute(app: OpenAPIHono, github: GithubWebho
         return c.json({ error: 'Missing signature header' }, 400);
       }
 
-      const payload = await readSignedBody(c.req.raw);
+      const payload = await readSignedBody(c.req.raw, { maxBytes: MAX_WEBHOOK_BODY_BYTES });
       if (payload.kind === 'too_large') return c.json({ error: 'Payload too large' }, 413);
       if (payload.kind === 'read_failed') throw payload.error;
       if (payload.kind === 'invalid_utf8') return c.json({ error: 'Body is not UTF-8' }, 400);
@@ -154,7 +77,7 @@ export function registerWebhookSourceRoutes(
     try {
       if (!sources.hasSource(sourceInstanceId))
         return c.json({ error: 'Unknown webhook source' }, 404);
-      const body = await readSignedBody(c.req.raw);
+      const body = await readSignedBody(c.req.raw, { maxBytes: MAX_WEBHOOK_BODY_BYTES });
       if (body.kind === 'too_large') return c.json({ error: 'Payload too large' }, 413);
       if (body.kind === 'read_failed') throw body.error;
       if (body.kind === 'invalid_utf8') return c.json({ error: 'Body is not UTF-8' }, 400);

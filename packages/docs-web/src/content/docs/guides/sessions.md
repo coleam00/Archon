@@ -34,7 +34,7 @@ nodes:
 
 | `context:` | The node starts with | Use it for |
 |---|---|---|
-| not set | the session of the agent node before it. In a parallel layer, a new one | short chains of steps |
+| not set | the session of the agent node before it. In a parallel layer, a new one | short chains of steps. On Codex, naming the node [costs less](#what-a-resume-costs-on-codex) |
 | `fresh` | a new session | a reviewer, or any judgment that must not lean on earlier reasoning |
 | `{ resume: <node> }` | the conversation that node ended with | going back to an earlier conversation |
 | `same` | this node's own last session | a node that works in rounds, or again on the same item |
@@ -50,24 +50,26 @@ Details of the default: the node must run on the same provider as the one before
 
 `context: { resume: build }` starts the node with exactly the conversation `build` ended with. Several nodes can resume the same one, and none of them sees what another added in parallel.
 
-- The named node must be an agent node or a `loop` that runs before this one. It may also be an `include`, which stands for the node that it returns.
+- The named node must be an agent node that runs before this one. It may also be an `include`, which stands for the node that it returns, or a `loop` whose rounds end in one agent node, which stands for that node in the last round.
 - Both nodes must run on the same provider.
 - **It never falls back to a new session.** If the session is gone, the node fails.
 - When two nodes in a row resume `build`, the second continues what the first left. When they run in parallel, each gets its own copy, and a later node that resumes `build` sees neither of them.
 
 ### What a resume costs on Codex
 
-The node reads the whole earlier conversation again. Most of it is cheap when it comes from the provider's prompt cache, but on Codex a copy of a session starts without that cache. So on Codex a node adds to the session itself when no other node can use it. In the example above, `fix` continues the session of `build`.
+A node that continues a session reads the whole earlier conversation again. Most of it is cheap when it comes from the provider's prompt cache, but on Codex a copy of a session starts without that cache. So on Codex a node with `context: { resume: <node> }` adds to the session itself when no other node can use it. In the example above, `fix` continues the session of `build`.
 
-Codex still makes a copy, and reads the conversation at full price, when:
+**In a chain of steps on Codex, name the node.** Give each later step `context: { resume: <first node> }`. A node with no `context:`, or with `shared`, always works on a copy and reads the conversation at full price.
+
+A node that names its source still gets a copy, at full price, when:
 
 - another node could start from the same session: a parallel one, or one in between that continues it by default
 - the session belongs to a loop, or is also saved with `same` or `persist_session`
-- the node is inside a `loop_group`
+- the node is inside a `loop`, or in an included workflow that runs with `fan_out`
 - it is a retry, or a second try after an answer that did not fit `output_format`
 - it is the first step to resume that session after a pause or `archon workflow resume`
 
-The node starts with the same conversation either way. Claude and Pi always make a copy.
+`persist_session`, and `same` when it picks up a session from an earlier run, also work on a copy. The node starts with the same conversation either way. Claude and Pi always make a copy for `{ resume: <node> }`.
 
 ## Continue the node's own session
 
@@ -78,7 +80,7 @@ name: until-ready
 description: Build, check, and let the builder correct its own work
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 4
       until_bash: 'result=$check.output; [ "$result" = PASS ]'
       nodes:
@@ -96,7 +98,9 @@ The node continues, in this order: its session from the round before; else the l
 
 If the node now runs on another provider or model, it starts new and the run says so. Do not use `same` for a reviewer: it tends to defend what it said before.
 
-A `loop` with one prompt continues its own session from round to round. Set `fresh_context: true` in the loop to start each round new.
+Without `context:`, the first agent of a round continues the last session of the round before. Set `fresh_context: true` in the loop to start each round new.
+
+A node after the loop does not continue a session from inside it, unless it names the loop: `context: { resume: rounds }`.
 
 ## Remember across the runs of a chat
 

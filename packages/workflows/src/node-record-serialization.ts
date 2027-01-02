@@ -199,19 +199,6 @@ export type SerializedDeferredNodeUsageEvent = Omit<SerializedNodeEvent, 'event_
   data: z.infer<typeof serializedDeferredNodeUsageDataSchema>;
 };
 
-export function serializeDeferredNodeUsage(
-  record: NodeExecutionRecord
-): SerializedDeferredNodeUsageEvent {
-  const serialized = serializeNodeStateRecord(record);
-  const data = serializedDeferredNodeUsageDataSchema.parse(serialized.data);
-  return {
-    workflow_run_id: serialized.workflow_run_id,
-    step_name: serialized.step_name,
-    event_type: DEFERRED_NODE_USAGE_EVENT_TYPE,
-    data,
-  };
-}
-
 function outputFields(
   output: ExecutionOutput
 ): Pick<

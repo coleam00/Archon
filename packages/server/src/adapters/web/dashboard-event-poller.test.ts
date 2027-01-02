@@ -262,7 +262,7 @@ describe('mapWorkflowEventRow', () => {
       },
       data: {
         iteration: 2,
-        duration: 40,
+        duration_ms: 40,
         completionDetected: false,
         nodeId: 'impl',
         session_id: 's1',
@@ -271,7 +271,7 @@ describe('mapWorkflowEventRow', () => {
     },
     {
       live: { type: 'loop_iteration_failed', iteration: 2, error: 'boom' },
-      data: { iteration: 2, error: 'boom', duration: 40, nodeId: 'impl' },
+      data: { iteration: 2, error: 'boom', duration_ms: 40, nodeId: 'impl' },
       expected: { status: 'failed', iteration: 2, error: 'boom' },
     },
   ] as const)('$live.type is the same message on both streams', ({ live, data, expected }) => {
@@ -288,6 +288,14 @@ describe('mapWorkflowEventRow', () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  test('the time of an iteration an older version recorded still shows', () => {
+    const data = { iteration: 2, duration: 40, completionDetected: true, nodeId: 'impl' };
+    const mapped = mapWorkflowEventRow(
+      row({ event_type: 'loop_iteration_completed', step_name: 'impl', data })
+    );
+    expect(JSON.parse(mapped ?? '{}')).toMatchObject({ status: 'completed', duration: 40 });
   });
 
   test('an iteration of a nested loop names its node as that dag_node does', () => {

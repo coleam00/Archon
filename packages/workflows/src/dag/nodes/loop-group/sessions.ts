@@ -7,13 +7,15 @@ import type { ReadExecutionEvent } from '../../../node-record-reader';
 import {
   isLoopGroupNode,
   isNodeContextResume,
+  loopSessionNode,
   type DagNode,
   type LoopGroupNode,
   type SessionCursor,
 } from '../../../schemas';
 import { getLog } from '../../log';
-import type { BodyRounds, LoopGroupResume } from './loop-group-state';
-import { forkableHandle, type RunLayersContext } from '../../run-context';
+import type { BodyRounds, LoopGroupResume, LoopGroupRun } from './loop-group-state';
+import { findInterruptedIteration } from './previous-iteration';
+import { forkableHandle, sessionCheckpoint, type RunLayersContext } from '../../run-context';
 import {
   clearGroupExports,
   exportableSources,
@@ -146,6 +148,42 @@ export async function publishGroupExports(
 }
 
 /**
+ * A completed loop leaves, under its own id, the last session its output node completed in,
+ * for a later `context: { resume: <loop> }`. Read from that node's durable records of this
+ * invocation, so a loop that completes after a resume without running the node again leaves
+ * the same session. Nothing is recorded when no node resumes the loop, or when the node's
+ * provider reported no session.
+ */
+export async function publishLoopSession(
+  run: Pick<LoopGroupRun, 'ctx' | 'node' | 'bodyNodes' | 'bodyStepNamePrefix' | 'execution'>
+): Promise<void> {
+  const { ctx, node } = run;
+  const source = loopSessionNode(node);
+  if (source === undefined || ctx.forkableSessionNodeIds?.has(node.id) !== true) return;
+  const found = await findInterruptedIteration(run, run.execution.invocation.id);
+  const records = [...(found?.rounds ?? [])]
+    .sort(([left], [right]) => right - left)
+    .flatMap(([round, nodes]) => {
+      const record = nodes.get(source.id);
+      return record?.eventType === 'node_completed' ? [{ round, record }] : [];
+    });
+  for (const { round, record } of records) {
+    const cursor = recordedCursor(
+      source,
+      record,
+      reason =>
+        new Error(
+          `Loop '${node.id}' cannot leave its session: iteration ${String(round)} node '${source.id}' ${reason}.`
+        )
+    );
+    if (cursor === undefined) continue;
+    await sessionCheckpoint(ctx, node, cursor.provider)?.(cursor);
+    ctx.nodeSessionHandles?.set(node.id, cursor);
+    return;
+  }
+}
+
+/**
  * The owner cursors a group held when round `nextRound` was about to start, from its body
  * nodes' durable records: what `recordSessionCursors` and {@link publishGroupExports} left
  * there live. Only completed turns count, and a skipped owner keeps its earlier cursor. A
@@ -167,7 +205,7 @@ export function ownerCursorsFromRounds(
       applyOwnerRecord(cursors, owner, rounds.get(round)?.get(owner.id), reason => {
         const at = `iteration ${String(round)} node '${owner.id}'`;
         return new Error(
-          `Loop group '${group.id}' cannot restore named owner sessions: ${at} ${reason}.`
+          `Loop '${group.id}' cannot restore named owner sessions: ${at} ${reason}.`
         );
       });
     }

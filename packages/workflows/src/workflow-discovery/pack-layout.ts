@@ -6,14 +6,16 @@
  * keep `flows/<workflow>/` apart from `steps/<workflow>/`. A pack declares them because its
  * root also holds whatever else its repository carries (tests, docs), which a project's
  * dedicated workflows folder does not; only declared folders are read deeper. A YAML file
- * directly in a declared pack's folder is no workflow of the pack (`loosePackFiles`). Discovery,
+ * directly in a pack's folder is no workflow of the pack (`loosePackFiles`). Discovery,
  * script discovery, the pack lookup, capture and the bundle inventory read the tree
  * through this module so they cannot disagree about it.
- * Nothing here parses a workflow: each reader reads and parses the located file on its own
- * terms.
+ * Nothing here validates a workflow: each reader reads and parses the located file on its own
+ * terms. Only `loosePackFiles` looks into a file, to tell a workflow from other YAML.
  */
 import { dirname, join, parse } from 'path';
+import { isRecord } from '@archon/paths/record';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
+import { parseYaml } from '../loader/yaml';
 import type { WorkflowLoadError } from '../schemas';
 import {
   isValidWorkflowFolder,
@@ -22,7 +24,7 @@ import {
 } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
 import { loadPackDeclaration, PackSettingsError } from '../pack-settings';
-import type { WorkflowFiles } from './files';
+import { fileExists, type WorkflowFiles } from './files';
 import { getLog } from './log';
 
 export function isYamlFile(entry: string): boolean {
@@ -141,28 +143,25 @@ export function isReservedScopeDirName(name: string): boolean {
  * Whether a directory holds a pack manifest. Such a pack is read only by the pack loader, so
  * a copied pack loads the same tree the same way as when it was installed.
  */
-export async function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
-  try {
-    await files.access(join(dirPath, PLUGIN_MANIFEST_FILE));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
+export function isPackDirectory(files: WorkflowFiles, dirPath: string): Promise<boolean> {
+  return fileExists(files, join(dirPath, PLUGIN_MANIFEST_FILE));
 }
 
 /** A YAML file directly in a pack's folder, and where it belongs. */
 export interface LoosePackFile {
   readonly message: string;
   readonly hint: string;
+  /** Set when discovery does not load the file: the name a lookup of the workflow would use. */
+  readonly unloadedName?: string;
 }
 
 /**
- * The YAML files lying directly in the folder of the pack `name`, which discovery loads as
- * workflows of no pack. Only a folder with a `.pack/pack.yaml`, valid or not, is asked: one
- * without it may just group workflows. None in a folder with a manifest either: it may be a
- * whole repository, and discovery loads no YAML at its root. `name` may be what an operator
- * typed, so one that cannot be a pack's is never read as a path.
+ * The workflow files lying directly in the folder of the pack `name`. In a folder with a
+ * manifest, discovery loads none of them. Such a folder may be a whole repository, so only YAML
+ * with the shape of a workflow counts. In a folder without one, discovery loads each YAML file
+ * as a workflow of no pack. That folder is asked only when it has a `.pack/pack.yaml`, valid or
+ * not: without it, it may just group workflows. `name` may be what an operator typed, so one
+ * that cannot be a pack's is never read as a path.
  */
 export async function loosePackFiles(
   files: WorkflowFiles,
@@ -170,13 +169,15 @@ export async function loosePackFiles(
   name: string
 ): Promise<LoosePackFile[]> {
   if (isReservedScopeDirName(name) || !isValidWorkflowFolderSegment(name)) return [];
+  let hasManifest: boolean;
   let entries: string[];
   try {
-    await files.access(join(packPath, PACK_DECLARATION_PATH));
-    if (await isPackDirectory(files, packPath)) return [];
+    hasManifest = await isPackDirectory(files, packPath);
+    if (!hasManifest) await files.access(join(packPath, PACK_DECLARATION_PATH));
     entries = await files.readdir(packPath);
   } catch {
-    // No declaration, or a folder discovery cannot read either and reports as a load error.
+    // Neither a manifest nor a declaration, or a folder discovery cannot read either and
+    // reports as a load error.
     return [];
   }
   const loose: LoosePackFile[] = [];
@@ -184,12 +185,47 @@ export async function loosePackFiles(
     const path = join(packPath, entry);
     // An entry that cannot be read, such as a broken link, is no workflow folder: a file.
     if (await files.isDirectory(path).catch(() => false)) continue;
+    const stem = parse(entry).name;
+    const lies = `${path} lies directly in the folder of pack '${name}'`;
+    const hint = `It belongs in a folder of its own: ${join(packPath, stem, entry)}`;
+    if (!hasManifest) {
+      loose.push({
+        message: `${lies}, so it is not a workflow of the pack and ${PACK_DECLARATION_PATH} does not apply to it.`,
+        hint,
+      });
+      continue;
+    }
+    const workflow = await readWorkflowShape(files, path);
+    if (workflow === undefined) continue;
     loose.push({
-      message: `${path} lies directly in the folder of pack '${name}', so it is not a workflow of the pack and ${PACK_DECLARATION_PATH} does not apply to it.`,
-      hint: `It belongs in a folder of its own: ${join(packPath, parse(entry).name, entry)}`,
+      message: `${lies}, which has an ${PLUGIN_MANIFEST_FILE}, so it is not loaded.`,
+      hint,
+      unloadedName: workflow.name ?? stem,
     });
   }
   return loose;
+}
+
+/**
+ * The declared name of the workflow `path` looks like, or undefined when it does not look like
+ * one: a mapping whose `nodes` list has an entry with an `id`. A `nodes` list alone is not
+ * enough, since a kind cluster config has one too. A workflow with a mistake in it still counts.
+ */
+async function readWorkflowShape(
+  files: WorkflowFiles,
+  path: string
+): Promise<{ name?: string } | undefined> {
+  let document: unknown;
+  try {
+    document = parseYaml(await files.readFile(path));
+  } catch {
+    // A file that does not read or parse cannot be told to be a workflow, so it is not reported.
+    return undefined;
+  }
+  if (!isRecord(document) || !Array.isArray(document.nodes)) return undefined;
+  if (!document.nodes.some(node => isRecord(node) && 'id' in node)) return undefined;
+  const { name } = document;
+  return typeof name === 'string' && name !== '' ? { name } : {};
 }
 
 async function readScopePack(

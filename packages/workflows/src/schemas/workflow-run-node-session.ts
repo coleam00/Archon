@@ -7,7 +7,7 @@ export const workflowRunNodeSessionSchema = z.object({
   provider: z.string(),
   provider_session_id: z.string(),
   // The turn the session ended on when its node completed. Null or absent when the provider
-  // reports no turns, for a loop or group row, and for a row written before the column.
+  // reports no turns, for a loop's row, and for a row written before the column.
   provider_turn_id: z.string().nullish(),
   created_at: z.string(),
   updated_at: z.string(),

@@ -14,6 +14,7 @@ import {
 } from './node-record-reader';
 import { declaredOutputPathsFromSchema, resolveNodeOutputField } from './output-ref';
 import { describe, expect, it } from 'bun:test';
+import { serializeDeferredNodeUsage } from './test-utils';
 import { execNodeSchema } from './schemas/exec-node';
 import {
   NODE_EXECUTION_EVENT_TYPES,
@@ -21,7 +22,6 @@ import {
   serializeNodeEmitter,
   serializeNodeOutput,
   serializeNodeStateRecord,
-  serializeDeferredNodeUsage,
   serializeNodeTranscript,
 } from './node-record-serialization';
 import {

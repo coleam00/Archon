@@ -9,7 +9,6 @@ import {
 } from '@archon/provider-contract';
 import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
-import { loopNodeSchema } from './loop-node';
 import { loopGroupNodeSchema } from './dag-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
@@ -93,9 +92,11 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     ]),
   }),
   execNodeSchema.pick({ id: true, kind: true, runtime: true }).extend(composedField),
-  loopNodeSchema
-    .pick({ id: true, kind: true })
-    .extend({ ...composedField, command: z.string().optional() }),
+  // A single-prompt loop an older version ran: it made its own provider call, which is why
+  // the loop that repeats nodes is stored as `loop_group`. Its records stay readable.
+  z
+    .object({ id: z.string(), kind: z.literal('loop'), command: z.string().optional() })
+    .extend(composedField),
   loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   // An approval gate an older version ran; its records stay readable.
   z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),

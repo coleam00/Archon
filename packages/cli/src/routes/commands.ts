@@ -85,7 +85,7 @@ export async function runPlugin({
   const { pluginCommand } = await loadRoute(() => import('../commands/plugin'), {
     providers: false,
   });
-  const { getArchonVersion } = await loadRoute(() => import('../utils/archon-version'), {
+  const { readArchonVersion } = await loadRoute(() => import('@archon/git/archon-build'), {
     providers: false,
   });
   const env = {
@@ -93,7 +93,7 @@ export async function runPlugin({
     // env cannot redirect where an install lands.
     configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
-    archonVersion: await getArchonVersion(),
+    archonVersion: readArchonVersion(),
     projectDir: cwd,
   };
   return await pluginCommand(subcommand, positionals.slice(2), env, {
@@ -124,6 +124,7 @@ function packOptions({
     workflowSource: pathFrom(cwd, values['workflow-source']),
     only: text('only'),
     labellers: text('labellers'),
+    timeZone: text('time-zone'),
     source: text('source'),
     force: values.force === true,
     apply: values.apply === true,
@@ -287,6 +288,9 @@ export async function runTrigger({
       noItem: values['no-item'] === true,
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
+      at: typeof values.at === 'string' ? values.at : undefined,
+      days: typeof values.days === 'string' ? values.days : undefined,
+      timeZone: typeof values['time-zone'] === 'string' ? values['time-zone'] : undefined,
       requireBindings: values['require-bindings'] === true,
     },
     { forgeTrustedEnv }
@@ -350,7 +354,7 @@ export async function runUpdate({
 }: CliRouteContext): Promise<PlainExit> {
   const { getArchonHome } = await import('@archon/paths');
   const { updateFromCommandLine } = await import('../commands/update-entry');
-  const { getArchonVersion } = await import('../utils/archon-version');
+  const { readArchonVersion } = await import('@archon/git/archon-build');
   return await updateFromCommandLine(
     values,
     getArchonHome(),
@@ -361,7 +365,7 @@ export async function runUpdate({
       // the directory the CLI loaded its environment from (cli.ts).
       execPath: realpathSync(process.execPath),
       isBinary: BUNDLED_IS_BINARY,
-      version: await getArchonVersion(),
+      version: readArchonVersion(),
       cwd: realpathSync(process.cwd()),
     },
     async archon => {

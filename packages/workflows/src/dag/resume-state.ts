@@ -70,8 +70,7 @@ export function restoreRunState(
  * The loaded definition owns the declared field paths, as it does at load time (#2091), also
  * over a row an older binary wrote with top-level fields only. The stored paths serve a step
  * whose definition states none: a `workflow:` node's contract is the CHILD's (#2453), and a
- * wait node's is fixed by the engine. A loop_group declares none; its `output_format` is
- * ignored.
+ * wait node's is fixed by the engine.
  *
  * `structuredOutput` is the stored logical value (#2637). A row without one keeps the
  * text-parse fallback.
@@ -181,7 +180,7 @@ function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
 
 /**
  * Nodes whose completed provider session a `context: { resume }` node may fork, loop_group
- * bodies included: every named source, and every node that itself resumes one, since a
+ * bodies included: every named source (a loop by its own id), and every node that itself resumes one, since a
  * later resumer of the same source continues it (#6470).
  */
 function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {

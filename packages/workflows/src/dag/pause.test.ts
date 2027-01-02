@@ -133,7 +133,7 @@ describe('executeDagWorkflow -- pause vs external transition (#1123)', () => {
             dagNodeSchema.parse({ id: 'review', wait: { attention: 'Review' } }),
             dagNodeSchema.parse({
               id: 'group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 nodes: [

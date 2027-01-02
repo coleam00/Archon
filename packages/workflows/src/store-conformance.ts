@@ -24,6 +24,7 @@ import { describeListingConformance } from './store-conformance/listing';
 import { describeNodeSessionConformance } from './store-conformance/node-sessions';
 import { describeRunListConformance } from './store-conformance/run-list';
 import { describeListingFilterConformance } from './store-conformance/listing-filters';
+import { describeWaitStartConformance } from './store-conformance/wait-starts';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describeOpenRestartConformance } from './store-conformance/open-restarts';
 import { describeStartNotPreparedConformance } from './store-conformance/start-not-prepared';
@@ -106,6 +107,7 @@ export function describeWorkflowStoreConformance(
     describeNodeSessionConformance(current);
     describeRunListConformance(current);
     describeListingFilterConformance(current);
+    describeWaitStartConformance(() => harness.store);
     describeMetricRecordsConformance(current);
     describeUnknownOutcomeConformance(current);
   });

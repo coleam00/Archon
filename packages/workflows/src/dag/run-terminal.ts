@@ -34,15 +34,16 @@ import {
 } from '../schemas/resource-start';
 import { refusedStartRetryable } from '../schemas/binding-refusal';
 import { offBranchPhrase } from '../schemas/start-checkout';
+import type { WaitLimitRecord } from '../schemas/wait-limit';
 import type { RunExitReason } from '../schemas/run-terminal-reason';
 import { keepHandedOff } from './handed-off-worktree';
-import { retentionWarningText, sendRetentionWarning, wouldBeLost } from './worktree-retention';
+import { assessChildWorktrees, noteKeptWorktree, settleWorktree } from './worktree-retention';
 import { readRecordedStarts } from '../recorded-starts';
 import { inspectStartCommand, retryLine, startSubject } from '../start-commands';
 import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
-import { logNotice, logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
-import { isProviderLimit, rootFailures, type ProviderLimitFailure } from '../executor-shared';
+import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
+import { forwardedFailure, isProviderLimit, rootFailures } from '../executor-shared';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -62,6 +63,7 @@ export type RunTerminalContext = Pick<
   | 'returnsCheckout'
   | 'config'
   | 'baseBranch'
+  | 'mutatesCheckout'
   | 'workflowRun'
   | 'artifactsDir'
   | 'logDir'
@@ -546,15 +548,17 @@ async function completeRun(
     result,
     asksCheckout
   );
-  const keptPath = completedRun.working_path ?? '(unknown path)';
-  const retainedWhy =
-    worktreeDisposition?.disposition === 'retained' ? wouldBeLost(worktreeDisposition) : undefined;
-  // Record a retained worktree's notice in the transcript before the terminal status
-  // write commits, so `workflow run` and `workflow logs --follow` read it before
-  // `status === 'completed'` ends the follow.
-  if (retainedWhy) {
-    await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, retainedWhy));
+  // The children come first: releasing this run's own worktree can take the branch that
+  // holds their commits.
+  const worktrees = await assessChildWorktrees(deps, completedRun);
+  if (worktreeDisposition) {
+    worktrees.push({
+      path: completedRun.working_path ?? '(unknown path)',
+      disposition: worktreeDisposition,
+      release: async () => deps.completedRunWorktree?.release(completedRun),
+    });
   }
+  for (const worktree of worktrees) await noteKeptWorktree(ctx, worktree);
   const { resultCommit, endCommit } = await sampleResultCommit(ctx, workflowRun.id);
   const changeSize = await measureChangeSize(workflowRun, ctx, endCommit);
 
@@ -625,25 +629,7 @@ async function completeRun(
     emitter.unregisterRun(workflowRun.id);
   }
 
-  // The terminal record already carries the decision. Removing the checkout is cleanup
-  // of terminal data, so a refusal or failure leaves it in place, the run completed, and
-  // the run's output says what was kept.
-  if (worktreeDisposition?.disposition === 'release') {
-    try {
-      await deps.completedRunWorktree?.release(completedRun);
-      getLog().info({ workflowRunId: workflowRun.id }, 'workflow.completed_worktree_released');
-    } catch (err) {
-      getLog().warn(
-        { err, workflowRunId: workflowRun.id },
-        'workflow.completed_worktree_release_failed'
-      );
-      const why = `removing it failed (${(err as Error).message})`;
-      await logNotice(logDir, workflowRun.id, retentionWarningText(keptPath, why));
-      await sendRetentionWarning(ctx, keptPath, why);
-    }
-  } else if (retainedWhy) {
-    await sendRetentionWarning(ctx, keptPath, retainedWhy);
-  }
+  for (const worktree of worktrees) await settleWorktree(ctx, worktree);
   return written;
 }
 
@@ -661,9 +647,7 @@ async function completeRun(
  */
 async function usageLimitWait(
   ctx: RunTerminalContext
-): Promise<
-  { wait: WorkflowUsageLimitWaitContext; cause: ProviderLimitFailure['class'] } | undefined
-> {
+): Promise<{ wait: WorkflowUsageLimitWaitContext; limit: WaitLimitRecord } | undefined> {
   const { deps, workflowRun, config, execContext } = ctx;
   const skip = async (
     nodeId: string,
@@ -678,16 +662,16 @@ async function usageLimitWait(
     return undefined;
   };
   const now = Date.now();
-  let latest:
-    | { nodeId: string; resumeAt: number; cause: ProviderLimitFailure['class'] }
-    | undefined;
+  let latest: { nodeId: string; resumeAt: number; limit: WaitLimitRecord } | undefined;
   for (const { nodeId, output } of rootFailures(ctx.workflow.nodes, ctx.nodeOutputs)) {
     const failure = output.providerFailure;
     if (!isProviderLimit(failure)) return undefined;
     const resumeAt = ctx.providerLimitDeadline(failure, now);
     if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
-    if (latest === undefined || resumeAt > latest.resumeAt)
-      latest = { nodeId, resumeAt, cause: failure.class };
+    if (latest === undefined || resumeAt > latest.resumeAt) {
+      const provider = forwardedFailure(output).failureProvider;
+      latest = { nodeId, resumeAt, limit: { provider, limit_class: failure.class } };
+    }
   }
   if (latest === undefined) return undefined;
   if (config.workflows?.autoResumeOnQuotaReset === false) return skip(latest.nodeId, 'disabled');
@@ -702,20 +686,21 @@ async function usageLimitWait(
       waitingSince: new Date(now).toISOString(),
       resumeAt: new Date(latest.resumeAt).toISOString(),
     },
-    cause: latest.cause,
+    limit: latest.limit,
   };
 }
 
 /** Pause the run on a provider-limit wait. False when the pass must fail instead. */
 async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
   const { deps, workflowRun, workflow, platform, conversationId } = ctx;
-  const limit = await usageLimitWait(ctx);
-  if (limit === undefined) return false;
-  const { wait, cause } = limit;
+  const limited = await usageLimitWait(ctx);
+  if (limited === undefined) return false;
+  const { wait, limit } = limited;
   try {
     await deps.store.pauseWorkflowRunForWait(workflowRun.id, wait, {
       kind: 'started',
       stepName: wait.nodeId,
+      limit,
     });
   } catch (pauseError) {
     // A run cancelled or paused meanwhile keeps that status, exactly as the failure
@@ -726,13 +711,13 @@ async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
     return true;
   }
   getLog().info(
-    { workflowRunId: workflowRun.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt, cause },
+    { workflowRunId: workflowRun.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt, ...limit },
     'dag.usage_limit_wait_started'
   );
   await safeSendMessage(
     platform,
     conversationId,
-    cause === 'rate_limited'
+    limit.limit_class === 'rate_limited'
       ? `⏸️ Workflow '${workflow.name}' hit a provider rate limit at node '${wait.nodeId}' ` +
           `and ran out of retries. It tries again at ${wait.resumeAt}; resume it to try ` +
           'sooner, or abandon it to stop it.'

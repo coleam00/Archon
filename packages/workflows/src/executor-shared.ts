@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { rateLimitBackoffUntil } from '@archon/paths/rate-limit-backoff';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
+import { providerLimitClassSchema, type WaitLimitRecord } from './schemas/wait-limit';
 import type {
   ExecutionBinding,
   ExecutionOutput,
@@ -41,12 +42,12 @@ export function rateLimitResumeAt(failure: ProviderFailure, now: number): number
 }
 
 /** A provider failure the provider-limit wait can pause a run on: a rate or usage limit. */
-export type ProviderLimitFailure = ProviderFailure & { class: 'rate_limited' | 'quota_exhausted' };
+export type ProviderLimitFailure = ProviderFailure & { class: WaitLimitRecord['limit_class'] };
 
 export function isProviderLimit(
   failure: ProviderFailure | undefined
 ): failure is ProviderLimitFailure {
-  return failure?.class === 'rate_limited' || failure?.class === 'quota_exhausted';
+  return providerLimitClassSchema.safeParse(failure?.class).success;
 }
 
 /**
@@ -469,29 +470,6 @@ function subprocessStreamTails(stderr: string, stdout: string) {
   );
 
   return { stderrTail, stdoutTail };
-}
-
-// ─── Completion Signal Detection ────────────────────────────────────────────
-
-/**
- * Name the completion channels a loop declared, for the max-iterations failure
- * message (#2563).
- *
- * Both loop variants read this so they can never describe the same loop
- * differently — the divergence between them is exactly what #2563 asked to fix.
- *
- * The schema guarantees at least one channel, so the empty case is unreachable;
- * it is handled rather than asserted because this is only an error message.
- */
-export function describeUnmetCompletion(control: {
-  until_bash?: string;
-  until_field?: string;
-}): string {
-  const channels: string[] = [];
-  if (control.until_bash) channels.push("a passing 'until_bash' check");
-  if (control.until_field) channels.push(`'${control.until_field}' ever being true`);
-  if (channels.length === 0) return 'without a completion channel';
-  return `without ${channels.join(' or ')}`;
 }
 
 /**

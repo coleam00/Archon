@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isMapping, parsePackSchema, type PackSchemaEntry } from './pack-schema-entry';
 import { isValidWorkflowFolderSegment, PACK_SHARED_SCHEMAS_PATH } from './packaged-workflow';
 export { packSchemaName } from './pack-files';
@@ -122,9 +123,12 @@ export async function loadPackParseContext(
 export function warnUnusableSchemas(pack: string, catalog: PackSchemaCatalog): void {
   if (catalog.folderError !== undefined) {
     getLog().warn({ pack, error: catalog.folderError }, 'pack_schemas_unreadable');
+    tellOperator(`The schemas of pack ${pack} could not be read: ${catalog.folderError}`);
   }
   for (const [name, entry] of catalog.entries) {
-    if ('error' in entry) getLog().warn({ pack, name, error: entry.error }, 'pack_schema_unusable');
+    if (!('error' in entry)) continue;
+    getLog().warn({ pack, name, error: entry.error }, 'pack_schema_unusable');
+    tellOperator(`Schema '${name}' of pack ${pack} cannot be used: ${entry.error}`);
   }
 }
 
@@ -140,8 +144,8 @@ export function resolveNamedSchemas(
   for (const node of nodes) {
     if (!isMapping(node)) continue;
     error ??= resolveNodeOutputSchema(node, context);
-    if (isMapping(node.loop_group) && Array.isArray(node.loop_group.nodes)) {
-      error ??= resolveNamedSchemas(node.loop_group.nodes, context);
+    if (isMapping(node.loop) && Array.isArray(node.loop.nodes)) {
+      error ??= resolveNamedSchemas(node.loop.nodes, context);
     }
   }
   return error;
