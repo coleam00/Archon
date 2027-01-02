@@ -1,5 +1,5 @@
 import { loopBodyAdmission } from '../../../interaction-admission';
-import { loopCompletedNotice, stopStatusBetweenIterations } from './completion';
+import { loopCompletedNotice } from './completion';
 import type { NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend, definedOutputPaths } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
@@ -152,16 +152,32 @@ async function runRound(
 }
 
 /**
- * Fail the loop when the run stopped before iteration `i`. It ends with the last
- * iteration's output, as a stop after the body does.
+ * Fail the loop when the run stopped before iteration `i`, after telling the operator. It ends
+ * with the last iteration's output, as a stop after the body does. `paused` is tolerated for
+ * the same reason as the streaming check: a sibling wait node in the same topological layer may
+ * pause the run while this loop is between iterations, and the loop continues its own
+ * iterations regardless of unrelated pauses elsewhere in the DAG. A missing run row reads as
+ * `deleted`.
  */
 async function stopBeforeIteration(
   run: LoopRun,
   state: LoopState,
   i: number
 ): Promise<LoopResult | undefined> {
-  const effectiveStatus = await stopStatusBetweenIterations(run.ctx, run.node, i);
-  if (effectiveStatus === undefined) return undefined;
+  const { ctx, node } = run;
+  const runStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
+  if (shouldContinueStreamingForStatus(runStatus)) return undefined;
+  const effectiveStatus = runStatus ?? 'deleted';
+  getLog().info(
+    { workflowRunId: ctx.workflowRun.id, nodeId: node.id, iteration: i, status: effectiveStatus },
+    'loop.stop_detected'
+  );
+  await safeSendMessage(
+    ctx.platform,
+    ctx.conversationId,
+    `Loop node '${node.id}' stopped at iteration ${String(i)} (${effectiveStatus})`,
+    run.msgContext
+  );
   return {
     state: 'failed',
     output: state.lastOutput,

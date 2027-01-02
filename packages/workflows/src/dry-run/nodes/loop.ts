@@ -1,6 +1,7 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph } from '../../graph-plan';
 import { loopBodyScope } from '../../dag/loop-scope';
+import { exhaustionVerdict, loopCompletedNotice } from '../../dag/nodes/loop/completion';
 import { loopIterationOutput } from '../../dag/nodes/loop/loop-state';
 import { loopBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
 import {
@@ -31,9 +32,8 @@ import {
   sourcesResumedWithin,
   type ResumeLineage,
 } from '../../dag/resume-lineage';
-import { completionReason, exhaustedLoop } from '../loop-completion';
 import type { LoopCheck } from '../schemas';
-import { evaluateLoopCompletion } from '../until-bash';
+import { evaluateLoopCompletion, type SimulatedCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
 import { nodeTypeName } from '../../node-type-name';
 
@@ -147,22 +147,16 @@ export async function simulateLoop(
       ctx
     );
     if (loopCompletion.kind !== 'incomplete') {
-      publishLoopExports(node, bodyCursors, outputs, ctx.sessionScope);
-      outputs.set(node.id, lastOutput);
-      ctx.trace.push({
-        nodeId: node.id,
-        nodeType: nodeTypeName(node),
-        state: 'completed',
-        reason: completionReason(loopCompletion, current),
-        output: lastOutput.output,
-        ...(iteration ? { iteration } : {}),
-        ...withResolution(node, ctx),
-      });
+      const reason = completionReason(loopCompletion, current);
+      recordCompleted(node, outputs, ctx, { reason, lastOutput, iteration, bodyCursors });
       return;
     }
     lastCheck = loopCompletion.check;
   }
-  endExhaustedLoop(node, outputs, ctx, lastOutput, iteration, bodyCursors, lastCheck);
+  const { completes, reason } = exhaustedLoop(node, lastCheck);
+  if (completes)
+    recordCompleted(node, outputs, ctx, { reason, lastOutput, iteration, bodyCursors, lastCheck });
+  else recordFailed(node, outputs, ctx, reason, undefined, iteration, { lastCheck });
 }
 
 /** Per source a node inside the loop resumes, the lineage the loop is reached with. */
@@ -248,31 +242,60 @@ function loopOutput(
   return result;
 }
 
-/** A loop that ran out of iterations unmet: it fails, or completes under `on_exhausted: complete`. */
-function endExhaustedLoop(
+/** A loop that completed: its exports, its output and its trace entry. */
+function recordCompleted(
   node: LoopNode,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
-  lastOutput: NodeOutput,
-  iteration: number | undefined,
-  bodyCursors: ReadonlyMap<string, SessionCursor>,
-  lastCheck: LoopCheck | undefined
-): void {
-  const { completes, reason } = exhaustedLoop(node, lastCheck);
-  if (completes) {
-    publishLoopExports(node, bodyCursors, outputs, ctx.sessionScope);
-    outputs.set(node.id, lastOutput);
-    ctx.trace.push({
-      nodeId: node.id,
-      nodeType: nodeTypeName(node),
-      state: 'completed',
-      reason,
-      output: lastOutput.output,
-      ...(iteration ? { iteration } : {}),
-      ...(lastCheck ? { lastCheck } : {}),
-      ...withResolution(node, ctx),
-    });
-    return;
+  ended: {
+    reason: string;
+    lastOutput: NodeOutput;
+    iteration: number | undefined;
+    bodyCursors: ReadonlyMap<string, SessionCursor>;
+    /** Only when the loop ran out of iterations. */
+    lastCheck?: LoopCheck | undefined;
   }
-  recordFailed(node, outputs, ctx, reason, undefined, iteration, { lastCheck });
+): void {
+  const { reason, lastOutput, iteration, bodyCursors, lastCheck } = ended;
+  publishLoopExports(node, bodyCursors, outputs, ctx.sessionScope);
+  outputs.set(node.id, lastOutput);
+  ctx.trace.push({
+    nodeId: node.id,
+    nodeType: nodeTypeName(node),
+    state: 'completed',
+    reason,
+    output: lastOutput.output,
+    ...(iteration ? { iteration } : {}),
+    ...(lastCheck ? { lastCheck } : {}),
+    ...withResolution(node, ctx),
+  });
+}
+
+/**
+ * How a loop that ran out of rounds ends, decided and worded by the run, and how its last
+ * executed check exited.
+ */
+function exhaustedLoop(
+  node: LoopNode,
+  lastCheck: LoopCheck | undefined
+): { completes: boolean; reason: string } {
+  const { max_iterations: limit } = node.loop;
+  const verdict = exhaustionVerdict(node, { startIteration: 1, iterationLimit: limit });
+  const completes = verdict.kind === 'complete';
+  const said = completes
+    ? loopCompletedNotice(node, verdict.iterations, verdict.exhaustedAt)
+    : verdict.message;
+  const exit = lastCheck && ` (until_bash last exited ${String(lastCheck.exitCode)})`;
+  return { completes, reason: `${said}${exit ?? ''}` };
+}
+
+/** Trace reason for a round that finished its loop. */
+function completionReason(
+  completion: Exclude<SimulatedCompletion, { kind: 'incomplete' }>,
+  iterations: number
+): string {
+  const n = String(iterations);
+  return completion.kind === 'bash'
+    ? `until_bash completed after ${n} iteration(s)`
+    : `assumed complete after ${n} iteration(s) — 'until_bash' is not executed in a dry run`;
 }

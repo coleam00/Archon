@@ -189,10 +189,6 @@ function runningLoopOutput(
   };
 }
 
-function releasePausedIteration({ ctx, node, resume }: LoopRun): Promise<void> {
-  return releasePausedIterationScratch(ctx, node, resume.resumeIteration);
-}
-
 async function executeLoopBody(
   ctx: RunLayersContext,
   node: LoopNode,
@@ -254,7 +250,7 @@ async function runLoopBody(run: LoopRun): Promise<LoopResult> {
     if (waiting !== undefined) return waiting;
     // A loop resume never walks the iteration it paused in again, so the invocations that
     // iteration left suspended are settled here rather than at dispatch.
-    await releasePausedIteration(run);
+    await releasePausedIterationScratch(ctx, node, resume.resumeIteration);
   }
   const loopPrevOutputs = resume.isEscalatedWaitResume
     ? restoreLoopPrevOutputs(run)

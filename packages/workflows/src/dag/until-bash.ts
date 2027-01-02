@@ -1,17 +1,8 @@
-import { resolveBashPath } from '@archon/git';
 import type { ExecutionContext } from '@archon/provider-contract';
-import { bashInvocation } from '../bash-invocation';
 import { formatSubprocessFailure } from '../executor-shared';
-import { writeInvocationListings } from '../invocation-listings';
 import type { LoopNode } from '../schemas';
-import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { hostSpawnFailure, isSubprocessTimeout, type RawSubprocessRejection } from '../subprocess';
-import { substituteWorkflowVariables } from '../workflow-variables';
 import { getLog } from './log';
-import { nodeTemplateReferences, type TemplateSources } from './references';
-import { buildNodeShellEnvironment } from '../env-delivery';
-import type { RunLayersContext } from './run-context';
-import { runSubprocessUntilRunStops } from './run-control';
 
 /** What one `until_bash` check decided. A cancelled run stops the loop through its caller. */
 export type UntilBashOutcome =
@@ -60,87 +51,6 @@ export async function settleUntilBash(
     }
     return { kind: 'not_completed', rejection: Object.assign(err, { code }) };
   }
-}
-
-/** Run a loop's `until_bash` for one iteration of a run. */
-export async function runUntilBash(
-  ctx: RunLayersContext,
-  node: LoopNode,
-  check: {
-    script: string;
-    iteration: number;
-    /** What `$node.output` and `$LOOP_PREV` refs in the script resolve against. */
-    references: TemplateSources;
-    loopPrevOutput: string;
-    execution: NodeExecutionRecord;
-  }
-): Promise<UntilBashOutcome> {
-  const { workflowRun, artifactsDir, stateDir, logDir, baseBranch, config } = ctx;
-  const field = 'loop.until_bash';
-  // Resolved outside the check: an invalid ARCHON_BASH_PATH is a configuration error, not
-  // an unmet condition. The listings are observed after the iteration ran, so the check
-  // sees the typed artifacts it recorded.
-  const bashPath = resolveBashPath();
-  const listings = await writeInvocationListings(ctx, node);
-  const site = { node, iteration: check.iteration, bashPath, execContext: ctx.execContext };
-  return settleUntilBash(site, async () => {
-    const script = substituteWorkflowVariables(
-      check.script,
-      workflowRun.id,
-      workflowRun.user_message,
-      artifactsDir,
-      baseBranch,
-      ctx.docsDir,
-      {
-        stateDir,
-        ...listings,
-        references: nodeTemplateReferences(check.script, check.references, 'shell', {
-          artifactsDir,
-          requiredContext: { consumerId: node.id, field },
-        }),
-      }
-    );
-    const invocation = bashInvocation(script);
-    await runSubprocessUntilRunStops(
-      ctx.deps.store,
-      workflowRun.id,
-      node.id,
-      ctx.execContext,
-      bashPath,
-      invocation.args,
-      {
-        input: invocation.input,
-        cwd: ctx.cwd,
-        timeout: node.timeout,
-        protectedEnvKeys: config.protectedEnvKeys,
-        protectedCredentialValues: config.protectedCredentialValues,
-        retention: {
-          logDir,
-          workflowRunId: workflowRun.id,
-          nodeId: `${node.id}-iteration-${String(check.iteration)}`,
-          label: '<until_bash>',
-        },
-        env: await buildNodeShellEnvironment(
-          node,
-          { text: check.script, label: field, runtime: 'sh' },
-          ctx,
-          config.envVars,
-          {
-            artifactsDir,
-            stateDir,
-            logDir,
-            workflowId: workflowRun.id,
-            baseBranch,
-            docsDir: ctx.docsDir,
-            userMessage: workflowRun.user_message,
-            loopPrevOutput: check.loopPrevOutput,
-            ...listings,
-            nodeExecution: check.execution,
-          }
-        ),
-      }
-    );
-  });
 }
 
 /** A killed check's own message quotes Archon's bash wrapper, so name the signal and output instead. */

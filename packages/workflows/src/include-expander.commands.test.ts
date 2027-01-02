@@ -6,7 +6,7 @@ import {
   mapOf,
   nodeById,
   composedBindings,
-  loopNodes,
+  loopOf,
   inlinePrompt,
 } from './include-expander.fixtures';
 import { commandBodies } from './test-utils';
@@ -342,7 +342,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('parent')!, 'inc__group');
-    const repeat = loopNodes(loop)?.[0];
+    const repeat = loopOf(loop)?.nodes[0];
     expect(inlinePrompt(repeat)).toBe('Read $inc__seed.output and continue.');
   });
 
@@ -376,8 +376,8 @@ describe('expandWorkflowIncludes — included command compilation', () => {
 
     expect(errors).toHaveLength(0);
     const outer = nodeById(workflows.get('parent')!, 'inc__outer');
-    const inner = loopNodes(outer)?.[0];
-    const review = loopNodes(inner)?.[0];
+    const inner = loopOf(outer)?.nodes[0];
+    const review = loopOf(inner)?.nodes[0];
     expect(inlinePrompt(review) ?? '').toBe('Read $inc__seed.output and continue.');
   });
 
@@ -407,7 +407,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('parent')!, 'inc__group');
-    const repeat = loopNodes(loop)?.[0];
+    const repeat = loopOf(loop)?.nodes[0];
     expect(inlinePrompt(repeat)).toBe('Review prod.');
   });
 
@@ -494,7 +494,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       ])
     );
     expect(errors).toEqual([]);
-    const ci = loopNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
+    const ci = loopOf(nodeById(workflows.get('ship')!, 'deliver__fix'))?.nodes.find(
       node => node.id === 'ci'
     );
     expect(inlinePrompt(ci)).toBe(
@@ -522,7 +522,7 @@ describe('expandWorkflowIncludes — command bodies read include aliases and own
       commandBodies([['check-ci', 'Check PR $INPUTS.bound.']])
     );
     expect(errors).toEqual([]);
-    const ci = loopNodes(nodeById(workflows.get('ship')!, 'deliver__fix'))?.find(
+    const ci = loopOf(nodeById(workflows.get('ship')!, 'deliver__fix'))?.nodes.find(
       node => node.id === 'ci'
     );
     expect(inlinePrompt(ci)).toBe('Check PR $INPUTS.bound.');
@@ -562,7 +562,7 @@ describe('nested command metadata', () => {
 
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('parent')!, 'outer__inner__group');
-    const repeat = loopNodes(loop)?.[0];
+    const repeat = loopOf(loop)?.nodes[0];
     expect(inlinePrompt(repeat)).toBe(
       'Use $outer__inner__seed.output with bound value and continue.'
     );

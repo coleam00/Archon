@@ -8,7 +8,6 @@ import {
   composedInputs,
   composedOrigin,
   loopOf,
-  loopNodes,
   inlinePrompt,
   bashScript,
 } from './include-expander.fixtures';
@@ -40,7 +39,7 @@ describe('expandWorkflowIncludes — loop in an included block', () => {
     const expanded = workflows.get('parent')!;
     expect(expanded.nodes.map(n => n.id)).toContain('rev__lg');
     const lg = nodeById(expanded, 'rev__lg');
-    const body = loopNodes(lg)?.[0];
+    const body = loopOf(lg)?.nodes[0];
     expect(body?.id).toBe('inner');
     expect(inlinePrompt(body)).toBe('prev=$LOOP_PREV.inner.output outer=$rev__seed.output');
   });
@@ -140,7 +139,7 @@ describe('expandWorkflowIncludes — loop in an included block', () => {
     expect(errors).toEqual([]);
     const loop = nodeById(workflows.get('parent')!, 'b__lg');
     expect(loopOf(loop)?.until_bash).toBe('test "$local.output" = done');
-    const use = loopNodes(loop)?.find(n => n.id === 'use');
+    const use = loopOf(loop)?.nodes.find(n => n.id === 'use');
     expect(inlinePrompt(use)).toBe('read $local.output');
     expect(use).toMatchObject({ context: { resume: 'local' } });
   });

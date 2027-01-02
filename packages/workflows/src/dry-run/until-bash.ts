@@ -25,7 +25,6 @@ import {
   type DryRunContext,
 } from './context';
 import { withheldListingToken, writeDryRunInvocationListings } from './invocation-listings';
-import type { SimulatedCompletion } from './loop-completion';
 import type { LoopCheck } from './schemas';
 import { prepareCodeExecution } from './nodes/exec';
 import {
@@ -49,6 +48,10 @@ export interface SimulatedRound {
   previous?: NodeOutput | undefined;
   loopBodyScopes?: readonly LoopBodyScope[];
 }
+
+/** What the dry run can conclude about one simulated iteration. */
+export type SimulatedCompletion =
+  { kind: 'assumed' } | { kind: 'bash' } | { kind: 'incomplete'; check: LoopCheck };
 
 /**
  * Whether the round finished its loop: `until_bash` is assumed to pass, or executed on the

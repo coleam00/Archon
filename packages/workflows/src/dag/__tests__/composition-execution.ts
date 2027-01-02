@@ -420,64 +420,62 @@ export function registerRuntimeBoundariesTests() {
       );
     }
 
-    for (const kind of ['loop', 'loop_group'] as const) {
-      for (const composed of [false, true]) {
-        it(`#4164: ${kind}.until_bash receives ${composed ? 'composed' : 'run'} inputs`, async () => {
-          const predicate = `[ "$INPUTS_TARGET" = "done" ] && [ "$INPUTS_PAYLOAD" = '$(touch injected); "quoted"' ] && [ "$ARGUMENTS" = "real-args" ]`;
-          const block = buildWf(
-            'input-loop',
-            [
-              {
-                id: 'poll',
-                loop: {
-                  until_bash: predicate,
-                  max_iterations: 2,
-                  nodes: [{ id: 'work', prompt: 'work' }],
-                },
-              },
-            ],
-            { inputs: { target: { required: true }, payload: { required: true } } }
-          );
-          const parent = buildWf('input-parent', [
+    for (const composed of [false, true]) {
+      it(`#4164: loop.until_bash receives ${composed ? 'composed' : 'run'} inputs`, async () => {
+        const predicate = `[ "$INPUTS_TARGET" = "done" ] && [ "$INPUTS_PAYLOAD" = '$(touch injected); "quoted"' ] && [ "$ARGUMENTS" = "real-args" ]`;
+        const block = buildWf(
+          'input-loop',
+          [
             {
-              id: 'inc',
-              include: 'input-loop',
-              with: { target: 'done', payload: '$(touch injected); "quoted"' },
-            },
-          ]);
-          const { workflows, errors } = expandWorkflowIncludes(
-            new Map([
-              ['input-loop', block],
-              ['input-parent', parent],
-            ])
-          );
-          expect(errors).toEqual([]);
-          const store = createMockStore();
-          await executeDagWorkflow(
-            dagOptions({
-              deps: createMockDeps(store),
-              cwd: testDir,
-              workflow: ready(composed ? workflows.get('input-parent')! : block),
-              workflowRun: makeWorkflowRun('input-loop-run', {
-                user_message: 'real-args',
-                metadata: {
-                  inputs: {
-                    target: composed ? 'wrong-run-value' : 'done',
-                    payload: '$(touch injected); "quoted"',
-                  },
-                },
-              }),
-              config: {
-                ...minimalConfig,
-                envVars: { INPUTS_TARGET: 'wrong-project-value', ARGUMENTS: 'hijacked' },
+              id: 'poll',
+              loop: {
+                until_bash: predicate,
+                max_iterations: 2,
+                nodes: [{ id: 'work', prompt: 'work' }],
               },
-            })
-          );
-          expect(mockSendQueryDag.mock.calls.length).toBe(1);
-          expect(store.completeWorkflowRun.mock.calls.length).toBe(1);
-          expect(await Bun.file(join(testDir, 'injected')).exists()).toBe(false);
-        });
-      }
+            },
+          ],
+          { inputs: { target: { required: true }, payload: { required: true } } }
+        );
+        const parent = buildWf('input-parent', [
+          {
+            id: 'inc',
+            include: 'input-loop',
+            with: { target: 'done', payload: '$(touch injected); "quoted"' },
+          },
+        ]);
+        const { workflows, errors } = expandWorkflowIncludes(
+          new Map([
+            ['input-loop', block],
+            ['input-parent', parent],
+          ])
+        );
+        expect(errors).toEqual([]);
+        const store = createMockStore();
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflow: ready(composed ? workflows.get('input-parent')! : block),
+            workflowRun: makeWorkflowRun('input-loop-run', {
+              user_message: 'real-args',
+              metadata: {
+                inputs: {
+                  target: composed ? 'wrong-run-value' : 'done',
+                  payload: '$(touch injected); "quoted"',
+                },
+              },
+            }),
+            config: {
+              ...minimalConfig,
+              envVars: { INPUTS_TARGET: 'wrong-project-value', ARGUMENTS: 'hijacked' },
+            },
+          })
+        );
+        expect(mockSendQueryDag.mock.calls.length).toBe(1);
+        expect(store.completeWorkflowRun.mock.calls.length).toBe(1);
+        expect(await Bun.file(join(testDir, 'injected')).exists()).toBe(false);
+      });
     }
 
     it("#4164: an included shell's $INPUTS macro reads the input as data", async () => {

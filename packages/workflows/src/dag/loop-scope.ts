@@ -24,7 +24,7 @@ import { shellQuoteOrFile } from './shell-quote';
  * the same node's output from the *previous* iteration — letting a body node reference what
  * a sibling (or itself) produced one iteration ago. On iteration 1 (no prior iteration)
  * `loopPrevOutputs` is empty/undefined and every `$LOOP_PREV.*` ref resolves to '' (matching
- * the empty-on-first semantics of the single-node `$LOOP_PREV_OUTPUT`).
+ * the empty-on-first semantics of `$LOOP_PREV_OUTPUT`).
  *
  * Field access reuses {@link resolveNodeOutputField} for the same strict no-silent-drop
  * semantics (declared-schema typo / schemaless non-JSON / missing key → throws

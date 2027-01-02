@@ -110,7 +110,7 @@ describe('where a run finds its commands', () => {
       configured
     );
 
-    expect(outcomes).toEqual({ top: null, 'group.body': null, loop: null });
+    expect(outcomes).toEqual({ top: null, 'group.body': null, group: null });
     expect(prompts).toEqual([
       expect.stringContaining('Hello from tools'),
       expect.stringContaining('Hello from tools'),

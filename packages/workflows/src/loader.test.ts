@@ -88,23 +88,14 @@ describe('parseWorkflow', () => {
     ]);
   });
 
-  const loopBodies = [
-    ['loop', '    loop:\n      prompt: Work\n      until_bash: "true"\n      max_iterations: 2\n'],
-    [
-      'loop_group',
-      '    loop:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: work\n          prompt: Work\n',
-    ],
-  ] as const;
-  it.each(
-    loopBodies.flatMap(([owner, body]) =>
-      [
-        ['interactive', 'true'],
-        ['gate_message', 'Feedback?'],
-        ['signal_completes', 'true'],
-      ].map(([field, value]) => [owner, field, body, value] as const)
-    )
-  )('refuses %s.%s, naming a loop that ends in an attention wait', (_, field, body, value) => {
-    expectRejected(withNodes(`  - id: iterate\n${body}      ${field}: ${value}\n`), [
+  const loopBody =
+    '    loop:\n      until_bash: "true"\n      max_iterations: 2\n      nodes:\n        - id: work\n          prompt: Work\n';
+  it.each([
+    ['interactive', 'true'],
+    ['gate_message', 'Feedback?'],
+    ['signal_completes', 'true'],
+  ])('refuses loop.%s, naming a loop that ends in an attention wait', (field, value) => {
+    expectRejected(withNodes(`  - id: iterate\n${loopBody}      ${field}: ${value}\n`), [
       "Node 'iterate'",
       field,
       'was removed in 0.20',
@@ -115,7 +106,7 @@ describe('parseWorkflow', () => {
   it('names every removed loop field once and states the replacement once', () => {
     const error = parseError(
       withNodes(
-        `  - id: iterate\n${loopBodies[0][1]}      interactive: true\n      gate_message: Feedback?\n`
+        `  - id: iterate\n${loopBody}      interactive: true\n      gate_message: Feedback?\n`
       )
     );
     expect(error).toContain(

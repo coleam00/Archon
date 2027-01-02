@@ -12,7 +12,7 @@ import {
   composedInputs,
   composedOrigin,
   composedBoundaries,
-  loopNodes,
+  loopOf,
 } from './include-expander.fixtures';
 
 describe('expandWorkflowIncludes — composed-node metadata survives nesting', () => {
@@ -167,7 +167,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, middle, top));
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('top')!, 'outer__inner__loop');
-    const body = loopNodes(loop)?.find(node => node.id === 'body');
+    const body = loopOf(loop)?.nodes.find(node => node.id === 'body');
     expect(composedBoundaries(body)?.map(boundary => boundary.boundary)).toEqual([
       { includeId: 'outer', workflow: 'middle' },
       { includeId: 'outer__inner', workflow: 'leaf' },
@@ -218,12 +218,12 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     expect(errors).toHaveLength(0);
     for (const id of ['first', 'second']) {
       const loop = nodeById(workflows.get('middle')!, id);
-      const local = loopNodes(loop)?.[0];
+      const local = loopOf(loop)?.nodes[0];
       expect(composedBoundaries(local)?.map(b => b.boundary)).toEqual([
         { includeId: `${id}.review`, workflow: 'leaf' },
       ]);
       const outerLoop = nodeById(workflows.get('top')!, `outer__${id}`);
-      const nested = loopNodes(outerLoop)?.[0];
+      const nested = loopOf(outerLoop)?.nodes[0];
       expect(composedBoundaries(nested)?.map(b => b.boundary)).toEqual([
         { includeId: 'outer', workflow: 'middle' },
         { includeId: `outer__${id}.review`, workflow: 'leaf' },
@@ -259,9 +259,9 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, parent));
     expect(errors).toEqual([]);
     const expanded = workflows.get('parent')!;
-    const dotted = loopNodes(nodeById(expanded, 'one.two'))?.[0];
-    const inner = loopNodes(nodeById(expanded, 'one'))?.[0];
-    const nestedWork = loopNodes(inner)?.[0];
+    const dotted = loopOf(nodeById(expanded, 'one.two'))?.nodes[0];
+    const inner = loopOf(nodeById(expanded, 'one'))?.nodes[0];
+    const nestedWork = loopOf(inner)?.nodes[0];
     expect(composedBoundaries(dotted)?.[0]?.boundary).toEqual({
       includeId: 'one%2Etwo.review',
       workflow: 'leaf',
@@ -384,7 +384,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, middle, top));
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('top')!, 'outer__inner__loop');
-    const body = loopNodes(loop)?.find(node => node.id === 'body');
+    const body = loopOf(loop)?.nodes.find(node => node.id === 'body');
     expect(composedBoundaries(body)?.at(-1)?.when).toBe("$pick.output == 'run'");
   });
 });
@@ -442,7 +442,7 @@ describe('expandWorkflowIncludes — composed attention waits carry their origin
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toHaveLength(0);
     const loop = nodeById(workflows.get('parent')!, 'inc__group');
-    expect(composedOrigin(loopNodes(loop)?.[0])).toBe('lg-gate-blk');
+    expect(composedOrigin(loopOf(loop)?.nodes[0])).toBe('lg-gate-blk');
   });
 });
 
@@ -478,7 +478,7 @@ describe('describeExecutionNode — an included node names where it was written'
     );
     const lg = nodeById(expanded, 'outer__inner__lg')!;
     expect(descriptorOrigin(describeExecutionNode(lg))?.nodeId).toBe('lg');
-    expect(descriptorOrigin(describeExecutionNode(loopNodes(lg)![0]!))).toEqual({
+    expect(descriptorOrigin(describeExecutionNode(loopOf(lg)!.nodes[0]!))).toEqual({
       nodeId: 'body',
       workflow: 'grandchild',
       includes: ['outer', 'inner'],
