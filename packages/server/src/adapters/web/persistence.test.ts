@@ -56,7 +56,7 @@ describe('MessagePersistence', () => {
     'persists non-object tool input %j',
     async input => {
       persistence.appendToolCall('conv-1', { toolCallId: 'patch', name: 'apply_patch', input });
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage.mock.calls[0]?.[3]).toMatchObject({ toolCalls: [{ input }] });
     }
   );
@@ -66,7 +66,7 @@ describe('MessagePersistence', () => {
       persistence.appendText('conv-1', 'hello');
 
       // Trigger flush (it will atomically clear the buffer before the db write)
-      const flushPromise = persistence.flush('conv-1');
+      const flushPromise = persistence.flush('conv-1', 'final');
 
       // Append text while flush is in progress — should go to a new buffer entry
       persistence.appendText('conv-1', 'world');
@@ -79,22 +79,34 @@ describe('MessagePersistence', () => {
 
       // 'world' should still be in the buffer (not flushed yet)
       // Flush again to verify it persisted the second batch
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage).toHaveBeenCalledTimes(2);
       expect(mockAddMessage.mock.calls[1][2]).toBe('world');
     });
 
-    test('saves that start while the conversation is being looked up share one read, in order', async () => {
+    test('a save waits for the one before it, and the conversation is looked up once', async () => {
+      const stored: string[] = [];
+      const slow = Promise.withResolvers<void>();
+      const started = Promise.withResolvers<void>();
+      mockAddMessage.mockImplementationOnce(async (_id, _role, text) => {
+        started.resolve();
+        await slow.promise;
+        stored.push(text);
+      });
+      mockAddMessage.mockImplementationOnce(async (_id, _role, text) => {
+        stored.push(text);
+      });
       persistence.appendText('conv-1', 'first');
-      const first = persistence.flush('conv-1');
+      const first = persistence.flush('conv-1', 'final');
+      await started.promise;
       persistence.appendText('conv-1', 'second');
-      await Promise.all([first, persistence.flush('conv-1')]);
+      const second = persistence.flush('conv-1', 'final');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      slow.resolve();
+      await Promise.all([first, second]);
 
       expect(mockFindConversation.mock.calls).toEqual([['web', 'conv-1']]);
-      expect(mockAddMessage.mock.calls.map(([id, , text]) => [id, text])).toEqual([
-        ['db-uuid-1', 'first'],
-        ['db-uuid-1', 'second'],
-      ]);
+      expect(stored).toEqual(['first', 'second']);
     });
 
     test('text for a conversation with no row is reported and not held', async () => {
@@ -102,18 +114,18 @@ describe('MessagePersistence', () => {
       persistence = new MessagePersistence(emitEvent);
       mockFindConversation.mockResolvedValueOnce(null);
       persistence.appendText('conv-1', 'lost');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockLogError).toHaveBeenCalledTimes(1);
       expect(emitEvent).toHaveBeenCalledTimes(1);
 
       // The miss is not remembered: a row created since is found.
       persistence.appendText('conv-1', 'kept');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage.mock.calls.map(([, , text]) => text)).toEqual(['kept']);
     });
 
     test('flush on empty buffer is a no-op', async () => {
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
   });
@@ -121,12 +133,12 @@ describe('MessagePersistence', () => {
   test('a flush that stores messages says so once, and one that stores nothing says nothing', async () => {
     const emitEvent = mock(async (_conversationId: string, _event: string) => {});
     persistence = new MessagePersistence(emitEvent);
-    await persistence.flush('conv-1');
+    await persistence.flush('conv-1', 'final');
     expect(emitEvent).not.toHaveBeenCalled();
 
     persistence.appendText('conv-1', 'first');
     persistence.appendText('conv-1', 'second', { segment: 'new' });
-    await persistence.flush('conv-1');
+    await persistence.flush('conv-1', 'final');
     expect(mockAddMessage).toHaveBeenCalledTimes(2);
     expect(emitEvent.mock.calls.map(([id, event]) => [id, JSON.parse(event).type])).toEqual([
       ['conv-1', 'messages_stored'],
@@ -144,7 +156,7 @@ describe('MessagePersistence', () => {
       if (failAt === 2) mockAddMessage.mockResolvedValueOnce(undefined);
       mockAddMessage.mockRejectedValueOnce(new Error('write rejected'));
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(
         failAt === 1 ? ['first'] : ['first', 'second']
@@ -159,10 +171,10 @@ describe('MessagePersistence', () => {
         message: 'Assistant response could not be saved to history',
         timestamp: expect.any(Number),
       });
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage).toHaveBeenCalledTimes(failAt);
       persistence.appendText('conv-1', 'new response');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
       expect(mockAddMessage.mock.calls.at(-1)?.[2]).toBe('new response');
     }
   );
@@ -172,16 +184,20 @@ describe('MessagePersistence', () => {
     try {
       persistence.startPeriodicFlush();
       persistence.startPeriodicFlush();
+      const stored = Promise.withResolvers<void>();
+      mockAddMessage.mockImplementationOnce(async () => stored.resolve());
       persistence.appendText('conv-1', 'first');
       jest.advanceTimersByTime(30_000);
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      await stored.promise;
       expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['first']);
 
       persistence.stopPeriodicFlush();
       persistence.appendText('conv-1', 'second');
       jest.advanceTimersByTime(30_000);
-      for (let i = 0; i < 20; i++) await Promise.resolve();
+      // The text is still buffered: a later save is the one that stores it.
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
+      await persistence.flush('conv-1', 'final');
+      expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['first', 'second']);
     } finally {
       jest.useRealTimers();
     }
@@ -191,7 +207,7 @@ describe('MessagePersistence', () => {
     test('buffers text in segments', async () => {
       persistence.appendText('conv-1', 'hello ');
       persistence.appendText('conv-1', 'world');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       expect(mockAddMessage.mock.calls[0][2]).toBe('hello world');
@@ -202,7 +218,7 @@ describe('MessagePersistence', () => {
       // Buffer should be empty — nothing to flush
       // Verify by flushing and checking no db write
       // Flush is async but we can check the buffer is empty
-      void persistence.flush('conv-1');
+      void persistence.flush('conv-1', 'final');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
 
@@ -211,7 +227,7 @@ describe('MessagePersistence', () => {
       persistence.appendText('conv-1', 'a2', { nodeText: { stepName: 'a' } });
       persistence.appendText('conv-1', 'b1', { nodeText: { stepName: 'b' } });
       persistence.appendText('conv-1', 'Node b failed');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage.mock.calls.map(call => [call[2], call[3]])).toEqual([
         ['a1 a2', { nodeText: { stepName: 'a' } }],
@@ -222,35 +238,32 @@ describe('MessagePersistence', () => {
 
     test('skips isolation_context category', () => {
       persistence.appendText('conv-1', 'skip me', { category: 'isolation_context' });
-      void persistence.flush('conv-1');
+      void persistence.flush('conv-1', 'final');
       expect(mockAddMessage).not.toHaveBeenCalled();
     });
   });
 
-  test('a run that begins and ends during a reply leaves the text of the reply and its own whole', async () => {
+  test('runs that start and end during a reply leave its text whole, and are stored at once', async () => {
+    const dispatch = { category: 'workflow_dispatch_status', segment: 'new' } as const;
     persistence.appendText('conv-1', "I'll ");
     persistence.appendText('conv-1', 'start it.');
     persistence.appendToolCall('conv-1', { toolCallId: 't1', name: 'runStart', input: {} });
-    persistence.appendText('conv-1', 'Started, run r-1', {
-      category: 'workflow_dispatch_status',
-      segment: 'new',
-    });
+    persistence.appendText('conv-1', 'Started r-1', dispatch);
     persistence.appendToolResult('conv-1', 't1', '{"ok":true}', 5);
     persistence.appendText('conv-1', 'It ');
-    persistence.appendText('conv-1', 'runs.');
+    persistence.appendText('conv-1', 'Started r-2', dispatch);
     persistence.appendText('conv-1', 'Done: r-1', { category: 'workflow_result', segment: 'new' });
-    persistence.appendText('conv-1', 'Anything ');
-    persistence.appendText('conv-1', 'else?');
-    await persistence.flush('conv-1');
+    persistence.appendText('conv-1', 'runs.');
+    await persistence.flush('conv-1', 'final');
 
     expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+      'Started r-1',
       "I'll start it.",
-      'Started, run r-1',
-      'It runs.',
+      'Started r-2',
       'Done: r-1',
-      'Anything else?',
+      'It runs.',
     ]);
-    expect(mockAddMessage.mock.calls[0]?.[3]).toMatchObject({
+    expect(mockAddMessage.mock.calls[1]?.[3]).toMatchObject({
       toolCalls: [{ name: 'runStart', output: '{"ok":true}' }],
     });
   });
@@ -263,7 +276,7 @@ describe('MessagePersistence', () => {
         name: 'read',
         input: { path: '/tmp/test.ts' },
       });
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as {
@@ -272,30 +285,7 @@ describe('MessagePersistence', () => {
       expect(metadata?.toolCalls).toHaveLength(1);
       expect(metadata?.toolCalls?.[0]?.name).toBe('read');
       expect(metadata?.toolCalls?.[0]?.input).toEqual({ path: '/tmp/test.ts' });
-      // Duration should be set by flush finalization
-      expect(metadata?.toolCalls?.[0]?.duration).toBeGreaterThanOrEqual(0);
-    });
-
-    test('finalizes previous tool duration when new tool arrives', async () => {
-      persistence.appendText('conv-1', 'working');
-      persistence.appendToolCall('conv-1', {
-        toolCallId: 'call-3',
-        name: 'read',
-        input: { path: 'a.ts' },
-      });
-      // Small delay to get measurable duration
-      persistence.appendToolCall('conv-1', {
-        toolCallId: 'call-4',
-        name: 'bash',
-        input: { command: 'ls' },
-      });
-      await persistence.flush('conv-1');
-
-      const metadata = mockAddMessage.mock.calls[0][3] as {
-        toolCalls?: { name: string; duration?: number }[];
-      };
-      expect(metadata?.toolCalls).toHaveLength(2);
-      // First tool should have a duration (finalized by second tool arrival)
+      // A call with no result gets its duration from the final save
       expect(metadata?.toolCalls?.[0]?.duration).toBeGreaterThanOrEqual(0);
     });
 
@@ -307,7 +297,7 @@ describe('MessagePersistence', () => {
         input: { command: 'ls' },
       });
       persistence.appendText('conv-1', 'after tool');
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       // Should produce 2 messages: one with text+tool, one with post-tool text
       expect(mockAddMessage).toHaveBeenCalledTimes(2);
@@ -325,7 +315,7 @@ describe('MessagePersistence', () => {
         input: { command: 'ls' },
       });
       persistence.appendToolResult('conv-1', 'call-6', 'file1.txt\nfile2.txt', 250);
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as {
@@ -345,7 +335,7 @@ describe('MessagePersistence', () => {
         input: { command: 'echo' },
       });
       persistence.appendToolResult('conv-1', 'call-7', '', 100);
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       const metadata = mockAddMessage.mock.calls[0][3] as {
         toolCalls?: { output?: string }[];
@@ -373,7 +363,7 @@ describe('MessagePersistence', () => {
       });
       // The earlier call finishes first; name matching would give its output to the later one.
       persistence.appendToolResult('conv-1', 'call-8', 'output-for-first', 200);
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       const metadata = mockAddMessage.mock.calls[0][3] as {
         toolCalls?: { name: string; output?: string }[];
@@ -390,7 +380,7 @@ describe('MessagePersistence', () => {
         input: { command: 'false' },
       });
       persistence.appendToolResult('conv-1', 'call-12', '', 50, { status: 'failed', exitCode: 1 });
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       const metadata = mockAddMessage.mock.calls[0][3] as {
         toolCalls?: { status?: string; exitCode?: number }[];
@@ -399,44 +389,25 @@ describe('MessagePersistence', () => {
     });
   });
 
-  describe('flush — pre-finalization of terminal tool calls', () => {
-    test('flushes segment when last tool call never received a result', async () => {
-      persistence.appendText('conv-1', 'running tool');
-      persistence.appendToolCall('conv-1', {
-        toolCallId: 'call-10',
-        name: 'bash',
-        input: { command: 'ls' },
-      });
-      // No appendToolResult — simulates terminal tool call at turn end
+  test.each([
+    ['the end of a turn', () => persistence.flush('conv-1', 'final')],
+    ['shutdown', () => persistence.flushAll('final')],
+  ] as const)('stores a tool call that never got a result at %s', async (_when, save) => {
+    persistence.appendText('conv-1', 'running tool');
+    persistence.appendToolCall('conv-1', { toolCallId: 'call-10', name: 'bash', input: {} });
+    await persistence.flush('conv-1', 'interim');
+    expect(mockAddMessage).not.toHaveBeenCalled();
 
-      await persistence.flush('conv-1');
+    await save();
 
-      // The segment must be flushed (not held as pending)
-      expect(mockAddMessage).toHaveBeenCalledTimes(1);
-      const metadata = mockAddMessage.mock.calls[0][3] as {
-        toolCalls?: { name: string; duration?: number }[];
-      };
-      // Duration must be set (pre-finalized), not undefined
-      expect(metadata?.toolCalls?.[0]?.duration).toBeGreaterThanOrEqual(0);
-    });
-  });
-
-  describe('finalizeRunningTools', () => {
-    test('sets duration on the last running tool', async () => {
-      persistence.appendText('conv-1', 'text');
-      persistence.appendToolCall('conv-1', {
-        toolCallId: 'call-11',
-        name: 'bash',
-        input: { command: 'ls' },
-      });
-      persistence.finalizeRunningTools('conv-1');
-      await persistence.flush('conv-1');
-
-      const metadata = mockAddMessage.mock.calls[0][3] as {
-        toolCalls?: { duration?: number }[];
-      };
-      expect(metadata?.toolCalls?.[0]?.duration).toBeGreaterThanOrEqual(0);
-    });
+    expect(mockAddMessage.mock.calls).toEqual([
+      [
+        'db-uuid-1',
+        'assistant',
+        'running tool',
+        { toolCalls: [{ name: 'bash', input: {}, duration: expect.any(Number) }] },
+      ],
+    ]);
   });
 
   describe('flush — category persisted in metadata (#2576)', () => {
@@ -450,7 +421,7 @@ describe('MessagePersistence', () => {
         workflowResult,
       });
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as {
@@ -464,7 +435,7 @@ describe('MessagePersistence', () => {
     test('persists workflow_status category alongside content', async () => {
       persistence.appendText('conv-1', '🚀 starting', { category: 'workflow_status' });
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as { category?: string };
@@ -474,7 +445,7 @@ describe('MessagePersistence', () => {
     test('persists workflow_dispatch_status category', async () => {
       persistence.appendText('conv-1', '✅ done', { category: 'workflow_dispatch_status' });
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       const metadata = mockAddMessage.mock.calls[0][3] as { category?: string };
       expect(metadata?.category).toBe('workflow_dispatch_status');
@@ -484,7 +455,7 @@ describe('MessagePersistence', () => {
       // Mirrors the CLI adapter's conditional spread shape: only set the key when present.
       persistence.appendText('conv-1', 'plain text');
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as Record<string, unknown>;
@@ -504,7 +475,7 @@ describe('MessagePersistence', () => {
         traceId: 'trace-abc',
       } as Parameters<typeof persistence.appendText>[2]);
 
-      await persistence.flush('conv-1');
+      await persistence.flush('conv-1', 'final');
 
       expect(mockAddMessage).toHaveBeenCalledTimes(1);
       const metadata = mockAddMessage.mock.calls[0][3] as Record<string, unknown>;

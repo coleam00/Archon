@@ -64,7 +64,6 @@ function makeAdapter(persistence?: MessagePersistence): {
     appendToolCall: mock(() => {}),
     appendText: mock(() => {}),
     flush: mock(async () => {}),
-    finalizeRunningTools: mock(() => {}),
   } as unknown as MessagePersistence;
 
   const mockBridge = {
@@ -157,7 +156,7 @@ test('structured tool calls and results survive the persistence flush', async ()
     status: 'completed',
     output: 'out-a',
   });
-  await persistence.flush('conv-1');
+  await persistence.flush('conv-1', 'final');
   expect(mockAddMessage).toHaveBeenCalledTimes(1);
   expect(mockAddMessage).toHaveBeenCalledWith('db-1', 'assistant', '', {
     toolCalls: [
@@ -355,6 +354,72 @@ test('the end of a turn says the reply is stored before it releases the lock', a
   ]);
 });
 
+describe('a conversation saved while tools run', () => {
+  const calls = [
+    { toolCallId: 'a', output: 'REAL OUTPUT', exitCode: 1 },
+    { toolCallId: 'b', output: 'OTHER OUTPUT', exitCode: 2 },
+  ];
+  test.each([
+    ['the periodic save', 1],
+    ['the periodic save', 2],
+    ['a result card', 1],
+    ['a result card', 2],
+  ] as const)('%s keeps how each of %i running tools ended', async (save, count) => {
+    using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+      id: 'db-1',
+    } as Conversation);
+    const persistence = new MessagePersistence(async () => {});
+    const { adapter } = makeAdapter(persistence);
+    const running = calls.slice(0, count);
+    const end = ({ toolCallId, output, exitCode }: (typeof calls)[number]): Promise<void> =>
+      adapter.sendStructuredEvent('conv-1', {
+        type: 'tool_call_update',
+        toolCallId,
+        status: 'failed',
+        exitCode,
+        output,
+      });
+
+    await adapter.sendMessage('conv-1', 'Running.');
+    for (const { toolCallId } of running)
+      await adapter.sendStructuredEvent('conv-1', { type: 'tool_call', toolCallId, name: 'Bash' });
+    // With two, the second has ended by the save: the first is the one still running.
+    for (const call of running.slice(1)) await end(call);
+    if (save === 'the periodic save') await persistence.flushAll('interim');
+    else await adapter.sendMessage('conv-1', 'Done: r-1', { category: 'workflow_result' });
+    await end(calls[0]!);
+    await adapter.sendMessage('conv-1', 'It failed.');
+    await adapter.emitLockEvent('conv-1', false);
+
+    expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+      ...(save === 'a result card' ? ['Done: r-1'] : []),
+      'Running.',
+      'It failed.',
+    ]);
+    expect(mockAddMessage.mock.calls.at(-2)?.[3]).toMatchObject({
+      toolCalls: running.map(({ output, exitCode }) => ({ output, status: 'failed', exitCode })),
+    });
+  });
+});
+
+test('a start announced after the turn is stored, and said to be, with no further save', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const saved = Promise.withResolvers<string>();
+  const persistence = new MessagePersistence(async (_id, event) => saved.resolve(event));
+  const { adapter } = makeAdapter(persistence);
+  await adapter.emitLockEvent('conv-1', false);
+
+  await adapter.sendMessage('conv-1', 'Started r-1', {
+    category: 'workflow_dispatch_status',
+    segment: 'new',
+  });
+
+  expect(JSON.parse(await saved.promise).type).toBe('messages_stored');
+  expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['Started r-1']);
+});
+
 test("the end of a run's node saves the worker's messages and says so", async () => {
   using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
     id: 'db-1',
@@ -407,7 +472,6 @@ describe('WebAdapter.removeStream — tool tracking', () => {
       appendToolCall: mock(() => {}),
       appendText: mock(() => {}),
       flush: mock(async () => {}),
-      finalizeRunningTools: mock(() => {}),
     } as unknown as MessagePersistence;
     const bridge = {
       setStepTransitionCallback: mock(() => {}),
