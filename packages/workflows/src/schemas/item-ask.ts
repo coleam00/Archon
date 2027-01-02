@@ -383,11 +383,33 @@ export type ItemAskCloseResult =
   /** Another operator holds the ask (`IAttentionClaimStore`): nothing was written. */
   | { kind: 'claim_held'; claim: AttentionClaim };
 
-/** Data of the `asks_settled` event: how many asks of the set were answered and withdrawn. */
-export const asksSettledDataSchema = z.object({
+/** Whether `ask` is open past its deadline at `now`, so a wake pass answers it `expired`. */
+export function isAskDue({ ask, closed }: StoredItemAsk, now: Date): boolean {
+  return (
+    closed === null && ask.deadlineAt !== undefined && Date.parse(ask.deadlineAt) <= now.getTime()
+  );
+}
+
+/** What expiring the due asks of the set run `runId` left did. */
+export interface ItemAsksExpiry {
+  runId: string;
+  /** How many asks it answered `expired`; 0 when an answer or another waker was first. */
+  expired: number;
+  settled: boolean;
+  /** The starts the settlement caused, as an answer's (`ItemAskCloseResult`). */
+  startReceipts: readonly SourceReceiptAcceptance[];
+}
+
+/** How many asks of a settled set were answered and withdrawn. */
+export const askSettlementCounts = {
   answered: z.number().int().nonnegative(),
   withdrawn: z.number().int().nonnegative(),
-});
+  /** How many of `answered` the engine answered at their deadline; absent when none. */
+  expired: z.number().int().positive().optional(),
+};
+
+/** Data of the `asks_settled` event. */
+export const asksSettledDataSchema = z.object(askSettlementCounts);
 export type AsksSettledData = z.infer<typeof asksSettledDataSchema>;
 
 /** Data of the `ask_answered` and `ask_withdrawn` events. */

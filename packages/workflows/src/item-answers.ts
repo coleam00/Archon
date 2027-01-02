@@ -8,7 +8,8 @@
 import { z } from 'zod';
 import { askItemRef } from './attention-item-refs';
 import { splitAttentionRead, type AttentionRead } from './schemas/attention-degraded';
-import { chosenAskOption, type StoredItemAsk } from './schemas/item-ask';
+import { askSettlementCounts, chosenAskOption, type StoredItemAsk } from './schemas/item-ask';
+import { isAttentionExpiry } from './schemas/run-wait';
 import { itemRulingSchema, type ItemRulingRead } from './schemas/item-ruling';
 import { recordSurfaceSchema } from './schemas/record-surface';
 import {
@@ -38,7 +39,7 @@ const answerFields = {
  * rejection's reason. A withdrawn ruling stays, with `withdrawn` set. `ask` answers or
  * withdraws an ask a completed run left, and `asks_settled` records that the last open ask
  * of that run's set closed, with how many were answered and withdrawn: `answered: 0` means
- * nothing was. Both read from the item's ask rows, not from run events, so they stay on the
+ * nothing was, and `expired` says how many of the answers the engine gave at a deadline. Both read from the item's ask rows, not from run events, so they stay on the
  * item after the run that left the asks is deleted; `runId` names that run, `node` and
  * `occurrence` are null. A set that a newer one replaced before it closed never settles. A
  * set with an ask row that cannot be read does not settle in the read either; `degraded`
@@ -85,8 +86,7 @@ export const itemAnswerSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('asks_settled'),
     ...answerFields,
-    answered: z.number().int().nonnegative(),
-    withdrawn: z.number().int().nonnegative(),
+    ...askSettlementCounts,
   }),
 ]);
 export type ItemAnswer = z.infer<typeof itemAnswerSchema>;
@@ -170,6 +170,9 @@ function askAnswers(asks: readonly StoredItemAsk[], unreadable: ReadonlySet<stri
     const [first] = closes;
     if (first === undefined || closes.length < set.length || unreadable.has(runId)) return closes;
     const answered = closes.filter(close => !close.withdrawn).length;
+    const expired = closes.filter(({ answer, via }) =>
+      isAttentionExpiry({ answer, answeredVia: via })
+    ).length;
     const settled: ItemAnswer = {
       kind: 'asks_settled',
       runId,
@@ -182,6 +185,7 @@ function askAnswers(asks: readonly StoredItemAsk[], unreadable: ReadonlySet<stri
       via: null,
       answered,
       withdrawn: closes.length - answered,
+      ...(expired === 0 ? {} : { expired }),
     };
     return [...closes, settled];
   });

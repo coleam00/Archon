@@ -8,7 +8,7 @@ sidebar:
   order: 21
 ---
 
-When a [stage](/guides/items-and-stages/) needs a decision that is not its own, it finishes, puts the question in its `asks` and ends. The questions open on the item when the run completes, and a failed run opens none. So the run must be on an item: a start without one is refused, and a `workflow:` child opens no questions. Nothing runs or waits until an operator answers.
+When a [stage](/guides/items-and-stages/) needs a decision that is not its own, it finishes, puts the question in its `asks` and ends. The questions open on the item when the run completes, and a failed run opens none. So the run must be on an item: a start without one is refused, and a `workflow:` child opens no questions. Nothing runs or waits until an operator answers, or a [deadline](#set-a-deadline) passes.
 
 To ask in the middle of a run, use a [wait](/guides/waits/). Prefer an ask.
 
@@ -78,6 +78,34 @@ Each option can have a rule:
 With `option`, the rule starts only when every answered question of the set chose it. No rule names `stop`, so that answer starts nothing, and the reply to the answer says so. A stage that must start again whatever was chosen leaves `option` out.
 
 An operator can also answer `other`, in their own words, and a rule can name it as its `option`. To make the declared options the only answers, add `other: false` beside `options`. No surface then offers `other`, and an answer with it is refused with the options. Withdrawing still works.
+
+## Set a deadline
+
+With `deadline_ms`, Archon answers the questions nobody has answered in time with `expired`. This stage asks for four hours:
+
+```yaml
+returns: { node: decide, asks: asks, deadline_ms: 14400000 }
+```
+
+A rule can start the next stage on that answer:
+
+```yaml
+  remind-after-silence:
+    workflow: remind
+    resource: remind
+    overlap: queue
+    asks_settled: { workflow: decide, settled: answered, option: expired }
+```
+
+- The time is one number for all questions of the run, counted from its completion. It cannot be changed later.
+- **When some questions were answered and others expired, no rule with an `option` starts**, as for any mixed set. A rule without `option` starts.
+- The first of an answer and the expiry counts. A late answer still counts until the expiry is recorded. A claim does not stop the clock.
+- Nobody can choose `expired`, and no option of these questions can have that id.
+- A deadline passes only while a [waker](/guides/starts/#who-starts-the-work) runs in the Archon home that ran the stage. Without one the questions stay open, and attention shows `no_waker`.
+- While the item is [ended](/guides/items-and-stages/#decide-and-correct-by-hand), its questions do not expire. When work starts on it again, those past their deadline expire.
+- An older Archon does not load a workflow with `deadline_ms` here, and never expires a question. Update every install on the database first.
+
+A question that pauses a run can have [a deadline too](/guides/waits/#when-nobody-answers-in-time).
 
 ## Name the questions
 

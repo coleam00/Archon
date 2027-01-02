@@ -26,6 +26,7 @@ export type TerminalWriters = Pick<
   | 'cancelResumableRunsForConversation'
   | 'answerItemAsk'
   | 'withdrawItemAsk'
+  | 'expireItemAsks'
 >;
 
 /**
@@ -93,6 +94,11 @@ export function drainAfterRunEnds<S extends TerminalWriters>(
       const result = await store.withdrawItemAsk(input);
       if (result.kind === 'closed' && result.startReceipts.length > 0)
         await after(result.ask.runId, result.startReceipts);
+      return result;
+    },
+    expireItemAsks: async input => {
+      const result = await store.expireItemAsks(input);
+      if (result.startReceipts.length > 0) await after(result.runId, result.startReceipts);
       return result;
     },
   };

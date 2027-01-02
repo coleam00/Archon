@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
+import { itemEndSchema } from '@archon/workflows/schemas/item-end';
+import type { StoredItemAsk } from '@archon/workflows/schemas/item-ask';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { takeDue, type WorkflowResumeCursor } from '@archon/workflows/store';
 const workflow = makeTestResolvedWorkflow({ name: 'deliver' });
@@ -48,6 +50,7 @@ const store = {
   failWorkflowRun: mockFailWorkflowRun,
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
+const { runWakePass } = await import('@archon/core/workflows/wake-pass');
 const { ResumeAiNotReadyError } = await import('@archon/core/workflows/resume-ai');
 const { WorkflowCredentialPreflightError } = await import('@archon/workflows/run-preflight');
 
@@ -109,6 +112,83 @@ function run(
     item_id: null,
   };
 }
+
+test('a pass expires what is due here, and one that fails holds up no other question and no run', async () => {
+  const now = new Date('2026-08-24T12:00:00.000Z');
+  const due = (runId: string, deadlineAt = '2026-08-24T11:00:00.000Z'): StoredItemAsk => ({
+    id: `ask-of-${runId}`,
+    itemId: `item-of-${runId}`,
+    runId,
+    workflowName: 'plan',
+    position: 0,
+    ask: {
+      question: 'Go on?',
+      context: 'c',
+      options: [
+        { id: 'yes', does: 'd', cost: 'c' },
+        { id: 'no', does: 'd', cost: 'c' },
+      ],
+      recommendation: null,
+      artifacts: [],
+      deadlineAt,
+    },
+    openedAt: '2026-08-24T10:00:00.000Z',
+    closed: null,
+  });
+  const source = {
+    version: 1,
+    root: '/elsewhere',
+    origin: '/elsewhere',
+    captured_at: '2026-08-24T10:00:00.000Z',
+    digest: 'digest',
+    home_id: 'another-home',
+    file_count: 1,
+    byte_count: 1,
+  };
+  const ended = itemEndSchema.parse({
+    kind: 'ended',
+    id: 'end-1',
+    reason: 'Done elsewhere.',
+    at: '2026-08-24T11:30:00.000Z',
+    via: 'cli',
+    by: null,
+    byProof: null,
+    fromRun: null,
+  });
+  const waiting = run('wait-1', 'paused', { wait: timeWait });
+  mockListDueWorkflowContinuations.mockResolvedValue([waiting]);
+  const expireItemAsks = mock<IWorkflowStore['expireItemAsks']>(async ({ askId }) => {
+    if (askId === 'ask-of-broken') throw new Error('disk full');
+    return { runId: 'here', expired: 1, settled: true, startReceipts: [] };
+  });
+  const pass = await runWakePass(
+    {
+      ...store,
+      listOpenItemAsks: async () => [
+        due('broken'),
+        due('here'),
+        due('elsewhere'),
+        due('ended'),
+        due('later', '2026-08-24T13:00:00.000Z'),
+      ],
+      getHoldingItemEnd: async itemId => (itemId === 'item-of-ended' ? ended : null),
+      getWorkflowRun: async id =>
+        run(id, 'failed', id === 'elsewhere' ? { workflow_source: source } : {}),
+      expireItemAsks,
+    },
+    now,
+    async () => ({ kind: 'unavailable', reason: 'test unavailable' })
+  );
+  expect(expireItemAsks.mock.calls.map(([{ askId }]) => askId)).toEqual([
+    'ask-of-broken',
+    'ask-of-here',
+  ]);
+  expect(pass).toMatchObject({
+    expired: [{ runId: 'here', asks: 1 }],
+    expiryErrors: [expect.stringContaining('disk full')],
+    scan: { outcomes: [{ runId: 'wait-1' }] },
+  });
+});
 
 describe('continuation host scanner', () => {
   beforeEach(() => {

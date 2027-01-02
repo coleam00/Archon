@@ -33,6 +33,12 @@ export function ask(question: string): ItemAsk {
   };
 }
 
+/** An ask whose deadline is `ms` from now. */
+export const timedAsk = (question: string, ms: number): ItemAsk => ({
+  ...ask(question),
+  deadlineAt: new Date(Date.now() + ms).toISOString(),
+});
+
 export const operator = { kind: 'operator', declared: 'maintainer' } satisfies RunActor;
 const notUsed = async (): Promise<never> => {
   throw new Error('not used for an ask');
@@ -447,6 +453,90 @@ export function describeSqlItemAskConformance(makeHarness: () => Promise<Harness
         answerAttentionItem(deps, ref ?? '', { choose: ['other'] }, operator, 'cli')
       ).rejects.toThrow("needs text with option 'other'");
       expect(await settledEvents(harness, third)).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the deadline answers only what is still open, whoever holds it, and settles the set once', async () => {
+    const harness = await makeHarness();
+    try {
+      const runId = await completeWithAsks(harness, [timedAsk('A?', -1), timedAsk('B?', -1)]);
+      const deps = itemDeps(harness);
+      const [a = '', b = ''] = await openRefs(harness);
+      const askId = a.slice('ask:'.length);
+      await expect(
+        answerAttentionItem(deps, a, { choose: ['expired'] }, operator, 'cli')
+      ).rejects.toThrow('expired');
+      await answerAttentionItem(deps, a, { choose: ['keep'] }, operator, 'cli');
+      await harness.store.claimAttentionItem({
+        ref: b,
+        by: { declared: 'maintainer' },
+        byProof: null,
+        leaseMs: 600_000,
+      });
+
+      const now = new Date();
+      expect(await harness.store.expireItemAsks({ askId, now })).toEqual({
+        runId,
+        expired: 1,
+        settled: true,
+        startReceipts: [],
+      });
+      expect(await harness.store.expireItemAsks({ askId, now })).toMatchObject({
+        expired: 0,
+        settled: false,
+      });
+      const closes = (
+        await harness.store.listItemAsks((await harness.store.getItemAsk(askId))?.itemId ?? '')
+      ).map(row => ('closed' in row ? row.closed : undefined));
+      expect(closes).toMatchObject([
+        { answer: { decision: 'keep', text: '' }, act: { via: 'cli' } },
+        { answer: { decision: 'expired', text: '' }, act: { via: 'engine', by: null } },
+      ]);
+      expect(await settledEvents(harness, runId)).toEqual([
+        { answered: 2, withdrawn: 0, expired: 1 },
+      ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('nothing expires before its deadline, or without one', async () => {
+    const harness = await makeHarness();
+    try {
+      await completeWithAsks(harness, [timedAsk('Later?', 60_000), ask('Whenever?')]);
+      const open = await openRefs(harness);
+      const askId = open[0]?.slice('ask:'.length) ?? '';
+      const now = new Date();
+      expect(await harness.store.expireItemAsks({ askId, now })).toMatchObject({ expired: 0 });
+      expect(await openRefs(harness)).toEqual(open);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('of an answer and the deadline at the same moment, one stands', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      for (const round of [1, 2, 3]) {
+        const runId = await completeWithAsks(harness, [timedAsk('A?', -1)], {
+          item: `deadline-race-${String(round)}`,
+        });
+        const [ref = ''] = await openRefs(harness);
+        const askId = ref.slice('ask:'.length);
+        const [answer, expiry] = await Promise.all([
+          answerAttentionItem(deps, ref, { choose: ['keep'] }, operator, 'cli'),
+          harness.store.expireItemAsks({ askId, now: new Date() }),
+        ]);
+        const answered = answer.kind === 'ask_answered';
+        expect(expiry.expired).toBe(answered ? 0 : 1);
+        expect((await harness.store.getItemAsk(askId))?.closed).toMatchObject({
+          answer: { decision: answered ? 'keep' : 'expired' },
+        });
+        expect(await settledEvents(harness, runId)).toHaveLength(1);
+      }
     } finally {
       await harness.close();
     }

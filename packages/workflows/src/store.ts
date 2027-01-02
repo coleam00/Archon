@@ -39,6 +39,7 @@ import type {
   ItemAsk,
   ItemAskActInput,
   ItemAskCloseResult,
+  ItemAsksExpiry,
   StoredItemAsk,
 } from './schemas/item-ask';
 import type { AttentionAnswer, WorkflowNodeWaitContext } from './schemas/run-wait';
@@ -427,6 +428,13 @@ export interface IWorkflowStore
    * `refused`. Settles its set as `answerItemAsk` does.
    */
   withdrawItemAsk(input: { askId: string } & ItemAskActInput): Promise<ItemAskCloseResult>;
+  /**
+   * Answer `expired`, by no operator, every ask of `askId`'s set that is open past its deadline
+   * at `now` (`isAskDue`), in one transaction that settles the set as `answerItemAsk` does. The
+   * first answer stands, and none left to expire is normal. Unlike an answer it reads no claim:
+   * a claim does not stop the clock.
+   */
+  expireItemAsks(input: { askId: string; now: Date }): Promise<ItemAsksExpiry>;
   /**
    * The open waits completed runs left (`returns.waits`), oldest set first; with `itemId`,
    * those on that item only. A store without items has none.
