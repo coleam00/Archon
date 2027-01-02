@@ -12,11 +12,11 @@ import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../node
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
+  isAgentNode,
   isLoopNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
-  startsSequentialSession,
 } from '../schemas';
 import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
@@ -727,13 +727,13 @@ function advanceSequentialSession(
 ): void {
   const { output } = result;
   if (output.state !== 'completed' || isParallelLayer || output.sessionId === undefined) return;
-  // Include expansion decides which block nodes start fresh from the same predicate,
-  // so a node kind moves the cursor here only once it is counted there too.
-  if (node === undefined || !startsSequentialSession(node)) return;
+  // A loop's rounds keep their own thread, so a loop does not move the outer session.
+  if (node === undefined || !isAgentNode(node)) return;
   // Tag the cursor with the provider that created the session (#1992). A session
   // id from a path that can't attest its provider is never threaded — fail-safe:
   // a fresh downstream session beats a guaranteed-broken cross-provider resume.
-  ctx.lastSequentialSession = completedSession(result);
+  const cursor = completedSession(result);
+  ctx.lastSequentialSession = cursor === undefined ? undefined : { cursor, producer: node };
 }
 
 /**

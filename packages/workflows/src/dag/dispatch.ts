@@ -84,8 +84,8 @@ export async function dispatchNode(
           : {
               groupId: loopFrame.groupId,
               iteration: loopFrame.iteration,
-              sessionId: ctx.lastSequentialSession?.sessionId ?? null,
-              sessionProvider: ctx.lastSequentialSession?.provider ?? null,
+              sessionId: ctx.lastSequentialSession?.cursor.sessionId ?? null,
+              sessionProvider: ctx.lastSequentialSession?.cursor.provider ?? null,
               ...(ctx.bodySessionCursors !== undefined
                 ? { bodySessionCursors: Object.fromEntries(ctx.bodySessionCursors) }
                 : {}),

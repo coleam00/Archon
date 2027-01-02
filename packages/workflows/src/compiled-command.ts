@@ -299,10 +299,6 @@ export type ComposedBlockBoundary = ComposedBlockBoundaryBase &
  *    delivered to its `bash:`/`script:` nodes as `INPUTS_<UPPER_SNAKE>` env vars.
  *    Write-once for the same reason, and because input names carry no namespace:
  *    two levels both declaring `plan` have no disambiguator, so the inner one wins.
- *  - `blockSessionStart` — no session-starting node runs before this one inside its
- *    block. The executor clears the sequential session cursor at it, so the block's
- *    first AI node begins as coldly as it would standalone, even when the block starts
- *    with a `bash:` or `script:` node.
  *  - `boundaries` — every enclosing include instance, outermost first, each with its
  *    caller-level activation predicate; one with no `dependsOn` and no `when` always runs.
  *    Non-entry descendants enforce them before their local trigger rule.
@@ -322,7 +318,6 @@ export interface ComposedNodeMeta {
   includes: string[];
   pack?: Pick<WorkflowPack, 'source' | 'key'>;
   inputs?: Record<string, JsonValue>;
-  blockSessionStart?: true;
   boundaries: ComposedBlockBoundary[];
   forwarded?: string[];
 }
