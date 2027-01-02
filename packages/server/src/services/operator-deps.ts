@@ -134,8 +134,14 @@ export function serverOperatorDeps(host: ServerOperatorHost): OperatorDeps {
       // the CLI's would.
       discoverForgePlugins: () => forgePluginsOnce(process.env)(),
     },
-    events: { bundled: bundledSourcePlugins, codebases: records.codebases, store },
+    events: {
+      bundled: bundledSourcePlugins,
+      codebases: records.codebases,
+      store,
+      users: records.users,
+    },
     endTurns: { store },
+    steering: { store },
     nodeSessions: {
       store,
       getConversation: id => records.conversations.getConversationById(id),

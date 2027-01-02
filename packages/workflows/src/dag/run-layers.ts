@@ -18,6 +18,7 @@ import {
   isNodeContextResume,
   startsSequentialSession,
 } from '../schemas';
+import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { RunBudgetRefusedError } from '../run-budget';
@@ -41,6 +42,7 @@ import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './re
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
+import { assertIncludeSettings } from './include-settings';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
 import { nodePackDir } from '../pack-dir';
@@ -279,6 +281,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
+  assertIncludeSettings(node, ctx, () => checksSettings(ctx.workflowRun));
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {

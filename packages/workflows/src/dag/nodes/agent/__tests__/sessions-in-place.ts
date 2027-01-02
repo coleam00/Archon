@@ -178,6 +178,27 @@ export function registerInPlaceTests(fixture: ReturnType<typeof setupAddressable
       ]);
     });
 
+    it('continues in place after a skipped loop that resumes the same source', async () => {
+      await run([
+        agent('implement'),
+        {
+          id: 'repair',
+          kind: 'loop_group',
+          depends_on: ['implement'],
+          when: "$implement.output == 'broken'",
+          loop_group: {
+            max_iterations: 2,
+            fresh_context: false,
+            until_bash: 'true',
+            nodes: [agent('owner', [], 'implement')],
+          },
+        },
+        { ...agent('fix', ['repair'], 'implement'), trigger_rule: 'all_done' } as DagNode,
+      ]);
+
+      expect(calls.slice(1)).toEqual([['fix', 's1', false, undefined]]);
+    });
+
     it('forks at the recorded turn after a run resume', async () => {
       const first = createMockStore();
       replies = { fix: ['fail'] };

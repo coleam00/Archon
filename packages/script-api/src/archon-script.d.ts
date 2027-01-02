@@ -2961,6 +2961,7 @@ declare module 'archon:script' {
             readonly requestId: string;
             readonly hostId: string;
             readonly workflowName: string | null;
+            readonly rank: 'priority' | 'underway' | 'new';
           }>;
         };
         readonly ahead: {
@@ -3804,6 +3805,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -3956,6 +3960,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -4858,6 +4865,7 @@ declare module 'archon:script' {
               readonly requestId: string;
               readonly hostId: string;
               readonly workflowName: string | null;
+              readonly rank: 'priority' | 'underway' | 'new';
             }>;
           };
           readonly ahead: {
@@ -5701,6 +5709,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
@@ -5853,6 +5864,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;

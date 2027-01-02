@@ -59,7 +59,7 @@ function bindingLines(binding: ListedEventBinding): string[] {
       : [`    ${lastRead === null ? 'not read yet' : `last read ${lastRead}`}`]),
     ...(lastFailure === null ? [] : [`    last failure ${lastFailure.at}: ${lastFailure.error}`]),
     ...(chosen.length === 0 ? [] : [`    set: ${chosen.join('; ')}`]),
-    ...(fault === null ? [] : [`    does not load: ${fault.reason}`, `    fix: ${fault.fix}`]),
+    ...(fault === null ? [] : [`    fault: ${fault.reason}`, `    fix: ${fault.fix}`]),
     `    file: ${binding.file}`,
   ];
 }
@@ -153,7 +153,7 @@ export function eventsText(read: EventsRead): string {
     ...olderWakers.map(
       ({ pid }) => `  a waker (pid ${String(pid)}) runs an older Archon, which reads none of these`
     ),
-    ...reportLines('Files that do not load:', faults),
+    ...reportLines('Faults:', faults),
     ...reportLines('Old sources file:', oldSources),
   ].join('\n');
 }

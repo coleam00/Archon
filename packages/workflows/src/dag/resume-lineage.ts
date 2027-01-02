@@ -390,7 +390,8 @@ export function inheritsSequentialSession(node: DagNode, isParallelLayer: boolea
  * Whether the loaded workflow shows that no node but `nodeId` can start from the session
  * `fork` names, so adding a turn to it changes what nobody else reads. Nodes that resume the
  * same source one after the other take turns on it, which is what keeps a chain on one
- * session; any other way to reach the session, now or in a later run, answers false.
+ * session. A loop takes its turn too: it has ended before a node after it starts, and its
+ * body always forks. Any other way to reach the session, now or in a later run, answers false.
  */
 export function isOnlyConsumer(
   layers: readonly (readonly DagNode[])[],
@@ -416,7 +417,7 @@ export function isOnlyConsumer(
     if (other.id === nodeId) return false;
     const otherUpstream = upstreamOf(other.id);
     if (!otherUpstream.has(start.id)) return false;
-    const takesTurns = otherUpstream.has(nodeId) || (isAgentNode(other) && upstream.has(other.id));
+    const takesTurns = otherUpstream.has(nodeId) || upstream.has(other.id);
     return resumedSources(other).some(
       source => names.has(source) && !(source === sourceId && takesTurns)
     );

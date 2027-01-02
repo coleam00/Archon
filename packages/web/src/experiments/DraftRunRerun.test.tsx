@@ -202,6 +202,18 @@ async function pick(workflow: string): Promise<void> {
   );
 }
 
+function shownOnPicker(): string | null | undefined {
+  return container.querySelector('[data-keymap-workflow-trigger]')?.textContent;
+}
+
+async function pressEnter(): Promise<void> {
+  const textarea = container.querySelector('textarea');
+  if (!textarea) throw new Error('Missing textarea');
+  await act(async () => {
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+}
+
 function startButton(): HTMLButtonElement | undefined {
   return [...container.querySelectorAll('button')].find(b =>
     b.textContent?.startsWith('Start run')
@@ -293,10 +305,7 @@ test('the card does not start a re-run until it knows the workflow declares its 
   await rerun({ message: '', supplied: { issue: '42' } });
 
   expect(startButton()?.disabled).toBe(true);
-  const textarea = container.querySelector('textarea');
-  await act(async () => {
-    textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-  });
+  await pressEnter();
   expect(started).toEqual([]);
 });
 
@@ -503,9 +512,51 @@ test('preserves unavailable continuation workflow and disables start instead of 
   expect(container.textContent).toContain(
     'Workflow "retired-plan" is not available in this project.'
   );
+  expect(shownOnPicker()).not.toContain('a-other');
   expect(startButton()?.disabled).toBe(true);
   await start();
   expect(started.length).toBe(0);
+});
+
+for (const [gone, offered] of [
+  ['removed', []],
+  ['include-only', [{ name: 'build', inputs: {}, includeOnly: true }]],
+] as const) {
+  test(`a re-run of a workflow that is ${gone} starts nothing until the operator picks one`, async () => {
+    offer({ name: 'a-other', inputs: {} }, ...offered);
+    await rerun({ message: 'fix the bug', supplied: {} });
+
+    expect(container.textContent).toContain('Workflow "build" is not available in this project.');
+    expect(shownOnPicker()).not.toContain('a-other');
+    expect(startButton()?.disabled).toBe(true);
+    await pressEnter();
+    expect(started).toEqual([]);
+
+    await pick('a-other');
+    const body = await start();
+    expect(body?.workflow).toBe('a-other');
+    expect(body?.message).toBe('fix the bug');
+  });
+}
+
+test('a missing linked workflow outlasts clearing and cancelling, and a start-run link returns to the last-used one', async () => {
+  localStorage.setItem('archon.console.lastWorkflow', 'build');
+  try {
+    offer({ name: 'a-other', inputs: {} }, { name: 'build', inputs: {} });
+    await follow(
+      continuePath({ id: 'run-1', workflow: 'retired-plan', suppliedInputs: {}, projectId: 'p1' })
+    );
+    await click(container.querySelector<HTMLElement>('[aria-label="Clear continuation run"]'));
+    expect(startButton()?.disabled).toBe(true);
+    await click(container.querySelector<HTMLElement>('[aria-label="Cancel draft"]'));
+    await click(container.querySelector<HTMLElement>('[title^="Start a new run"]'));
+    expect(startButton()?.disabled).toBe(true);
+
+    await act(async () => router?.navigate(startRunPath('p1', 'a new task')));
+    expect((await start())?.workflow).toBe('build');
+  } finally {
+    localStorage.removeItem('archon.console.lastWorkflow');
+  }
 });
 
 test('a start-run link fills the message and keeps the workflow the card would pick anyway', async () => {

@@ -315,6 +315,18 @@ describe('isOnlyConsumer', () => {
       { layers: [[implement], [fix], [report, node('other', ['fix'], 'fix')]], nodeId: 'report' },
     ],
     [
+      'an earlier node naming the starting point itself',
+      {
+        layers: [
+          [implement],
+          [fix],
+          [node('check', ['fix'], 'fix')],
+          [node('report', ['check'], 'implement')],
+        ],
+        nodeId: 'report',
+      },
+    ],
+    [
       'a loop resuming the source beside the node',
       asFix([[implement], [fix, group('rounds', ['implement'], 'implement')]]),
     ],

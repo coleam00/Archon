@@ -26,7 +26,7 @@ import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
 import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
 import { createAttemptState, type AgentAttemptState, type AgentPassContext } from './agent-stream';
-import { createStallMessenger } from '../../../stall-message';
+import { createAgentMessenger } from '../../../agent-messenger';
 import { runAgentTurn, type TurnFailure, type TurnVerdict } from './agent-reask';
 import { createScriptTools } from './script-tools';
 
@@ -168,11 +168,12 @@ export async function executeAgentNode(
       nodeId: node.id,
       iteration,
     }),
-    stallMessenger: createStallMessenger({
+    messenger: createAgentMessenger({
       store: deps.store,
       logDir,
       runId: workflowRun.id,
       stepName,
+      attemptId: execution.attempt.id,
       provider,
       ...(iteration !== undefined ? { iteration } : {}),
       capabilities: binding.capabilities,

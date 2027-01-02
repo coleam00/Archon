@@ -11,6 +11,7 @@ import {
   type MessageChunk,
   type ProviderEvent,
   type ResultChunk,
+  type SendQueryOptions,
   type TokenUsage,
 } from '../types';
 import { ClassifiedProviderError, failureResult } from '../shared/failure';
@@ -242,8 +243,8 @@ function turnUsageOf(observation: TurnObservation): TokenUsage | undefined {
 
 export interface TurnRequest {
   abortSignal: AbortSignal | undefined;
-  /** Engine texts to steer into the active turn (`SendQueryOptions.turnMessages`). */
-  turnMessages?: AsyncIterable<string>;
+  /** Messages to steer into the active turn (`SendQueryOptions.turnMessages`). */
+  turnMessages?: SendQueryOptions['turnMessages'];
   tools: ReturnType<typeof buildCodexNativeTools>;
   connection: AppServerConnection;
   login: CodexLogin | undefined;
@@ -387,8 +388,7 @@ export async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageC
   const ids = { threadId, turnId };
 
   for await (const next of steered(connection, ids, request.turnMessages)) {
-    if (!('method' in next)) yield next;
-    else yield* observeNotification(request, ids, observation, next);
+    yield* observeNotification(request, ids, observation, next);
     // While observed work remains live, starts on this parent turn and recognized
     // descendant threads are still accepted after parent completion. No live work ends
     // observation; it does not establish that Codex cannot report another start later.

@@ -141,6 +141,8 @@ The project keeps its runs, items and state. The move also reconnects the projec
 
 If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
+The command also records a Git remote that [lost its SSH port](/reference/forge/#an-ssh-remote-with-a-port). Any other change of remote is not recorded.
+
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 
 ### A worktree directory was deleted by hand
@@ -208,10 +210,10 @@ Then update what else has the old name:
 
 1. In rules you wrote yourself, change the `repository` in event bindings and `launch.inputs` in trigger files. In GitHub App mode, change the entries under `githubApp.tokenRepositories`, and install the App for the new owner.
 2. Let the starts that still wait begin first: `archon trigger list` shows them. One that waits under an old rule of a pack is refused when that rule is replaced. The apply then names it, and you start its work by hand.
-3. Replace the rules of each pack. Run this in the checkout, read the plan, and run it again without `--dry-run`:
+3. Replace the rules of each pack. Run this in the checkout, with the other flags you used the first time for `...`. Read the plan, and run it again without `--dry-run`:
 
    ```bash
-   archon pack bindings <pack> --repo github.com/new-owner/api --run-as <user-id> <your other flags> --apply --dry-run
+   archon pack bindings <pack> --repo github.com/new-owner/api --run-as <user-id> ... --apply --dry-run
    ```
 
    The plan shows each old rule as `replace <new file> (was <old file>)`. What you turned off stays off, and your labellers and timers carry over. If you used your own `--out` folder, pass it again. An old rule or timer that runs with an edit you made by hand refuses the apply, and the message says what to do. A timer you remove for this stays off until you schedule its new file: the plan prints the command.

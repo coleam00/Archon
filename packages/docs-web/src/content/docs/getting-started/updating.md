@@ -88,12 +88,12 @@ An installed pack does not move with the engine, and the rules it registered do 
 ```bash
 archon plugin update <owner>/<repo>
 archon validate workflows --all
-archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply --dry-run
-archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> <your other flags> --apply
+archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> ... --apply --dry-run
+archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> ... --apply
 archon trigger check
 ```
 
-- **Pass the same flags as the first time.** A flag you leave out goes back to its default, and the files change with it. Leaving out `--config`, for example, puts new items on the install's config. Your `--labellers` and `--time-zone` choices stay, and so does a time you set with `archon trigger set`.
+- **For `...`, pass the same flags as the first time.** A flag you leave out goes back to its default, and the files change with it. Leaving out `--config`, for example, puts new items on the install's config. Your `--labellers` and `--time-zone` choices stay, and so does a time you set with `archon trigger set`.
 - A rule you removed stays off, and the output prints the command that brings it back. A rule the pack gained is added and marked `(new in the pack)`.
 - `--run-as` is your id from `archon trigger whoami`.
 - A file you edited is kept, and the output prints the command that drops your edit. `--force` takes over files you wrote by hand. Read the file first.

@@ -25,8 +25,6 @@ import { WINDOWS_RUN_JOB_STOP_MAX_MS } from './run-stop-bounds';
  * owner) still finds it.
  */
 
-const POLL_INTERVAL_MS = 50;
-
 /**
  * The job this process claimed. Its handle is never closed by hand: the name lives only while
  * a handle is open, and Windows closing it at process exit is what ends leftover members.
@@ -84,31 +82,12 @@ export function openWindowsRunJob(name: string, ownerPid: number): WindowsRunJob
   const job = WindowsJob.openNamed(name);
   if (job === undefined) throw unconfirmed('its job object could not be opened');
 
-  const activeProcesses = (): number => {
-    try {
-      return job.activeProcesses();
-    } catch {
-      throw unconfirmed('its job object could not be queried');
-    }
-  };
-
   return {
     terminate: async (): Promise<void> => {
-      const deadline = Date.now() + WINDOWS_RUN_JOB_STOP_MAX_MS;
-      // A member that was mid-spawn adds a member after a terminate, so terminate again
-      // while any remain. A failed call is kept only as evidence; the count is the proof.
-      let killFailure: string | undefined;
-      for (;;) {
-        if (!job.terminate()) killFailure = 'TerminateJobObject failed';
-        const active = activeProcesses();
-        if (active === 0) return;
-        if (Date.now() >= deadline) {
-          throw unconfirmed(
-            `${String(active)} processes in its job are still running` +
-              (killFailure ? ` (${killFailure})` : '')
-          );
-        }
-        await new Promise<void>(resolve => setTimeout(resolve, POLL_INTERVAL_MS));
+      try {
+        await job.endAll(WINDOWS_RUN_JOB_STOP_MAX_MS);
+      } catch (error) {
+        throw unconfirmed((error as Error).message);
       }
     },
     close: (): void => {

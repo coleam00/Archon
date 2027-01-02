@@ -409,7 +409,7 @@ export async function handle(
 
 ### Read a remote
 
-`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
+`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin. For an SSH remote on port 22 you may return the host with or without `:22`. Archon records it without, unless a host claim names port 22.
 
 Return `none` for a remote that is not a repository on this forge.
 
@@ -613,7 +613,7 @@ The schemas in `@archon/forge/operations` are the authority. These are the rules
 - **Aliases.** `remoteAliases` maps another `host[:port]` of a remote to its repository host, such as `ssh.github.com:443` to `github.com`. The same plugin must serve the canonical host, and aliases do not chain. An alias another plugin claims fails discovery.
 - **Remedies.** `remedies` holds the text an operator sees for `unsupported_op` and `no_credential`.
 - **Icon.** `display.icon` is an SVG in base64, at most 16,384 characters. It is drawn in one colour.
-- **Limits.** Output is limited to 16 MiB. On a timeout Archon ends the whole process tree. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
+- **Limits.** Output is limited to 16 MiB. On a timeout, and when the plugin exits, Archon ends every process it started. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
 
 ## Load it into Archon
 

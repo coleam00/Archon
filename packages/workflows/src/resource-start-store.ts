@@ -456,6 +456,8 @@ export interface QueuedStart {
   launch: PreparedWorkflowLaunch;
   /** The item the start names; null for a start on no item. */
   itemId: string | null;
+  /** Its rank in the queue, as its store read it (`queueRankNumber`): lower goes first. */
+  rank: number;
 }
 
 /**
@@ -468,8 +470,7 @@ export interface ResourceSlotOccupancy {
   holders: readonly { id: string }[];
   waiters: readonly CapacityWaiter[];
   /**
-   * Valid prefix of queued start requests in queue order: starts on an item with priority
-   * first, then ordinary ones, each group oldest first.
+   * Valid prefix of queued start requests in queue order: by `rank`, then oldest first.
    */
   queue: readonly QueuedStart[];
   /** Damage at the next queue position prevents admitting successors. */
@@ -485,22 +486,12 @@ export interface ResourceSlotOccupancy {
    * starts of one workflow on one item can name different resources.
    */
   heldItems: ReadonlyMap<string, string>;
-  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
-  priorityItems: ReadonlySet<string>;
   /**
    * The live usage limits across the install (`liveUsageLimits`), with the credential choices
    * read in the same transaction: a start that would spend a limited credential waits for its
    * reset (`usageLimitHolder`).
    */
   usageLimits: UsageLimits;
-}
-
-/** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
-export function hasPriority(
-  slot: Pick<ResourceSlotOccupancy, 'priorityItems'>,
-  itemId: string | null
-): boolean {
-  return itemId !== null && slot.priorityItems.has(itemId);
 }
 
 /** The run that holds the start's item for its workflow, other than the start's own run. */

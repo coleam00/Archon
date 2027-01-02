@@ -1,97 +1,93 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-process';
-import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
+import { once } from 'node:events';
+import { text } from 'node:stream/consumers';
+import { isPathInside } from '@archon/paths';
+import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
+import {
+  isSameProcess,
+  type ProcessEntry,
+  processTableSupported,
+  readOwnProcesses,
+} from '@archon/paths/process-table';
+import { removeTempTree } from '@archon/paths/test-utils';
 
+/** How long what the closed scope's CLIs detached may take to end. */
+const DETACHED_END_MS = 5000;
+
+/** Runs CLI processes for a test under `root` and ends all of them, and what they started, on close. */
 export class CliTestScope {
   private closed = false;
-  private readonly children = new Map<Bun.Subprocess<'pipe', 'pipe', 'pipe'>, Promise<unknown>>();
+  private readonly trees = new Map<OwnedTree, Promise<unknown>>();
 
   constructor(readonly root: string) {}
 
-  get detachedPids(): string {
-    return join(this.root, 'detached-pids');
-  }
-
-  async run(command: string[], cwd: string, env: NodeJS.ProcessEnv, input = '') {
-    return this.start(command, cwd, env, input).result;
-  }
-
-  /** `run`, keeping the child and what it printed so far, so a test can act before it settles. */
-  start(command: string[], cwd: string, env: NodeJS.ProcessEnv, input = '') {
+  async run(
+    [command = '', ...args]: readonly string[],
+    cwd: string,
+    env: NodeJS.ProcessEnv,
+    input = ''
+  ): Promise<{ output: string; error: string; code: number }> {
     if (this.closed) throw new Error('CLI test scope is closed');
-    const child = Bun.spawn(command, { cwd, env, stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
-    let printed = '';
-    const read = async (stream: ReadableStream<Uint8Array>): Promise<string> => {
-      const decoder = new TextDecoder();
-      let text = '';
-      for await (const bytes of stream) {
-        const chunk = decoder.decode(bytes, { stream: true });
-        text += chunk;
-        printed += chunk;
-      }
-      return text;
-    };
-    const settled = Promise.all([read(child.stdout), read(child.stderr), child.exited]);
-    this.children.set(child, settled);
-    child.stdin.write(input);
-    child.stdin.end();
-    const result = settled.then(([output, error, code]) => {
-      if (this.closed) throw new Error('CLI test scope is closed');
-      return { output, error, code };
+    const tree = spawnOwnedTree(command, args, {
+      cwd,
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsJob: true,
     });
-    return { child, result, printed: () => printed };
+    const { child } = tree;
+    const settled = Promise.all([text(child.stdout), text(child.stderr), once(child, 'close')]);
+    this.trees.set(tree, settled);
+    child.stdin.end(input);
+    const [output, error, [code]] = await settled;
+    if (this.closed) throw new Error('CLI test scope is closed');
+    return { output, error, code: code as number };
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    const children = [...this.children];
-    for (const [child] of children) child.kill('SIGKILL');
-    await Promise.all(children.map(([child]) => child.exited));
-    await Promise.allSettled(children.map(([, settled]) => settled));
-    this.children.clear();
-    await this.stopDetachedChildren();
+    const trees = [...this.trees];
+    this.trees.clear();
+    await Promise.all(
+      trees.map(async ([tree, settled]) => {
+        await tree.stop();
+        tree.release();
+        await settled.catch(() => undefined);
+      })
+    );
+    // On Windows a detached process is in its starter's job, so it ended above.
+    if (processTableSupported) await this.endDetached();
     await removeTempTree(this.root);
   }
 
-  private async stopDetachedChildren(): Promise<void> {
-    const stopped = new Set<number>();
-    // An owner can record a detached node while teardown is stopping it.
-    while (existsSync(this.detachedPids)) {
-      const owners = readFileSync(this.detachedPids, 'utf8').trim().split('\n').map(Number);
-      if (owners.some(pid => !Number.isSafeInteger(pid) || pid <= 0))
-        throw new Error('Invalid detached test PID');
-      const pending = owners.filter(pid => !stopped.has(pid));
-      if (pending.length === 0) return;
-      for (const pid of pending) await stopDetachedTree(pid);
-      for (const pid of pending) {
-        stopped.add(pid);
-      }
+  /**
+   * End the detached run owners the CLIs started, each a group of its own: every process whose
+   * Archon home is under this scope's root.
+   */
+  private async endDetached(): Promise<void> {
+    const deadline = Date.now() + DETACHED_END_MS;
+    for (;;) {
+      const left = readOwnProcesses().filter(entry => this.owns(entry));
+      if (left.length === 0) return;
+      if (Date.now() >= deadline)
+        throw new Error(`Detached CLI processes still run: ${left.map(p => p.pid).join(', ')}`);
+      left.forEach(endDetachedProcess);
+      await Bun.sleep(20);
     }
   }
+
+  private owns({ env }: ProcessEntry): boolean {
+    return env.ARCHON_HOME !== undefined && isPathInside(this.root, env.ARCHON_HOME);
+  }
 }
 
-async function stopDetachedTree(pid: number): Promise<void> {
+/**
+ * A process tree of an owner ends with it, through the tree's keeper, so a keeper is left to do
+ * that and never signalled.
+ */
+function endDetachedProcess(entry: ProcessEntry): void {
+  if (entry.args.includes('archon-keeper') || !isSameProcess(entry)) return;
   try {
-    await terminateTree(pid);
+    process.kill(entry.pid, 'SIGKILL');
   } catch (error) {
-    if (process.platform === 'win32' || (error as NodeJS.ErrnoException).code !== 'EPERM')
-      throw error;
-    // macOS can refuse a group signal after leader exit. Process-list confirmation
-    // below must still prove that no member survives before fixture removal.
-  }
-  if (process.platform !== 'win32') {
-    await confirmProcessGroupsGone([pid], 2000);
-    return;
-  }
-  await waitForDetachedProcessExit(pid);
-}
-
-async function waitForDetachedProcessExit(pid: number): Promise<void> {
-  const deadline = Date.now() + 2000;
-  while (true) {
-    if (processHasExited(pid)) return;
-    if (Date.now() >= deadline) throw new Error(`Detached test process tree ${pid} is still alive`);
-    await Bun.sleep(10);
+    if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
   }
 }

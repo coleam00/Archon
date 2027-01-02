@@ -14,6 +14,7 @@ import { listStoppedItemRuns } from './item-stops';
 import { listTrackerCandidateRuns, listTrackerResultsOwed } from './item-tracker';
 import { laterWorkOn } from './replaced-starts';
 import { listNotifiedTerminalRuns, settleNotifiedRuns } from './push-notice-runs';
+import { listQueuedStartsOffHosts } from './undrained-queue';
 
 const originalArchonHome = process.env.ARCHON_HOME;
 const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -96,6 +97,13 @@ test.each([
   const plan = await planOf(read);
   for (const index of indexes) expect(plan).toContain(index);
   expect(plan).not.toMatch(READS_HISTORY);
+});
+
+test('the queue order finds the items of queued starts by resource, not among every start', async () => {
+  const plan = await planOf(() => listQueuedStartsOffHosts([]));
+  expect(plan).toMatch(
+    /^SEARCH queued USING INDEX idx_resource_start_queue \(resource_key=\? AND status=\?\)/m
+  );
 });
 
 test('later work on a refused start finds each receipt by its key', async () => {

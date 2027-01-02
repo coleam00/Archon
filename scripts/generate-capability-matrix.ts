@@ -61,7 +61,7 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
     label:
       'Named resume continues the session in place when no other node can use it ([why](/guides/sessions/#what-a-resume-costs-on-codex))',
   },
-  { key: 'turnMessages', label: 'Engine message to a stalled session' },
+  { key: 'turnMessages', label: 'Message to a running agent' },
   { key: 'mcp', label: 'MCP servers (`mcp:`)' },
   { key: 'hooks', label: 'Hooks (`hooks:`)' },
   { key: 'skills', label: 'Skills (`skills:`)' },

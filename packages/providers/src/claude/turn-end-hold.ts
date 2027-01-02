@@ -5,6 +5,7 @@ import type {
   StopHookInput,
 } from '@anthropic-ai/claude-agent-sdk';
 import { createLogger } from '@archon/paths';
+import { LAST_ANSWER_RULE } from '@archon/provider-contract';
 import type { MessageChunk } from '../types';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -97,8 +98,7 @@ function questionText(subtasks: OpenSubtasks, structuredOutput: boolean): string
     structuredOutput
       ? 'You will hear that a command has ended at the latest when none is open any more.'
       : 'You will hear when a command ends.',
-    // The question asks for one more reply, and the engine takes the last one as the result.
-    "The last answer you give becomes this node's result and replaces any earlier one, even if it is only a short reply. When you are done, give your full answer again.",
+    LAST_ANSWER_RULE,
   ].join('\n');
 }
 

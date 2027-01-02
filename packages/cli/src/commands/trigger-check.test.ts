@@ -1590,6 +1590,29 @@ describe('trigger check on the event files', () => {
     expect(listed.find(({ bindingId }) => bindingId === 'broken')?.fault?.file).toBe(broken);
   });
 
+  test('reports an event binding whose run-as user this install does not know', async () => {
+    const { root, user, check } = await fixture();
+    const order = await observingSource(root);
+    const document = JSON.parse(await readFile(order, 'utf8')) as { binding: object };
+    const runAs = async (runAsUserId: string) => {
+      const launch = {
+        ...{ cwd: join(root, 'project'), workflowName: 'stage', inputs: {} },
+        isolation: { kind: 'in-place' },
+      };
+      const binding = { ...document.binding, runAsUserId, launch };
+      await writeFile(order, JSON.stringify({ ...document, binding }));
+      const { events, exitCode } = await check();
+      const [listed] = events.projects.flatMap(project => project.events);
+      return {
+        exitCode,
+        faults: events.faults.map(({ file }) => file),
+        fault: listed?.fault?.file,
+      };
+    };
+    expect(await runAs('nobody')).toEqual({ exitCode: 1, faults: [order], fault: order });
+    expect(await runAs(user.id)).toEqual({ exitCode: 0, faults: [], fault: undefined });
+  });
+
   test('an install that still names the old sources file, by variable or in the wake job, is told to move it', async () => {
     const { check, schedules } = await fixture();
     process.env.ARCHON_WEBHOOK_SOURCES = '/srv/sources.json';

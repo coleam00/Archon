@@ -1,9 +1,8 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import * as pluginProcess from '@archon/paths/plugin-process';
+import * as ownedTree from '@archon/paths/owned-tree';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
 import { PluginCheckError } from './inspect-plugin';
@@ -16,15 +15,10 @@ const command = process.platform === 'win32' ? 'C:\\fixture.exe' : '/fixture';
 const nativeSetTimeout = setTimeout;
 let kind: PluginKind;
 let mode = 'valid';
-let child: EventEmitter & {
-  pid: number;
-  exitCode: null;
-  signalCode: null;
-  stdin: PassThrough;
-  stdout: PassThrough;
-};
+let child: EventEmitter & { pid: number; stdin: PassThrough; stdout: PassThrough };
 let stopped = false;
-let launched: { executable: string; args: string[]; env?: NodeJS.ProcessEnv } | undefined;
+let released = false;
+let launched: { executable: string; args: readonly string[]; env?: NodeJS.ProcessEnv } | undefined;
 /** Fires the ten-second limit; set once the inspection has asked for it. */
 let expire: (() => void) | undefined;
 
@@ -53,20 +47,16 @@ function answer(id: unknown): void {
   child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...reply }) + '\n');
 }
 
-function fakeSpawn(
+function fakeTree(
   executable: string,
-  args: string[],
-  options: childProcess.SpawnOptions
-): ReturnType<typeof childProcess.spawn> {
+  args: readonly string[],
+  options: ownedTree.OwnedTreeOptions
+): ownedTree.OwnedTree {
   expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore']);
-  expect(options.detached).toBe(process.platform !== 'win32');
-  expect(options.windowsHide).toBe(true);
   launched = { executable, args, env: options.env };
   if (mode === 'spawn-throw') throw new Error(sentinel);
   child = Object.assign(new EventEmitter(), {
     pid: 42,
-    exitCode: null,
-    signalCode: null,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
   });
@@ -75,22 +65,31 @@ function fakeSpawn(
     expect(request.method).toBe('initialize');
     answer(request.id);
   });
-  return child as unknown as ReturnType<typeof childProcess.spawn>;
+  return {
+    child: child as unknown as ownedTree.OwnedTree['child'],
+    stop: async () => {
+      // Like a process that did not die, this one never closes.
+      if (mode === 'cleanup-error') throw new Error(sentinel);
+      stopped = true;
+      child.emit('close');
+      return true;
+    },
+    members: async () => [],
+    release: () => {
+      released = true;
+    },
+  };
 }
 
 beforeEach(() => {
   mode = 'valid';
   stopped = false;
+  released = false;
   expire = undefined;
   launched = undefined;
-  spyOn(childProcess, 'spawn').mockImplementation(fakeSpawn as typeof childProcess.spawn);
-  spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async target => {
-    expect(target).toBe(child);
-    // Like a process that did not die, this one never closes.
-    if (mode === 'cleanup-error') throw new Error(sentinel);
-    stopped = true;
-    child.emit('close');
-  });
+  spyOn(ownedTree, 'spawnOwnedTree').mockImplementation(
+    fakeTree as typeof ownedTree.spawnOwnedTree
+  );
   spyOn(globalThis, 'setTimeout').mockImplementation(
     new Proxy(nativeSetTimeout, {
       apply(target, receiver, args: Parameters<typeof setTimeout>): unknown {
@@ -153,6 +152,7 @@ describe.each(pluginKinds)('$name plugin inspection', current => {
       expect(child.stdin.destroyed).toBe(true);
       expect(child.stdout.destroyed).toBe(true);
       expect(stopped).toBe(failure !== 'cleanup-error');
+      expect(released).toBe(true);
     }
   });
 });

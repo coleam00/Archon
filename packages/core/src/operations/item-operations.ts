@@ -4,8 +4,8 @@
  * declarations in `./operator-declarations`; the operator table holds them.
  *
  * A title is what readers see beside the key; setting it again replaces it. A queued start of
- * an item with priority, or of an item `part_of` one, goes ahead of every ordinary queued
- * start on its resource and host at the next drain; a slot already held is never taken. A
+ * an item with priority, or of an item `part_of` one, goes ahead of every queued start
+ * without priority on its resource and host at the next drain; a slot already held is never taken. A
  * title or a priority may be set before the item has a run, so both write the item on first
  * use. Withdrawing never creates one.
  */

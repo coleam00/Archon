@@ -25,8 +25,8 @@ export const providerCapabilitiesSchema = z.object({
    */
   forkLosesPromptCache: z.boolean().optional(),
   /**
-   * Whether the provider can deliver an engine-written user message (`turnMessages`)
-   * into the live session while a turn runs, without interrupting it. The agent reads
+   * Whether the provider can deliver a user message from the engine or an operator
+   * (`turnMessages`) into the live session while a turn runs, without interrupting it. The agent reads
    * the message at its next step, so it cannot reach a tool call that never returns.
    * Omission means unsupported.
    */

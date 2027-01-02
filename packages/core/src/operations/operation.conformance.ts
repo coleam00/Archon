@@ -60,6 +60,7 @@ import { runListEndedConformance } from './run-list-ended.conformance';
 import { runListLimitWaitsConformance } from './run-list-limit-waits.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runSteerConformance } from './run-steer.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
@@ -141,6 +142,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runListLimitWaitsConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runSteerConformance,
   runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
@@ -331,6 +333,7 @@ export function runOperatorConformance(
           },
         },
         endTurns: { store },
+        steering: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
         // reach which; the operator reaches every one whatever this says.
         nodeSessions: {
@@ -410,7 +413,7 @@ export function runOperatorConformance(
           };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases, store },
+        events: { bundled: {}, codebases: records.codebases, store, users: records.users },
         runReads: runReader({ store, ...records }),
         runLists: { store },
         runCleanup: { store },

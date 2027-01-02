@@ -170,7 +170,7 @@ async function retryRecordedStart(
       refusedAcceptance(
         file,
         retry,
-        { reason: 'checkout_refused', detail: `Checkout: ${checkout.refused}` },
+        { reason: 'checkout_refused', detail: checkout.refused },
         intent.eventInputs
       ),
       false
@@ -313,10 +313,9 @@ export type MappingRetry = { bindingId: string } & (
 /**
  * A redelivery of a recorded delivery (`redelivered`, the source's acceptance of it again), by
  * its source or from its kept message, evaluates again each binding refused before its start was
- * recorded (`refusalRedelivers`):
- * by the source while mapping the event, or while its wake was resolved. Each goes through the
- * binding's current mapping and starts as the retry of its refusal, or is refused again with
- * the current reason. Every other binding of the delivery stays a replay: one it started, or
+ * recorded (`refusalRedelivers`): by the source while mapping the event, for its run-as user, or
+ * while its wake was resolved. Each goes through the binding's current mapping and starts as the
+ * retry of its refusal, or is refused again with the current reason. Every other binding of the delivery stays a replay: one it started, or
  * one refused for any other reason, which `archon start retry` starts. The retry's
  * once-key makes this at most one start per refusal, however often or concurrently the event is
  * delivered again; a retry refused again is followed along its `retries` chain, so the next

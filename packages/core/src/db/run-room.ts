@@ -31,7 +31,7 @@ import {
   type AdmissionFacts,
   type TransactionQuery,
 } from './resource-slots';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { toIsoTimestamp } from './timestamps';
 import { sqlInList } from './sql-in-list';
 
@@ -58,7 +58,7 @@ export async function readHostDecision(
   } = {}
 ): Promise<HostStartVerdict[]> {
   const queued = await query<{ id: string; resource_key: string }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key FROM remote_agent_resource_start_requests r
       WHERE r.host_id = $1 AND r.status = 'queued' ORDER BY ${queueOrderSql('r')}`,
     [hostId]

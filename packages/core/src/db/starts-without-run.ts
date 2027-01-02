@@ -4,7 +4,7 @@ import { OWED_START_BINDING_STATUSES } from '@archon/workflows/schemas/resource-
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueOrderSql, queueRankCtes } from './item-priorities';
 import { runCausing } from './refused-starts';
 import {
   OPEN_REFUSAL,
@@ -93,7 +93,7 @@ async function queuedStarts(): Promise<StoredStartWithoutRun[]> {
     launch: unknown;
     item_key: string | null;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.receipt_id, r.binding_id, r.launch, i.key AS item_key
        FROM remote_agent_resource_start_requests r
        LEFT JOIN remote_agent_items i ON i.id = r.item_id

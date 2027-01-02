@@ -3,7 +3,6 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
-import { terminateTree } from '@archon/paths/plugin-process';
 import { descriptor } from '@archon/providers/codex/descriptor';
 import { ProcessAgentProvider } from './process-provider';
 
@@ -72,16 +71,9 @@ async function endQuery(
 
 async function cleanup(directory: string): Promise<void> {
   const plugin = join(directory, 'plugin');
-  const recorded = pids(directory);
-  if (existsSync(plugin)) {
-    const pid = Number(readFileSync(plugin, 'utf8'));
-    if (!processHasExited(pid) || !recorded.every(processHasExited)) await terminateTree(pid);
-  }
-  // Also clean native processes that led their own group, should that return.
-  for (let i = 0; i < recorded.length; i += 2) {
-    if (!recorded.slice(i, i + 2).every(processHasExited)) await terminateTree(recorded[i]);
-  }
-  for (const pid of recorded) if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
+  const started = existsSync(plugin) ? [Number(readFileSync(plugin, 'utf8'))] : [];
+  for (const pid of [...started, ...pids(directory)])
+    if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
   await removeTempTree(directory);
 }
 

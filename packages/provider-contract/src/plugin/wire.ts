@@ -49,7 +49,8 @@ export const HOST_ONLY_REQUEST_KEYS = [
   'abortSignal',
   'onAdmission',
   'onProcesses',
-  // Crosses the wire as `_archon/turn_message` notifications, one per text.
+  // Crosses the wire as `_archon/turn_message` notifications, one per text, each answered
+  // by an `_archon/turn_message_outcome`.
   'turnMessages',
   // Called through `_archon/current_credential` requests from the plugin.
   'currentUserCredential',
@@ -140,7 +141,15 @@ export const cancelNotificationSchema = z.object({ sessionId: z.string().min(1) 
 /** One `turnMessages` text, for the live turn of `sessionId`. */
 export const turnMessageNotificationSchema = cancelNotificationSchema.extend({
   text: z.string().min(1),
+  /** Names the text in its outcome notification; absent from a host that reads no outcome. */
+  messageId: z.string().min(1).optional(),
 });
+const turnMessageOutcomeBase = cancelNotificationSchema.extend({ messageId: z.string().min(1) });
+/** What the plugin's provider reported for the `_archon/turn_message` that `messageId` names. */
+export const turnMessageOutcomeNotificationSchema = z.discriminatedUnion('outcome', [
+  turnMessageOutcomeBase.extend({ outcome: z.literal('delivered') }),
+  turnMessageOutcomeBase.extend({ outcome: z.literal('refused'), error: z.string() }),
+]);
 export const chunkNotificationSchema = cancelNotificationSchema.extend({
   chunk: providerChunkSchema,
 });
@@ -206,6 +215,7 @@ export const providerPluginWireSchemas = {
   ProviderPromptResponse: promptResponseSchema,
   ProviderCancelNotification: cancelNotificationSchema,
   ProviderTurnMessageNotification: turnMessageNotificationSchema,
+  ProviderTurnMessageOutcomeNotification: turnMessageOutcomeNotificationSchema,
   ProviderChunkNotification: chunkNotificationSchema,
   ProviderToolCallRequest: toolCallRequestSchema,
   ProviderToolCallResponse: toolCallResponseSchema,
