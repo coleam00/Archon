@@ -91,7 +91,7 @@ ARCHON_PAT_HELPER='!f() { echo "username=x-access-token"; echo "password=${GH_TO
 if [ -n "${GITHUB_APP_ID:-}" ] &&
   [ -n "${GITHUB_APP_PRIVATE_KEY:-}${GITHUB_APP_PRIVATE_KEY_PATH:-}" ] &&
   { [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] || [ -n "${WORKFLOW_ID:-}" ] ||
-    [ "${ARCHON_RUN_GITHUB_IDENTITY:-}" = 1 ]; }; then
+    [ "${ARCHON_RUN_GITHUB_IDENTITY:-}" = 1 ] || [ "${ARCHON_RUN_GITHUB_IDENTITY:-}" = run ]; }; then
   # Exact matching preserves operator helpers; Git returns 5 when none match.
   $RUNNER git config --global --fixed-value --unset-all \
     credential."https://github.com".helper "$ARCHON_PAT_HELPER" || [ $? -eq 5 ]

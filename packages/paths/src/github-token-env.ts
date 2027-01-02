@@ -39,21 +39,28 @@ export const RUN_GITHUB_IDENTITY_KEYS: readonly string[] = [
 ];
 
 /**
- * Set to `1` on an env that carries a resolved GitHub identity outside a run's nodes, where no
- * `WORKFLOW_ID` says so: a chat turn's (`withTurnGithubAccess`), the Archon CLI the engine spawns
- * before the run exists (the start-time forge check, a `start execute` child), and the git the
- * engine runs as the run's user (`remoteReadIdentity`). `carriesRunGitHubIdentity` reads it.
+ * Set on an env that carries a resolved GitHub identity where no `WORKFLOW_ID` says so.
+ * `carriesRunGitHubIdentity` reads it, and its value says whether a detached child gets that
+ * identity too (`withDetachedGitHubIdentity`):
+ *
+ * - `1`: no, it is lent for one piece of work. A chat turn's (`withTurnGithubAccess`), the
+ *   Archon CLI the engine spawns before the run exists (the start-time forge check, a
+ *   `start execute` child), and the git the engine runs as the run's user (`remoteReadIdentity`).
+ * - {@link RUN_GITHUB_IDENTITY_PASSED_ON}: yes. A detached process started from a run's node,
+ *   which carries that run's identity but not its `WORKFLOW_ID`.
  */
 export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';
+export const RUN_GITHUB_IDENTITY_PASSED_ON = 'run';
 
 /**
  * Whether the GitHub token keys in `env` carry the identity of a run or a chat turn rather than
- * install configuration: inside a run, or where the engine hands an identity on. CLI startup
+ * install configuration: inside a run, or where the marker says so. CLI startup
  * then keeps that identity over Archon's env files, the auth mode selector does not read
  * it as a PAT next to App credentials, and the engine's own git helper does not replace it.
  */
 export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
-  return Boolean(env.WORKFLOW_ID) || env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] === '1';
+  const marker = env[RUN_GITHUB_IDENTITY_HANDOFF_ENV];
+  return Boolean(env.WORKFLOW_ID) || marker === '1' || marker === RUN_GITHUB_IDENTITY_PASSED_ON;
 }
 
 /**
@@ -83,15 +90,21 @@ export const GIT_AUTHOR_NAME_ENV = 'GIT_AUTHOR_NAME';
 export const GIT_AUTHOR_EMAIL_ENV = 'GIT_AUTHOR_EMAIL';
 
 /**
- * `env` without the GitHub identity it was handed ({@link RUN_GITHUB_IDENTITY_HANDOFF_ENV}), for
- * a process that outlives the work that identity belongs to, and may start other people's runs.
- * Keys are removed rather than emptied, so Archon's env files supply the install's own values.
- * Only the marker is read, so an env without it is returned as it is. Its keys are then install
- * configuration or, in a run's node (`WORKFLOW_ID`), that run's identity, which is passed on.
+ * `env` with the GitHub identity a detached child gets of it. The child outlives the work of the
+ * process that starts it, and may start other people's runs.
+ *
+ * - An identity lent with the marker `1` is removed, in a run's node too. Keys are removed rather
+ *   than emptied, so Archon's env files supply the install's own values.
+ * - Any other run's identity is passed on, and marked {@link RUN_GITHUB_IDENTITY_PASSED_ON},
+ *   since the child does not carry the run's `WORKFLOW_ID`.
+ * - Otherwise the keys are install configuration, and `env` is returned as it is.
  */
-export function withoutHandedOnGitHubIdentity(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  if (env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] !== '1') return env;
-  const handedOn = new Set([
+export function withDetachedGitHubIdentity(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] !== '1')
+    return carriesRunGitHubIdentity(env)
+      ? { ...env, [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: RUN_GITHUB_IDENTITY_PASSED_ON }
+      : env;
+  const lent = new Set([
     ...RUN_GITHUB_IDENTITY_KEYS,
     RUN_GITHUB_IDENTITY_HANDOFF_ENV,
     GIT_CREDENTIAL_ENV_KEY,
@@ -101,7 +114,7 @@ export function withoutHandedOnGitHubIdentity(env: NodeJS.ProcessEnv): NodeJS.Pr
     GIT_AUTHOR_NAME_ENV,
     GIT_AUTHOR_EMAIL_ENV,
   ]);
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !handedOn.has(key)));
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !lent.has(key)));
 }
 
 /**
