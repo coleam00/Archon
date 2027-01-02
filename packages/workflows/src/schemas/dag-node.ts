@@ -53,7 +53,7 @@ import {
   type ComposeFanOutNode,
   type IncludeDirective,
 } from './include-node';
-import { outputContractNode } from './loop-group-body';
+import { outputContractNode } from './loop-body';
 import { isIncludeDirective } from './node-guards';
 import { isOutputFormatEnforced } from './node-ignored-fields';
 import { normalizeDagNode } from './node-normalize';

@@ -10,7 +10,7 @@ import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
 import type { NodeInvocation } from '../../../schemas/node-execution';
 import { restoredNodeOutput } from '../../resume-state';
-import type { InterruptedIteration, LoopGroupRun } from './loop-group-state';
+import type { InterruptedIteration, LoopGroupRun } from './loop-state';
 
 type PreviousIterationRun = Pick<LoopGroupRun, 'node' | 'bodyNodes' | 'bodyStepNamePrefix'> & {
   ctx: Pick<LoopGroupRun['ctx'], 'workflowRun' | 'loopGroupPath'> & {

@@ -1,8 +1,8 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
-import type { LoopGroupNode } from '../schemas';
-import { exhaustLoop } from './loop-completion';
-import { createMockPlatform, makeWorkflowRun } from './test-utils';
+import type { LoopGroupNode } from '../../../schemas';
+import { exhaustLoop } from './completion';
+import { createMockPlatform, makeWorkflowRun } from '../../test-utils';
 
 const group: LoopGroupNode = {
   id: 'review',

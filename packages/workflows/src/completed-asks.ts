@@ -8,7 +8,7 @@
 import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
 import { isRecord } from '@archon/paths/record';
 import { attachEngineAsks, readEngineAsks } from './compiled-command';
-import { withOutputContractNode } from './schemas/loop-group-body';
+import { withOutputContractNode } from './schemas/loop-body';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';

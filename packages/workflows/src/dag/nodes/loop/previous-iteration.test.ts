@@ -27,7 +27,7 @@ import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-
 import { createRunToolCallAttention } from '../../../tool-call-attention';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '../../../workflow-source';
 import { runWithNodeScratch } from '../../../workflow-variables';
-import type { LoopGroupRun } from './loop-group-state';
+import type { LoopGroupRun } from './loop-state';
 import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';

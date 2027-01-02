@@ -31,7 +31,7 @@ import {
   type LoopGroupResume,
   type LoopGroupRun,
   type LoopGroupState,
-} from './loop-group-state';
+} from './loop-state';
 import { groupUntilBash } from './until-bash';
 import { completeLoopGroup, outputOf, settleRound } from './iteration';
 import { restorePreviousIteration } from './previous-iteration';

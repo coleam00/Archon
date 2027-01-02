@@ -1,5 +1,5 @@
 import { loopBodyAdmission } from '../../../interaction-admission';
-import { loopCompletedNotice, stopStatusBetweenIterations } from '../../loop-completion';
+import { loopCompletedNotice, stopStatusBetweenIterations } from './completion';
 import type { NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend, definedOutputPaths } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
@@ -24,7 +24,7 @@ import {
   type LoopGroupBodyResult,
   type LoopGroupRun,
   type LoopGroupState,
-} from './loop-group-state';
+} from './loop-state';
 import { groupUntilBash } from './until-bash';
 
 /** One iteration's body run: its scoped outputs and the context it ran in. */

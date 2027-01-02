@@ -1,7 +1,7 @@
 import { loopBodyAdmission } from '../../interaction-admission';
 import { planGraph } from '../../graph-plan';
 import { loopBodyScope } from '../../dag/loop-scope';
-import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-state';
+import { loopGroupIterationOutput } from '../../dag/nodes/loop/loop-state';
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
 import {
   canSuspend,

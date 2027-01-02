@@ -16,7 +16,7 @@ import {
   type LoopGroupBodyResult,
   type LoopGroupRun,
   type LoopGroupProgress,
-} from './loop-group-state';
+} from './loop-state';
 import {
   completeEscalatedResume,
   completeInterruptedRound,
@@ -28,8 +28,8 @@ import {
 import { completeLoopGroup, runLoopGroupIteration } from './iteration';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { releasePausedIterationScratch } from '../../node-scratch';
-import { exhaustLoop } from '../../loop-completion';
-import { readLoopCheckpoint } from '../../loop-checkpoint';
+import { exhaustLoop } from './completion';
+import { readLoopCheckpoint } from './checkpoint';
 
 /**
  * Execute a `loop:` node — runs a multi-node sub-DAG body repeatedly until its

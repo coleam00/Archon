@@ -117,7 +117,7 @@ export {
   outputContractNode,
   withOutputContractNode,
   loopGroupSoleTerminalSink,
-} from './loop-group-body';
+} from './loop-body';
 export {
   ignoredFieldsForNode,
   nodeIgnoresField,

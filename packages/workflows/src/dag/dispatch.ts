@@ -3,7 +3,7 @@
  */
 import { executeWaitNode } from './nodes/wait/wait';
 import { executeHaltNode } from './nodes/halt/halt';
-import { executeLoopGroupNode } from './nodes/loop-group/loop-group';
+import { executeLoopGroupNode } from './nodes/loop/loop';
 import { executeWorkflowNode } from './nodes/workflow/workflow';
 import { executeComposeFanOutNode } from './nodes/compose-fan-out/compose-fan-out';
 import { runExecNode } from './nodes/exec/exec';

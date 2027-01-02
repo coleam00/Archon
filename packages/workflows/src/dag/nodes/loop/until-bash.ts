@@ -1,6 +1,6 @@
 import type { TemplateSources } from '../../references';
 import { runUntilBash } from '../../until-bash';
-import type { LoopGroupBodyResult, LoopGroupRun } from './loop-group-state';
+import type { LoopGroupBodyResult, LoopGroupRun } from './loop-state';
 
 /** The group's until_bash for one iteration; a cancelled run fails the group. */
 export async function groupUntilBash(

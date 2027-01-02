@@ -1,4 +1,4 @@
-import { exhaustionVerdict, loopCompletedNotice } from '../dag/loop-completion';
+import { exhaustionVerdict, loopCompletedNotice } from '../dag/nodes/loop/completion';
 import type { LoopGroupNode } from '../schemas';
 import type { LoopCheck } from './schemas';
 

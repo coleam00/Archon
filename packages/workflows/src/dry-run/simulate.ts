@@ -26,7 +26,7 @@ import { readsGeneratedOutput } from './output-provenance';
 import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
-import { simulateLoopGroup } from './nodes/loop-group';
+import { simulateLoopGroup } from './nodes/loop';
 import { simulateWait } from './nodes/wait';
 import { simulateChildRunNode } from './nodes/workflow';
 import { nodePackDir } from '../pack-dir';

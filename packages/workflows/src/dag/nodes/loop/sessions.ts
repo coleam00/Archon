@@ -13,7 +13,7 @@ import {
   type SessionCursor,
 } from '../../../schemas';
 import { getLog } from '../../log';
-import type { BodyRounds, LoopGroupResume, LoopGroupRun } from './loop-group-state';
+import type { BodyRounds, LoopGroupResume, LoopGroupRun } from './loop-state';
 import { findInterruptedIteration } from './previous-iteration';
 import { forkableHandle, sessionCheckpoint, type RunLayersContext } from '../../run-context';
 import {
