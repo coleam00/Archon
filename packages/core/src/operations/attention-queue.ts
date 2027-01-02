@@ -11,6 +11,7 @@ import {
 } from '@archon/workflows/attention-queue';
 import type { AttentionScope, ItemAttentionScope } from '@archon/workflows/attention-scope';
 import { stopCause } from '@archon/workflows/attention-text';
+import { type StopFactsStore, withStopFacts } from '@archon/workflows/stop-facts';
 import {
   isAttentionDegraded,
   type AttentionRead,
@@ -114,6 +115,7 @@ type QueueStore = AttentionQueueSource['store'] &
   UsageLimitedStartItemStore &
   ContainerLeakedItemStore &
   LeftoverStore &
+  StopFactsStore &
   OverdueClockStore &
   Pick<
     IWorkflowStore,
@@ -166,12 +168,15 @@ export function attentionQueueSource<Store extends QueueStore>(
       );
       const drained = await knownDrainedHosts(store);
       // Each kind here can name an item, so with an item's scope each is read for it alone.
-      const onItems = [
-        ...(await openAskItems(store, item?.id)),
-        ...(await overdueWaitItems(store, item?.id)),
+      const beside = await withStopFacts(store, [
         ...stops,
         ...(await runFailedItems(store, scope)),
         ...refused,
+      ]);
+      const onItems = [
+        ...(await openAskItems(store, item?.id)),
+        ...(await overdueWaitItems(store, item?.id)),
+        ...beside,
         ...(await preparationLostItems(store, reads?.preparing, item?.key)),
         ...unreadable,
         // While the trigger files cannot be listed, any other host may be one they name.

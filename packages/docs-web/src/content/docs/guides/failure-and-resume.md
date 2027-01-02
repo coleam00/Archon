@@ -18,6 +18,15 @@ archon workflow resume --run <run-id>
 
 This page is about what a workflow does by itself on a failure, and what you can set. [Stop and resume](/guides/stop-and-resume/) covers runs that are stuck, cancelled or no longer wanted.
 
+## What is beside a stop
+
+An error can point the wrong way. So the [attention entries](/getting-started/operate/#what-an-entry-means) `stopped`, `run_failed` and `refused_start` also say what Archon recorded around them (in JSON, `facts`), and so does `workflow get` for a failed run:
+
+- **What else stopped.** The failed runs and refused starts of the same project from five minutes before to five minutes after, also those repaired since. The entry counts them, shows the nearest five with their errors, and prints the command that lists them all.
+- **What came before.** The run that caused this one or its refused start: how it ended, its summary, and the inputs it handed over. An input that was handed over empty reads `(empty)`.
+
+These are facts, not a verdict. Two stops at the same time can have two causes.
+
 ## Which failures are retried
 
 Agent nodes retry by themselves, also inside a loop. `bash` and `script` nodes run once, because running a deploy twice can do harm.

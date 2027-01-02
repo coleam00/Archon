@@ -33,6 +33,7 @@ import {
   readAsksCheckout,
   tryReadCheckoutHandoff,
 } from './schemas/start-checkout';
+import { stopFactsSchema, type StopFacts } from './schemas/stop-facts';
 import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -59,6 +60,7 @@ const installedPackSchema = z.union([
 const unreadFieldSchema = z.enum([
   'refusedResume',
   'attentionItems',
+  'stopFacts',
   'requestedBy',
   'links.continuedBy',
   'links.subRuns',
@@ -83,6 +85,11 @@ export const runDocumentSchema = runSummarySchema
       .nullable()
       .describe(
         "What a failed run that cannot be resumed says of itself: `lines` give the reason and the way on, in the words attention uses, for an operator to read. `restartable` is true when the way on is a restart from the run's record (`runRestart`). Null for a run that did not fail or can be resumed"
+      ),
+    stopFacts: stopFactsSchema
+      .nullable()
+      .describe(
+        'What is beside a failed run, as attention shows it on the stop: what else stopped in its project around then, and the run that caused it. Null for a run whose status is not failed'
       ),
     /** What the run returned, or why it has no result. */
     result: runResultReadSchema,
@@ -168,6 +175,8 @@ export interface RunRead {
   owner: RunOwnerObservation | null;
   /** How its work goes on; null for a run that has not failed. */
   wayOn: FailedRunWayOn | null | undefined;
+  /** What is beside it; null for a run that has not failed. */
+  stopFacts: StopFacts | null | undefined;
   requestedBy: RequestingRun | null | undefined;
   attentionItems: readonly RunAttentionQueueItem[] | undefined;
   capacityWait: CapacityWait | null | undefined;
@@ -183,6 +192,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
   const facts: Record<z.infer<typeof unreadFieldSchema>, unknown> = {
     refusedResume: read.wayOn,
     attentionItems: read.attentionItems,
+    stopFacts: read.stopFacts,
     requestedBy: read.requestedBy,
     'links.continuedBy': read.continuedBy,
     'links.subRuns': read.subRuns,
@@ -200,6 +210,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     error: typeof error === 'string' ? error : (terminalRecord?.error ?? null),
     firstFailedNode: terminalRecord?.first_failed_node ?? null,
     refusedResume: refusedResume(run.id, read.wayOn ?? null),
+    stopFacts: read.stopFacts ?? null,
     result: runResultOf(run, events).result,
     resultCommit: resultCommitOf(terminalRecord),
     nodes: runNodes(run, events, detail),

@@ -3851,6 +3851,51 @@ declare module 'archon:script' {
       readonly cancelled?: true;
       readonly restartable?: true;
       readonly restart?: 'record' | 'binding' | 'operator';
+      readonly facts?: {
+        readonly around: {
+          readonly from: string;
+          readonly to: string;
+          readonly total: number;
+          readonly stops: ReadonlyArray<{
+            readonly kind: 'run_failed';
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          } | {
+            readonly kind: 'refused_start';
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          }>;
+        } | null;
+        readonly causedBy: ReadonlyArray<{
+          readonly start: {
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+          } | null;
+          readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+          readonly node?: string;
+          readonly runId: string;
+          readonly workflow: string | null;
+          readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+          readonly outcome: string | null;
+          readonly error: string | null;
+          readonly summary: string | null;
+          readonly inputs: ReadonlyArray<{
+            readonly name: string;
+            readonly value: string;
+          }> | null;
+        }> | null;
+        readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+      };
     } | {
       readonly kind: 'run_failed';
       readonly ref: string;
@@ -3892,6 +3937,51 @@ declare module 'archon:script' {
         readonly lastFailedAt: string;
       };
       readonly restart?: 'record' | 'binding' | 'operator';
+      readonly facts?: {
+        readonly around: {
+          readonly from: string;
+          readonly to: string;
+          readonly total: number;
+          readonly stops: ReadonlyArray<{
+            readonly kind: 'run_failed';
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          } | {
+            readonly kind: 'refused_start';
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          }>;
+        } | null;
+        readonly causedBy: ReadonlyArray<{
+          readonly start: {
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+          } | null;
+          readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+          readonly node?: string;
+          readonly runId: string;
+          readonly workflow: string | null;
+          readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+          readonly outcome: string | null;
+          readonly error: string | null;
+          readonly summary: string | null;
+          readonly inputs: ReadonlyArray<{
+            readonly name: string;
+            readonly value: string;
+          }> | null;
+        }> | null;
+        readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+      };
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -3999,6 +4089,51 @@ declare module 'archon:script' {
         readonly lastReceivedAt: string;
       };
       readonly cause?: string;
+      readonly facts?: {
+        readonly around: {
+          readonly from: string;
+          readonly to: string;
+          readonly total: number;
+          readonly stops: ReadonlyArray<{
+            readonly kind: 'run_failed';
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          } | {
+            readonly kind: 'refused_start';
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+            readonly item: string | null;
+            readonly at: string;
+            readonly error: string | null;
+          }>;
+        } | null;
+        readonly causedBy: ReadonlyArray<{
+          readonly start: {
+            readonly startId: string | null;
+            readonly receiptId: string;
+            readonly bindingId: string;
+            readonly workflow: string | null;
+          } | null;
+          readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+          readonly node?: string;
+          readonly runId: string;
+          readonly workflow: string | null;
+          readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+          readonly outcome: string | null;
+          readonly error: string | null;
+          readonly summary: string | null;
+          readonly inputs: ReadonlyArray<{
+            readonly name: string;
+            readonly value: string;
+          }> | null;
+        }> | null;
+        readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+      };
     } | {
       readonly kind: 'preparation_lost';
       readonly ref: string;
@@ -5769,6 +5904,51 @@ declare module 'archon:script' {
         readonly cancelled?: true;
         readonly restartable?: true;
         readonly restart?: 'record' | 'binding' | 'operator';
+        readonly facts?: {
+          readonly around: {
+            readonly from: string;
+            readonly to: string;
+            readonly total: number;
+            readonly stops: ReadonlyArray<{
+              readonly kind: 'run_failed';
+              readonly runId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            } | {
+              readonly kind: 'refused_start';
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            }>;
+          } | null;
+          readonly causedBy: ReadonlyArray<{
+            readonly start: {
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+            } | null;
+            readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+            readonly node?: string;
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+            readonly outcome: string | null;
+            readonly error: string | null;
+            readonly summary: string | null;
+            readonly inputs: ReadonlyArray<{
+              readonly name: string;
+              readonly value: string;
+            }> | null;
+          }> | null;
+          readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+        };
       } | {
         readonly kind: 'run_failed';
         readonly ref: string;
@@ -5810,6 +5990,51 @@ declare module 'archon:script' {
           readonly lastFailedAt: string;
         };
         readonly restart?: 'record' | 'binding' | 'operator';
+        readonly facts?: {
+          readonly around: {
+            readonly from: string;
+            readonly to: string;
+            readonly total: number;
+            readonly stops: ReadonlyArray<{
+              readonly kind: 'run_failed';
+              readonly runId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            } | {
+              readonly kind: 'refused_start';
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            }>;
+          } | null;
+          readonly causedBy: ReadonlyArray<{
+            readonly start: {
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+            } | null;
+            readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+            readonly node?: string;
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+            readonly outcome: string | null;
+            readonly error: string | null;
+            readonly summary: string | null;
+            readonly inputs: ReadonlyArray<{
+              readonly name: string;
+              readonly value: string;
+            }> | null;
+          }> | null;
+          readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+        };
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
@@ -5917,6 +6142,51 @@ declare module 'archon:script' {
           readonly lastReceivedAt: string;
         };
         readonly cause?: string;
+        readonly facts?: {
+          readonly around: {
+            readonly from: string;
+            readonly to: string;
+            readonly total: number;
+            readonly stops: ReadonlyArray<{
+              readonly kind: 'run_failed';
+              readonly runId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            } | {
+              readonly kind: 'refused_start';
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+              readonly item: string | null;
+              readonly at: string;
+              readonly error: string | null;
+            }>;
+          } | null;
+          readonly causedBy: ReadonlyArray<{
+            readonly start: {
+              readonly startId: string | null;
+              readonly receiptId: string;
+              readonly bindingId: string;
+              readonly workflow: string | null;
+            } | null;
+            readonly how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+            readonly node?: string;
+            readonly runId: string;
+            readonly workflow: string | null;
+            readonly status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+            readonly outcome: string | null;
+            readonly error: string | null;
+            readonly summary: string | null;
+            readonly inputs: ReadonlyArray<{
+              readonly name: string;
+              readonly value: string;
+            }> | null;
+          }> | null;
+          readonly unread: ReadonlyArray<'around' | 'causedBy'>;
+        };
       } | {
         readonly kind: 'preparation_lost';
         readonly ref: string;

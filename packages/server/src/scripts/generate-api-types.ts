@@ -9,6 +9,8 @@ import { openApiTypes } from './openapi-types';
 const OUTPUT_PATH = resolve(import.meta.dir, '../../../web/src/lib/api.generated.d.ts');
 /** Far above the formatter's normal cost: it ends a stalled child, which nothing else would. */
 const FORMATTER_TIMEOUT_MS = 60_000;
+/** The formatted file is its output, which is past the 1 MiB `spawnSync` allows by default. */
+const FORMATTER_MAX_BUFFER = 64 * 1024 * 1024;
 
 export function formatApiTypes(output: string): string {
   const formatted = spawnSync(
@@ -18,7 +20,13 @@ export function formatApiTypes(output: string): string {
       'format',
       `--stdin-file-path=${OUTPUT_PATH}`,
     ],
-    { input: output, encoding: 'utf8', timeout: FORMATTER_TIMEOUT_MS, windowsHide: true }
+    {
+      input: output,
+      encoding: 'utf8',
+      timeout: FORMATTER_TIMEOUT_MS,
+      maxBuffer: FORMATTER_MAX_BUFFER,
+      windowsHide: true,
+    }
   );
   if (formatted.error) throw formatted.error;
   if (formatted.status !== 0) {

@@ -11,9 +11,9 @@ import { FileStoreUnsupportedError } from './errors';
 import { mergeRunMetadata } from './merge-run-metadata';
 import { resumeRun } from './run-resume';
 import { createLogger } from '@archon/paths';
+import { endedAt } from '../run-ended-list';
 import {
   createTransactionReads,
-  endedAt,
   isConversationResetTarget,
   listRunEvents,
   newestFirst,

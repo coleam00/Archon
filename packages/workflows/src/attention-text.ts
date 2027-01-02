@@ -32,6 +32,8 @@ import { usageLimitName } from './attention-queue-item';
 import { endItemCommand } from './item-end-command';
 import { limitCredentialLines } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
+import type { StopFacts } from './schemas/stop-facts';
+import { stopFactsLines } from './stop-facts-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { waitAboutText } from './schemas/item-wait';
 import { fileSettingFix, fileSettingReason } from './file-setting-text';
@@ -320,16 +322,16 @@ export function refusedStartCause({
  * A refused start's own lines, on its entry or on a stop (`refusedStarts`): what was refused
  * and why, the run that caused it when one did, its fix, and what starts it again: the
  * restart for a refused restart, else the retry (an admin's grant past a used limit) or the
- * route that works.
+ * route that works. The run that caused it is left to the facts beside the stop when they have it.
  */
-function refusedStartDetailLines(start: RefusedStart): string[] {
+function refusedStartDetailLines(start: RefusedStart, facts?: StopFacts): string[] {
   const { causedBy, restartOf } = start;
   // A refused restart is caused by the run it restarts, which its first line names.
   if (restartOf !== undefined)
     return [refusedStartText(start), ...refusalFixLines(start), restartAgainLine(restartOf)];
   return [
     refusedStartText(start),
-    ...(causedBy === undefined
+    ...(causedBy === undefined || facts?.causedBy?.some(cause => cause.runId === causedBy.runId)
       ? []
       : [`caused by the end of run ${causedBy.runId} (${causedBy.workflow})`]),
     ...refusalFixLines(start),
@@ -429,6 +431,7 @@ function stoppedLines(item: StoppedItem): string[] {
     ...stopCauseLines(item),
     ...refusedStartLines(item.refused ?? []),
     ...foldedStartLines(item),
+    ...stopFactsLines(item.facts, item),
     // A refused restart is answered by restarting the run again; a failed run says so itself.
     ...(item.restartable === true ? [restartAgainLine(runId)] : []),
     ...handOffIncompleteLines(runId, item.handOffIncomplete ?? []),
@@ -519,6 +522,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ...limitLines(item.limit),
     ...refusedStartLines(item.refused ?? []),
     ...foldedStartLines(item),
+    ...stopFactsLines(item.facts, item),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
   const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
@@ -629,10 +633,15 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
  * what fixes it, what clears it (`refusalClearsText`), and how it leaves attention unstarted.
  */
 function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
-  const { start, messages } = item;
-  if (messages !== undefined) return refusedMessagesLines(start, messages);
+  const { start, messages, facts } = item;
+  const beside = stopFactsLines(facts, item);
+  if (messages !== undefined) {
+    const [refused = '', ...rest] = refusedMessagesLines(start, messages);
+    return [refused, ...beside, ...rest];
+  }
   const { workflow, itemKey, causedBy } = start;
-  const lines = [...refusedStartDetailLines(start), refusalClearsText(start)];
+  const [refused = '', ...next] = refusedStartDetailLines(start, facts);
+  const lines = [refused, ...beside, ...next, refusalClearsText(start)];
   const runClears = start.restartOf === undefined && !start.standsAlone && !start.timer;
   if (itemKey !== null && runClears && start.limit === undefined)
     lines.push(
@@ -644,9 +653,9 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
 }
 
 /** The refused starts on their item's stop or failed step, each of which closes apart from it (`refusalClearsText`). */
-const foldedStartLines = ({ item, project, refusedStarts = [] }: StoppedItem): string[] =>
+const foldedStartLines = ({ item, project, refusedStarts = [], facts }: StoppedItem): string[] =>
   refusedStarts.flatMap(start => [
-    ...refusedStartDetailLines(start),
+    ...refusedStartDetailLines(start, facts),
     refusalClearsText(start),
     ...(start.standsAlone || start.withdrawable
       ? [leavesAttentionLine({ item, project, start })]

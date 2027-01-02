@@ -17,7 +17,7 @@ import { isTerminalRunStatus } from '../schemas/run-status';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import type { DashboardWorkflowRun, ListedWorkflowRun } from '../schemas/workflow-run-listing';
-import { namedOutcomeOf, runSaysFailed } from '../run-ended-list';
+import { endedAt, namedOutcomeOf, runSaysFailed } from '../run-ended-list';
 import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
@@ -49,6 +49,7 @@ type TransactionReads = Pick<
   | 'listStoppedItemRuns'
   | 'listWorkflowRuns'
   | 'listEndedRuns'
+  | 'listFailedRunMarks'
   | 'getCodebase'
   | 'getCodebaseEnvVars'
   | 'listProviderEvents'
@@ -73,21 +74,6 @@ export const listRunEvents = (
 
 export const newestFirst = (rows: WorkflowRun[]): WorkflowRun[] =>
   rows.sort((a, b) => b.started_at.getTime() - a.started_at.getTime());
-
-/** A run's latest start: when it began or was last resumed. */
-const lastStart = (run: WorkflowRun): number =>
-  Math.max(run.started_at.getTime(), run.active_phase_started_at?.getTime() ?? -Infinity);
-
-/**
- * When a run ended, however long ago it started: how old it is for the old-run sweep
- * (`runDeleteOld`) and run-file retention, and what the ended-run list's window is about. Every
- * terminal write records `completed_at` and a resume clears it, so an ended run's `completed_at`
- * is never before its latest start; a run with none (one that has not ended, or an older
- * writer's) is measured from its latest start. The database store states the same rule in SQL
- * (`runEndedAt` in `@archon/core`); the store conformance case 'cleanup ages %s runs by when
- * they ended, and older writers by their latest start' holds the two together.
- */
-export const endedAt = (run: WorkflowRun): number => run.completed_at?.getTime() ?? lastStart(run);
 
 /** A run `cancelResumableRunsForConversation(conversationId)` cancels. */
 export const isConversationResetTarget = (run: WorkflowRun, conversationId: string): boolean =>
@@ -379,11 +365,12 @@ export function createTransactionReads(
       }
       return { runs: listed, total: filtered.length, counts };
     },
-    listEndedRuns: async ({ since, codebaseId, limit, ending }) => {
+    listEndedRuns: async ({ since, until, codebaseId, limit, ending }) => {
       const ended = [...runs.values()].filter(
         run =>
           (codebaseId === undefined || run.codebase_id === codebaseId) &&
-          endedAt(run) >= since.getTime()
+          endedAt(run) >= since.getTime() &&
+          (until === undefined || endedAt(run) <= until.getTime())
       );
       const named = new Map<string, number>();
       for (const run of ended) {
@@ -407,6 +394,23 @@ export function createTransactionReads(
           .sort((a, b) => b.runs - a.runs || (a.outcome < b.outcome ? -1 : 1)),
       };
     },
+    listFailedRunMarks: async spans =>
+      [...runs.values()]
+        .filter(
+          run =>
+            runSaysFailed(run) &&
+            spans.some(
+              ({ codebaseId, from, to }) =>
+                (codebaseId === undefined || run.codebase_id === codebaseId) &&
+                endedAt(run) >= from.getTime() &&
+                endedAt(run) <= to.getTime()
+            )
+        )
+        .map(run => ({
+          runId: run.id,
+          codebaseId: run.codebase_id,
+          at: new Date(endedAt(run)).toISOString(),
+        })),
     getCodebase: getCodebase,
     getCodebaseEnvVars: async () => ({}),
     listProviderEvents: async (id, query = {}) =>

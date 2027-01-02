@@ -2,12 +2,16 @@
  * Listing the runs that ended since a time (`archon workflow runs --since`): the implementation
  * of its declaration in `./operator-declarations`; the operator table holds it. The caller says
  * which: the runs that failed, whichever way (`runSaysFailed`), each with why, or those that
- * completed with one named outcome. Only the workflow that declares a named outcome knows what it
+ * completed with one named outcome. The starts refused in that time are listed beside the failed
+ * runs. Only the workflow that declares a named outcome knows what it
  * means, so the list of failed runs never judges one: it counts them beside it.
  */
 import { MetricsQueryError, resolveMetricsWindow } from '@archon/workflows/metrics';
-import { endedRunListSchema, readEndedRuns } from '@archon/workflows/run-ended-list';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import {
+  type EndedRunListStore,
+  endedRunListSchema,
+  readEndedRuns,
+} from '@archon/workflows/run-ended-list';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { listScopeInput, readListedProjects } from './listed-projects';
@@ -37,6 +41,13 @@ const window = {
     .describe(
       'The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time'
     ),
+  until: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      'Only those that ended at or before this ISO date or time; a duration in since then counts back from it'
+    ),
   ...listScopeInput,
   limit: z
     .number()
@@ -57,7 +68,7 @@ const runListEndedInputSchema = z
         failed: z
           .literal(true)
           .describe(
-            'The runs that failed: status failed, or completed with the boolean outcome failed'
+            'The runs that failed: status failed, or completed with the boolean outcome failed; refusedStarts lists the starts refused in the same time beside them'
           ),
       }),
       z.strictObject({
@@ -81,7 +92,7 @@ const runListEndedInputSchema = z
 
 /** Anyone may read which runs ended, and why the failed ones did. */
 const runListEnded = operationOver<{
-  runLists: { store: Pick<IWorkflowStore, 'listEndedRuns' | 'listEventsForRuns'> };
+  runLists: { store: EndedRunListStore };
   runTargets: Pick<RunTargetDeps['runTargets'], 'codebases'>;
 }>()(operatorDeclarations.runListEnded, {
   input: runListEndedInputSchema,
@@ -91,9 +102,9 @@ const runListEnded = operationOver<{
     codes: ['unknown_project', 'project_ambiguous', 'input_invalid'],
   },
   run: async (deps, input) => {
-    let since: Date;
+    let window: { since: Date; until: Date };
     try {
-      ({ since } = resolveMetricsWindow({ since: input.since }));
+      window = resolveMetricsWindow(input);
     } catch (error) {
       if (!(error instanceof MetricsQueryError)) throw error;
       return runListEndedRefusals.refuse({ code: 'input_invalid', message: error.message });
@@ -106,7 +117,8 @@ const runListEnded = operationOver<{
       result: await readEndedRuns(
         deps.runLists.store,
         {
-          since,
+          since: window.since,
+          ...(input.until === undefined ? {} : { until: window.until }),
           ...(projects.scope === null ? {} : { codebaseId: projects.scope.id }),
           limit: input.limit ?? RUN_LIST_LIMIT.default,
           ending:

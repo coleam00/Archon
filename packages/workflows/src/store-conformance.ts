@@ -28,6 +28,7 @@ import { describeWaitStartConformance } from './store-conformance/wait-starts';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describeOpenRestartConformance } from './store-conformance/open-restarts';
 import { describeStartNotPreparedConformance } from './store-conformance/start-not-prepared';
+import { describeStartRecordConformance } from './store-conformance/start-records';
 import { describeStartWithdrawalConformance } from './store-conformance/start-withdrawal';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
@@ -93,6 +94,7 @@ export function describeWorkflowStoreConformance(
     describeOpenRestartConformance(current);
     describeStartWithdrawalConformance(current);
     describeStartNotPreparedConformance(current);
+    describeStartRecordConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);
     describeSourceReleaseConformance(() => harness.store);

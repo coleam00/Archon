@@ -25,6 +25,7 @@ export function runListEndedConformance(host: ConformanceHost): void {
     let noReason: string;
     let replanned: string;
     let namedFailed: string;
+    let old: string;
 
     async function running(input: Partial<NewRun> = {}): Promise<string> {
       const run = await host.store.createWorkflowRun({
@@ -77,7 +78,7 @@ export function runListEndedConformance(host: ConformanceHost): void {
       await completed({ kind: 'boolean', value: 'succeeded' });
       replanned = await completed({ kind: 'enum', value: 'replan' });
       namedFailed = await completed({ kind: 'enum', value: 'failed' });
-      const old = await running();
+      old = await running();
       await host.store.failWorkflowRun(old, 'long ago');
       await pool.query(
         "UPDATE remote_agent_workflow_runs SET completed_at = datetime('now', '-8 days') WHERE id = $1",
@@ -139,6 +140,14 @@ export function runListEndedConformance(host: ConformanceHost): void {
       expect(ids(all)).toEqual(expect.arrayContaining([failed, saidFailed]));
     });
 
+    test('ends the window at a time, for the starts refused in it too', async () => {
+      const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString();
+      const read = await list({ since: '2d', until: weekAgo, failed: true });
+      expect(ids(read)).toEqual([old]);
+      expect(read).toMatchObject({ until: weekAgo, total: 1, refusedStarts: [], refusedTotal: 0 });
+      expect(await list({ outcome: 'replan' })).not.toHaveProperty('refusedTotal');
+    });
+
     test('refuses a contradictory or incomplete filter, a bad time and an unknown project', async () => {
       const refused = async (input: Record<string, unknown>) => {
         const outcome = await host.call('runListEnded', input);
@@ -148,6 +157,7 @@ export function runListEndedConformance(host: ConformanceHost): void {
       for (const input of [
         { ...scope, since: '7d', failed: true, outcome: 'replan' },
         { ...scope, since: 'yesterday', failed: true },
+        { ...scope, since: '7d', until: '8d', failed: true },
         { ...scope, since: '2999-01-01', failed: true },
         { ...scope, since: '7d', failed: true, all: true },
         { ...scope, since: '7d', failed: true, limit: 0 },

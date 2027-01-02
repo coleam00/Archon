@@ -67,6 +67,8 @@ import {
   listOpenRunCandidates,
   listRuns,
 } from '../db/workflow-run-lists';
+import { listFailedRunMarks } from '../db/stop-marks';
+import { createStartRecordReads } from './start-record-reads';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
 import { answeredBy } from '../db/replaced-starts';
@@ -342,9 +344,20 @@ async function refusedStartStanding(
 }
 
 /**
- * The project and item a start with no run is on: its project (`startProject`), or, when that gives
- * none, its causing run's; and its item there.
+ * The project of a start with no run: its own (`startProject`), or, when that gives none, its
+ * causing run's.
  */
+async function projectOfStart(
+  start: Pick<refusedStartsDb.StoredRefusedStart, 'codebaseId' | 'cwd' | 'causeCodebaseId'>,
+  projectOf: ReturnType<typeof startProjects>
+): Promise<StoredProjectIdentity | null> {
+  return (
+    (await projectOf(start)) ??
+    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId))
+  );
+}
+
+/** The project of a start with no run (`projectOfStart`), and the item it is on there. */
 async function placeStart(
   start: Pick<
     refusedStartsDb.StoredRefusedStart,
@@ -352,11 +365,14 @@ async function placeStart(
   >,
   projectOf: ReturnType<typeof startProjects>
 ): Promise<Pick<RefusedStart, 'codebase' | 'item'>> {
-  const codebase =
-    (await projectOf(start)) ??
-    (start.causeCodebaseId === null ? null : await getProjectIdentity(start.causeCodebaseId));
+  const codebase = await projectOfStart(start, projectOf);
   return { codebase, item: await itemIn(codebase, start.itemKey) };
 }
+
+const startRecords = createStartRecordReads(() => {
+  const projectOf = startProjects();
+  return start => projectOfStart(start, projectOf);
+});
 
 /** Where trigger files with `on` are read from and how a binding is placed in a project. */
 function onBindingDeps(
@@ -484,6 +500,8 @@ export function createWorkflowStore(): IWorkflowStore {
     deleteWorkflowNodeSessions: workflowNodeSessionDb.deleteWorkflowNodeSessions,
     listWorkflowRuns: workflowDb.listDashboardRuns,
     listEndedRuns,
+    listFailedRunMarks,
+    ...startRecords,
     countRuns,
     listOpenRunCandidates,
     listRuns,

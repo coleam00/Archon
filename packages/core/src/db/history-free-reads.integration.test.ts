@@ -15,6 +15,7 @@ import { listStoppedItemRuns } from './item-stops';
 import { listTrackerCandidateRuns, listTrackerResultsOwed } from './item-tracker';
 import { answeredBy, type RefusedStartRow } from './replaced-starts';
 import { listNotifiedTerminalRuns, settleNotifiedRuns } from './push-notice-runs';
+import { listFailedRunMarks, listStoredRefusedStartMarks } from './stop-marks';
 import { listQueuedStartsOffHosts } from './undrained-queue';
 
 const originalArchonHome = process.env.ARCHON_HOME;
@@ -98,6 +99,21 @@ test.each([
   const plan = await planOf(read);
   for (const index of indexes) expect(plan).toContain(index);
   expect(plan).not.toMatch(READS_HISTORY);
+});
+
+test('what stopped around a time is read from its window alone', async () => {
+  const spans = [{ codebaseId: crypto.randomUUID(), from: new Date(0), to: new Date() }];
+  const runs = await planOf(() => listFailedRunMarks(spans));
+  expect(runs).toMatch(
+    /^SEARCH r USING INDEX idx_workflow_runs_ended_failed \(<expr>>\? AND <expr><\?\)/m
+  );
+  const starts = await planOf(() => listStoredRefusedStartMarks(spans));
+  expect(starts).toMatch(
+    /SEARCH b USING INDEX idx_start_binding_refused \(refused_at>\? AND refused_at<\?\)/
+  );
+  expect(starts).toMatch(
+    /SEARCH b USING INDEX idx_start_binding_status_updated \(preparation_status=\? AND updated_at>\? AND updated_at<\?\)/
+  );
 });
 
 test('the queue order finds the items of queued starts by resource, not among every start', async () => {

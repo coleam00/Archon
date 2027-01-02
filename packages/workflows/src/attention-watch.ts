@@ -26,6 +26,7 @@ import {
   type RunAttentionQueueItem,
   itemOccurrence,
 } from './attention-queue';
+import { withoutStopFacts } from './schemas/stop-facts';
 import {
   inQuery,
   isInAttentionScope,
@@ -586,7 +587,8 @@ export async function watchAttentionQueue(
         open.delete(prev.ref);
       }
     for (const item of now.values())
-      if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
+      if (!isDeepStrictEqual(withoutStopFacts(open.get(item.ref)), withoutStopFacts(item)))
+        await emitOpen(item, cursor, false);
     return read.values.filter(item => item.kind === 'stopped').length;
   };
 

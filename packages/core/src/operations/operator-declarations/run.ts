@@ -381,10 +381,16 @@ export const runDeclarations = declareOperations({
             'List the runs that ended at or after this time, whenever they started; with\n--failed or --outcome. A failed run that was resumed leaves the list until it ends again',
           required: true,
         },
+        until: {
+          kind: 'string',
+          value: '<ISO>',
+          description:
+            'With --since: only those that ended at or before this time; a duration in --since\nthen counts back from it',
+        },
         failed: {
           kind: 'boolean',
           description:
-            'With --since: the runs that failed, each with why: status failed, or completed\nwith the boolean outcome failed. Named outcomes are counted, not judged',
+            'With --since: the runs that failed, each with why: status failed, or completed\nwith the boolean outcome failed; and the starts refused in that time. Named\noutcomes are counted, not judged',
         },
         outcome: {
           kind: 'string',
@@ -400,7 +406,7 @@ export const runDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome',
+        'List the runs that ended in a time: those that failed, by status or by the boolean outcome they completed with, each with why, and the starts refused then, or those that completed with one named outcome',
       failure: 'Failed to list the ended runs',
     },
   },

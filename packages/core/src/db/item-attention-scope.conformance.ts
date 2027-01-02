@@ -703,6 +703,15 @@ export function describeSqlItemAttentionScopeConformance(
       });
       // Holds the starts queued below.
       await setup.pausedAtLimit('limited');
+      // What stopped around its stop is read by its time, and the others stop an hour later.
+      const ago =
+        harness.db.dialect === 'sqlite'
+          ? "datetime('now', '-1 hour')"
+          : "NOW() - INTERVAL '1 hour'";
+      await harness.db.query(`UPDATE remote_agent_workflow_runs SET completed_at = ${ago}`);
+      await harness.db.query(
+        `UPDATE remote_agent_start_receipt_bindings SET refused_at = ${ago}, updated_at = ${ago} WHERE refused_at IS NOT NULL`
+      );
       // The first read of a home chooses its trigger host; each later one reads that choice.
       await readOrder();
       const alone = await readOrder();

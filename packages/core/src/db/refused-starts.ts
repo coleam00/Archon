@@ -33,7 +33,7 @@ import {
   OPERATOR_START_SOURCE_ACTOR,
   RESTART_SOURCE_ACTOR,
 } from '@archon/workflows/schemas/resource-start';
-import { getDatabase } from './connection';
+import { getDatabase, getDialect } from './connection';
 import { heldIntent } from './install-hold';
 import { blockerOf, holdingItemEnd } from './item-ends';
 import { standingStep } from './item-failures';
@@ -374,7 +374,8 @@ async function storedRefusedStart(
 /**
  * Record, in the transaction that writes the refusal of binding `bindingId` on receipt `receiptId`,
  * the runs on the items with its key, those that observe them included, every run below them, and
- * the newest end of those items (`item_ends_seen`), and mark the copy made. The refusal may come
+ * the newest end of those items (`item_ends_seen`) and when it was refused (`refused_at`, which
+ * closing the refusal leaves), and mark the copy made. The refusal may come
  * before its item row exists, or before its project is resolved, so it copies the runs of every
  * item with its key: run ids are unique, so another project's runs never match one on this item.
  * One on no item saw none, and the mark says only that this binary's rules for it apply
@@ -405,6 +406,7 @@ export async function recordRefusalFacts(
   await query(
     `UPDATE remote_agent_start_receipt_bindings
         SET runs_seen_recorded = TRUE,
+            refused_at = ${getDialect().now()},
             item_ends_seen = (SELECT COALESCE(MAX(e.seq), 0) FROM remote_agent_item_ends e
                                 JOIN remote_agent_items i ON i.id = e.item_id WHERE i.key = $3)
       WHERE receipt_id = $1 AND binding_id = $2`,
