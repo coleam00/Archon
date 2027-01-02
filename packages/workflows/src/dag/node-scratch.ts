@@ -1,13 +1,14 @@
 /**
  * A node invocation's own scratch directory, `$NODE_SCRATCH_DIR`: created before the node
- * runs and released, worktree registrations first, when the invocation ends.
+ * runs and released, worktree registrations first, when the invocation ends, or before a
+ * resume runs an interrupted one again.
  */
 import { lstat, mkdir } from 'node:fs/promises';
 import { getNodeScratchDir } from '@archon/paths/archon-paths';
 import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { nodeScratchRootIsDirectory, releaseNodeScratch } from '../run-scratch';
 import { runWithNodeScratch } from '../workflow-variables';
-import { isLoopNode, type DagNode, type LoopNode } from '../schemas';
+import { isAgentNode, isExecNode, isLoopNode, type DagNode, type LoopNode } from '../schemas';
 import type { PersistedNodeOutput } from '../store';
 import type { LayerNodeResult, RunLayersContext } from './run-context';
 
@@ -17,6 +18,10 @@ import type { LayerNodeResult, RunLayersContext } from './run-context';
  * before a dependent or the next loop iteration starts. A failure to create the
  * directory, or a directory reached through a link, rejects, so the caller fails the node
  * rather than hand it a missing path or one outside the run.
+ *
+ * Scratch a prior pass left in an invocation that starts again is released first, so the
+ * node starts with an empty directory. A failure of that release is logged, and the node
+ * runs with what is left.
  */
 export async function runInNodeScratch(
   ctx: RunLayersContext,
@@ -27,6 +32,9 @@ export async function runInNodeScratch(
   const dir = getNodeScratchDir(ctx.artifactsDir, invocationId);
   let keep = false;
   try {
+    if (restartsUnfinished(ctx, node, invocationId)) {
+      await releaseInvocations(ctx, node, [invocationId]);
+    }
     await mkdir(dir, { recursive: true });
     const logContext = { workflowRunId: ctx.workflowRun.id, nodeId: node.id, invocationId };
     if (
@@ -121,6 +129,19 @@ async function releaseInvocations(
       logContext: { workflowRunId: ctx.workflowRun.id, nodeId: node.id, invocationId: id },
     });
   }
+}
+
+/**
+ * Whether dispatching `node` runs an invocation a prior pass left unfinished again from the
+ * top. Only an exec or agent node does. A loop, wait, sub-run or fan-out continues what its
+ * invocation left, even when a kill left its last record `started`, so the kind decides and
+ * the recorded status does not.
+ */
+function restartsUnfinished(ctx: RunLayersContext, node: DagNode, invocationId: string): boolean {
+  if (!isExecNode(node) && !isAgentNode(node)) return false;
+  return [...(ctx.unfinishedInvocations?.values() ?? [])].some(
+    ({ invocation }) => invocation.id === invocationId
+  );
 }
 
 /**

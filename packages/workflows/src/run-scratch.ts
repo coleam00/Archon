@@ -5,9 +5,9 @@
  * `releaseNodeScratch` removes one invocation's `$NODE_SCRATCH_DIR` once that invocation
  * has completed, failed or been skipped; the layer walker calls it, so the invocation's
  * own processes have ended, and also when a resumed run skips or replays an invocation
- * that a prior pass left suspended. Run-end release below
- * stays the backstop for an invocation that never got there (interrupted, or its
- * process died).
+ * that a prior pass left suspended, or is about to run an interrupted one again. Run-end
+ * release below stays the backstop for an invocation that never got there (interrupted, or
+ * its process died) and is not run again.
  *
  * Scratch is removed only once the run is terminal and nothing of it can still write
  * into it. `releaseRunScratch` proves the second half itself (`nothingCanWrite`): no run hold
