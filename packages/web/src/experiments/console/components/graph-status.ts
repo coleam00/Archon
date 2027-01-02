@@ -1,11 +1,5 @@
-import type { GraphStep, WorkflowNodeKind, WorkflowNodeStatus } from '../primitives/workflow-graph';
-
-/** How a step or a box looks: its engine state, or that the paused run waits there. */
-export type NodeLook = WorkflowNodeStatus | 'waiting';
-
-export function lookOf({ waiting, status }: Pick<GraphStep, 'waiting' | 'status'>): NodeLook {
-  return waiting ? 'waiting' : status;
-}
+import type { NodeLook } from '../lib/node-look';
+import type { WorkflowNodeKind } from '../primitives/workflow-graph';
 
 /* Look → color (design v3 .gnode tints; CSS var refs so themes can retune). */
 export function statusFill(s: NodeLook): string {
@@ -18,6 +12,7 @@ export function statusFill(s: NodeLook): string {
       return 'color-mix(in oklch, var(--success), transparent 95%)';
     case 'failed':
       return 'color-mix(in oklch, var(--error), transparent 92%)';
+    case 'not finished':
     case 'skipped':
       return 'var(--surface-elevated)';
     case 'pending':
@@ -35,6 +30,7 @@ export function statusBorder(s: NodeLook): string {
       return 'color-mix(in oklch, var(--success), transparent 60%)';
     case 'failed':
       return 'color-mix(in oklch, var(--error), transparent 45%)';
+    case 'not finished':
     case 'skipped':
       return 'var(--border-bright)';
     case 'pending':
@@ -53,6 +49,7 @@ export function statusGlyphClass(s: NodeLook): string {
       return 'text-success';
     case 'failed':
       return 'text-error';
+    case 'not finished':
     case 'skipped':
       return 'text-text-tertiary';
     case 'pending':

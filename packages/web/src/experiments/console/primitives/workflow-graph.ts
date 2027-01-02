@@ -5,14 +5,13 @@
  */
 
 import type { components } from '@/lib/api.generated';
-import type { LoopRound, RoundPath, RunNodeState } from './event';
+import type { NodeLook } from '../lib/node-look';
+import type { LoopRound, RoundPath } from './event';
 
 type ServedNode = components['schemas']['WorkflowRunGraph']['nodes'][number];
 
 /** A node's kind as the server serves it, on the pack graph and a run's graph. */
 export type WorkflowNodeKind = ServedNode['kind'];
-
-export type WorkflowNodeStatus = RunNodeState['state'];
 
 /** What the console reads of a node of the workflow a run ran. */
 export type WorkflowGraphNode = Pick<
@@ -27,9 +26,8 @@ export interface GraphStep {
   dependsOn: readonly string[];
   /** The loop whose body holds the step; null at the top. */
   loopGroup: string | null;
-  status: WorkflowNodeStatus;
-  /** The paused run waits at this step, in the round shown. */
-  waiting: boolean;
+  /** How the step reads in the round shown (`nodeLook`). */
+  look: NodeLook;
   /** The round the step is shown in; null at the top, or in a loop with no round yet. */
   round: RoundPath | null;
 }

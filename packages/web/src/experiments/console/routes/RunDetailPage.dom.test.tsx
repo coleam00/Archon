@@ -198,6 +198,22 @@ test('sub-runs that could not be read are not shown as none', async () => {
   expect(none.textContent).not.toContain('sub-runs');
 });
 
+test('the step a run was cancelled in reads as not finished, and as running once it runs again', async () => {
+  const started = detailFixture.events
+    .map(toRunEvent)
+    .filter(event => event.kind === 'node_transition' && event.nodeId === 'outcome')
+    .slice(0, 1);
+  const nodes: DetailRun['nodes'] = [{ node_id: 'outcome', state: 'running' }];
+  const root = await page({ status: 'cancelled', nodes }, [], [], started);
+  const row = (): string | null | undefined =>
+    root.querySelector('#node-transition-outcome')?.textContent;
+  expect(row()).toContain('not finished');
+  expect(row()).not.toContain('running');
+
+  await act(async () => cacheRun({ status: 'running', nodes }, started));
+  expect(row()).toContain('running');
+});
+
 test('a parent blocked on sub-runs links each one on its page, and offers only Cancel', async () => {
   const root = await page(
     {

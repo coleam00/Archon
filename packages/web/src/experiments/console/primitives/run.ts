@@ -1,5 +1,5 @@
 import type { QueryParams } from '../lib/api-types';
-import type { RunStatus } from '../lib/run-status';
+import type { RunStateFacts, RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
 import type { ListedStarts } from './start';
 import type { RoundPath } from './event';
@@ -447,6 +447,20 @@ export function toDetailRun(raw: DetailRun): Run {
     refusedResume: raw.refused_resume,
     failureClosed: raw.failure_closed,
     suppliedInputs: raw.supplied_inputs,
+  };
+}
+
+/** What names the state of a run that an item read lists, from `GET /api/items/window`. */
+export function itemRunState(
+  raw: components['schemas']['WindowItem']['runs'][number]
+): RunStateFacts {
+  return {
+    status: SHOWN_STATUS[raw.status],
+    waitingToStart: raw.status === 'pending',
+    awaitingExecution: raw.awaitingExecution,
+    stopReason: raw.stopReason,
+    cancelledByNode: raw.cancelledByNode,
+    operatorPause: raw.operatorPause,
   };
 }
 

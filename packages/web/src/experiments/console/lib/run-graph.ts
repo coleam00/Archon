@@ -13,6 +13,7 @@ import type {
 } from '../primitives/workflow-graph';
 import type { LoopRound, RoundPath, RunNodeState } from '../primitives/event';
 import type { WaitingStep } from '../primitives/run';
+import { nodeLook } from './node-look';
 import { isSameRound, isWithin, roundsOf, shownRound } from './loop-rounds';
 
 export interface RunGraphInput {
@@ -23,6 +24,8 @@ export interface RunGraphInput {
   /** The round the operator chose; null follows the current one. */
   round: RoundPath | null;
   waitingStep: WaitingStep | null;
+  /** The run has ended. */
+  ended: boolean;
   /** The boxes the operator opened or closed, by key. */
   openBoxes: ReadonlyMap<string, boolean>;
 }
@@ -71,7 +74,7 @@ function levelItems(
 }
 
 function step(input: RunGraphInput, node: WorkflowGraphNode, level: Level): GraphStep {
-  const { waitingStep } = input;
+  const { waitingStep, ended } = input;
   return {
     type: 'step',
     id: node.id,
@@ -79,11 +82,13 @@ function step(input: RunGraphInput, node: WorkflowGraphNode, level: Level): Grap
     dependsOn: node.dependsOn,
     loopGroup: node.loopGroup,
     // A node the engine has not listed has not been reached, which it reports as `pending`.
-    status: level.states.get(node.id) ?? 'pending',
-    waiting:
-      waitingStep !== null &&
-      waitingStep.nodeId === node.id &&
-      isSameRound(waitingStep.loopPath ?? [], level.round ?? []),
+    look: nodeLook(level.states.get(node.id) ?? 'pending', {
+      waiting:
+        waitingStep !== null &&
+        waitingStep.nodeId === node.id &&
+        isSameRound(waitingStep.loopPath ?? [], level.round ?? []),
+      ended,
+    }),
     round: level.round,
   };
 }
@@ -147,5 +152,7 @@ function includeBox(
 }
 
 function holdsWait(item: GraphItem): boolean {
-  return item.waiting || (item.type === 'box' && item.items.some(holdsWait));
+  return item.type === 'step'
+    ? item.look === 'waiting'
+    : item.waiting || item.items.some(holdsWait);
 }

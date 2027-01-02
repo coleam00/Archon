@@ -214,6 +214,30 @@ test("a card shows the size of the item's change its newest sizing run recorded"
   }
 });
 
+test('a card whose run a signal stopped names the interruption, and its item still stands failed', async () => {
+  const interrupted: ItemRead = {
+    ...item('issue-3', [
+      {
+        ...run('run-3', '2026-11-20T10:00:00.000Z'),
+        status: 'failed',
+        outcome: null,
+        stopReason: { reason: 'process_terminated', signal: 'SIGINT' },
+      },
+    ]),
+    standing: { runId: 'run-3', state: 'failed', pack: 'flow' },
+    merged: null,
+  };
+  const view = await mount([interrupted]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-3"]');
+    expect(card?.querySelector('[data-card-meta]')?.textContent).toContain('Interrupted (SIGINT)');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Failed');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).not.toContain('failed');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a card with an open ask has one Needs you button, and shows its state label but not the ask', async () => {
   const view = await mount(READS);
   try {

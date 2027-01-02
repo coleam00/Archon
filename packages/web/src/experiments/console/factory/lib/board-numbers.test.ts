@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { OutcomeWords } from '../../routes/board/standing';
 import type { ItemRead } from '../../skills/items';
+import { runStatusLabel } from '../../lib/run-status';
 import { isSurveyedBacklog, packBoard, projectSurveyed, projectSetAside } from './board-numbers';
 
 type Link = ItemRead['links'][number];
@@ -280,6 +281,29 @@ test('a terminal survey with no outcome reads its state, not an earlier verdict'
     ['completed-survey', 'completed'],
   ]);
   expect(new Set(entries.map(entry => entry.verdict)).size).toBe(2);
+});
+
+test('a run that did not end by itself reads in both lists as the rest of the console names it', () => {
+  const ending = (
+    status: 'failed' | 'cancelled',
+    facts: Partial<ItemRead['runs'][number]>,
+    observes: boolean
+  ): ItemRead => {
+    const read = item('ending', 'resting', { status, observes });
+    return { ...read, runs: read.runs.map(run => ({ ...run, ...facts })) };
+  };
+  const stopReason = { reason: 'process_terminated', signal: 'SIGINT' } as const;
+  const cancelledByNode = { nodeId: 'stop', reason: 'nothing to do' };
+  const verdictOf = (read: ItemRead): string | undefined =>
+    projectSurveyed([read], surveyWords)[0]?.verdict;
+  expect(verdictOf(ending('failed', { stopReason }, true))).toBe(
+    runStatusLabel({ status: 'failed', stopReason })
+  );
+  const byNode = runStatusLabel({ status: 'cancelled', cancelledByNode });
+  expect(verdictOf(ending('cancelled', { cancelledByNode }, true))).toBe(byNode);
+  expect(
+    projectSetAside([ending('cancelled', { cancelledByNode }, false)], words).map(e => e.why)
+  ).toEqual([byNode]);
 });
 
 test('the verdict is worded from the run the projection selected', () => {

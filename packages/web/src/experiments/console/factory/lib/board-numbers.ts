@@ -11,6 +11,8 @@ import {
   howItEnded,
   isMoving,
   needsDecision,
+  runLabel,
+  specificRunLabel,
   stageAt,
   standingRun,
   type OutcomeWords,
@@ -91,7 +93,10 @@ function latestSurveyRun(read: ItemRead): ItemRead['runs'][number] | null {
   return [...read.runs].reverse().find(run => run.outcome !== null) ?? last;
 }
 
-/** What a survey run that left no outcome reads as, so a running survey is not "no outcome". */
+/**
+ * What a survey run that left no outcome reads as, so a running survey is not "no outcome". Only
+ * for a plain status: a state the console has a label of its own for reads as that label.
+ */
 const SURVEY_STATUS_WORDS: Record<ItemRead['runs'][number]['status'], string> = {
   pending: 'Survey queued',
   running: 'Surveying',
@@ -117,7 +122,11 @@ export function setAsideOf(read: ItemRead, outcomeOf: OutcomeWords): SetAside | 
   if (state === 'done' && read.merged === null)
     return { read, why: howItEnded(read, outcomeOf), since };
   if (state !== 'resting') return null;
-  return { read, why: run?.status === 'cancelled' ? 'Cancelled' : 'Ended with no outcome', since };
+  return {
+    read,
+    why: run?.status === 'cancelled' ? runLabel(run) : 'Ended with no outcome',
+    since,
+  };
 }
 
 /** Why a moving item no stage column holds is set aside. */
@@ -161,7 +170,7 @@ export interface Surveyed {
 /**
  * The items only a survey has read, newest survey first: the ones `isSurveyedBacklog` names,
  * with the verdict run's outcome worded by `wordsFor` (`outcomeWordsForRun`), or the verdict run's
- * status while none has an outcome. `wordsFor` names the run so the words come from the pack
+ * state while none has an outcome. `wordsFor` names the run so the words come from the pack
  * that run recorded. They are backlog, not set aside, and no board group or number counts them.
  */
 export function projectSurveyed(items: readonly ItemRead[], wordsFor: OutcomeWords): Surveyed[] {
@@ -174,7 +183,9 @@ export function projectSurveyed(items: readonly ItemRead[], wordsFor: OutcomeWor
           read,
           run,
           verdict:
-            run.outcome === null ? SURVEY_STATUS_WORDS[run.status] : wordsFor(run, run.outcome),
+            run.outcome === null
+              ? (specificRunLabel(run) ?? SURVEY_STATUS_WORDS[run.status])
+              : wordsFor(run, run.outcome),
           at: run.completedAt ?? run.startedAt,
         },
       ];

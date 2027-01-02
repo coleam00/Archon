@@ -119,6 +119,7 @@ function build(
     filter: 'all',
     showSystem: false,
     waitingNodeId: null,
+    ended: false,
     ...rest,
     events: [...nodes.flatMap(n => n.events), ...events],
     nodes: nodes.map(n => n.state),
@@ -706,7 +707,7 @@ describe('buildRunLog', () => {
   test('marks the node a paused run waits at', () => {
     const log = build([node('gate', 0, 'running')], { waitingNodeId: 'gate' });
     const section = log.entries[0];
-    expect(section?.kind === 'section' ? section.waiting : 'not a section').toBe(true);
+    expect(section?.kind === 'section' ? section.look : 'not a section').toBe('waiting');
   });
 });
 
@@ -774,6 +775,7 @@ describe('one round of a loop', () => {
       filter: 'all',
       showSystem: false,
       waitingNodeId: null,
+      ended: false,
     });
 
   test('shows its own text and calls, and those of the rounds inside it', () => {

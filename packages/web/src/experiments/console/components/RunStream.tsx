@@ -170,8 +170,8 @@ function RelativeTime({ timestamp }: { timestamp: string }): ReactElement {
 }
 
 function SectionHeader({ section, view }: { section: LogSection; view: LogView }): ReactElement {
-  const node = section.node;
-  if (node === null) {
+  const { node, look } = section;
+  if (node === null || look === null) {
     // A step with recorded events and no node of that id (a loop's or fan-out's
     // prefixed step): it has no engine state to show.
     return (
@@ -192,7 +192,7 @@ function SectionHeader({ section, view }: { section: LogSection; view: LogView }
     <NodeDivider
       nodeId={node.nodeId}
       nodeName={node.nodeName}
-      status={node.status}
+      look={look}
       durationMs={node.durationMs}
       timestamp={node.startedAt}
       binding={node.binding}
@@ -211,7 +211,6 @@ function SectionHeader({ section, view }: { section: LogSection; view: LogView }
       error={node.error}
       failureKind={node.failureKind}
       showDetail={view.showSystem}
-      waiting={section.waiting}
       slotWait={node.slotWait}
     />
   );

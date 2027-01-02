@@ -296,6 +296,11 @@ function waitingStepOf(run: RunDetailView['run'] | undefined): WaitingStep | nul
   return run?.status === 'paused' ? (run.wait ?? null) : null;
 }
 
+/** Whether the run has ended; false until its detail is read. */
+function endedOf(run: RunDetailView['run'] | undefined): boolean {
+  return run !== undefined && hasEnded(run.status);
+}
+
 export function RunDetailPage(): ReactElement {
   const { runId } = useParams<{ projectId: string; runId: string }>();
   const navigate = useNavigate();
@@ -361,6 +366,7 @@ export function RunDetailPage(): ReactElement {
 
   // One build feeds both the stream and the toolbar counts, so they cannot disagree.
   const waitingStep = waitingStepOf(detail?.run);
+  const ended = endedOf(detail?.run);
   const log = useMemo(
     () =>
       buildRunLog({
@@ -376,6 +382,7 @@ export function RunDetailPage(): ReactElement {
         filter: logFilter,
         showSystem,
         waitingNodeId: waitingStep?.nodeId ?? null,
+        ended,
       }),
     [
       messages,
@@ -390,6 +397,7 @@ export function RunDetailPage(): ReactElement {
       logFilter,
       showSystem,
       waitingStep,
+      ended,
     ]
   );
 
@@ -607,6 +615,7 @@ export function RunDetailPage(): ReactElement {
             round={round}
             onRoundChange={next => select({ round: next, node: null })}
             waitingStep={waitingStep}
+            ended={ended}
             openBoxes={openBoxes}
             onToggleBox={(key, open) => setOpenBoxes(boxes => new Map(boxes).set(key, open))}
             live={isRunLive(run)}

@@ -5,7 +5,12 @@
  */
 import { z } from 'zod';
 import { runPack, runPackSchema } from './run-pack';
-import { cancelledByNodeSchema, readCancelledByNode } from './schemas/run-terminal-reason';
+import { readRunStopReason } from './schemas/run-metadata';
+import {
+  cancelledByNodeSchema,
+  readCancelledByNode,
+  runStopReasonSchema,
+} from './schemas/run-terminal-reason';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { registeredProjectSchema } from './schemas/registered-project';
 import { parseRunUsage } from './schemas/run-usage';
@@ -48,9 +53,16 @@ export const runFieldsSchema = z.object({
   completedAt: z.string().datetime().nullable(),
   /** The run's own `cancel:` node that ended it, and its reason; null for every other run. */
   cancelledByNode: cancelledByNodeSchema.nullable(),
+  /**
+   * Why the run stopped, as its owning process recorded it; `signal` when a signal stopped it.
+   * Absent when none was recorded. A failed run that was abandoned later can keep it, so read it
+   * with `status`.
+   */
+  stopReason: runStopReasonSchema.pick({ reason: true, signal: true }).optional(),
 });
 
 export function runFields(run: WorkflowRun): z.infer<typeof runFieldsSchema> {
+  const stop = readRunStopReason(run.metadata);
   return {
     id: run.id,
     workflow: run.workflow_name,
@@ -60,5 +72,13 @@ export function runFields(run: WorkflowRun): z.infer<typeof runFieldsSchema> {
     startedAt: run.started_at.toISOString(),
     completedAt: run.completed_at?.toISOString() ?? null,
     cancelledByNode: readCancelledByNode(run.metadata) ?? null,
+    ...(stop === undefined
+      ? {}
+      : {
+          stopReason: {
+            reason: stop.reason,
+            ...(stop.signal === undefined ? {} : { signal: stop.signal }),
+          },
+        }),
   };
 }

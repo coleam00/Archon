@@ -2853,6 +2853,10 @@ declare module 'archon:script' {
         readonly nodeId: string;
         readonly reason: string;
       } | null;
+      readonly stopReason?: {
+        readonly reason: 'no_nodes_completed' | 'node_error' | 'unhandled_error' | 'evidence_missing' | 'budget_refused' | 'source_unavailable' | 'not_finalized' | 'process_terminated' | 'launch_failed' | 'run_not_created' | 'outcome_unknown' | 'checkout_off_branch';
+        readonly signal?: 'SIGINT' | 'SIGTERM';
+      };
       readonly observes: boolean;
       readonly cause: {
         readonly kind: 'run_ended';
@@ -4803,6 +4807,10 @@ declare module 'archon:script' {
           readonly nodeId: string;
           readonly reason: string;
         } | null;
+        readonly stopReason?: {
+          readonly reason: 'no_nodes_completed' | 'node_error' | 'unhandled_error' | 'evidence_missing' | 'budget_refused' | 'source_unavailable' | 'not_finalized' | 'process_terminated' | 'launch_failed' | 'run_not_created' | 'outcome_unknown' | 'checkout_off_branch';
+          readonly signal?: 'SIGINT' | 'SIGTERM';
+        };
         readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
@@ -6674,6 +6682,10 @@ declare module 'archon:script' {
       readonly nodeId: string;
       readonly reason: string;
     } | null;
+    readonly stopReason?: {
+      readonly reason: 'no_nodes_completed' | 'node_error' | 'unhandled_error' | 'evidence_missing' | 'budget_refused' | 'source_unavailable' | 'not_finalized' | 'process_terminated' | 'launch_failed' | 'run_not_created' | 'outcome_unknown' | 'checkout_off_branch';
+      readonly signal?: 'SIGINT' | 'SIGTERM';
+    };
     readonly result: {
       readonly kind: 'result';
       readonly value: unknown;

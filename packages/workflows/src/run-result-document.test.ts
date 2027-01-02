@@ -54,3 +54,12 @@ test('a run ended by its own cancel node names the node and its reason; a cancel
   const cancelled = { ...run, status: 'cancelled' as const, completed_at: new Date() };
   expect(runResultOf(cancelled, []).cancelledByNode).toBeNull();
 });
+
+test('a run a signal stopped names why it stopped; a run with no recorded reason has no such field', () => {
+  const stopReason = { reason: 'process_terminated', signal: 'SIGINT' } as const;
+  const failed = { ...run, status: 'failed' as const, completed_at: new Date() };
+  expect(runResultOf({ ...failed, metadata: { stop_reason: stopReason } }, []).stopReason).toEqual(
+    stopReason
+  );
+  expect(runResultOf(failed, [])).not.toHaveProperty('stopReason');
+});

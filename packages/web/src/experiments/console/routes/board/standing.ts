@@ -4,7 +4,8 @@
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
 import { itemStartWait, pendingStep, type StartWait } from '../../lib/start-wait';
-import { CANNOT_CONTINUE_LABEL } from '../../primitives/run';
+import { runStatusLabel, statusLabel } from '../../lib/run-status';
+import { CANNOT_CONTINUE_LABEL, itemRunState } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -55,6 +56,17 @@ export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
 /** The run the engine says the item stands at. */
 export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefined {
   return read.runs.find(run => run.id === read.standing.runId);
+}
+
+/** What the console calls the state of an item's run (`runStatusLabel`). */
+export const runLabel = (run: ItemRead['runs'][number]): string =>
+  runStatusLabel(itemRunState(run));
+
+/** That label when it says more than the run's stored status, for a line with its own words for a plain one. */
+export function specificRunLabel(run: ItemRead['runs'][number] | undefined): string | undefined {
+  if (run === undefined) return undefined;
+  const label = runLabel(run);
+  return label === statusLabel[run.status] ? undefined : label;
 }
 
 /**
@@ -161,7 +173,8 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop, a refused start, a
+ * is a phrase of its own, so it sits in parentheses mid-sentence. A run whose state has a label of
+ * its own (`specificRunLabel`) is named by it after a colon. Why a stop, a refused start, a
  * lost owner or a run nothing continues needs someone is the engine's own words for it (the
  * question's `cause`). A stop's summary is a sentence of its own after them.
  */
@@ -172,7 +185,7 @@ export function decisionReason(
 ): string {
   const run = standingRun(read);
   const stage = run === undefined ? 'A run' : stageOf(run);
-  if (read.standing.state === 'failed') return `${stage} failed`;
+  if (read.standing.state === 'failed') return stateWords(stage, run, 'failed');
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
   const [cannotContinue] = read.questions.flatMap(question =>
@@ -203,17 +216,24 @@ export function decisionReason(
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }
   // The words are keyed on the run that stopped, which the question names.
-  const stopped = read.runs.find(entry => entry.id === stop.stoppedIn.runId) ?? {
-    workflow: stop.stoppedIn.workflow,
-    pack: null,
-  };
+  const stopped = read.runs.find(entry => entry.id === stop.stoppedIn.runId);
   const subject =
     stop.cancelled === true
-      ? `${stage} was cancelled`
-      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`;
+      ? stateWords(stage, stopped, 'was cancelled')
+      : `${stage} ended ${how(stopped ?? { workflow: stop.stoppedIn.workflow, pack: null }, stop.stoppedIn.outcome)}`;
   const what =
     stop.cause === undefined ? `${subject} and nothing followed` : `${subject}, but ${stop.cause}`;
   return stop.summary === null ? what : `${what}${what.endsWith('.') ? '' : '.'} ${stop.summary}`;
+}
+
+/** The run's stage with its state's own label, or with `plain` when it has none. */
+function stateWords(
+  stage: string,
+  run: ItemRead['runs'][number] | undefined,
+  plain: string
+): string {
+  const label = specificRunLabel(run);
+  return label === undefined ? `${stage} ${plain}` : `${stage}: ${label}`;
 }
 
 /**
