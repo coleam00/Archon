@@ -3136,6 +3136,13 @@ declare module 'archon:script' {
           };
           readonly retryable?: boolean;
         }>;
+        readonly waitClosed?: {
+          readonly event: string;
+          readonly about: string | {
+            readonly branch: string;
+          };
+          readonly reason: string;
+        };
       };
     }>;
     readonly queued: ReadonlyArray<{
@@ -3755,6 +3762,13 @@ declare module 'archon:script' {
         readonly reason: string;
         readonly fix: string;
       }>;
+      readonly waitClosed?: {
+        readonly event: string;
+        readonly about: string | {
+          readonly branch: string;
+        };
+        readonly reason: string;
+      };
       readonly refusedStarts?: ReadonlyArray<{
         readonly startId: string | null;
         readonly receiptId: string;
@@ -5054,6 +5068,13 @@ declare module 'archon:script' {
             };
             readonly retryable?: boolean;
           }>;
+          readonly waitClosed?: {
+            readonly event: string;
+            readonly about: string | {
+              readonly branch: string;
+            };
+            readonly reason: string;
+          };
         };
       }>;
       readonly queued: ReadonlyArray<{
@@ -5673,6 +5694,13 @@ declare module 'archon:script' {
           readonly reason: string;
           readonly fix: string;
         }>;
+        readonly waitClosed?: {
+          readonly event: string;
+          readonly about: string | {
+            readonly branch: string;
+          };
+          readonly reason: string;
+        };
         readonly refusedStarts?: ReadonlyArray<{
           readonly startId: string | null;
           readonly receiptId: string;

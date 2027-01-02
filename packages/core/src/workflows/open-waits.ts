@@ -13,7 +13,7 @@ export type ItemWaitObserverStore = Pick<
   IWorkflowStore,
   'listOpenItemWaits' | 'recordItemWaitReason' | 'getItem' | 'getWorkflowRun' | 'getCodebase'
 > &
-  Partial<Pick<IWorkflowStore, 'closeWaitCannotMeet'>>;
+  Partial<Pick<IWorkflowStore, 'closeWaitCannotMeet' | 'getStartReceipt'>>;
 
 /** An open wait with the store's id of it, which the plugin contract does not carry. */
 export interface OpenWait {
@@ -22,6 +22,8 @@ export interface OpenWait {
   deadlineAt: string;
   /** The reason stored when the pass began. */
   cannotEndReason: string | null;
+  /** The project codebase id of the run that left the wait, when known. */
+  codebaseId?: string | null;
 }
 
 /**
@@ -32,20 +34,27 @@ export interface OpenWait {
 export async function readOpenWaits(
   store: ItemWaitObserverStore
 ): Promise<{ open: OpenWait[]; repos: ObservedRepos }> {
-  const codebases = new Map<string, Promise<{ remote: string | null; cwd: string } | null>>();
+  const codebases = new Map<
+    string,
+    Promise<{ id: string; remote: string | null; cwd: string } | null>
+  >();
   const codebaseOf = async (
     runId: string
-  ): Promise<{ remote: string | null; cwd: string } | null> => {
+  ): Promise<{ id: string; remote: string | null; cwd: string } | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run?.codebase_id == null) return null;
     const { codebase_id: codebaseId } = run;
     const codebase =
       codebases.get(codebaseId) ??
-      store
-        .getCodebase(codebaseId)
-        .then(found =>
-          found === null ? null : { remote: found.repository_url ?? null, cwd: found.default_cwd }
-        );
+      store.getCodebase(codebaseId).then(found =>
+        found === null
+          ? null
+          : {
+              id: codebaseId,
+              remote: found.repository_url ?? null,
+              cwd: found.default_cwd,
+            }
+      );
     codebases.set(codebaseId, codebase);
     return codebase;
   };
@@ -75,7 +84,13 @@ export async function readOpenWaits(
       remote: codebase?.remote ?? null,
     };
     const { id, deadlineAt, cannotEndReason } = wait;
-    open.push({ id, wait: observed, deadlineAt, cannotEndReason });
+    open.push({
+      id,
+      wait: observed,
+      deadlineAt,
+      cannotEndReason,
+      codebaseId: codebase?.id ?? null,
+    });
   }
   return { open, repos: observedRepos(checkouts) };
 }
