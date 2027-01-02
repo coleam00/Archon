@@ -1,7 +1,6 @@
 import { resolveBashPath } from '@archon/git';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { bashInvocation } from '../bash-invocation';
-import { checkLoopCompletion } from '../dag/loop-completion';
 import { type LoopBodyScope } from '../dag/loop-scope';
 import { inputEnvVars, type RequiredOutputRefContext } from '../dag/references';
 import { settleUntilBash } from '../dag/until-bash';
@@ -9,7 +8,7 @@ import { readComposedMeta } from '../compiled-command';
 import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { substituteTemplate, templateToken } from '../output-ref';
 import { formatSubprocessFailure } from '../executor-shared';
-import { type LoopNode, type LoopGroupNode, type NodeOutput } from '../schemas';
+import type { LoopGroupNode, NodeOutput } from '../schemas';
 import { configCredentialValues } from '../config-credentials';
 import {
   execOwnedProcessGroup,
@@ -52,48 +51,29 @@ export interface SimulatedRound {
 }
 
 /**
- * Whether the round finished its loop, decided by the run's {@link checkLoopCompletion}. Only
- * how `until_bash` runs is the dry run's own: assumed to pass, or executed on the host.
+ * Whether the round finished its loop: `until_bash` is assumed to pass, or executed on the
+ * host when the dry run executes code.
  */
 export async function evaluateLoopCompletion(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   round: SimulatedRound,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
 ): Promise<SimulatedCompletion> {
-  const control = node.kind === 'loop' ? node.loop : node.loop_group;
-  const { output } = round;
-  let check: LoopCheck | undefined;
-  const completion = await checkLoopCompletion<never>(control, {
-    payload: 'structuredOutput' in output ? output.structuredOutput : undefined,
-    runUntilBash: async script => {
-      if (!ctx.execCode) return true;
-      check = await runProbe(node, script, round, outputs, ctx);
-      return check === undefined;
-    },
-  });
-  if (completion.kind === 'failed') return completion.failure;
-  const channel = completion.checks.find(({ completed }) => completed)?.channel;
-  if (channel === undefined) return { kind: 'incomplete', check };
-  if (channel === 'until_bash') return { kind: ctx.execCode ? 'bash' : 'assumed' };
-  // Operational, like a probe that cannot run: no authored expectation may count a
-  // missing verdict as the failure it exercised.
-  if (ctx.execCode && control.until_bash !== undefined && ctx.generatedOutputs.has(output))
-    throw new DryRunProbeOperationalError(
-      `Node '${node.id}' completion requires an authored or executed output, not a generated placeholder`
-    );
-  return { kind: 'field' };
+  if (!ctx.execCode) return { kind: 'assumed' };
+  const check = await runProbe(node, round, outputs, ctx);
+  return check === undefined ? { kind: 'bash' } : { kind: 'incomplete', check };
 }
 
 /** Executes the check; returns how it exited when it did not complete the loop. */
 async function runProbe(
-  node: LoopNode | LoopGroupNode,
-  script: string,
+  node: LoopGroupNode,
   round: SimulatedRound,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
 ): Promise<LoopCheck | undefined> {
   const { output, previous, loopBodyScopes = ctx.loopBodyScopes } = round;
+  const script = node.loop_group.until_bash;
   let credentialValues = configCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(node, { ...bindingShellContext(ctx, outputs), loopBodyScopes });
@@ -111,13 +91,13 @@ async function runProbe(
       inputEnv,
       {
         nodeId: node.id,
-        source: { text: script, label: `${node.kind}.until_bash`, runtime: 'sh' },
+        source: { text: script, label: 'loop.until_bash', runtime: 'sh' },
       },
       { ...listings, loopPrevOutput: previousText },
       execution
     );
     credentialValues = preparedCredentials;
-    const code = resolveText(script, ctx, outputs, 'shell', previousText, ctx.inputs, {
+    const code = resolveText(script, ctx, outputs, 'shell', ctx.inputs, {
       listings,
       requiredContext,
       loopBodyScopes,
@@ -135,7 +115,7 @@ async function runProbe(
         throw new Error(outcome.message);
       case 'not_completed': {
         const { rejection } = outcome;
-        const label = `Node '${node.id}' ${node.kind}.until_bash`;
+        const label = `Node '${node.id}' loop.until_bash`;
         return {
           exitCode: rejection.code,
           diagnostic: formatSubprocessFailure(rejection, label, bashPath).userMessage,
@@ -154,7 +134,7 @@ async function runProbe(
 }
 
 async function prepareProbeData(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
@@ -164,7 +144,7 @@ async function prepareProbeData(
 ) {
   const requiredContext: RequiredOutputRefContext = {
     consumerId: node.id,
-    field: node.kind === 'loop' ? 'loop.until_bash' : 'loop_group.until_bash',
+    field: 'loop.until_bash',
   };
   assertProbeOutputs(node, code, hydrated, outputs, loopBodyScopes, previous, ctx, requiredContext);
   // Shell and child-process environment reads are independent of template spelling, so a
@@ -181,7 +161,7 @@ async function prepareProbeData(
  * loop node taking the probe is running, at the enclosing loop frames the simulation holds.
  */
 function probeExecution(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   ctx: DryRunContext
 ): ReturnType<typeof executionMetadata> {
   return executionMetadata(
@@ -200,7 +180,7 @@ function probeExecution(
 }
 
 function assertProbeOutputs(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   code: string,
   hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
@@ -228,7 +208,7 @@ function assertProbeOutputs(
 
 /** @throws the check's masked rejection, or an error without an exit code when nothing may follow it. */
 async function spawnProbe(
-  node: LoopNode | LoopGroupNode,
+  node: LoopGroupNode,
   command: string,
   invocation: ReturnType<typeof bashInvocation>,
   ctx: DryRunContext,

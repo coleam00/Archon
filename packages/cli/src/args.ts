@@ -152,9 +152,13 @@ const commandArgOptions = {
   owner: { type: 'string' },
   // `trigger check --require-bindings`: fail when no `on` binding is registered.
   'require-bindings': { type: 'boolean' },
+  // `trigger set --at <times> --days <days> --time-zone <zone>`: when a clock rule starts.
+  at: { type: 'string' },
+  days: { type: 'string' },
+  'time-zone': { type: 'string' },
   // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
   // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
-  // `--config` and `--workflow-source`, declared above.
+  // `--config`, `--workflow-source` and `--time-zone`, declared above.
   repo: { type: 'string' },
   'run-as': { type: 'string' },
   only: { type: 'string' },

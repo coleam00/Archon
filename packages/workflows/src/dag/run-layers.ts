@@ -18,6 +18,7 @@ import {
   isNodeContextResume,
   startsSequentialSession,
 } from '../schemas';
+import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { RunBudgetRefusedError } from '../run-budget';
@@ -41,6 +42,7 @@ import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './re
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
+import { assertIncludeSettings } from './include-settings';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
 import { nodePackDir } from '../pack-dir';
@@ -96,7 +98,7 @@ async function runLayer(
   // Build a thunk per node so the layer can run either concurrently or strictly
   // sequentially within an admission phase. The `mutates_checkout: false` assertion snapshots before and
   // asserts after a node's own execution, so when a guarded node shares the layer
-  // with any node that isn't checkout-guarded (including loop/loop_group/workflow
+  // with any node that isn't checkout-guarded (including loop/workflow
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would fail the guarded node: such a mixed layer runs
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in
@@ -279,6 +281,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
+  assertIncludeSettings(node, ctx, () => checksSettings(ctx.workflowRun));
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {

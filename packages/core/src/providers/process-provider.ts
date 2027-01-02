@@ -1,6 +1,8 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { Readable, Writable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
+import { runJobEscapeEnv } from '@archon/paths/run-job-broker';
 import { createLogger, isPathInside } from '@archon/paths';
 import { validateCommand } from '@archon/paths/plugin-process';
 import { readOwnProcesses } from '@archon/paths/process-table';
@@ -9,7 +11,7 @@ import {
   MIN_PROCESS_SECRET_LENGTH,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
-import { AGENT_HOME_ENV_KEYS } from '@archon/paths/archon-paths';
+import { agentHomeHandoff } from '@archon/paths/archon-paths';
 import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 import {
   buildProviderSubprocessEnv,
@@ -79,17 +81,17 @@ function protocolFailure(
 }
 
 /**
- * The processes of a stopped provider call that still run. On Windows the host's job names them.
- * Elsewhere a completed stop left nothing in the host's group, so only what a shell moved out of
- * it remains: it carries the call's node execution in its environment. Where the system hides the
- * environment, a process counts that started after the call and works in its folder. Nothing here
- * ends one: an inherited variable does not say whose process it is.
+ * The processes of a stopped provider call that still run. On Windows the host's job names them,
+ * none after a completed stop. Elsewhere such a stop left nothing in the host's group, so only
+ * what a shell moved out of it remains: it carries the call's node execution in its environment.
+ * Where the system hides the environment, a process counts that started after the call and works
+ * in its folder. Nothing here ends one: an inherited variable does not say whose process it is.
  */
 async function leftoverPids(
   tree: OwnedTree,
   call: { cwd: string; nodeExecution: string | undefined; startedAt: number }
 ): Promise<number[]> {
-  if (process.platform === 'win32') return tree.members();
+  if (process.platform === 'win32') return (await tree.members()).map(({ pid }) => pid);
   return readOwnProcesses()
     .filter(({ env, startedAt, cwd }) => {
       if (Object.keys(env).length > 0)
@@ -104,17 +106,15 @@ async function leftoverPids(
     .map(({ pid }) => pid);
 }
 
-function requirePipes({ stdin, stdout, stderr }: OwnedTree['child']) {
-  if (!stdin || !stdout || !stderr) throw new Error('provider process has no stdio pipes');
-  return { stdin, stdout, stderr };
-}
-
 function startProcess(
   descriptor: ProviderPluginDescriptor,
   argv: readonly [string, ...string[]],
   origin: ProcessProviderOrigin,
   exitGraceMs: number,
-  options: Pick<SendQueryOptions, 'env' | 'execContext' | 'protectedEnvKeys'>,
+  options: Pick<SendQueryOptions, 'env' | 'execContext' | 'protectedEnvKeys'> & {
+    /** Set for the host process alone, over what it inherits. */
+    hostEnv?: Readonly<Record<string, string>>;
+  },
   signal?: AbortSignal
 ): {
   connect(): Promise<ConnectedProvider>;
@@ -139,7 +139,9 @@ function startProcess(
   // in a node's subprocess (`hostSubprocessEnv` in `@archon/workflows`).
   const requestEnv =
     options.execContext?.kind === 'container' ? agentHomeHandoff(options.env) : options.env;
-  const env = buildProviderSubprocessEnv({ env: { [GIT_CREDENTIAL_ENV_KEY]: '', ...requestEnv } });
+  const env = buildProviderSubprocessEnv({
+    env: { [GIT_CREDENTIAL_ENV_KEY]: '', ...requestEnv, ...options.hostEnv },
+  });
   const secrets = [
     ...collectCredentialValues(env, options.protectedEnvKeys),
     ...collectCredentialValues(
@@ -153,14 +155,14 @@ function startProcess(
   const redact = (text: string): string => redactCredentialValues(text, secrets);
   const providerLog = createLogger(`provider.${descriptor.id}`);
   const startedAt = Date.now();
-  // The host starts nothing before its first request, so its job holds all it starts.
+  // The host starts nothing before its first request, so its job holds, and ends, all it starts.
   const tree = spawnOwnedTree(argv[0], argv.slice(1), {
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsJob: true,
   });
   const { child } = tree;
-  const { stdin, stdout, stderr } = requirePipes(child);
+  const { stdin, stdout, stderr } = child;
   let stderrBytes = 0;
   let exited = false;
   let spawnError: Error | undefined;
@@ -195,7 +197,7 @@ function startProcess(
   const kill = (): Promise<void> => {
     killing ??= (async (): Promise<void> => {
       try {
-        // Resolves false for a host that never started, and on Windows for one that exited.
+        // Resolves false for a host that never started.
         await tree.stop();
       } finally {
         stdin.destroy();
@@ -213,6 +215,9 @@ function startProcess(
         error: redact(error instanceof Error ? error.message : String(error)),
       },
       'provider.plugin.termination_failed'
+    );
+    tellOperator(
+      `The process of provider ${descriptor.id} could not be stopped and may still run: ${redact(error instanceof Error ? error.message : String(error))}`
     );
   };
   const forceStop = (): void => {
@@ -391,13 +396,15 @@ export class ProcessAgentProvider implements IAgentProvider {
     resumeSessionId?: string,
     options: SendQueryOptions = {}
   ): AsyncGenerator<ProviderChunk> {
+    // The agent's job ends all in it with the turn; a run the agent starts must not be in it.
+    const hostEnv = await runJobEscapeEnv();
     if (options.abortSignal?.aborted) return;
     const process = startProcess(
       this.descriptor,
       this.argv,
       this.origin,
       this.exitGraceMs,
-      options,
+      { ...options, hostEnv },
       options.abortSignal
     );
     options.onProcesses?.(process.observe(cwd));
@@ -506,11 +513,4 @@ export class ProcessAgentProvider implements IAgentProvider {
       await process.dispose(true);
     }
   }
-}
-
-/** The agent home handoff keys `env` carries, and nothing else from it. */
-function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
-  return Object.fromEntries(
-    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
-  );
 }

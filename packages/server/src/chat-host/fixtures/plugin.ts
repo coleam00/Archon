@@ -52,9 +52,9 @@ await serveChat({
       setInterval(() => undefined, 1000);
     }
     if (mode === 'leaves-descendant') {
-      // The plugin still exits when its stdin ends; the child outlives it.
+      // The plugin still exits when its stdin ends; the child outlives it and holds its output.
       const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-        stdio: 'ignore',
+        stdio: ['ignore', 'inherit', 'inherit'],
       });
       child.unref();
       appendFileSync(file, `child:${String(child.pid)}\n`);

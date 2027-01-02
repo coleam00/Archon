@@ -857,6 +857,7 @@ describe('subtasks and settling', () => {
 
   test('an engine turn message reaches the live session at its next step, and the turn settles', async () => {
     const turnMessages = createTurnMessageQueue();
+    let outcome: unknown;
     const received: unknown[] = [];
     mockQuery.mockImplementation(async function* ({ prompt }) {
       if (typeof prompt === 'string') throw new Error('Expected streaming input');
@@ -869,8 +870,16 @@ describe('subtasks and settling', () => {
       };
       yield { type: 'result', subtype: 'success', session_id: 's', result: 'waiting' };
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
-      turnMessages.push('engine check-in');
+      const pushed = turnMessages.push('engine check-in');
+      void pushed?.then(settled => {
+        outcome = settled;
+      });
       received.push((await input.next()).value);
+      // The CLI has the message only once the SDK asks for the next one.
+      await Bun.sleep(0);
+      expect(outcome).toBeUndefined();
+      void input.next();
+      await pushed;
       yield { type: 'system', subtype: 'session_state_changed', state: 'running' };
       yield { type: 'system', subtype: 'background_tasks_changed', tasks: [] };
       yield {
@@ -883,6 +892,7 @@ describe('subtasks and settling', () => {
       yield { type: 'system', subtype: 'session_state_changed', state: 'idle' };
     });
     const chunks = await chunksOf('test', '/workspace', undefined, { turnMessages });
+    expect(outcome).toEqual({ outcome: 'delivered' });
     expect(received).toEqual([
       expect.objectContaining({ message: { role: 'user', content: 'test' } }),
       {
@@ -2901,7 +2911,8 @@ describe('workflow node capabilities', () => {
   });
 });
 
-describe('workflow-node plugin scope', () => {
+describe('inline settings', () => {
+  const homeHandoff = { ARCHON_HOME: '', ARCHON_INSTALL_HOME: '/install', ARCHON_DOCKER: 'false' };
   const builtinInit = {
     type: 'system',
     subtype: 'init',
@@ -2935,19 +2946,20 @@ describe('workflow-node plugin scope', () => {
     expect(options.settings).toEqual({
       enabledPlugins: { 'posthog@official': false, 'prp-core@prp': false },
       syncClaudeAiPlugins: false,
+      env: {},
     });
     expect(options.settingSources).toEqual(['project', 'user', 'local']);
     expect(options.strictMcpConfig).toBe(true);
   });
 
-  test('delivered auth disables key helpers while retaining capability settings', async () => {
+  test('delivered auth and the home handoff are added to the capability settings', async () => {
     pluginInventorySpy.mockResolvedValue({ installed: ['posthog@official'], managed: [] });
     sdkYields(builtinInit, { type: 'result', session_id: 'sid' });
 
     await nodeChunks(
       { nodeId: 'title' },
       {
-        env: { CLAUDE_CODE_OAUTH_TOKEN: 'user-token' },
+        env: { CLAUDE_CODE_OAUTH_TOKEN: 'user-token', ...homeHandoff },
         protectedEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
         userCredentialEnvKeys: ['CLAUDE_CODE_OAUTH_TOKEN'],
       }
@@ -2956,6 +2968,7 @@ describe('workflow-node plugin scope', () => {
     const options = sdkOptions();
     expect(options.settings).toMatchObject({
       apiKeyHelper: '',
+      env: homeHandoff,
       enabledPlugins: { 'posthog@official': false },
     });
     expect(options.settingSources).toEqual(['project', 'user', 'local']);
@@ -2976,6 +2989,7 @@ describe('workflow-node plugin scope', () => {
     expect(sdkOptions().settings).toEqual({
       enabledPlugins: { 'posthog@official': true, 'prp-core@prp': false },
       syncClaudeAiPlugins: false,
+      env: {},
     });
     expect(chunks.find(c => c.type === 'result')?.isError).toBeUndefined();
   });
@@ -3042,6 +3056,14 @@ describe('workflow-node plugin scope', () => {
     expect(chunks.find(c => c.type === 'result')?.failure).toBeUndefined();
   });
 
+  test("a chat turn's settings pin the home handoff and no other request variable", async () => {
+    sdkYields({ type: 'result', session_id: 'sid' });
+
+    await chunksOf('chat', tmpdir(), undefined, { env: { ...homeHandoff, OTHER: 'kept' } });
+
+    expect(sdkOptions().settings).toEqual({ env: homeHandoff });
+  });
+
   test('direct chat reads no inventory and sets no plugin settings', async () => {
     sdkYields({ type: 'result', session_id: 'sid' });
 
@@ -3049,8 +3071,8 @@ describe('workflow-node plugin scope', () => {
     await nodeChunks({ allowed_tools: ['Read'] });
 
     expect(pluginInventorySpy).not.toHaveBeenCalled();
-    expect(sdkOptions(0).settings).toBeUndefined();
-    expect(sdkOptions(1).settings).toBeUndefined();
+    expect(sdkOptions(0).settings).not.toHaveProperty('enabledPlugins');
+    expect(sdkOptions(1).settings).not.toHaveProperty('enabledPlugins');
   });
 
   test('a resumed node gets the same plugin scope as a fresh one', async () => {

@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, expect, it, spyOn } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -159,6 +159,17 @@ const CASES: Readonly<Record<string, () => Case[]>> = {
   'start inspect': () => [{ argv: ['start', 'inspect', receiptId] }],
   'trigger drain': () => [{ argv: ['trigger', 'drain', '--host', 'host'] }],
   'trigger remove': () => [{ argv: ['trigger', 'remove', 'nightly'] }],
+  'trigger set': () => {
+    const nightly = JSON.parse(readFileSync(TRIGGER, 'utf8')) as { binding: object };
+    const clock = { at: '08:00', days: 'daily', timeZone: 'UTC' };
+    file('home/triggers/evening.json', {
+      ...nightly,
+      sourceInstanceId: 'evening',
+      binding: { ...nightly.binding, bindingId: 'evening' },
+      clock,
+    });
+    return [{ argv: ['trigger', 'set', 'evening', '--at', '18:00'] }];
+  },
   'trigger whoami': () => [{ argv: ['trigger', 'whoami'] }],
 };
 

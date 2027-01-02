@@ -1,5 +1,5 @@
 import type { DagNode } from '../schemas';
-import { isAgentNode, isLoopGroupNode, isLoopNode, isNodeContextResume } from '../schemas';
+import { isAgentNode, isLoopGroupNode, isNodeContextResume } from '../schemas';
 import {
   OUTPUT_REF_SOURCE,
   LOOP_PREV_OUTPUT_REF_SOURCE,
@@ -53,10 +53,7 @@ export function applyLoopPrevOutputRefRename(text: string, rename: (id: string) 
  * shadow the enclosing list's, matching the order the inline rewrite runs in.
  */
 export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutputAliases): void {
-  if (
-    (isAgentNode(node) && node.source.kind === 'command') ||
-    (isLoopNode(node) && node.loop.command !== undefined)
-  ) {
+  if (isAgentNode(node) && node.source.kind === 'command') {
     setIncludeOutputAliases(node, { ...aliases, ...readIncludeOutputAliases(node) });
   }
   if (isLoopGroupNode(node)) {
@@ -76,17 +73,16 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
  *   - `when:` — the references `parseWhenExpression` reads (`$id.output[.field]`, the
  *     shorthand `$id.field`, `$LOOP_PREV.<id>.output`) → `renameWhenNodeRefs`. A quoted
  *     right-hand side is a literal and is never rewritten.
- *   - Prompt text (prompt / loop.prompt / approval fields) — canonical `.output` refs are
+ *   - Prompt text (prompt) — canonical `.output` refs are
  *     live everywhere, including Markdown code spans, because runtime substitution is
  *     syntax-agnostic.
  *   - Code/expression (bash / script / wait.until / wait.event / wait.attention /
- *     loop.until_bash / loop_group.until_bash / cancel / workflow.input / workflow.fan_out.items) — canonical
+ *     loop.until_bash / cancel / workflow.input / workflow.fan_out.items) — canonical
  *     `.output` refs are LIVE (never documentation) → rewritten verbatim.
  *
  * Public runtime node-ref surfaces stay aligned across this rewrite, the loader's
  * validateDagStructure scan, and the substituteNodeOutputRefs call sites in
- * dag-executor.ts. Included loop-command bodies are validated separately during command
- * materialization, then their compiled prompts pass through this rewrite.
+ * dag-executor.ts.
  *
  * applyInputsMacro walks the same field set (#2476).
  */

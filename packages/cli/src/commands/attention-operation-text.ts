@@ -12,6 +12,7 @@ import type {
 } from '@archon/core/operations/attention-operations';
 import type { attentionClaimOperationEntries } from '@archon/core/operations/attention-claim-operations';
 import { NOTHING_STARTED } from '@archon/core/operations/attention-items';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { existsSync } from 'node:fs';
 import {
@@ -174,7 +175,7 @@ async function describeStarts(
   );
   // Each refused binding, at the hand-off (an unmatched receipt) or in preparation, offered a
   // retry when it recorded its start (`retryable`). A start a fault stopped is prepared again by
-  // its host's next drain, so it is not here.
+  // a drain of its host, so it is not here.
   const notStarted = starts.flatMap(
     (
       start
@@ -236,8 +237,8 @@ async function describeStarts(
         `\n\u26a0\ufe0f The next stage was not started: ${reason}. ${inspectStartCommand(start)} shows it${retryable ? `; ${retryLine(start, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as ${getItemCommand(result.item)} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
     ...stopped.map(
-      ({ error, ...start }) =>
-        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. Its host's next drain prepares it again (${inspectStartCommand(start)}).`
+      ({ error, retry, ...start }) =>
+        `\n\u26a0\ufe0f A bound stage did not begin: ${error ?? ''}. ${retry === null ? "Its host's next drain prepares it again" : `It is ${preparationRetryText(retry)}`} (${inspectStartCommand(start)}).`
     ),
     ...unread.map(
       ({ receiptId, unread: error }) =>

@@ -2,13 +2,12 @@
  * The owned event sources (`event-set.ts`) and the two ways their events reach the engine. A
  * source that declares `observe` is read, over the open item waits and the labels and issues
  * its bindings start on (`createItemWaitObserver`). A webhook
- * delivery (`receive`) rings a bell for the reads it says are due, which the observer then
- * makes at once, and starts by itself only the bindings no read serves. Both admit through the
- * same `admit`, so each event is recorded, deduplicated and matched against the waits alike.
+ * delivery (`source-deliveries.ts`) rings a bell for the reads it says are due, which the observer
+ * then makes at once, and starts by itself only the bindings no read serves. Both admit through
+ * `admitSourceAcceptance`, so each event is recorded, deduplicated and matched against the waits alike.
  * Loaded by the server and by `archon workflow wake`, which is why it lives here and not in
  * the server.
  */
-import { randomUUID } from 'node:crypto';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { createLogger } from '@archon/paths';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
@@ -16,18 +15,13 @@ import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
 import { causeChain } from './config-problems';
 import type { EventSet, LoadedSource } from './event-set';
-import { redeliverMappingRefusals } from './retry-start';
-import {
-  admitSourceAcceptance,
-  type SourceAdmission,
-  type SourceAdmissionStore,
-} from './source-admission';
+import { admitSourceAcceptance, type SourceAdmissionStore } from './source-admission';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
+import { type SourceDeliveries, sourceDeliveries } from './source-deliveries';
 import { labelSeenMarker, seenMarkerAcceptance, deliveryReceiptId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
-  type KeptSourceMessage,
   ObservationMetNoWaitError,
   type ObservedItemWait,
   type PinnedReadOf,
@@ -35,8 +29,6 @@ import {
   type SourceObservation,
   sourceObservationSchema,
   type UnservedBinding,
-  type WebhookSourceRequest,
-  webhookSourceResultSchema,
 } from '@archon/workflows/webhook-source-plugin';
 import type { SourceBell, SourceBellStore } from './doorbell';
 import { createEventReads } from './event-reads';
@@ -51,8 +43,6 @@ import {
   readOpenWaits,
 } from './open-waits';
 import { createWaitReasons } from './wait-reasons';
-
-export type WebhookSourceOutcome = 'accepted' | 'malformed' | 'unauthenticated' | 'conflict';
 
 export type { BundledSourcePlugins } from './load-source-plugin';
 export type { ItemWaitObserverStore, UnservedBinding };
@@ -80,11 +70,10 @@ export interface SourceObservationAdmitted {
   failures: ObserveFailure[];
 }
 
-export interface WebhookSourcePluginHost {
+export interface WebhookSourcePluginHost extends SourceDeliveries {
   /** The set this host runs, refreshed before each observation pass. */
   readonly events: EventSet;
   hasSource(sourceInstanceId: string): boolean;
-  receive(sourceInstanceId: string, request: WebhookSourceRequest): Promise<WebhookSourceOutcome>;
   /** The sources that observe now; a pass keeps the ones it began with. */
   readonly observing: readonly ObservingSource[];
   /** The bells rung lately for the observing sources whose deliveries ring them. */
@@ -115,67 +104,18 @@ export function createWebhookSourceHost(
 
   const observing = (): ObservingSource[] => events.current.sources.filter(observes);
 
-  const admit = (
-    sourceInstanceId: string,
-    acceptance: SourceReceiptAcceptance,
-    keep?: KeptSourceMessage
-  ): Promise<SourceAdmission> =>
-    admitSourceAcceptance(dependencies, sourceInstanceId, acceptance, keep);
-
   return {
     events,
     hasSource: sourceInstanceId =>
       events.current.sources.some(source => source.sourceInstanceId === sourceInstanceId),
+    ...sourceDeliveries(
+      events,
+      (sourceInstanceId, acceptance, keep) =>
+        admitSourceAcceptance(dependencies, sourceInstanceId, acceptance, 'record', keep),
+      dependencies
+    ),
     get observing() {
       return observing();
-    },
-    async receive(sourceInstanceId, request): Promise<WebhookSourceOutcome> {
-      // The delivery is handled by the set it arrived on, whatever a refresh does meanwhile.
-      const plugin = events.current.sources.find(
-        source => source.sourceInstanceId === sourceInstanceId
-      )?.plugin;
-      if (!plugin) throw new Error(`Unknown webhook source instance '${sourceInstanceId}'`);
-      let result;
-      try {
-        result = webhookSourceResultSchema.parse(await plugin.receive(request));
-      } catch (error) {
-        log.error(
-          { err: error as Error, sourceInstanceId, stage: 'normalize' },
-          'webhook_source_failed'
-        );
-        throw new Error(`Webhook source '${sourceInstanceId}' failed to normalize a receipt`, {
-          cause: error,
-        });
-      }
-      if (result.status === 'rejected') {
-        log.warn(
-          {
-            sourceInstanceId,
-            stage: 'authenticate',
-            reason: result.reason,
-            attemptId: randomUUID(),
-          },
-          'webhook_source_rejected'
-        );
-        return 'unauthenticated';
-      }
-      // Verified, so its source can map it again: the store keeps it when a binding refuses it.
-      const keep = plugin.kept && keptOf(request, plugin.kept.headers);
-      const admitted = await admit(sourceInstanceId, result.acceptance, keep);
-      if (admitted.outcome === 'conflict') return 'conflict';
-      // A replay rings too: its first ring may have failed, and a read decides anyway.
-      if (result.changes?.length) await dependencies.bells.ring(sourceInstanceId, result.changes);
-      if (admitted.replay) {
-        const retried = await redeliverMappingRefusals(
-          dependencies.getReceipt,
-          acceptance => admit(sourceInstanceId, acceptance, keep),
-          admitted.receiptId,
-          result.acceptance
-        );
-        const unread = retried.flatMap(retry => (retry.kind === 'unread' ? [retry.error] : []));
-        if (unread.length > 0) throw new Error(unread.join('; '));
-      }
-      return result.acceptance.outcome === 'malformed' ? 'malformed' : 'accepted';
     },
     recentBells: () =>
       dependencies.bells.recent(
@@ -253,7 +193,12 @@ export function createWebhookSourceHost(
       const record = async (acceptance: SourceReceiptAcceptance): Promise<void> => {
         const wait = observedWaitOf(acceptance);
         try {
-          const admitted = await admit(sourceInstanceId, acceptance);
+          const admitted = await admitSourceAcceptance(
+            dependencies,
+            sourceInstanceId,
+            acceptance,
+            'throw'
+          );
           if (admitted.outcome === 'conflict') result.conflicts += 1;
           else result.admitted.push({ receiptId: admitted.receiptId, replay: admitted.replay });
           if (wait !== undefined && admitted.outcome === 'accepted' && !admitted.replay)
@@ -327,19 +272,6 @@ const masked = <T extends { reason: string }>(entry: T): T => ({
   ...entry,
   reason: redactCredentialText(entry.reason),
 });
-
-/** What is kept of `request`: its body and the headers its source named, so never a signature. */
-function keptOf(
-  { body, headers }: WebhookSourceRequest,
-  named: readonly string[]
-): KeptSourceMessage {
-  return {
-    body,
-    headers: Object.fromEntries(
-      named.flatMap(name => (headers[name] === undefined ? [] : [[name, headers[name]]]))
-    ),
-  };
-}
 
 /** The wait an observed acceptance is for, as one key, or undefined for one that is for none. */
 function observedWaitOf({ bindings }: SourceReceiptAcceptance): string | undefined {

@@ -32,8 +32,8 @@ export interface Generated {
 export function registeredAs({
   kind,
   order,
-}: Generated): 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
-  if (kind === 'run_ended' || kind === 'asks_settled') return kind;
+}: Generated): 'clock' | 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
+  if (kind === 'clock' || kind === 'run_ended' || kind === 'asks_settled') return kind;
   return order === true ? 'order' : kind === 'fire' ? 'fire' : null;
 }
 
@@ -66,10 +66,24 @@ function fireSteps(fires: readonly Generated[], applied: boolean): string[] {
   ];
 }
 
+const serverHost = ({ hostId }: Target): string =>
+  `A server starts them when its install's trigger host is ${hostId} (trigger whoami prints it).`;
+
+/** What starts the clock bindings an apply registered. */
+function clockSteps(clocks: readonly Generated[], target: Target): string[] {
+  if (clocks.length === 0) return [];
+  return [
+    '',
+    `Clock bindings. They start only while \`archon serve\` or the wake job runs. ${serverHost(target)} See whether one runs, or install the wake job:`,
+    '  archon event list',
+    '  archon workflow wake schedule install',
+  ];
+}
+
 /** How the event bindings are registered, unless an apply did, and what uses them. */
 function eventSteps(events: readonly Generated[], target: Target, applied: boolean): string[] {
   if (events.length === 0) return [];
-  const host = `A server starts them when its install's trigger host is ${target.hostId} (trigger whoami prints it).`;
+  const host = serverHost(target);
   if (applied)
     return [
       '',
@@ -93,15 +107,24 @@ export function nextSteps(
   applied: boolean
 ): string[] {
   const orders = generated.filter(g => registeredAs(g) === 'order');
+  const clocks = generated.filter(g => registeredAs(g) === 'clock');
   const lines = applied
-    ? orders.length === 0
-      ? []
-      : [
-          '',
-          'Order bindings. An operator orders an item of the repository with:',
-          `  ${ORDER_COMMAND}`,
-        ]
+    ? [
+        ...clockSteps(clocks, target),
+        ...(orders.length === 0
+          ? []
+          : [
+              '',
+              'Order bindings. An operator orders an item of the repository with:',
+              `  ${ORDER_COMMAND}`,
+            ]),
+      ]
     : [
+        ...triggerAddSteps(
+          clocks,
+          'Clock bindings',
+          'at its times of day, while `archon serve` or the wake job runs'
+        ),
         ...triggerAddSteps(
           generated.filter(g => registeredAs(g) === 'run_ended'),
           'Run-ended bindings',

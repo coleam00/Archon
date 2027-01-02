@@ -118,7 +118,7 @@ export function canonicalValueText(value: unknown): string {
 export const OUTPUT_REF_SOURCE = String.raw`\$([a-zA-Z_][a-zA-Z0-9_-]*)\.output`;
 
 /**
- * The prior-iteration form of the same reference, used inside loop and loop_group
+ * The prior-iteration form of the same reference, used inside loop
  * bodies. Kept beside OUTPUT_REF_SOURCE so every ref grammar has one home. The two
  * are disjoint: `$LOOP_PREV.<id>.output` does not match OUTPUT_REF_SOURCE, so a
  * consumer that must see both (the include expander's rewrite, the validator's
@@ -508,38 +508,6 @@ export function outputFieldConstraints(schema: Record<string, unknown>, field: s
       property !== undefined && schemaGuarantees(property, schema => schema.type === 'boolean')
     );
   };
-  const requiresBooleanType = (schema: Record<string, unknown>, composed: boolean): boolean => {
-    composed ||= COMPOSITION_KEYWORDS.some(keyword => Array.isArray(schema[keyword]));
-    if (typeof schema.type === 'string' && schema.type !== 'boolean') return true;
-    if (composed && Array.isArray(schema.type) && !schema.type.includes('boolean')) return true;
-    return COMPOSITION_KEYWORDS.some(keyword => {
-      const branches = schema[keyword];
-      return (
-        Array.isArray(branches) &&
-        (keyword !== 'allOf' ||
-          branches.some(raw => {
-            const branch = asPlainObject(raw);
-            return branch !== undefined && requiresBooleanType(branch, true);
-          }))
-      );
-    });
-  };
-  const fieldRequiresBooleanType = (schema: Record<string, unknown>, composed = false): boolean => {
-    composed ||= COMPOSITION_KEYWORDS.some(keyword => Array.isArray(schema[keyword]));
-    const property = asPlainObject(asPlainObject(schema.properties)?.[field]);
-    if (property !== undefined && requiresBooleanType(property, composed)) return true;
-    return COMPOSITION_KEYWORDS.some(keyword => {
-      const branches = schema[keyword];
-      return (
-        Array.isArray(branches) &&
-        (keyword !== 'allOf' ||
-          branches.some(raw => {
-            const branch = asPlainObject(raw);
-            return branch !== undefined && fieldRequiresBooleanType(branch, true);
-          }))
-      );
-    });
-  };
   return {
     object: schemaGuarantees(schema, schema => schema.type === 'object'),
     required: schemaGuarantees(
@@ -547,7 +515,6 @@ export function outputFieldConstraints(schema: Record<string, unknown>, field: s
       schema => Array.isArray(schema.required) && schema.required.includes(field)
     ),
     boolean: schemaGuarantees(schema, propertyIsBoolean),
-    requiresBooleanType: fieldRequiresBooleanType(schema),
   };
 }
 

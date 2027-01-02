@@ -4,7 +4,7 @@ import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
 import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { commandFileUses } from './command-file';
-import { execInputReferences, lineAt, refusedInputReferences } from './exec-input-references';
+import { execInputReferences, lineAt, refusedReferences } from './exec-references';
 import { INPUTS_REF } from './output-ref';
 import { declaredInputNames, sessionInputNames, type DeclaredInputs } from './workflow-inputs';
 import { isInlineScript } from './executor-shared';
@@ -49,7 +49,7 @@ export interface EnvironmentRead {
 export interface ExecInputCheckContext {
   /** Env names the exec env-read checker treats as supplied. */
   readonly configuredEnvNames?: ReadonlySet<string>;
-  /** See `ParseContext.admittedRun`: the node refuses its own `$INPUTS.<name>` instead. */
+  /** See `ParseContext.admittedRun`: the node refuses its own references instead. */
   readonly admittedRun?: boolean;
 }
 
@@ -187,7 +187,7 @@ export function validateExecInputTargets(
     const source = resolveSource(target);
     if (source === undefined) continue;
 
-    if (admittedRun !== true) errors.push(...refusedInputReferences(target.node.id, source));
+    if (admittedRun !== true) errors.push(...refusedReferences(target.node.id, source));
     const result = validateTargetEnvironmentReads(
       workflow,
       target,
@@ -218,10 +218,10 @@ export function validateInlineExecInputs(
   for (const node of workflow.nodes) {
     if (isIncludeDirective(node)) continue;
     visitNodeTemplateSlots(node, slot => {
-      if (slot.name !== 'loop.until_bash' && slot.name !== 'loop_group.until_bash') return;
+      if (slot.name !== 'loop.until_bash') return;
       if (context.admittedRun !== true) {
         const source: ExecInputSource = { text: slot.value, label: slot.path, runtime: 'sh' };
-        errors.push(...refusedInputReferences(slot.owner.id, source));
+        errors.push(...refusedReferences(slot.owner.id, source));
       }
       for (const read of scanEnvironmentReads(slot.value, 'sh')) {
         const session = sessionsByEnv.get(read.name);
@@ -340,14 +340,10 @@ export function packSettingReads(
       }
     });
   }
-  for (const { name, compiledPrompt, inFanOutBody } of commandFileUses(nodes)) {
+  for (const { name, inFanOutBody } of commandFileUses(nodes)) {
     // A fan-out body receives only what its fan-out node's `with:` passes, and that
     // binding was scanned above with the node's other slots.
     if (inFanOutBody) continue;
-    if (compiledPrompt !== undefined) {
-      scanTemplate(compiledPrompt);
-      continue;
-    }
     const body = commandContents.get(name);
     if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();

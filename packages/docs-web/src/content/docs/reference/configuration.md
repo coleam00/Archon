@@ -25,7 +25,7 @@ What a workflow or node sets itself (`provider:`, `model:`, `effort:`) wins over
 
 **Some variables beat the files:** `BOT_DISPLAY_NAME` beats `botName` (`GITHUB_BOT_MENTION` beats both for the GitHub mention), `MAX_CONCURRENT_CONVERSATIONS` beats `concurrency.maxConversations`, and `SLACK_STREAMING_MODE` beats `streaming.slack`.
 
-`archon project config <project>` shows the merged assistants, tiers and aliases of one project, the names of its variables, and the base branch its settings name with where it comes from, without secrets.
+`archon project config <project>` shows the merged assistants, tiers and aliases of one project, the names of its variables, and the base branch its settings name with where it comes from, without secrets. `archon pack graph <pack>` shows the result for a pack's registered rules: the model each alias runs on, and which of these layers set it.
 
 ## The install's file
 
@@ -73,7 +73,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 | `assistants.<provider>` | both | Settings per agent: [Claude and Codex](/getting-started/agents/), [Pi](/getting-started/pi/) |
 | `tiers`, `aliases` | both | [What a model name means](/getting-started/credentials/) |
 | `workflows.toolCallAttentionMs` | both | Silence of a tool call before the run is listed as `stalled`. Default 1800000 (30 minutes); 0 turns it off |
-| `workflows.stallMessageLimit` | both | Messages Archon sends a stalled agent. Default 2; 0 turns them off |
+| `workflows.stallMessageLimit` | both | Messages Archon itself sends a stalled agent. Default 2; 0 turns them off. `archon workflow steer` works either way |
 | `workflows.autoResumeOnQuotaReset` | both | Wait for a usage limit to reset. Default true; false fails the run |
 | `container` | both | `enabled`, `image`, `network`, `memoryMb`, `pidsLimit`: [container runs](/guides/container-isolation/) |
 | `defaultAssistant` | install | The provider used where nothing else names one |

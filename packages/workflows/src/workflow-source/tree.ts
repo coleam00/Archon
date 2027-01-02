@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { copyFile, mkdir, readdir, realpath, stat } from 'fs/promises';
 import type { Stats } from 'fs';
 import { basename, join, sep } from 'path';
@@ -153,6 +154,9 @@ async function statOrSkip(absPath: string): Promise<Stats | undefined> {
     return await stat(absPath);
   } catch (error) {
     getLog().warn({ err: error as Error, path: absPath }, 'workflow.source_capture_entry_skipped');
+    tellOperator(
+      `${absPath} could not be read, so the run's copy of the workflow source lacks it: ${(error as Error).message}`
+    );
     return undefined;
   }
 }
@@ -171,6 +175,9 @@ async function enterableDirectory(
     // A link back into a directory we are already inside. Copying it would duplicate
     // that subtree under itself, so record it and move on.
     getLog().warn({ path: absPath, canonical }, 'workflow.source_capture_cycle_skipped');
+    tellOperator(
+      `${absPath} links back to ${canonical}, so the run's copy of the workflow source lacks it.`
+    );
     return undefined;
   }
   return canonical;
@@ -202,6 +209,9 @@ export async function copyListing(
   for (const file of listing.files) {
     if (isEnvFile(file.relPath)) {
       getLog().warn({ path: file.absPath }, 'workflow.source_capture_env_file_skipped');
+      tellOperator(
+        `${file.absPath} is an env file, so the run's copy of the workflow source lacks it.`
+      );
       continue;
     }
     await copyFile(file.absPath, join(to, file.relPath));

@@ -65,7 +65,7 @@ export const holdDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and with untilPullRequest once that pull request has merged; attention asks (unmet_hold) when that can no longer happen, or the pull request cannot be read. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep the setId it returns: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it',
+        'Hold new runs on a project, an item in it, or with install the whole install: every new run on it waits. With untilItem the hold on the item ends by itself once that item has landed, and with untilPullRequest once that pull request has merged; attention asks (unmet_hold) when that can no longer happen, or the pull request cannot be read. Runs already running or paused continue: runPause, runCancel or runAbandon stops one. Keep hold.setId from its result: holdWithdraw with the same scope and that setId removes only this hold. With alreadySet true the hold, and its setId, are whoever set it first: do not withdraw it',
       failure: 'Failed to set the hold',
     },
   },

@@ -16,8 +16,11 @@ import { getEventsPath } from '@archon/core/workflows/event-files';
 import { getHomeBindingsPath } from '@archon/paths/archon-paths';
 import { isPathInside } from '@archon/paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { createCliCommandHost, createCliStoreReader } from '../utils/command-host';
 import { WrongUse } from '../utils/wrong-use';
+import { clockSettingsOf } from './clock-flags';
+import type { Generated } from './pack-next-steps';
 
 /** The flags of the `pack` commands. Every path is absolute. */
 export interface PackBindingsOptions {
@@ -45,6 +48,11 @@ export interface PackBindingsOptions {
    * registered bindings, apart from what the pack generates, so a later apply needs no flag.
    */
   labellers?: string;
+  /**
+   * `--time-zone`: the zone the written clock bindings read their times in, this machine's when
+   * left out. Kept in `settings`, as the labellers are.
+   */
+  timeZone?: string;
   /**
    * `--source`, with `--apply` only: the event source for the pack's event bindings the install
    * does not have yet. One it has stays with its source.
@@ -74,6 +82,8 @@ export interface Target {
   discoveryCwd?: string;
   /** Who alone may start a label binding written, by forge login; every labeller when absent. */
   labellers?: string[];
+  /** The zone `--time-zone` chose; absent without the flag, when a clock binding keeps its own. */
+  timeZone?: string;
 }
 
 /**
@@ -89,10 +99,20 @@ export function parseLabellers(labellers: string): string[] {
 }
 
 function parseRepo(repo: string): Target['repo'] {
-  const match = /^([A-Za-z0-9.-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo);
-  if (!match?.[1] || !match[2])
-    throw new Error(`--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets`);
-  return { host: match[1], path: match[2] };
+  // The pattern only limits the characters; parseGitRemote decides what is host and what is port.
+  const [, host, path] = /^([A-Za-z0-9.:-]+)\/([\w.-]+(?:\/[\w.-]+)+)$/.exec(repo) ?? [];
+  const parsed = parseGitRemote(`https://${repo}`);
+  // An empty port (`nas.example:`) reads as none, so the authority differs from what was typed.
+  if (!host || !path || parsed.kind !== 'git' || parsed.remote.authority !== host)
+    throw new Error(
+      `--repo must be <host>/<owner>/<name>, such as github.com/acme/widgets or nas.example:3864/acme/widgets`
+    );
+  const { endpoint, port } = parsed.remote;
+  // Stored as typed: the host is in the name and owner of every file already written for it.
+  if (port === undefined) return { host, path };
+  if (port < 1 || port > 65535)
+    throw new Error(`--repo ${repo}: the port in ${host} must be between 1 and 65535`);
+  return { host: endpoint, path };
 }
 
 /** A flag `pack bindings` left out: the value chosen for it and where it came from. */
@@ -143,6 +163,7 @@ export async function targetFrom(
   if (!options.repo) throw new WrongUse();
   const repo = parseRepo(options.repo);
   const labellers = options.labellers === undefined ? undefined : parseLabellers(options.labellers);
+  const { timeZone } = clockSettingsOf({ timeZone: options.timeZone });
   if (options.out !== undefined) {
     const triggersDir = getTriggersPath();
     if (await sameDirectory(options.out, triggersDir)) {
@@ -199,6 +220,7 @@ export async function targetFrom(
       configSource: options.config,
       discoveryCwd: options.workflowSource,
       ...(labellers === undefined ? {} : { labellers }),
+      ...(timeZone === undefined ? {} : { timeZone }),
     },
     defaulted,
   };
@@ -217,4 +239,21 @@ export function defaultedLines(defaulted: Defaulted): string[] {
     const chosen = defaulted[key];
     return chosen === undefined ? [] : [`${flag} defaulted to ${chosen.value} (${chosen.from}).`];
   });
+}
+
+/** Refuses a flag that sets something on one kind of binding when none of that kind is written. */
+export function assertFlagsUsed(
+  { labellers, timeZone }: Target,
+  generated: readonly Generated[],
+  limited: readonly Generated[]
+): void {
+  const written = [...new Set(generated.map(item => item.id))].join(', ');
+  if (labellers !== undefined && limited.length === 0)
+    throw new Error(
+      `--labellers limits who may start a binding by adding a label, but none of the bindings written (${written}) is started by a label. Nothing was written.`
+    );
+  if (timeZone !== undefined && !generated.some(({ kind }) => kind === 'clock'))
+    throw new Error(
+      `--time-zone sets the time zone of clock bindings, but none of the bindings written (${written}) has a clock. Nothing was written.`
+    );
 }

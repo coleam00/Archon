@@ -1352,11 +1352,7 @@ describe('workflow-events', () => {
       const execution = startNodeExecution({
         runId: 'run-deferred',
         path: 'group.review',
-        node: {
-          id: 'review',
-          kind: 'loop',
-          loop: { prompt: 'Review', until_bash: 'true', max_iterations: 3, fresh_context: false },
-        },
+        node: { id: 'review', kind: 'agent', source: { kind: 'inline', prompt: 'Review' } },
         invocation: { id: 'inv', startedAt: '2026-09-22T10:00:00Z', loopPath: [] },
       });
       const started = serializeNodeStateRecord(execution);

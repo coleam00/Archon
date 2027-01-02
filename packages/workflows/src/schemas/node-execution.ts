@@ -9,7 +9,6 @@ import {
 } from '@archon/provider-contract';
 import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
-import { loopNodeSchema } from './loop-node';
 import { loopGroupNodeSchema } from './dag-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
@@ -93,9 +92,11 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
     ]),
   }),
   execNodeSchema.pick({ id: true, kind: true, runtime: true }).extend(composedField),
-  loopNodeSchema
-    .pick({ id: true, kind: true })
-    .extend({ ...composedField, command: z.string().optional() }),
+  // A single-prompt loop an older version ran: it made its own provider call, which is why
+  // the loop that repeats nodes is stored as `loop_group`. Its records stay readable.
+  z
+    .object({ id: z.string(), kind: z.literal('loop'), command: z.string().optional() })
+    .extend(composedField),
   loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   // An approval gate an older version ran; its records stay readable.
   z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
@@ -163,6 +164,12 @@ export const executionBindingSchema = z.object({
   effort: effortLevelSchema.optional(),
   sessionPreview: z.string().max(SESSION_PREVIEW_LENGTH).optional(),
   sessionOrigin: z.enum(['fresh', 'resumed', 'resume-failed-cold']).optional(),
+  /**
+   * Whether the attempt's agent takes messages while it works: the provider declares
+   * `turnMessages`, and the Archon that runs the attempt reads operator messages. Absent on a
+   * node that runs no agent, and on a record an Archon from before it wrote.
+   */
+  takesMessages: z.boolean().optional(),
 });
 export type ExecutionBinding = z.infer<typeof executionBindingSchema>;
 

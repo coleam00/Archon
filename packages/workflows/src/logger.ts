@@ -9,7 +9,7 @@ import type { MessageChunk, TokenUsage } from '@archon/provider-contract';
 import type { SkipCause } from './schemas';
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { ProviderEventEnvelope } from './schemas/provider-event';
-import type { StallMessageEventData } from './schemas/workflow-event';
+import type { OperatorMessageEventData, StallMessageEventData } from './schemas/workflow-event';
 import { createLogger } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -53,10 +53,13 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
     | 'watchdog_reset'
     | 'exec_output'
     | 'provider_event'
-    | 'stall_message';
+    | 'stall_message'
+    | 'operator_message';
   workflow_id: string;
   /** A `stall_message` row: the engine's message to a stalled session, or why there was none. */
   stall_message?: StallMessageEventData;
+  /** An `operator_message` row: an operator's message to the step, with its outcome. */
+  operator_message?: OperatorMessageEventData;
   workflow_name?: string;
   step?: string;
   content?: string;
@@ -124,9 +127,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
  * spend is on the rows it names.
  *
  * Do not read an absent `cost_usd` on a run's transcript as "the whole run was free"; read
- * it per row. A `loop:` node's cumulative totals reach its persisted event on either
- * outcome, and a success exit writes the terminal transcript row for the loop's own id just
- * as a failure does; its per-iteration rows carry duration and no usage.
+ * it per row.
  *
  * Each axis is omitted when nothing was reported for it, so on a row that reports its own
  * spend an absent `cost_usd` means the provider reported no cost (Codex reports none at all

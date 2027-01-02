@@ -154,6 +154,11 @@ export const commandRefusals = {
     },
     schedule_differs,
   },
+  'trigger set': {
+    unknown_binding,
+    binding_ambiguous,
+    no_clock: { meaning: 'No time of day starts the binding, so there is none to set.' },
+  },
   'validate workflows': {
     unknown_workflow: workflowValidateRefusals.byCode.unknown_workflow,
     no_workflows: { meaning: 'The --workflow-source holds no workflows.' },

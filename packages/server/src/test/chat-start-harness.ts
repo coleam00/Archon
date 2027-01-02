@@ -313,7 +313,7 @@ export function drainingOperatorDeps(
     queue: operatorAttentionQueue(createWorkflowStore(), host.records.isolation, 'wakes'),
     operations: createSqlWorkflowOperations(),
     runTargets: { store: host.deps.store, codebases: host.records.codebases },
-    continueRun: serverContinueRun(platforms, { sendNotice: async () => {} }),
+    continueRun: serverContinueRun(platforms, { sendMessage: async () => {} }),
     hostWaking: 'wakes',
     drainsHost: hostId => hostId === HOST_ID,
     ...runStartDeps(host, {

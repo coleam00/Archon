@@ -97,7 +97,7 @@ describe('display: on a workflow, a node and an outcome', () => {
 description: loops
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:
@@ -108,7 +108,7 @@ nodes:
     const [rounds] = workflow.nodes;
     expect(rounds).toMatchObject({ loop_group: { nodes: [{ id: 'verdict' }] } });
     expect(JSON.stringify(rounds)).not.toContain('Each verdict');
-    expect(warnings.join('\n')).toContain("loop_group node 'verdict': display is invalid");
+    expect(warnings.join('\n')).toContain("loop node 'verdict': display is invalid");
   });
 
   it('drops words for an outcome the workflow cannot end with, keeping the label', () => {
@@ -164,7 +164,7 @@ nodes:
     bash: 'true'
   - id: rounds
     depends_on: [base]
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:
@@ -317,7 +317,7 @@ nodes:
     bash: 'true'
   - id: rounds
     depends_on: [base]
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:
@@ -373,7 +373,7 @@ display:
         - { title: Verdict, text: Each verdict, icon: gavel, kind: check, covers: [${covers}] }
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:

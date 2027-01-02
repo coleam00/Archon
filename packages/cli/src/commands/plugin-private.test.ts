@@ -15,7 +15,7 @@ import { parsePluginRef } from '@archon/core/plugins/source';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import * as telemetry from '@archon/paths/telemetry';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
-import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
+import { answerGitHttp, basicLogin, loginRequired } from '@archon/git/test-utils';
 import { createPluginRepo, fixtureGit } from '../test-support/plugin-fixture';
 import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import { pluginCommand } from './plugin';

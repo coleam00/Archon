@@ -1,6 +1,7 @@
 /**
  * PostgreSQL adapter using pg Pool
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
@@ -25,7 +26,7 @@ import {
   postgresTables,
 } from '../postgres-tables';
 import { APP_VERSION } from '../schema-version';
-import { onDroppedConnection } from '../postgres-pool';
+import { onDroppedConnection, readZonelessInSessionZone } from '../postgres-pool';
 import { sqlState } from '../sql-state';
 import { PENDING_ADOPTION_SQL } from '../credential-adoption';
 
@@ -252,6 +253,7 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       max: 10,
       idleTimeoutMillis: 0,
       connectionTimeoutMillis: 10000,
+      onConnect: readZonelessInSessionZone,
       ...(readOnly ? { options: '-c default_transaction_read_only=on' } : {}),
     });
 
@@ -477,6 +479,9 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       getLog().warn(
         { err: e instanceof Error ? e : new Error(String(e)) },
         'db.postgres_push_triggers_install_failed'
+      );
+      tellOperator(
+        `PostgreSQL refused to install Archon's notification triggers, so changes are noticed by polling: ${(e as Error).message}`
       );
       return false;
     }

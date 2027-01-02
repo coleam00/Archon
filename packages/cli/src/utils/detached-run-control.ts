@@ -1,6 +1,7 @@
 import { getArchonHome } from '@archon/paths/archon-paths';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { withoutHandedOnGitHubIdentity } from '@archon/paths/github-token-env';
-import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from './run-job-escape';
+import { RUN_JOB_ESCAPE_ENV, startRunJobEscapeBroker } from '@archon/paths/run-job-broker';
 
 export const DETACHED_RUN_OWNER_ENV = 'ARCHON_DETACHED_RUN_OWNER';
 
@@ -47,7 +48,7 @@ export async function claimDetachedRunProcessOwner(): Promise<void> {
     // module and must not load core (`check:cli-import-boundary`).
     const job = await import('@archon/core/services/windows-run-job');
     if (job.currentWindowsRunJob() !== undefined) return;
-    process.env[RUN_JOB_ESCAPE_ENV] = await startRunJobEscapeBroker();
+    process.env[RUN_JOB_ESCAPE_ENV] = await startRunJobEscapeBroker(archonCliInvocation());
     job.claimWindowsRunJob();
     return;
   }

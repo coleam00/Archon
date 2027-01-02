@@ -1,4 +1,4 @@
-import { afterEach, expect, test, mock, setSystemTime, spyOn } from 'bun:test';
+import { afterEach, expect, test, mock, setSystemTime } from 'bun:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -174,23 +174,57 @@ test(
   testTimeout(15_000)
 );
 
-// POSIX only: the stop that could reach a reused group id is a process-group signal.
-test.skipIf(process.platform === 'win32')(
-  'shutdown sends no group signal to a plugin that already exited',
+test(
+  'a plugin that exits by itself and leaves a child holding its output leaves nothing running',
   async () => {
-    // Its PID, and so its group id, may already belong to another process.
-    // A long grace, so the plugin always exits on its stdin ending before the stop.
-    const { supervisor, live, pids } = await fixture('leaves-descendant', 10_000);
+    // A grace longer than the test: waiting it out for the child's output would fail it.
+    const { supervisor, live, pids } = await fixture('leaves-descendant', 60_000);
     await until(live);
     await until(async () => (await pids()).length === 2);
-    const descendant = Number((await pids())[1]?.replace('child:', ''));
-    const kill = spyOn(process, 'kill');
+    const ids = (await pids()).map(value => Number(value.replace('child:', '')));
+    await supervisor.stop();
+    await until(() => ids.every(processHasExited));
+  },
+  testTimeout(15_000)
+);
+
+test(
+  'a plugin whose owner is killed ends with its child',
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), 'chat-owner-'));
+    roots.push(root);
+    const file = join(root, 'pids');
+    const argv = [
+      process.execPath,
+      join(import.meta.dir, 'fixtures/plugin.ts'),
+      'descendant',
+      file,
+    ];
+    // The owner is the subject: a separate process that is killed without any cleanup.
+    const owner = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `const { ChatSupervisor } = await import(${JSON.stringify(join(import.meta.dir, 'supervisor.ts'))});
+         const { descriptor } = await import(${JSON.stringify(join(import.meta.dir, 'fixtures/descriptor.ts'))});
+         new ChatSupervisor({ descriptor, argv: ${JSON.stringify(argv)} }, () => {}, () => {}).start();
+         setInterval(() => {}, 1000);`,
+      ],
+      { stdout: 'ignore', stderr: 'inherit' }
+    );
+    const pids = async () =>
+      (await readFile(file, 'utf8').catch(() => ''))
+        .split('\n')
+        .filter(Boolean)
+        .map(value => Number(value.replace('child:', '')));
     try {
-      await supervisor.stop();
-      expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+      await until(async () => (await pids()).length === 2);
+      expect((await pids()).some(processHasExited)).toBe(false);
+      owner.kill('SIGKILL');
+      await until(async () => (await pids()).every(processHasExited));
     } finally {
-      kill.mockRestore();
-      process.kill(descendant, 'SIGKILL');
+      owner.kill('SIGKILL');
+      for (const pid of await pids()) if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
     }
   },
   testTimeout(15_000)

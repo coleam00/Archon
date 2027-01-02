@@ -16,6 +16,7 @@
  * refusal stops the item until work it did not see starts there (`laterWorkOn`), or, when an event
  * made the start, until it is retried or withdrawn.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import {
   storedBindingRefusalSchema,
@@ -144,10 +145,10 @@ function messagesStart(start: StoredRefusedStart, messages: RefusedMessages): St
 }
 
 /**
- * Which messages are one entry, as a key, for a message its source refused on no item, naming
- * the fault (`MappingFault`): those of one source instance and binding with the same fault,
- * whatever the binding's revision. Undefined for any other refusal. One that names no fault was
- * refused by the engine (a wake it could not resolve) or stored by an older binary: only
+ * Which messages are one entry, as a key, for a message refused on no item before its start was
+ * recorded, naming the fault (`MappingFault`): those of one source instance and binding with the
+ * same fault, whatever the binding's revision. Undefined for any other refusal. One that names no fault was
+ * refused for a wake the engine could not resolve or stored by an older binary: only
  * `archon trigger list` shows it.
  */
 function messageEntryKey(row: RefusedStartRow): string | undefined {
@@ -301,6 +302,9 @@ async function storedRefusedStart(
     getLog().warn(
       { receiptId: row.receipt_id, bindingId: row.binding_id },
       'refused_start.refusal_unreadable'
+    );
+    tellOperator(
+      `A refused start could not be read and is left out: receipt ${String(row.receipt_id)}, binding ${String(row.binding_id)}.`
     );
     return null;
   }

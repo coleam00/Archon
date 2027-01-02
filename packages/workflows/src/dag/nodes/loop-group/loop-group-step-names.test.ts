@@ -23,7 +23,7 @@ import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 // #2090: loop_group body lifecycle events must carry a namespaced persisted `step_name`
 // (`<groupId>.<nodeId>`, composing across nested groups) plus the current `iteration`, while
 // the in-process emitter payloads stay raw. Top-level DAG events are unchanged (bare id).
-describe('executeDagWorkflow -- loop_group body step_name namespacing (#2090)', () => {
+describe('executeDagWorkflow -- loop body step_name namespacing (#2090)', () => {
   let testDir: string;
 
   /** All persisted createWorkflowEvent payloads for a store mock. */

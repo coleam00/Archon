@@ -301,6 +301,7 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -592,6 +593,7 @@ mock.module('@archon/core/services/cleanup/run-worktree', () => ({
   readOwnedWorktreeBranch: async () => undefined,
   assessCompletedRunWorktree: mock(),
   releaseCompletedRunWorktree: mock(),
+  assessChildWorktrees: mock(),
 }));
 mock.module('@archon/core/services/cleanup/containers', () => ({
   reclaimContainerEnv: mockReclaimContainerEnv,
@@ -673,7 +675,6 @@ export function makeApp(
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
     sendMessage: mock(async () => {}),
-    sendNotice: mock(async () => {}),
     getPlatformType: () => 'web',
   } as unknown as WebAdapter;
   const mockLockManager = {
@@ -695,11 +696,21 @@ export function makeApp(
     adapters: NO_PLATFORM_ADAPTERS,
     githubAppAuthProvider: null,
     webhookSources: { hasSource: () => false, receive: async () => 'unauthenticated' },
-    drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+    drainQueuedStarts: async () => ({
+      hostIds: [],
+      refusedStarts: [],
+      retryingStarts: [],
+      failures: [],
+    }),
     operatorDeps: serverOperatorDeps({
       platforms: new Map<string, RunDeliveryPlatform>([...chatPlatforms, ['web', mockWebAdapter]]),
       webAdapter: mockWebAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+      drainQueuedStarts: async () => ({
+        hostIds: [],
+        refusedStarts: [],
+        retryingStarts: [],
+        failures: [],
+      }),
       triggerHostId: 'test-host',
       drainedHostIds: ['test-host'],
       wakes,

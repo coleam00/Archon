@@ -1439,6 +1439,64 @@ declare module 'archon:script' {
         };
       };
     };
+    'pr.push': {
+      readonly request: {
+        readonly ref: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          };
+          readonly number: number;
+        };
+        readonly checkout: string;
+        readonly commit: string;
+        readonly expectedHead: string;
+      };
+      readonly result: {
+        readonly target: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          };
+          readonly number: number;
+        } | {
+          readonly host: string;
+          readonly path: string;
+          readonly hostClaim?: true;
+          readonly claimHost?: string;
+        };
+        readonly outcome: 'applied';
+        readonly changed: boolean;
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          };
+          readonly number: number;
+          readonly schemaVersion: 1;
+          readonly url: string;
+          readonly head: string;
+          readonly base: string;
+          readonly is_draft: boolean;
+          readonly state: 'open' | 'closed' | 'merged';
+          readonly head_repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+            readonly claimHost?: string;
+          } | null;
+          readonly head_revision: string | null;
+          readonly base_revision: string | null;
+          readonly maintainer_can_modify: boolean | null;
+        };
+      };
+    };
     'comment.upsert': {
       readonly request: {
         readonly ref: {
@@ -2236,14 +2294,14 @@ declare module 'archon:script' {
     readonly operationId: string;
     readonly ok: false;
     readonly error: {
-      readonly kind: 'unavailable' | 'rate_limited' | 'no_plugin_for_host' | 'unsupported_op' | 'no_credential' | 'authorization' | 'not_found' | 'conflict' | 'forge_error' | 'invalid_request' | 'invalid_response' | 'duplicate_host' | 'process_failed' | 'timeout';
+      readonly kind: 'unavailable' | 'rate_limited' | 'no_plugin_for_host' | 'unsupported_op' | 'no_credential' | 'authorization' | 'not_found' | 'conflict' | 'forge_error' | 'invalid_request' | 'invalid_response' | 'duplicate_host' | 'process_failed' | 'timeout' | 'maintainer_edits_disabled' | 'organization_fork' | 'head_moved' | 'head_branch_deleted';
       readonly message: string;
       readonly status?: number;
       readonly exitCode?: number | null;
       readonly retryAt?: string;
     };
     readonly mutation?: {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'pr.push' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
@@ -2342,7 +2400,7 @@ declare module 'archon:script' {
         readonly descriptionDigest: string;
       };
     } | {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'pr.push' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
@@ -2456,7 +2514,7 @@ declare module 'archon:script' {
       };
       readonly leaveBehind: string;
     } | {
-      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
+      readonly op: 'pr.merge' | 'checks.rerun' | 'pr.create' | 'pr.edit' | 'pr.ready' | 'pr.draft' | 'pr.close' | 'pr.push' | 'comment.upsert' | 'workitem.comment.upsert' | 'workitem.create' | 'workitem.close' | 'workitem.labels.set' | 'workitem.label.add' | 'workitem.label.remove' | 'workitem.assignee.add' | 'workitem.assignee.remove' | 'repo.label.ensure' | 'pr.thread.reply' | 'pr.thread.resolve' | 'pr.review.submit' | 'workitem.edit-body' | 'attachment.put';
       readonly target: {
         readonly repo: {
           readonly host: string;
@@ -2903,6 +2961,7 @@ declare module 'archon:script' {
             readonly requestId: string;
             readonly hostId: string;
             readonly workflowName: string | null;
+            readonly rank: 'priority' | 'underway' | 'new';
           }>;
         };
         readonly ahead: {
@@ -3183,6 +3242,11 @@ declare module 'archon:script' {
       readonly hostId: string | null;
       readonly workflow: string | null;
       readonly receivedAt: string;
+      readonly problem: string | null;
+      readonly retry: {
+        readonly attempts: number;
+        readonly at: string;
+      } | null;
     }>;
     readonly preparing: ReadonlyArray<{
       readonly startId: string | null;
@@ -3432,7 +3496,7 @@ declare module 'archon:script' {
           readonly branch: string | null;
         };
       };
-      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'source_home_unknown';
+      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'workflow_not_loadable' | 'source_home_unknown';
       readonly detail: string;
       readonly cause?: string;
       readonly moves?: ReadonlyArray<{
@@ -3741,6 +3805,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -3759,7 +3826,7 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
         readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
@@ -3795,7 +3862,7 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
         readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
@@ -3893,6 +3960,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -3914,6 +3984,7 @@ declare module 'archon:script' {
         readonly firstReceivedAt: string;
         readonly lastReceivedAt: string;
       };
+      readonly cause?: string;
     } | {
       readonly kind: 'preparation_lost';
       readonly ref: string;
@@ -4794,6 +4865,7 @@ declare module 'archon:script' {
               readonly requestId: string;
               readonly hostId: string;
               readonly workflowName: string | null;
+              readonly rank: 'priority' | 'underway' | 'new';
             }>;
           };
           readonly ahead: {
@@ -5074,6 +5146,11 @@ declare module 'archon:script' {
         readonly hostId: string | null;
         readonly workflow: string | null;
         readonly receivedAt: string;
+        readonly problem: string | null;
+        readonly retry: {
+          readonly attempts: number;
+          readonly at: string;
+        } | null;
       }>;
       readonly preparing: ReadonlyArray<{
         readonly startId: string | null;
@@ -5323,7 +5400,7 @@ declare module 'archon:script' {
             readonly branch: string | null;
           };
         };
-        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'source_home_unknown';
+        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'workflow_not_loadable' | 'source_home_unknown';
         readonly detail: string;
         readonly cause?: string;
         readonly moves?: ReadonlyArray<{
@@ -5632,6 +5709,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
@@ -5650,7 +5730,7 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
           readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
@@ -5686,7 +5766,7 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
           readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
@@ -5784,6 +5864,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
@@ -5805,6 +5888,7 @@ declare module 'archon:script' {
           readonly firstReceivedAt: string;
           readonly lastReceivedAt: string;
         };
+        readonly cause?: string;
       } | {
         readonly kind: 'preparation_lost';
         readonly ref: string;

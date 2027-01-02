@@ -65,6 +65,12 @@ if (mode === 'environment') {
   if (pidFileAt >= 0 && child.pid !== undefined)
     writeFileSync(args[pidFileAt + 1], String(child.pid));
   setInterval(Date.now, 1_000);
+} else if (mode === 'leaves-child') {
+  const child = spawn(process.execPath, [join(import.meta.dir, 'heartbeat-process.ts')], {
+    stdio: ['ignore', 'inherit', 'inherit'],
+    windowsHide: true,
+  });
+  process.stdout.write(String(child.pid), () => process.exit(3));
 } else if (mode === 'hang') {
   setInterval(Date.now, 1_000);
 } else if (mode === 'large') {

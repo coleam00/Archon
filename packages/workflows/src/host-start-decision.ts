@@ -53,8 +53,8 @@ interface SlotState {
 }
 
 /**
- * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids by queue
- * position) across every resource it queues on, and decide each as a drain would
+ * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids in that
+ * order) across every resource it queues on, and decide each as a drain would
  * (`decideStart`). An admitted start takes a unit of its resource's capacity, a place in
  * `runLimit` (absent without a limit), its item, and its checkout: on its own resource, and as
  * a foreign holder on every other, as the stores read an admitted run's row afterwards. A start
@@ -126,6 +126,7 @@ function heldBy(
       launch: start.launch,
       hostId: start.hostId,
       itemId: start.itemId,
+      rank: start.rank,
       queued: true,
     },
     runLimit,

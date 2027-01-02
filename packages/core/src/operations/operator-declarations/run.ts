@@ -1,6 +1,6 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { RUN_LIST_FLAGS, RUN_LIST_SCOPE } from './run-list';
+import { RUN_LIST_FLAGS, RUN_LIST_LIMIT, RUN_LIST_SCOPE } from './run-list';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -311,7 +311,7 @@ export const runDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is',
+        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, the messages operators sent its steps, and where its checkout is',
       failure: 'Failed to read the run',
     },
   },
@@ -393,6 +393,37 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to list the ended runs',
     },
   },
+  runListLimitWaits: {
+    resource: 'run',
+    action: 'listLimitWaits',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'limit-waits'],
+      input: {
+        since: {
+          kind: 'string',
+          value: '<40m|24h|7d|2w|ISO>',
+          description:
+            'The waits that overlap the time from then to now, also those that began earlier; without\nit, the default window of archon metrics',
+        },
+        project: RUN_LIST_FLAGS.project,
+        all: RUN_LIST_FLAGS.all,
+        limit: {
+          ...RUN_LIST_FLAGS.limit,
+          description: `How many waits to list (default ${String(RUN_LIST_LIMIT.default)}, at most ${String(RUN_LIST_LIMIT.max)}); the count and the total\ntime cover every match`,
+        },
+      },
+      noProjectScope: RUN_LIST_SCOPE,
+    },
+    // A read despite the POST: a query string carries no number or boolean.
+    http: {
+      method: 'post',
+      summary:
+        "List the waits for a provider's limit in a window, over or not: the run and its item, when each began and ended, the provider, and whether a quota was used up or a rate limit was hit, with their count and total time",
+      failure: "Failed to list the waits for a provider's limit",
+    },
+  },
   runEndTurn: {
     resource: 'run',
     action: 'endTurn',
@@ -426,6 +457,53 @@ export const runDeclarations = declareOperations({
       summary:
         "Record a request to end a running run's stalled turns, discarding their unfinished work, without cancelling the run; by run id or by item",
       failure: 'Failed to record the end-turn request',
+    },
+  },
+  runSteer: {
+    resource: 'run',
+    action: 'steer',
+    permission: 'runStarter',
+    readOnly: false,
+    deletes: null,
+    cli: {
+      command: ['workflow', 'steer'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The running run, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose running run to write to',
+        },
+        node: {
+          kind: 'string',
+          value: '<step>',
+          description: 'The running step whose agent gets the message',
+          required: true,
+        },
+        message: {
+          kind: 'string',
+          value: '<text>',
+          description: 'What to tell the agent',
+          required: true,
+        },
+      },
+      takesAs: true,
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and runGet then says under operatorMessages whether it was handed to the agent",
+      failure: 'Failed to record the message',
     },
   },
   runRestart: {
@@ -517,8 +595,7 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary:
-        'End the processes an ended run left running, all that attention lists for it or some of them',
+      summary: 'End the processes an ended run left running, all that Archon found or some of them',
       failure: "Failed to end the run's processes",
     },
   },

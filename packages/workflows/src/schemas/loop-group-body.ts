@@ -1,5 +1,13 @@
-import type { AuthoredNode, DagNode } from './dag-node';
-import { isIncludeDirective, isLoopGroupNode, isWaitNode } from './node-guards';
+import type {
+  AuthoredDagNode,
+  AuthoredLoopGroupNode,
+  AuthoredNode,
+  DagNode,
+  LoopGroupNode,
+} from './dag-node';
+import type { AgentNode } from './agent-node';
+import type { IncludeDirective } from './include-node';
+import { isAgentNode, isIncludeDirective, isLoopGroupNode, isWaitNode } from './node-guards';
 
 /**
  * A loop_group body's terminal sinks: the entries no other body entry depends on,
@@ -30,12 +38,75 @@ export function loopGroupSoleTerminalSink<T extends { id: string; depends_on?: r
  * The answer stays on the pause's own output, where `until_bash` and
  * `$LOOP_PREV.<pause>.output` read it.
  */
-export function loopGroupOutputNodes<T extends DagNode>(body: readonly T[]): T[] {
+export function loopGroupOutputNodes<T extends AuthoredNode>(body: readonly T[]): T[] {
   return loopGroupBodySinks(body).flatMap(sink =>
     isWaitNode(sink) && sink.wait.attention !== undefined
       ? body.filter(n => sink.depends_on?.includes(n.id))
       : [sink]
   );
+}
+
+/**
+ * The one body node a loop's output, contract and resumable session come from, looking
+ * through a nested loop to the node inside it; undefined when the body ends on several. An
+ * include not yet expanded is returned as it is: what it ends on is not known until then,
+ * and the pass over the expanded graph asks again.
+ */
+function loopOutputNode(loop: LoopGroupNode): DagNode | undefined;
+function loopOutputNode(loop: AuthoredLoopGroupNode): AuthoredNode | undefined;
+function loopOutputNode(loop: AuthoredLoopGroupNode): AuthoredNode | undefined {
+  const only = soleLoopOutputEntry(loop);
+  return only !== undefined && isLoopGroupNode(only) ? loopOutputNode(only) : only;
+}
+
+function soleLoopOutputEntry(loop: AuthoredLoopGroupNode): AuthoredNode | undefined {
+  const entries = loopGroupOutputNodes(loop.loop_group.nodes);
+  return entries.length === 1 ? entries[0] : undefined;
+}
+
+/**
+ * The prompt or command node whose last session `context: { resume: <loop> }` continues, or
+ * the include that stands for it until expansion; undefined when the loop ends on anything
+ * else. A nested loop's session stays its own.
+ */
+export function loopSessionNode(loop: LoopGroupNode): AgentNode | undefined;
+export function loopSessionNode(
+  loop: AuthoredLoopGroupNode
+): AgentNode | IncludeDirective | undefined;
+export function loopSessionNode(
+  loop: AuthoredLoopGroupNode
+): AgentNode | IncludeDirective | undefined {
+  const entry = soleLoopOutputEntry(loop);
+  return entry !== undefined && (isAgentNode(entry) || isIncludeDirective(entry))
+    ? entry
+    : undefined;
+}
+
+/**
+ * The node whose `output_format` is the contract for what `node` outputs: a loop's output
+ * node, and every other node itself. Undefined, or an include, as {@link loopOutputNode} says.
+ */
+export function outputContractNode(node: DagNode): DagNode | undefined;
+export function outputContractNode(node: AuthoredNode): AuthoredNode | undefined;
+export function outputContractNode(node: AuthoredNode): AuthoredNode | undefined {
+  return isLoopGroupNode(node) ? loopOutputNode(node) : node;
+}
+
+/**
+ * `node` with `change` applied to its {@link outputContractNode}, inside the loop when it is
+ * one; `node` itself when nothing changes or no one node is its contract's.
+ */
+export function withOutputContractNode(
+  node: AuthoredDagNode,
+  change: (contract: AuthoredDagNode) => AuthoredDagNode
+): AuthoredDagNode {
+  if (!isLoopGroupNode(node)) return change(node);
+  const entry = soleLoopOutputEntry(node);
+  if (entry === undefined || isIncludeDirective(entry)) return node;
+  const next = withOutputContractNode(entry, change);
+  if (next === entry) return node;
+  const nodes = node.loop_group.nodes.map(child => (child === entry ? next : child));
+  return { ...node, loop_group: { ...node.loop_group, nodes } };
 }
 
 /**

@@ -530,7 +530,7 @@ describe('executeDagWorkflow -- node scratch', () => {
         id: 'grp',
         depends_on: ['prod'],
         when: "$prod.output == 'go'",
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'false',
           nodes: [
@@ -605,14 +605,14 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   // A loop resume moves past the iteration it paused in without walking that iteration
   // again, so its suspended terminal node never reaches dispatch on the way out.
-  it('releases a loop_group body wait scratch when a resume moves past it, before the next iteration', async () => {
+  it('releases a loop body wait scratch when a resume moves past it, before the next iteration', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
     const runId = 'node-scratch-resume-wait';
     const seen = join(testDir, 'seen').replace(/\\/g, '/');
     const groupFor = (probe: string): DagNode =>
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'false',
           nodes: [
@@ -681,7 +681,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     const runId = 'node-scratch-group-end';
     const group = dagNodeSchema.parse({
       id: 'grp',
-      loop_group: { max_iterations: 3, until_bash: 'true', nodes: [{ id: 'work', bash: 'true' }] },
+      loop: { max_iterations: 3, until_bash: 'true', nodes: [{ id: 'work', bash: 'true' }] },
     }) as DagNode;
     const work = dagNodeSchema.parse({ id: 'work', bash: 'true' });
     if (group.kind !== 'loop_group' || work.kind !== 'exec') throw new Error('Expected nodes');

@@ -5,6 +5,7 @@ import { loopGroupIterationOutput } from '../../dag/nodes/loop-group/loop-group-
 import { loopGroupBodyModelScope, resolveNodeModelScope } from '../../node-model-resolution';
 import {
   canSuspend,
+  definedOutputPaths,
   type DagNode,
   type LoopGroupNode,
   type NodeOutput,
@@ -106,7 +107,7 @@ export async function simulateLoopGroup(
         node,
         outputs,
         ctx,
-        `Loop group body failed at iteration ${String(current)}`,
+        `Loop body failed at iteration ${String(current)}`,
         undefined,
         iteration
       );
@@ -129,6 +130,7 @@ export async function simulateLoopGroup(
     }
     const previousOutput = lastOutput;
     lastOutput = groupOutput(
+      node,
       iterationResult,
       bodyNodes.find(body => bodyOutputs.get(body.id) === iterationResult),
       ctx
@@ -151,7 +153,7 @@ export async function simulateLoopGroup(
         nodeId: node.id,
         nodeType: nodeTypeName(node),
         state: 'completed',
-        reason: completionReason(groupCompletion, node.loop_group, current),
+        reason: completionReason(groupCompletion, current),
         output: lastOutput.output,
         ...(iteration ? { iteration } : {}),
         ...withResolution(node, ctx),
@@ -224,15 +226,17 @@ function publishGroupExports(
 
 /** A round's result as the group's own; `producer` is the body node that gave it. */
 function groupOutput(
+  node: LoopGroupNode,
   output: NodeOutput,
   producer: DagNode | undefined,
   ctx: DryRunContext
 ): NodeOutput {
+  const declaredOutputPaths = definedOutputPaths(node);
   const result: NodeOutput = {
     state: 'completed',
     output: output.output,
-    // Not truthiness: a structured `null` is a value. As in a run (`completeLoopGroup`), the
-    // body node's declared paths stay behind.
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
+    // Not truthiness: a structured `null` is a value.
     ...(producer !== undefined &&
     recordsStructuredOutput(producer) &&
     'structuredOutput' in output &&

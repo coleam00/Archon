@@ -126,7 +126,6 @@ export async function workflowEventEmitCommand(
     event_type: eventType,
     data,
   });
-  // createWorkflowEvent is non-throwing (fire-and-forget) — the event may not
-  // have been persisted if the DB was unavailable. Check server logs if missing.
+  // createWorkflowEvent does not throw: when the event was not stored, it says so itself.
   console.log(`Event submitted (best-effort): ${eventType} for run ${resolvedId}`);
 }

@@ -8,8 +8,7 @@ import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
-import { readCompiledLoopCommand } from './compiled-command';
-import { isLoopGroupNode, isLoopNode } from './schemas';
+import { isLoopGroupNode } from './schemas';
 import type { DagNode } from './schemas';
 
 const tempDirectories: string[] = [];
@@ -152,13 +151,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
         nodes: [
           {
             id: 'group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'inner',
-                  loop_group: {
+                  loop: {
                     until_bash: 'false',
                     max_iterations: 1,
                     nodes: [
@@ -219,13 +218,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
           {
             id: 'group',
             depends_on: ['seed'],
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [
                 {
                   id: 'repeat',
-                  loop: { command: 'nested-command', until_bash: 'false', max_iterations: 1 },
+                  command: 'nested-command',
                 },
               ],
             },
@@ -250,13 +249,10 @@ describe('discoverWorkflows — nested included command compilation', () => {
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(item => item.workflow.name === 'parent')?.workflow;
     const group = parent?.nodes.find(node => node.id === 'inc__group') as DagNode | undefined;
-    const repeatNode = (group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined) as
-      | DagNode
-      | undefined;
-    const repeat = repeatNode && isLoopNode(repeatNode) ? repeatNode : undefined;
-    const compiled = repeat ? readCompiledLoopCommand(repeat) : undefined;
-    expect(compiled?.prompt).toBe('Read $inc__seed.output and continue.');
-    expect(repeat?.loop?.command).toBe('nested-command');
+    const repeat = group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined;
+    expect(repeat).toMatchObject({
+      source: { kind: 'inline', prompt: 'Read $inc__seed.output and continue.' },
+    });
   });
 
   test('rejects a command-body caller ref even when the parent has the same node id', async () => {
@@ -449,7 +445,14 @@ describe('INTEG-8 packaged command resolution', () => {
       await write(
         join(pack, 'loop', 'loop.yaml'),
         def('loop', [
-          { id: 'loop', loop: { command: 'check', until_bash: 'false', max_iterations: 2 } },
+          {
+            id: 'loop',
+            loop: {
+              until_bash: 'false',
+              max_iterations: 2,
+              nodes: [{ id: 'step', command: 'check' }],
+            },
+          },
         ])
       );
       await write(
@@ -476,7 +479,7 @@ describe('INTEG-8 packaged command resolution', () => {
       const scan = (ref: string) => resolveCommandContentForScan(roots, ref);
       const validate = async (workflow: Parameters<typeof validateWorkflowResources>[0]) =>
         (await validateWorkflowResources(workflow, cwd, providerRegistry)).filter(
-          issue => issue.field === 'command' || issue.field === 'loop.command'
+          issue => issue.field === 'command'
         );
       return { cwd, roots, write, own, shared, loopOwn, discover, name, load, scan, validate };
     } catch (error) {
@@ -488,7 +491,7 @@ describe('INTEG-8 packaged command resolution', () => {
   test('CHECK-24 falls back to a flat shared prompt and silently prefers the own file', async () => {
     const fixture = await commandFixture();
     try {
-      const { cwd, write, own, shared, discover, name, load, scan, validate } = fixture;
+      const { write, own, shared, discover, name, load, scan, validate } = fixture;
       await write(shared, 'shared prompt');
       await write(join(shared, '..', 'nested', 'nested.md'), 'too deep');
       const nested = name('block').replace(/check$/, 'nested');
@@ -516,10 +519,8 @@ describe('INTEG-8 packaged command resolution', () => {
           expect(await validate(get(folder).workflow)).toEqual([]);
         }
         const loop = get('loop-caller').workflow.nodes[0];
-        expect(loop?.kind).toBe('loop');
-        if (!loop || !isLoopNode(loop)) throw new Error(`Expected compiled loop in ${cwd}`);
-        expect(readCompiledLoopCommand(loop)).toEqual({
-          prompt: 'shared prompt',
+        expect(loop).toMatchObject({
+          loop_group: { nodes: [{ source: { kind: 'inline', prompt: 'shared prompt' } }] },
         });
       };
       await check('shared prompt');
@@ -536,10 +537,13 @@ describe('INTEG-8 packaged command resolution', () => {
       const { write, own, shared, loopOwn, discover, name, load, validate } = fixture;
       const check = async (pattern: RegExp, reason: string) => {
         const { workflows, errors } = await discover();
-        expect(errors).toHaveLength(1);
-        expect(errors[0]?.filename).toBe('caller.yaml');
-        expect(errors[0]?.error).toMatch(pattern);
-        for (const target of ['block', 'loop', 'loop-caller']) {
+        // Only an include compiles the command, so only the includers fail to load.
+        expect(errors.map(error => error.filename).sort()).toEqual([
+          'caller.yaml',
+          'loop-caller.yaml',
+        ]);
+        for (const { error } of errors) expect(error).toMatch(pattern);
+        for (const target of ['block', 'loop']) {
           const entry = workflows.find(item => item.workflow.name === target);
           expect(entry).toBeDefined();
           expect((await validate(entry!.workflow))[0]).toMatchObject({

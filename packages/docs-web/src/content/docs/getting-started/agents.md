@@ -57,6 +57,8 @@ assistants:
 
 Leave out `user` and `local` when your personal hooks and commands should stay out of runs. Loading a source does not activate its skills: a node gets only the skills it names.
 
+An `env` block in these files cannot set `ARCHON_HOME`, `ARCHON_INSTALL_HOME` or `ARCHON_DOCKER` for the agent: an `archon` command it runs acts on the install that started it. The agent can still export another `ARCHON_HOME` in its shell.
+
 **Local settings in a worktree.** A fresh worktree usually has no `settings.local.json`, because Git ignores it. Claude Code then uses the one in the checkout the worktree was cut from, so your local hooks, environment variables and permission rules also apply to a run in a worktree of your own checkout. So does a `model` in that file, for a step whose model neither the workflow nor Archon's config names. There is no need to copy the file into the worktree: Claude reads both files, and where they differ it runs the hooks of both. `CLAUDE.local.md` is not carried over.
 
 ## Codex
@@ -111,8 +113,8 @@ Some model routes refuse a request that carries both tools and a strict output s
 
 Before a run starts, Archon checks the logins its nodes need, without a model request.
 
-- **Not connected or expired:** the run is refused before it creates a worktree. Log in again, then start it again.
-- **The check cannot decide,** for example because the vendor did not answer: the run starts, and a bad login fails its first agent node as `auth`.
+- **Not connected, or known to be expired:** the run is refused before it creates a worktree. Log in again, then start it again.
+- **The check cannot decide,** for example because the vendor did not answer, or because Claude Code does not verify its own login without a model request: the run starts, and a bad login fails its first agent node as `auth`.
 - **It works in your terminal but not in a run:** the server or a timer runs with another environment. Put tokens and paths in `~/.archon/.env`, then restart `archon serve`.
 - **The model refuses the effort you set:** a run is refused when the vendor's own model list says the model does not offer it. `archon doctor` lists such pairs under "Model efforts".
 - **A Codex chat asks for a new chat:** its tools changed with an update. Start a new one.

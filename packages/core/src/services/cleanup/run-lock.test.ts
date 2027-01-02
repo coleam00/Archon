@@ -44,7 +44,7 @@ test('a sweep reads the remote tips past a worktree entry another start is still
     const tips = await sweepRemoteTips()(clone);
 
     expect(fetches).toBe(2);
-    expect(new Set(tips)).toEqual(new Set([upstreamHead]));
+    expect(new Set(tips.commits)).toEqual(new Set([upstreamHead]));
     expect(await run(clone, 'rev-parse', 'refs/remotes/origin/main')).toBe(upstreamHead);
   } finally {
     execSpy.mockRestore();

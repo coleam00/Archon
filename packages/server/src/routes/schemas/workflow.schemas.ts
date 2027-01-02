@@ -242,6 +242,10 @@ export const workflowEventSchema = workflowEventRowSchema
       description:
         "What `data.cost_usd` measures, by the engine's rule: `own` is the node's own spend; `total` restates spend other rows of the run carry. Present only on rows with a `cost_usd`.",
     }),
+    operator_message: z.string().optional().openapi({
+      description:
+        "An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row.",
+    }),
   })
   .openapi('WorkflowEvent');
 

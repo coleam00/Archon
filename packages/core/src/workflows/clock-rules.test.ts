@@ -127,6 +127,7 @@ test('the event list names the start of the last time by its id', async () => {
     bundled: {},
     codebases: host.records.codebases,
     store: host.deps.store,
+    users: host.records.users,
   });
   const startId = receipt?.bindings[0]?.startId;
   expect(startId).toBeString();

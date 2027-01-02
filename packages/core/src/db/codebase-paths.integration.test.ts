@@ -47,12 +47,14 @@ beforeEach(async () => {
 /** `projectMove` on this SQLite store, as the operator calls it. */
 async function move(project: string, path: string) {
   const codebases = await import('./codebases');
+  const isolation = await import('./isolation-environments');
   const { invokeOperation } = await import('../operations/operation');
   const { operatorOperations } = await import('../operations/operator-operations');
   const deps = operatorDepsWith({
     projects: {
       codebases,
       renameProject: codebases.renameCodebase,
+      isolation,
       moveProject: codebases.moveCodebase,
       deleteProject: () => Promise.reject(new Error('No project is removed here')),
     },
@@ -94,7 +96,7 @@ test('projectMove repairs a legacy repository row from a subdirectory to its roo
   const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
   await mkdir(storage.stateRoot, { recursive: true });
   await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
-  expect(await move(project.name, join(repoPath, 'pkg'))).toEqual({
+  expect(await move(project.name, join(repoPath, 'pkg'))).toMatchObject({
     ok: true,
     result: {
       project: { id: project.id, name: project.name, path: repoPath },
@@ -183,7 +185,6 @@ for (const [stored, configured] of (['legacy', 'absolute'] as const).flatMap(sto
       codebaseId: project.id,
       project: { name: project.name, storage_key: null, repository_url: null },
       canonicalRepoPath: toRepoPath(currentPath),
-      workflowType: 'task' as const,
       identifier: 'live',
     };
     const currentWorktree = provider.getWorktreePath(request, 'live', currentConfig);

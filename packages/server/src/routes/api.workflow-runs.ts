@@ -14,6 +14,7 @@ import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { listedStartsSchema, readListedStarts } from '@archon/core/workflows/listed-starts';
 import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
 import {
   failureClosed,
@@ -34,7 +35,6 @@ import {
 } from '@archon/workflows/schemas/start-acceptance';
 import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import {
   buildLoopRounds,
@@ -54,6 +54,7 @@ import {
 } from './api-route-kit';
 import {
   toApiDashboardWorkflowRunSummary,
+  toApiWorkflowEvent,
   toApiWorkflowRun,
   toApiWorkflowRunSummary,
 } from './api-serializers';
@@ -419,7 +420,7 @@ export function registerWorkflowRunReadRoutes(
       const owner = await observeRunOwner(store, run);
       return c.json({
         run: {
-          ...toApiWorkflowRun(run),
+          ...toApiWorkflowRun(await withLoadRefusal(run)),
           ...(await failedRunFields(store, run, events)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,
@@ -456,12 +457,7 @@ export function registerWorkflowRunReadRoutes(
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },
-        // The console renders each cost's scope from here and keeps no copy of the rule.
-        events: events.map(event =>
-          typeof event.data.cost_usd === 'number'
-            ? { ...event, cost_scope: nodeCostScope(event.data) }
-            : event
-        ),
+        events: events.map(toApiWorkflowEvent),
       });
     } catch (error) {
       getLog().error({ err: error }, 'get_workflow_run_failed');

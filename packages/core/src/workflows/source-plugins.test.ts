@@ -163,21 +163,11 @@ describe('webhook source plugin host', () => {
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
-  test('does not persist unauthenticated or unknown-user receipts', async () => {
+  test('does not persist unauthenticated receipts', async () => {
     const unauthenticated = await fixture({ status: 'rejected', reason: 'unauthenticated' });
     const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
-    const first = await loadTestSourceHost(
-      unauthenticated.directory,
-      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
-    );
-    expect(await first.receive('source-1', delivery())).toBe('unauthenticated');
-
-    const unknownUser = await fixture({ status: 'received', acceptance: acceptance() });
-    const second = await loadTestSourceHost(
-      unknownUser.directory,
-      deps({ acceptReceipt, isKnownUser: mock(async () => false) })
-    );
-    await expect(second.receive('source-1', delivery())).rejects.toThrow('unknown run-as user');
+    const host = await loadTestSourceHost(unauthenticated.directory, deps({ acceptReceipt }));
+    expect(await host.receive('source-1', delivery())).toBe('unauthenticated');
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
@@ -279,6 +269,42 @@ describe('webhook source plugin host', () => {
       deps({ bells: { ring, recent: async () => [] } })
     );
     await expect(host.receive('source-1', delivery())).rejects.toThrow('the store is away');
+  });
+
+  test('a delivery that may only ring records and starts nothing, and no refusal tells of a source', async () => {
+    const reply = `export default ({ config }) => ({
+      receive: async ({ headers }) =>
+        headers.signed ? config.result : { status: 'rejected', reason: 'unauthenticated' },
+      observe: async () => ({}),
+      ...(config.rings && { bells: { remoteAliases: {} } }),
+    });\n`;
+    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+    const rung: unknown[] = [];
+    const load = async (rings: boolean) =>
+      loadTestSourceHost(
+        await sourceFiles(reply, {
+          observe: { everySeconds: 180 },
+          // A matched start, which `receive` would admit.
+          config: {
+            rings,
+            result: { status: 'received', acceptance: acceptance(), changes: [change] },
+          },
+        }),
+        deps({
+          acceptReceipt,
+          bells: { ring: async (...bell) => void rung.push(bell), recent: async () => [] },
+        })
+      );
+    const signed = { ...delivery(), headers: { signed: 'yes' } };
+    const host = await load(true);
+    expect(await host.ring('source-1', signed)).toBe('rung');
+    expect(rung).toEqual([['source-1', [change]]]);
+
+    expect(await host.ring('source-1', delivery())).toBe('refused');
+    expect(await host.ring('unknown', signed)).toBe('refused');
+    expect(await (await load(false)).ring('source-1', signed)).toBe('refused');
+    expect(rung).toHaveLength(1);
+    expect(acceptReceipt).not.toHaveBeenCalled();
   });
 
   test('a source whose deliveries only ring is refused without observe, naming the fix', async () => {

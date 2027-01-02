@@ -10,11 +10,13 @@
  * A search reads the whole process table, so it runs when a run ends and in a waker's pass, and
  * leaves its answer in `ARCHON_HOME/leftover-processes.json`. The attention list and the host's
  * attention observer (`attention-observer.ts`), which wakes waiters when the answer changes, read
- * that file and check only the processes it lists.
+ * that file, check only the processes it lists, and leave out those of a run that ended less than
+ * {@link LEFTOVER_STAYS_MS} ago. The file holds every leftover from the run's end.
  *
  * Not covered: Windows, container runs, a program whose environment macOS hides, and a run
  * whose record was deleted.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -53,6 +55,13 @@ export type LeftoverStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listU
 /** How old the last search is before a waker's pass makes another. */
 const SEARCH_INTERVAL_MS = 60_000;
 const COMMAND_MAX_LENGTH = 500;
+/**
+ * How long after its run ended a process must still run before attention names it. Much of what
+ * runs on ends by itself, such as the housekeeping git starts after a fetch or a commit, which was
+ * seen gone within two minutes; five leave room for a larger repository. What stays runs for
+ * hours, so naming it five minutes later loses little.
+ */
+export const LEFTOVER_STAYS_MS = 5 * 60_000;
 
 const listedProcessSchema = z.object({
   runId: z.string(),
@@ -198,7 +207,10 @@ async function search(store: LeftoverStore, readProcesses?: () => ProcessEntry[]
       leftovers => ({ processes: leftovers.map(listed) }),
       (error: unknown) => ({ reason: (error as Error).message })
     );
-    if ('reason' in found) log.warn({ reason: found.reason }, 'leftover_processes.search_failed');
+    if ('reason' in found) {
+      log.warn({ reason: found.reason }, 'leftover_processes.search_failed');
+      tellOperator(`Leftover processes could not be looked up: ${found.reason}`);
+    }
     // A listing that does not read is replaced: this search knows more than it says.
     const earlier = await readListing().catch(() => undefined);
     // Another process searched after this one began.
@@ -217,6 +229,7 @@ async function search(store: LeftoverStore, readProcesses?: () => ProcessEntry[]
     });
   } catch (err) {
     log.warn({ err }, 'leftover_processes.listing_not_written');
+    tellOperator(`The list of leftover processes could not be saved: ${(err as Error).message}`);
   }
 }
 
@@ -260,11 +273,15 @@ export interface StoredLeftovers extends LeftoverProcessRead {
 }
 
 /**
- * What attention shows: the listed processes that still run, by the run that left them, and why
- * the listing may be out of date. Never searches, and never throws. A failure is returned and not
- * logged: attention shows it, and the host's attention observer reads this every two seconds.
+ * What attention shows: the listed processes that still run {@link LEFTOVER_STAYS_MS} after their
+ * run ended, by that run, and why the listing may be out of date, which waits for nothing. Never
+ * searches, and never throws. A failure is returned and not logged: attention shows it, and the
+ * host's attention observer reads this every two seconds.
  */
-export async function readLeftovers(store: LeftoverStore): Promise<StoredLeftovers> {
+export async function readLeftovers(
+  store: LeftoverStore,
+  now = new Date()
+): Promise<StoredLeftovers> {
   if (!processTableSupported) return { left: [] };
   try {
     const listing = await readListing();
@@ -272,10 +289,13 @@ export async function readLeftovers(store: LeftoverStore): Promise<StoredLeftove
     const alive = listing.processes.filter(isSameProcess);
     const runIds = new Set(alive.map(({ runId }) => runId));
     const runs = runIds.size === 0 ? [] : await store.getWorkflowRunsByIds([...runIds]);
+    // With no known end, waiting could hide a process for good.
+    const stayed = ({ completed_at: end }: WorkflowRun): boolean =>
+      end === null || now.getTime() - end.getTime() >= LEFTOVER_STAYS_MS;
     return {
       // A failed run that was resumed runs again: what it left is its own until it ends.
       left: runs
-        .filter(run => isTerminalRunStatus(run.status))
+        .filter(run => isTerminalRunStatus(run.status) && stayed(run))
         .map(run => ({ run, processes: alive.filter(({ runId }) => runId === run.id) })),
       failure: listing.failure,
     };

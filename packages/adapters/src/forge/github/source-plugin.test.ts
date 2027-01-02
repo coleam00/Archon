@@ -2571,7 +2571,7 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
       wake: { workflow: 'host', wait: 'review', about: { field: 'review.commit' } },
     });
     const plugin = await source([labelled(['removed']), comments, wrongItem, settled], true);
-    const starts = '; it starts from its signed delivery';
+    const starts = '; it starts from its signed delivery to archon serve';
     expect(unserved(plugin)).toEqual([
       { bindingId: 'labelled', reason: `only an added label is observed${starts}` },
       { bindingId: 'comments', reason: `a comment.changed event is not observed${starts}` },
@@ -2582,8 +2582,10 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
     ]);
     expect(plugin.bells).toEqual({ remoteAliases: declaredAliases });
     expect((await source([comments], true)).bells).toBeUndefined();
-    // Without deliveries there is nothing to ring.
-    expect((await source([settled])).bells).toBeUndefined();
+    // Without a secret no delivery can ring, and it says what is missing.
+    const silent = await source([settled]);
+    expect(silent.bells).toBeUndefined();
+    expect(silent.noBells).toContain('webhookSecretEnv');
   });
 
   test('a host that only observes needs no webhook secret, and one that receives does', async () => {

@@ -3,6 +3,7 @@
  * of a removal that stopped partway. A later cleanup cannot verify it either, so every failure
  * over one names the way out.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isWorktreeRegistered, toRepoPath } from '@archon/git';
 import { IsolationFailure } from '@archon/isolation';
 import { InvalidCodebaseDefaultCwdError } from '../../utils/codebase-path';
@@ -49,6 +50,9 @@ async function isUntrackedDirectory(
   } catch (err) {
     // Unknown is no reason to advise a deletion; the sweep still reports its own failure.
     getLog().warn({ err, envId: env.id }, 'cleanup.worktree_registration_check_failed');
+    tellOperator(
+      `Whether Git still knows the worktree ${env.working_path} could not be checked: ${(err as Error).message}`
+    );
     return false;
   }
 }

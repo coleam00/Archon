@@ -17,6 +17,7 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
@@ -40,12 +41,14 @@ export interface RefusedStart {
 export type StartState =
   /**
    * A drain of its host still has to prepare it; `preparing` when a process does so now.
-   * `problem` is the fault that stopped its last try, null when none did.
+   * `problem` is the fault that stopped its last try, null when none did. `retry` is set when that
+   * try is repeated by itself: no drain prepares the start before its time.
    */
   | ({
       status: 'pending';
       preparing: boolean;
       problem: string | null;
+      retry: PreparationRetry | null;
     } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
@@ -69,13 +72,12 @@ export function refusedStart(
 ): RefusedStart {
   const { refusal: recorded, error = null } = rejected ?? {};
   const refusal = recorded && withoutSourceText(recorded);
-  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
-  // refusal in preparation stores only the stage there, and the typed refusal says it with
-  // what failed (`problem`).
+  // What failed, for a hand-off an older binary refused: its typed refusal did not record it. A
+  // refusal that does (`problem`, or its `binding`'s reason) says it already, and one in
+  // preparation stores only its stage here.
+  const said = refusal?.problem ?? refusal?.binding ?? refusal?.fault;
   const detail =
-    error === null || refusal?.fault !== undefined || isPreparationStageFailure(error)
-      ? undefined
-      : error;
+    error === null || said !== undefined || isPreparationStageFailure(error) ? undefined : error;
   if (refusal === undefined)
     return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
   const text = bindingRefusalText(refusal);
@@ -105,6 +107,7 @@ export function startStateOf(
       bindingId,
       preparing: status === 'preparing',
       problem: binding.error,
+      retry: binding.retry,
     };
   if (binding.replaced) return { status: 'replaced', by: binding.replaced.by };
   if (binding.withdrawn) return { status: 'withdrawn' };

@@ -5,8 +5,15 @@
  * (`trigger-files.ts`).
  */
 import { basename, dirname, resolve } from 'node:path';
+import { RUN_AS_USER_CHANGE } from '@archon/workflows/schemas/binding-refusal';
 import type { BindingSource, TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
-import { getTriggersPath, isTriggerFileName, type OnBindingFile, packApply } from './trigger-files';
+import {
+  getTriggersPath,
+  isTriggerFileName,
+  type OnBindingFile,
+  packApply,
+  type StartFile,
+} from './trigger-files';
 
 /**
  * How a fault in a rule's own file is corrected, where `change` says what to change. A pack's
@@ -29,27 +36,22 @@ export function ruleFix(
 
 /**
  * What gives a file's binding a run-as user this install knows, corrected as `ruleFix` says.
- * Without a file, for a start that knows only its binding, it says what to set. That text also
- * reaches chat and MCP, in the stored problem of a refused start, so its command is labelled.
+ * Without a file, for a start that knows only its binding, it says what to set.
  */
 export function runAsUserFix(file?: Pick<OnBindingFile, 'file' | 'pack'>): string {
-  const known = 'a user this install knows (on the CLI: `archon trigger whoami` prints yours)';
-  if (file === undefined) return `set its runAsUserId to ${known}`;
+  if (file === undefined) return RUN_AS_USER_CHANGE;
   const apply = packApply(file.pack);
   if (apply !== undefined)
     return `${apply}, with --run-as <user-id> for a user other than you and the other flags you registered it with`;
-  return ruleFix(file, `set runAsUserId to ${known}`);
+  return ruleFix(file, RUN_AS_USER_CHANGE);
 }
-
-/** What `goneFix` and `duplicateFix` read of a file. */
-type RemovableFile = Pick<OnBindingFile, 'file' | 'pack' | 'binding'>;
 
 /**
  * The fix of a rule that names something that is gone: bring it back (`restore`), or name
  * another (`change`). Nobody can tell whether the rule is still wanted, so a registration, which
  * is all `trigger remove` reaches, also gets its removal, as a choice.
  */
-function goneFix(file: RemovableFile, restore: string, change: string): string {
+function goneFix(file: StartFile, restore: string, change: string): string {
   const repair = `${restore}, or ${ruleFix(file, change)}`;
   return isRegistration(file.file)
     ? `${repair}; when nobody wants this rule any more, archon trigger remove ${file.binding.bindingId}`
@@ -57,7 +59,7 @@ function goneFix(file: RemovableFile, restore: string, change: string): string {
 }
 
 /** The fix of a rule whose workflow, the one it starts or the one that fires it, is not there. */
-export function missingWorkflowFix(file: RemovableFile, workflowName: string): string {
+export function missingWorkflowFix(file: StartFile, workflowName: string): string {
   return goneFix(
     file,
     `make workflow '${workflowName}' load where the rule reads it (restore or repair it)`,
@@ -65,8 +67,19 @@ export function missingWorkflowFix(file: RemovableFile, workflowName: string): s
   );
 }
 
+/**
+ * The fix of a pack's rule where the workflow of that name is not the pack's own. Applying the
+ * pack again cannot repair it. Without `pack`, the rule follows every run of the name.
+ */
+export function otherPackFix(
+  { file, pack }: Required<Pick<OnBindingFile, 'file' | 'pack'>>,
+  workflowName: string
+): string {
+  return `make '${workflowName}' of pack '${pack.key}' the one that loads where the rule reads it; or, to follow the one that loads now, ${ruleFix({ file }, 'delete `pack`')}`;
+}
+
 /** The fix of a rule whose `launch.cwd` does not exist. */
-export function missingDirectoryFix(file: RemovableFile, cwd: string): string {
+export function missingDirectoryFix(file: StartFile, cwd: string): string {
   return goneFix(file, `restore the directory ${cwd}`, 'set binding.launch.cwd to one that exists');
 }
 
@@ -74,7 +87,7 @@ export function missingDirectoryFix(file: RemovableFile, cwd: string): string {
  * The fix of a registered rule that another file repeats. Every one of the files gets it, so the
  * removal is worded to leave one of them: removing them all would stop the stage.
  */
-export function duplicateFix(file: RemovableFile): string {
+export function duplicateFix(file: StartFile): string {
   return `keep only one of the files the problem names, and if that is not this one, archon trigger remove ${file.binding.bindingId}; or, to keep both, ${ruleFix(file, 'change what starts this rule')}`;
 }
 

@@ -203,6 +203,7 @@ describe('the refused bindings trigger list offers a retry for', () => {
     status: 'rejected',
     ownerId: null,
     error: 'launch_preparation_failed',
+    retry: null,
     forgeRefusal: null,
     intent: resourceStartBindingIntentSchema.parse({
       bindingId: 'b-1',

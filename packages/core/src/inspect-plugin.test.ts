@@ -1,11 +1,11 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
-import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import * as pluginProcess from '@archon/paths/plugin-process';
+import * as ownedTree from '@archon/paths/owned-tree';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
+import { PluginCheckError } from './inspect-plugin';
 import { inspectChatPlugin } from './platforms/inspect-chat-plugin';
 import { inspectProviderPlugin } from './providers/inspect-provider-plugin';
 import { chatKind, pluginKinds, providerKind, type PluginKind } from './test/plugin-kinds';
@@ -15,15 +15,10 @@ const command = process.platform === 'win32' ? 'C:\\fixture.exe' : '/fixture';
 const nativeSetTimeout = setTimeout;
 let kind: PluginKind;
 let mode = 'valid';
-let child: EventEmitter & {
-  pid: number;
-  exitCode: null;
-  signalCode: null;
-  stdin: PassThrough;
-  stdout: PassThrough;
-};
+let child: EventEmitter & { pid: number; stdin: PassThrough; stdout: PassThrough };
 let stopped = false;
-let launched: { executable: string; args: string[]; env?: NodeJS.ProcessEnv } | undefined;
+let released = false;
+let launched: { executable: string; args: readonly string[]; env?: NodeJS.ProcessEnv } | undefined;
 /** Fires the ten-second limit; set once the inspection has asked for it. */
 let expire: (() => void) | undefined;
 
@@ -52,20 +47,16 @@ function answer(id: unknown): void {
   child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, ...reply }) + '\n');
 }
 
-function fakeSpawn(
+function fakeTree(
   executable: string,
-  args: string[],
-  options: childProcess.SpawnOptions
-): ReturnType<typeof childProcess.spawn> {
+  args: readonly string[],
+  options: ownedTree.OwnedTreeOptions
+): ownedTree.OwnedTree {
   expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore']);
-  expect(options.detached).toBe(process.platform !== 'win32');
-  expect(options.windowsHide).toBe(true);
   launched = { executable, args, env: options.env };
   if (mode === 'spawn-throw') throw new Error(sentinel);
   child = Object.assign(new EventEmitter(), {
     pid: 42,
-    exitCode: null,
-    signalCode: null,
     stdin: new PassThrough(),
     stdout: new PassThrough(),
   });
@@ -74,22 +65,31 @@ function fakeSpawn(
     expect(request.method).toBe('initialize');
     answer(request.id);
   });
-  return child as unknown as ReturnType<typeof childProcess.spawn>;
+  return {
+    child: child as unknown as ownedTree.OwnedTree['child'],
+    stop: async () => {
+      // Like a process that did not die, this one never closes.
+      if (mode === 'cleanup-error') throw new Error(sentinel);
+      stopped = true;
+      child.emit('close');
+      return true;
+    },
+    members: async () => [],
+    release: () => {
+      released = true;
+    },
+  };
 }
 
 beforeEach(() => {
   mode = 'valid';
   stopped = false;
+  released = false;
   expire = undefined;
   launched = undefined;
-  spyOn(childProcess, 'spawn').mockImplementation(fakeSpawn as typeof childProcess.spawn);
-  spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async target => {
-    expect(target).toBe(child);
-    // Like a process that did not die, this one never closes.
-    if (mode === 'cleanup-error') throw new Error(sentinel);
-    stopped = true;
-    child.emit('close');
-  });
+  spyOn(ownedTree, 'spawnOwnedTree').mockImplementation(
+    fakeTree as typeof ownedTree.spawnOwnedTree
+  );
   spyOn(globalThis, 'setTimeout').mockImplementation(
     new Proxy(nativeSetTimeout, {
       apply(target, receiver, args: Parameters<typeof setTimeout>): unknown {
@@ -126,15 +126,15 @@ describe.each(pluginKinds)('$name plugin inspection', current => {
   });
 
   test.each([
-    'invalid',
-    'remote-error',
-    'eof',
-    'spawn-throw',
-    'spawn-error',
-    'stdin-error',
-    'cleanup-error',
-    'timeout',
-  ])('fails safely on %s', async failure => {
+    ['invalid', { kind: 'invalid_answer' }],
+    ['remote-error', { kind: 'invalid_answer' }],
+    ['eof', { kind: 'ended_early' }],
+    ['stdin-error', { kind: 'ended_early' }],
+    ['spawn-throw', { kind: 'did_not_start' }],
+    ['spawn-error', { kind: 'did_not_start' }],
+    ['timeout', { kind: 'timed_out' }],
+    ['cleanup-error', { kind: 'not_stopped', pid: 42 }],
+  ] as const)('fails safely on %s', async (failure, expected) => {
     mode = failure;
     const inspection = kind.inspect(command);
     if (failure === 'timeout') {
@@ -142,17 +142,17 @@ describe.each(pluginKinds)('$name plugin inspection', current => {
       expire();
     }
     const error: unknown = await inspection.catch((error: unknown) => error);
-    // The exact text and no cause, so nothing the plugin or the transport said is in either.
-    expect((error as Error).message).toBe(
-      failure === 'cleanup-error'
-        ? `${kind.label(command)}: process cleanup failed (pid 42)`
-        : kind.refusal(command)
-    );
-    expect((error as Error).cause).toBeUndefined();
+    if (!(error instanceof PluginCheckError)) throw error;
+    expect(error.failure).toEqual(expected);
+    // Nothing the plugin or the transport said is in the message or reachable from the error.
+    expect(error.message).toContain(command);
+    expect(error.message).not.toContain(sentinel);
+    expect(error.cause).toBeUndefined();
     if (failure !== 'spawn-throw') {
       expect(child.stdin.destroyed).toBe(true);
       expect(child.stdout.destroyed).toBe(true);
       expect(stopped).toBe(failure !== 'cleanup-error');
+      expect(released).toBe(true);
     }
   });
 });
@@ -171,9 +171,7 @@ test('a provider plugin gets no arguments and the provider subprocess environmen
 });
 
 test('a command that is not an absolute path is refused before anything starts', async () => {
-  await expect(chatKind.inspect('plugin')).rejects.toThrow(chatKind.refusal('plugin'));
-  await expect(providerKind.inspect('plugin')).rejects.toThrow(
-    'plugin command must be an absolute executable path'
-  );
+  for (const { inspect } of pluginKinds)
+    await expect(inspect('plugin')).rejects.toThrow('absolute executable path');
   expect(launched).toBeUndefined();
 });

@@ -27,7 +27,10 @@ import { resolveBashPath, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureCli, captureCommand } from '../test-support/command';
 import { doctorCommand } from './doctor';
-import { checkMovedRepositories, type MovedRepositoriesDeps } from './doctor-moved-repositories';
+import {
+  checkMovedRepositories,
+  type MovedRepositoriesDeps,
+} from '@archon/core/doctor/moved-repositories';
 
 const OLD = 'Widinglabs/sasha-demo';
 const NEW = 'sasharec/sasha';
@@ -190,9 +193,10 @@ test('the printed command makes the project follow its repository, and events re
   // Doctor only reads.
   expect(await codebases.getCodebase(before.id)).toEqual(before);
 
-  const ran = await captureCli([...pasted(command ?? ''), '--cwd', before.default_cwd]);
+  const ran = await captureCli([...pasted(command ?? ''), '--json', '--cwd', before.default_cwd]);
   expect(ran).toMatchObject({ status: 0 });
   expect(JSON.parse(ran.stdout)).toEqual({
+    ok: true,
     project: { id: before.id, name: NEW },
     repository: NEW,
     remotes: ['origin'],
@@ -220,7 +224,6 @@ test('the printed command makes the project follow its repository, and events re
       codebaseId: after.id,
       project: after,
       canonicalRepoPath: toRepoPath(after.default_cwd),
-      workflowType: 'task',
       identifier: 'after-follow',
     },
     createdByPlatform: 'test',

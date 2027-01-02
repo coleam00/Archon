@@ -657,6 +657,7 @@ async function createRunContext(
       declaration: inputDeclaration(workflow),
     },
     workflowName: workflow.name,
+    mutatesCheckout: workflow.mutates_checkout !== false,
     workflowPack:
       workflow.pack === undefined
         ? undefined

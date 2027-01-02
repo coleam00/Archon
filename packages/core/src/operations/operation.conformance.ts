@@ -26,6 +26,7 @@ import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
+import { installHealthConformance } from './install-health-operation.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
@@ -58,8 +59,10 @@ import { runStartConformance } from './run-start.conformance';
 import { runGetConformance } from './run-get.conformance';
 import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
+import { runListLimitWaitsConformance } from './run-list-limit-waits.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
+import { runSteerConformance } from './run-steer.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
 import { nodeSessionConformance } from './node-session-operations.conformance';
 import { whoamiConformance } from './whoami-operation.conformance';
@@ -138,8 +141,10 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runGetConformance,
   runListConformance,
   runListEndedConformance,
+  runListLimitWaitsConformance,
   runCleanupConformance,
   runEndTurnConformance,
+  runSteerConformance,
   runEndProcessesConformance,
   nodeSessionConformance,
   capacityConformance,
@@ -158,6 +163,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   databaseConformance,
+  installHealthConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
@@ -314,6 +320,7 @@ export function runOperatorConformance(
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,
+          isolation: records.isolation,
           moveProject: moveCodebase,
           deleteProject,
         },
@@ -330,6 +337,7 @@ export function runOperatorConformance(
           },
         },
         endTurns: { store },
+        steering: { store },
         // Conversations are private here, so a surface that signs a user in shows who may
         // reach which; the operator reaches every one whatever this says.
         nodeSessions: {
@@ -401,10 +409,15 @@ export function runOperatorConformance(
             hostId: CONFORMANCE_HOST_ID,
             startAdmitted: async () => null,
           });
-          return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
+          return {
+            hostIds: [CONFORMANCE_HOST_ID],
+            refusedStarts: [],
+            retryingStarts: [],
+            failures: [],
+          };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases, store },
+        events: { bundled: {}, codebases: records.codebases, store, users: records.users },
         runReads: runReader({ store, ...records }),
         runLists: { store },
         runCleanup: { store },
@@ -428,6 +441,15 @@ export function runOperatorConformance(
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
           freeBytes: async () => Number.MAX_SAFE_INTEGER,
+        },
+        installHealth: {
+          readHolds: () => store.listHolds(),
+          openRecords: async () => ({
+            codebases: records.codebases,
+            users: records.users,
+            getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          }),
+          forgeAccess: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,

@@ -409,7 +409,7 @@ export async function handle(
 
 ### Read a remote
 
-`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin.
+`resolve` turns a Git remote into `{host, path}` without a network call. `parseRemoteUrl` keeps a port that the standard `URL` class drops, such as an explicit `:443`. It reads URLs only, so the example handles the `git@host:owner/repo.git` form itself. Archon passes the remote as it was registered: trim whitespace, and read `git+ssh://` and `ssh+git://` as SSH. Return the host the remote names, not one from your `hosts` list: the operator may have mapped another server to your plugin. For an SSH remote on port 22 you may return the host with or without `:22`. Archon records it without, unless a host claim names port 22.
 
 Return `none` for a remote that is not a repository on this forge.
 
@@ -428,6 +428,15 @@ A failed write must say what happened to the forge, so the caller knows whether 
 
 A 5xx answer to a write is `outcome_unknown`, not `refused`: the forge may have applied it before it failed. If a failed write carries no outcome, the host reports `outcome_unknown`.
 
+### Push to a pull request
+
+`pr.push` brings `commit` from the local `checkout` to the pull request's head branch, in the repository your forge says it is in. Answer `applied` only when the pull request reads back at `commit`, and `changed: false` when it was there already.
+
+- **Do not push from the checkout.** Its hooks, signing program and credential helpers would run with your token. Push from an empty repository of your own that borrows the checkout's objects.
+- **Never force**, and never push twice. Refuse when the branch is not at `expectedHead`.
+- **Finish within 100 seconds**, reads included. Archon stops the plugin 10 seconds later, and other operations after 30 seconds in all. When your own time runs out, answer `timeout` with the outcome you reached.
+- **Say why the head cannot take a push**, with one of these kinds: `maintainer_edits_disabled`, `organization_fork`, `head_moved` or `head_branch_deleted`.
+
 ### Let worktree cleanup recognise merges
 
 Cleanup asks your plugin before it removes a worktree. Only the first read is required:
@@ -435,7 +444,7 @@ Cleanup asks your plugin before it removes a worktree. Only the first read is re
 | You declare | Cleanup uses it for | Without it |
 |---|---|---|
 | `pr.view` | The open pull request of a branch (a `head` selector). It keeps the worktree | Every worktree on your hosts is kept |
-| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so squash merges stay. An open pull request from a branch of another name is not seen |
+| `pr.of-commit` | Every pull request that contains a commit. An open one keeps the worktree, and a merged one whose head covers all local work proves the merge | Only Git proves a merge, so a squash merge stays when Git cannot find its content on the base. An open pull request from a branch of another name is not seen |
 | `pr.view:any-head-repo` | A `head` selector without `headRepo`: the branch in any repository, forks included | Only pull requests from the project's own repository are found by branch |
 | `pr.view:any-state` | The newest pull request of a branch in any state, asked only beside `pr.of-commit` | A closed one that your commit lookup leaves out is not found, which `--include-closed` needs |
 
@@ -604,7 +613,7 @@ The schemas in `@archon/forge/operations` are the authority. These are the rules
 - **Aliases.** `remoteAliases` maps another `host[:port]` of a remote to its repository host, such as `ssh.github.com:443` to `github.com`. The same plugin must serve the canonical host, and aliases do not chain. An alias another plugin claims fails discovery.
 - **Remedies.** `remedies` holds the text an operator sees for `unsupported_op` and `no_credential`.
 - **Icon.** `display.icon` is an SVG in base64, at most 16,384 characters. It is drawn in one colour.
-- **Limits.** Output is limited to 16 MiB. On a timeout Archon ends the whole process tree. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
+- **Limits.** Output is limited to 16 MiB. On a timeout, and when the plugin exits, Archon ends every process it started. No shell interprets the arguments, and on Windows the executable must be an `.exe`.
 
 ## Load it into Archon
 

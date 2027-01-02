@@ -25,6 +25,7 @@ import { databaseDeclarations } from './operator-declarations/database';
 import { credentialDeclarations } from './operator-declarations/credential';
 import { eventDeclarations } from './operator-declarations/event';
 import { holdDeclarations } from './operator-declarations/hold';
+import { installDeclarations } from './operator-declarations/install';
 import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
@@ -61,6 +62,7 @@ export const operatorDeclarations = joinDeclarations(
   trackerDeclarations,
   backupDeclarations,
   databaseDeclarations,
+  installDeclarations,
   holdDeclarations,
   credentialDeclarations,
   operatorIdentityDeclarations,

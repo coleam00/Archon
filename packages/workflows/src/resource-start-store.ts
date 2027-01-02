@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { HostQueueDrain } from './host-start-decision';
 import type { ItemStart } from './schemas/item-role';
 import type { IHandOffStore } from './store/hand-off';
@@ -25,6 +26,7 @@ import { MAX_LISTED_START_RECEIPTS } from './schemas/start-receipt-limit';
 import { DEFAULT_RESOURCE_CAPACITY } from './schemas/resource-name';
 import { readStartProviders } from './schemas/prepared-launch';
 import { usageLimitHolder, type UsageLimits } from './provider-usage-limits';
+import type { PreparationRetry } from './schemas/preparation-retry';
 import type { RunLimitState } from './schemas/run-limit';
 import type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
 export type { ResourceCapacitySource, ResourceSlotInspection } from './schemas/resource-slot';
@@ -454,6 +456,8 @@ export interface QueuedStart {
   launch: PreparedWorkflowLaunch;
   /** The item the start names; null for a start on no item. */
   itemId: string | null;
+  /** Its rank in the queue, as its store read it (`queueRankNumber`): lower goes first. */
+  rank: number;
 }
 
 /**
@@ -466,8 +470,7 @@ export interface ResourceSlotOccupancy {
   holders: readonly { id: string }[];
   waiters: readonly CapacityWaiter[];
   /**
-   * Valid prefix of queued start requests in queue order: starts on an item with priority
-   * first, then ordinary ones, each group oldest first.
+   * Valid prefix of queued start requests in queue order: by `rank`, then oldest first.
    */
   queue: readonly QueuedStart[];
   /** Damage at the next queue position prevents admitting successors. */
@@ -483,22 +486,12 @@ export interface ResourceSlotOccupancy {
    * starts of one workflow on one item can name different resources.
    */
   heldItems: ReadonlyMap<string, string>;
-  /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
-  priorityItems: ReadonlySet<string>;
   /**
    * The live usage limits across the install (`liveUsageLimits`), with the credential choices
    * read in the same transaction: a start that would spend a limited credential waits for its
    * reset (`usageLimitHolder`).
    */
   usageLimits: UsageLimits;
-}
-
-/** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
-export function hasPriority(
-  slot: Pick<ResourceSlotOccupancy, 'priorityItems'>,
-  itemId: string | null
-): boolean {
-  return itemId !== null && slot.priorityItems.has(itemId);
 }
 
 /** The run that holds the start's item for its workflow, other than the start's own run. */
@@ -513,10 +506,7 @@ export function queuedItemHolder(
   });
 }
 
-/**
- * The queued starts whose admission facts (checkout guard, providers) read; a corrupt one is
- * logged and passed over.
- */
+/** The queued starts whose checkout guard and providers read; a corrupt one is reported. */
 export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
   return slot.queue.filter(start => {
     try {
@@ -531,6 +521,7 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
         { err: error, requestId: start.id },
         'resource_start.invalid_queued_admission_metadata'
       );
+      tellOperator(`Queued start ${start.id} does not start: ${error.message}`);
       return false;
     }
   });
@@ -727,6 +718,11 @@ export interface IResourceStartStore
   recordHostDrain(input: { hostId: string; failure: { cause: string } | null }): Promise<void>;
   /** Every host whose latest recorded drain failed, in no particular order. */
   listFailedHostDrains(): Promise<FailedHostDrain[]>;
+  /**
+   * Take a pending binding to prepare it. False when another owner has it, it no longer waits, or
+   * the time of its `retry` is still ahead. The claim keeps `retry` and `error`: an attempt in
+   * progress still says what failed before it.
+   */
   claimStartBindingPreparation(input: {
     receiptId: string;
     bindingId: string;
@@ -768,7 +764,10 @@ export interface IResourceStartStore
   /**
    * Put a binding this owner is preparing back to pending. `problem` is why, when a fault stopped
    * the try: it is stored as the binding's `error` until a later try gets past it. Without it the
-   * binding holds none. False when the owner no longer prepares it.
+   * binding holds none. `retry` is when it may be prepared again after that fault, which the claim
+   * enforces. Without it the next claim may take it at once and its attempts count from none: a
+   * put-back for a hold, for a replaced engine, for a trigger file that could not be followed or by
+   * an operator is not a failed preparation. False when the owner no longer prepares it.
    */
   resetStartBindingPreparation(input: {
     receiptId: string;
@@ -776,6 +775,7 @@ export interface IResourceStartStore
     ownerId: string;
     /** Shown to operators as it is: written through `storedProblem`. */
     problem?: string;
+    retry?: PreparationRetry;
   }): Promise<boolean>;
   /**
    * Replace the intent of a binding this owner is preparing, with the fields stored beside

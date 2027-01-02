@@ -17,13 +17,13 @@ import {
 const row = (
   pid: number,
   parentPid: number,
-  created: number | bigint | null,
+  created: number | bigint,
   name = `p${String(pid)}.exe`
 ): WindowsProcessRow => ({
   pid,
   parentPid,
   name,
-  created: created === null ? null : BigInt(created),
+  created: BigInt(created),
 });
 const listing = (takenAt: number | bigint, rows: WindowsProcessRow[]): WindowsProcessListing => ({
   takenAt: BigInt(takenAt),
@@ -73,12 +73,21 @@ describe('WindowsProcessTree.fromExitedRoot', () => {
     expect(tree.observe(later).map(({ pid }) => pid)).toEqual([22]);
     expect(tree.observe(listing(400, [row(10, 1, 190)]))).toEqual([]);
   });
+
+  test('a member whose PID was reused before the next listing stops being a parent then', () => {
+    const first = listing(200, [row(20, 10, 150)]);
+    const tree = WindowsProcessTree.fromExitedRoot(10, first, 100n);
+    tree.observe(first);
+    const reused = row(20, 1, 500);
+    const later = listing(900, [reused, row(21, 20, 400), row(30, 20, 600)]);
+    expect(tree.observe(later).map(({ pid }) => pid)).toEqual([21]);
+  });
 });
 
 describe('terminateWindowsTree', () => {
   test('ends the root and resolves on the first read that shows the tree gone', async () => {
     const stop = scripted([listing(200, [row(10, 1, 100)]), listing(300, [])]);
-    await terminateWindowsTree(10, undefined, stop.deps);
+    await terminateWindowsTree(10, 0, stop.deps);
     expect(stop.ended).toEqual([10]);
     expect(stop.reads()).toBe(2);
   });
@@ -92,7 +101,7 @@ describe('terminateWindowsTree', () => {
       [listing(200, [root, child, other]), ...lingering, listing(400, [])],
       refused
     );
-    await terminateWindowsTree(10, undefined, stop.deps);
+    await terminateWindowsTree(10, 0, stop.deps);
     expect(stop.ended).toEqual([10, 11, 12]);
   });
 
@@ -100,8 +109,8 @@ describe('terminateWindowsTree', () => {
     const root = row(10, 1, 100);
     const late = row(12, 10, 250);
     const stop = scripted([listing(200, [root]), listing(300, [late])], refused);
-    await expect(terminateWindowsTree(10, undefined, stop.deps)).rejects.toThrow(
-      'processes 12 (p12.exe) are still running after 1500 ms (could not open process 12)'
+    await expect(terminateWindowsTree(10, 0, stop.deps)).rejects.toThrow(
+      /processes 12 \(p12\.exe, started .*\) are still running after 1500 ms \(could not open process 12\)/
     );
     expect(stop.ended).toEqual([10, 12]);
     expect(stop.elapsed()).toBeGreaterThanOrEqual(1500);
@@ -113,7 +122,7 @@ describe('terminateWindowsTree', () => {
     const root = row(10, 1, 100);
     const session = [row(20, 10, 0, 'csrss.exe'), row(21, 10, 0, 'winlogon.exe')];
     const stop = scripted([listing(200, [root, ...session]), listing(300, session)]);
-    await terminateWindowsTree(10, undefined, stop.deps);
+    await terminateWindowsTree(10, 0, stop.deps);
     expect(stop.ended).toEqual([10]);
   });
 
@@ -127,37 +136,11 @@ describe('terminateWindowsTree', () => {
       listing(300, []),
       listing(400, [reused, reusersChild]),
     ]);
-    await terminateWindowsTree(10, undefined, stop.deps);
+    await terminateWindowsTree(10, 0, stop.deps);
     expect(stop.ended).toEqual([10]);
   });
 
-  test('never ends a child whose creation time cannot be read, and waits until its PID is gone', async () => {
-    const root = row(10, 1, 100);
-    const unreadable = row(11, 10, null);
-    const stop = scripted([
-      listing(200, [root, unreadable]),
-      listing(300, [unreadable]),
-      listing(400, []),
-    ]);
-    await terminateWindowsTree(10, undefined, stop.deps);
-    expect(stop.ended).toEqual([10]);
-  });
-
-  test('resolves for a root already gone with nothing naming it as parent', async () => {
-    const stop = scripted([listing(200, [row(99, 1, 100)])]);
-    await terminateWindowsTree(10, undefined, stop.deps);
-    expect(stop.ended).toEqual([]);
-  });
-
-  test('rejects, ending nothing, when a root already gone is named as a parent and its spawn time is unknown', async () => {
-    const stop = scripted([listing(200, [row(11, 10, 150, 'winlogon.exe')])]);
-    await expect(terminateWindowsTree(10, undefined, stop.deps)).rejects.toThrow(
-      'processes 11 (winlogon.exe) name it as their parent'
-    );
-    expect(stop.ended).toEqual([]);
-  });
-
-  test('with its spawn time, ends the children of a root already gone and leaves older claimants', async () => {
+  test('ends the children of a root already gone and leaves older claimants', async () => {
     const spawnedAt = 1_000;
     const floor = toFileTime(spawnedAt);
     const older = row(20, 10, floor - 1n, 'winlogon.exe');
@@ -167,7 +150,7 @@ describe('terminateWindowsTree', () => {
     expect(stop.ended).toEqual([11]);
   });
 
-  test('with its spawn time, resolves for a root already gone whose claimants all predate it', async () => {
+  test('resolves for a root already gone whose claimants all predate it', async () => {
     const spawnedAt = 1_000;
     const floor = toFileTime(spawnedAt);
     const stop = scripted([listing(floor + 100n, [row(20, 10, floor - 1n, 'csrss.exe')])]);
@@ -291,30 +274,7 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
   }
 
   test(
-    'rejects when the root exited before the stop, its child still runs, and its spawn time is unknown',
-    async () => {
-      const { rootPid, childPid } = await orphanedChild();
-      try {
-        // The root's own conhost.exe may still be listed beside the child, so the child is
-        // looked for among the processes the refusal names.
-        const refusal = await terminateWindowsTree(rootPid).then(
-          () => undefined,
-          (error: unknown) => (error as Error).message
-        );
-        expect(refusal).toMatch(
-          new RegExp(
-            `its root was already gone, and processes .*\\b${String(childPid)} \\(bun\\.exe\\).* name it as their parent`
-          )
-        );
-      } finally {
-        endQuietly(childPid);
-      }
-    },
-    DEFAULT_TEST_TIMEOUT_MS
-  );
-
-  test(
-    'ends the child of a root that exited before the stop, given the root spawn time',
+    'ends the child of a root that exited before the stop',
     async () => {
       const { rootPid, childPid, spawnedAt } = await orphanedChild();
       try {

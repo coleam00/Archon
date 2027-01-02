@@ -8,7 +8,9 @@ import {
   effectiveRetryMaxRetries,
   getRetryDelayMs,
 } from '../executor-shared';
+import { maskFailureText } from '../failure-text';
 import { safeSendMessage } from '../platform-messages';
+import { shortError } from '../short-error';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import {
   admitRunBudgetAttempt,
@@ -101,7 +103,7 @@ export interface RetryableFailure {
 
 /**
  * The retry class of a failure that warrants another attempt, or `undefined` when it does
- * not. The one place a retry is decided, for every node type and for a `loop:` iteration.
+ * not. The one place a retry is decided, for every node type.
  * The class comes from {@link retryClassOf}: the kind recorded where the attempt failed
  * decides, never its error text, and {@link onErrorSelects} decides whether the node's
  * `on_error` re-runs it. Fatal failures (credentials, quota and spend windows, config
@@ -160,10 +162,17 @@ interface RetryTarget {
   workflowRun: WorkflowRun;
   store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>;
   stepName: string;
-  /** The `loop:` iteration whose attempts these are. */
+  /** The round whose attempts these are, inside a loop. */
   iteration?: number;
-  /** The checkout an agent's attempts work in; absent for a bash or script node, which keeps its files. */
-  checkout?: AttemptCheckout;
+  /** What an agent's attempts run on; absent for a bash or script node, which has no provider and keeps its files. */
+  agent?: RetriedAgent;
+}
+
+interface RetriedAgent {
+  provider: string;
+  /** Absent when Archon set none and the provider chooses. */
+  model: string | undefined;
+  checkout: AttemptCheckout;
 }
 
 /** A failed attempt that gets another one. */
@@ -239,9 +248,8 @@ function retryPolicy({
 
 /**
  * Run attempts with the shared retry loop: which failures are retried, how often, the
- * exponential backoff and the widened rate-limit budget. An agent node, a deterministic node
- * and a `loop:` iteration all retry through here, in a run and in a dry run; `beforeRetry` is
- * what differs. `failure` reads a failed result; `undefined` means it succeeded.
+ * exponential backoff and the widened rate-limit budget. Agent and deterministic
+ * nodes retry through here, in a run and in a dry run; `beforeRetry` is what differs. `failure` reads a failed result; `undefined` means it succeeded.
  */
 export async function runAttemptsWithRetry<R>(
   retryConfig: RetryConfig,
@@ -272,17 +280,17 @@ export function runRetryBoundary(target: RetryTarget): BeforeRetry {
   };
 }
 
+/**
+ * Why an agent's attempt failed, for a chat that can be public. The node's record already masked
+ * the error; masking it here too keeps the notice safe whatever a caller passes. It comes before
+ * the shortening, so a cut never leaves part of a secret.
+ */
+function retryReason(error: string, retryClass: RetryClass): string {
+  return shortError(maskFailureText(error)) || `${retryClass} (no error text)`;
+}
+
 async function scheduleRetry(
-  {
-    node,
-    platform,
-    conversationId,
-    workflowRun,
-    store,
-    stepName,
-    iteration,
-    checkout,
-  }: RetryTarget,
+  { node, platform, conversationId, workflowRun, store, stepName, iteration, agent }: RetryTarget,
   { retryClass, retry, effectiveMaxRetries, delayMs, error, missedFormat }: RetriedFailure
 ): Promise<void> {
   getLog().warn(
@@ -300,7 +308,7 @@ async function scheduleRetry(
 
   // Before the message and the event, so that they name what happened to the attempt's work,
   // and before the wait, which an operator may end.
-  const recovery = await checkout?.recover({ missedFormat });
+  const recovery = await agent?.checkout.recover({ missedFormat });
   const summary = recovery && recoverySummary(recovery);
   const errorKind =
     retryClass === 'overloaded'
@@ -311,10 +319,17 @@ async function scheduleRetry(
           ? 'error'
           : 'transient error';
   const subject = `\`${node.id}\`${iteration !== undefined ? ` iteration ${String(iteration)}` : ''}`;
+  let ranOn = '';
+  let reason = '';
+  if (agent !== undefined) {
+    const model = agent.model === undefined ? 'with its default model' : `/ \`${agent.model}\``;
+    ranOn = ` on \`${agent.provider}\` ${model}`;
+    reason = `\n\nReason: ${retryReason(error, retryClass)}`;
+  }
   await safeSendMessage(
     platform,
     conversationId,
-    `⚠️ Node ${subject} failed with ${errorKind} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...${summary === undefined ? '' : ` ${summary}`}`,
+    `⚠️ Node ${subject} failed with ${errorKind}${ranOn} (attempt ${String(retry + 1)}/${String(effectiveMaxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...${summary === undefined ? '' : ` ${summary}`}${reason}`,
     { workflowId: workflowRun.id, nodeName: node.id }
   );
 

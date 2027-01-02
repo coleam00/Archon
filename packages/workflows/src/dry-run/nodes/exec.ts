@@ -25,6 +25,7 @@ import { currentNodeScratchDir } from '../../workflow-variables';
 import {
   DRY_RUN_ID,
   bindingShellContext,
+  dryRunDocsDir,
   executesCode,
   firstOperationalFailure,
   recordFailed,
@@ -79,6 +80,7 @@ export async function prepareCodeExecution(
           logDir: ctx.logDir,
           workflowId: DRY_RUN_ID,
           baseBranch: 'dry-run-base',
+          docsDir: dryRunDocsDir(ctx, 'shell'),
           userMessage: ctx.userMessage,
           loopPrevOutput: delivered.loopPrevOutput ?? '',
           typedArtifactsFile: delivered.typedArtifactsFile,
@@ -305,7 +307,7 @@ export async function resolveStep(
   const inputs = inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs));
   const surface = node.runtime === 'sh' ? 'shell' : 'script';
   const executed = listings && { listings };
-  const text = resolveText(node.script, ctx, outputs, surface, '', ctx.inputs, executed);
+  const text = resolveText(node.script, ctx, outputs, surface, ctx.inputs, executed);
   return { text, inputs };
 }
 

@@ -1,10 +1,13 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { formatDuration } from '@archon/paths/duration';
 import { eventWaitLine } from './event-wait-text';
 import { toolCallDisplayName } from '@archon/provider-contract';
 import {
   describeProviderSlotWait,
   providerSlotWaitEventDataSchema,
+  describeOperatorMessage,
   describeStallMessage,
+  operatorMessageEventDataSchema,
   stallMessageEventDataSchema,
   type WorkflowEventRow,
 } from '@archon/workflows/schemas/workflow-event';
@@ -14,6 +17,7 @@ import type { NodeExecutionMetadata } from '@archon/workflows/schemas/node-execu
 import { readNodeEmitterEvent } from '@archon/workflows/node-event-write';
 import type { CliReaders } from '../utils/command-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { readRefusalsOf } from '@archon/core/workflows/run-facts';
 import type { WorkflowRunSubscription } from '@archon/workflows/engine-port';
 import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
@@ -26,7 +30,6 @@ import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { runStopRecordLines } from '@archon/workflows/attention-text';
 import { pauseAnswer, queueItemPause } from '@archon/workflows/pause-answer';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
-import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { formatSkipCause } from './workflow-node-summaries';
 import { runNeeds } from './workflow-run-needs';
@@ -161,6 +164,13 @@ export function workflowEventLine(
       return verbose ? toolLine(row, openToolCalls) : undefined;
     case 'stall_message':
       return stallMessageLine(row);
+    case 'operator_message': {
+      const parsed = operatorMessageEventDataSchema.safeParse(row.data);
+      if (!parsed.success) return undefined;
+      const line = describeOperatorMessage(row.step_name ?? '?', parsed.data);
+      // The text is shown once, when it is recorded; the outcome names the same message.
+      return parsed.data.state === 'requested' ? `${line}: ${parsed.data.text}` : line;
+    }
     case 'provider_slot_wait': {
       const parsed = providerSlotWaitEventDataSchema.safeParse(row.data);
       return parsed.success
@@ -257,9 +267,10 @@ export async function presentRunResult(
     if (!printRunFacts(workflow, run, '\nWorkflow finished.')) {
       console.log('\nWorkflow completed successfully.');
     }
-    printRefusedStart(run);
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
   } else {
+    await printRefusedStart(host, run);
     await printRunUsage(host, run);
     throw new WorkflowRunFailedError(failureReason(result), detachedProcessOwner);
   }
@@ -353,17 +364,29 @@ async function printRunUsage(host: CliReaders, run: WorkflowRun | null): Promise
 }
 
 /**
- * The run completed, but a start its end caused was refused at its start limit or before
- * launch, or a trigger file that may bind its end did not read: say so, from its stop. Here
- * and in `workflow get`, which `trigger fire` points to for a detached run.
+ * The run ended, but a start its end caused was refused, or a trigger file that may bind its end
+ * did not read: say so, from what the run records of them (`readRefusalsOf`). Here and in
+ * `workflow get`, which `trigger fire` points to for a detached run. It never throws: the run's own
+ * end is what the caller reports.
  */
-export function refusedStartLines(run: WorkflowRun): string[] {
-  const stopped = readItemStopped(run.metadata);
-  return stopped === undefined ? [] : runStopRecordLines(run.id, stopped).map(line => `  ${line}`);
+export async function refusedStartLines(host: CliReaders, run: WorkflowRun): Promise<string[]> {
+  let lines: string[];
+  try {
+    lines = runStopRecordLines(run.id, await readRefusalsOf(host.deps.store, run));
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_refused_starts_failed');
+    tellOperator(
+      `Could not read the refused starts that run ${run.id} caused: ${(error as Error).message}`
+    );
+    lines = [
+      'Whether a start this failure caused was refused could not be read; `archon workflow attention --all` lists it if so.',
+    ];
+  }
+  return lines.map(line => `  ${line}`);
 }
 
-export function printRefusedStart(run: WorkflowRun | null): void {
-  if (run !== null) for (const line of refusedStartLines(run)) console.log(line);
+export async function printRefusedStart(host: CliReaders, run: WorkflowRun | null): Promise<void> {
+  if (run !== null) for (const line of await refusedStartLines(host, run)) console.log(line);
 }
 
 async function presentDurableWait(

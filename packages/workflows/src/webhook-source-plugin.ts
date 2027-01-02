@@ -30,8 +30,8 @@ export interface WebhookSourceRequest {
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
  * walk has to repeat the rule. For the same reason it is where a rejection that names no
- * `fault` gets `unnamed`: only a plugin's rejection is an event that did not fit its rule, and
- * the engine's own (a wake it could not resolve) never pass here.
+ * `fault` gets `unnamed`: the engine's own rejections (an unknown run-as user, a wake it could
+ * not resolve) never pass here.
  */
 export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
   .refine(
@@ -436,6 +436,11 @@ export interface WebhookSourcePlugin {
    * wait's project is matched with a change's repository.
    */
   readonly bells?: Readonly<z.infer<typeof sourceBellsSchema>>;
+  /**
+   * Why a source that could ring has no `bells` as it is configured, and what to change, for
+   * `archon event list` to say of each binding a read serves.
+   */
+  readonly noBells?: string;
   /**
    * The events the reads it is handed show: for the state the open waits name, and for the
    * open issues carrying a label in `labels`. The engine hands on every open wait and declared

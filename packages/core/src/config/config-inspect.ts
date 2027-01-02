@@ -43,8 +43,8 @@ async function readGlobalFile(
   return read && { ...read, warnings: [...read.warnings, ...unusedStreamingWarnings(read.config)] };
 }
 
-/** Read the global and repository config files and merge them as `loadConfig` does. */
-export async function inspectConfig(repoPath: string): Promise<ConfigInspection> {
+/** Read the global and repository config files and merge them as `loadConfig` does; only the global one when `repoPath` is null. */
+export async function inspectConfig(repoPath: string | null): Promise<ConfigInspection> {
   const files: ConfigFileWarnings[] = [];
   const errors: Error[] = [];
   const settle = async <T extends { warnings: ConfigWarning[] }>(
@@ -62,9 +62,12 @@ export async function inspectConfig(repoPath: string): Promise<ConfigInspection>
     }
   };
   const globalPath = getArchonConfigPath();
-  const repoFile = join(repoPath, '.archon', 'config.yaml');
   const global = await settle(globalPath, 'global', readGlobalFile(globalPath));
-  const repo = await settle(repoFile, 'repo', readConfigFileAt(repoFile, 'repo'));
+  const repoFile = repoPath === null ? undefined : join(repoPath, '.archon', 'config.yaml');
+  const repo =
+    repoFile === undefined
+      ? undefined
+      : await settle(repoFile, 'repo', readConfigFileAt(repoFile, 'repo'));
   if (errors.length > 0) return { files, errors };
   try {
     const globalConfig = global?.config ?? {};

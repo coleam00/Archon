@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { z } from 'zod';
 import {
+  PR_PUSH_HOST_TIMEOUT_MS,
   forgeAuditResponse,
   forgeOperationAuditSchema,
   forgeRequestSchema,
@@ -21,8 +22,8 @@ import {
   PluginDiscoveryError,
   repoClaim,
   remoteDispatchHosts,
-  unansweredClaim,
   unboundClaim,
+  unselectedClaim,
   type DispatchHosts,
   type DiscoveredPlugin,
   type PluginDiscovery,
@@ -118,9 +119,9 @@ function dispatchHosts(
   host: string
 ): DispatchHosts {
   if (request.op !== 'resolve') {
-    return { repository: host, selected: repoClaim(requestRepo(request), host), aliased: false };
+    return { repository: host, selected: repoClaim(requestRepo(request), host) };
   }
-  if (request.remote === null) return { repository: host, selected: host, aliased: false };
+  if (request.remote === null) return { repository: host, selected: host };
   return remoteDispatchHosts(discovery, request.remote, host);
 }
 
@@ -160,8 +161,8 @@ interface DispatchOptions {
    */
   appRefreshInCredentialEnv?: boolean;
   /**
-   * The install's GitHub App, used when the machine has no `gh` login for the host. It reaches
-   * every repository the App serves, so a caller that can be a run never gives it.
+   * The install's GitHub App, used without a `gh` login. It reaches all the App serves: a caller that
+   * can be a run gives it only to `archon forge check`, which returns no content, and outside a run.
    */
   githubApp?: GitHubAppForHost;
   discovery?: PluginDiscovery;
@@ -251,8 +252,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   } catch (error) {
     return { response: errorResponse(request, discoveryFailure(error)), plugin: null };
   }
-  const repository = host ?? '';
-  const hosts = dispatchHosts(discovery, request, repository);
+  const hosts = dispatchHosts(discovery, request, host ?? '');
   const unbound =
     request.op === 'resolve' ? undefined : unboundClaim(discovery, requestRepo(request));
   if (unbound) return { response: errorResponse(request, unbound), plugin: null };
@@ -332,8 +332,9 @@ function unclaimedHost(
   selectedHost: string,
   host: string | undefined
 ): ForgeResponse {
-  const unanswered = unansweredClaim(discovery, selectedHost);
-  if (unanswered) return errorResponse(request, unanswered);
+  const remote = request.op === 'resolve' ? request.remote : null;
+  const unselected = unselectedClaim(discovery, selectedHost, remote);
+  if (unselected) return errorResponse(request, unselected);
   if (request.op === 'resolve') return noForge(request);
   return errorResponse(request, {
     kind: 'no_plugin_for_host',
@@ -492,9 +493,9 @@ export async function checkForgeAccess(
   const host = accessClaim(discovery, request, own);
   const plugin = discovery.byHost.get(host);
   if (!plugin) {
-    const unanswered = unansweredClaim(discovery, host);
-    return unanswered
-      ? { ok: false, error: unanswered }
+    const unselected = unselectedClaim(discovery, host, request.remote ?? null);
+    return unselected
+      ? { ok: false, error: unselected }
       : refused({ kind: 'no_plugin_for_host', message: `no forge plugin claims ${host}` });
   }
   const { name, version, capabilities } = plugin.metadata;
@@ -717,7 +718,8 @@ async function runOperation(
     token,
     remote: request.op === 'resolve' ? request.remote : null,
     readCacheDir: options.readCacheDir && join(options.readCacheDir, plugin.metadata.name),
-    timeoutMs: options.timeoutMs,
+    timeoutMs:
+      options.timeoutMs ?? (request.op === 'pr.push' ? PR_PUSH_HOST_TIMEOUT_MS : undefined),
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
   });

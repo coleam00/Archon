@@ -71,6 +71,8 @@ export interface FakeTurnScript {
   ignoreInitialize?: boolean;
   /** Answer `account/read` only when the test calls `answer`; never calling it ignores the read. */
   deferAccountRead?: (answer: () => void) => void;
+  /** The model the answer to starting, resuming or forking a thread names (default `gpt-fake`). */
+  model?: string;
   /** Notifications sent after `turn/start` answers, in order. */
   notifications?: ServerNotification[];
   /** End the turn with this `turn/completed` status (default `completed`); `null` sends none. */
@@ -294,17 +296,20 @@ export function createFakeAppServer(script: () => FakeTurnScript = () => ({})): 
           if (!turn.ignoreInitialize) send({ id, result: initializeResponse() });
           break;
         case 'thread/start':
-          send({ id, result: threadStartResponse(THREAD_ID) });
+          send({ id, result: threadStartResponse(THREAD_ID, turn.model) });
           break;
         case 'thread/resume': {
           const { threadId } = params as { threadId: string };
-          send({ id, result: threadResumeResponse(threadId) });
+          send({ id, result: threadResumeResponse(threadId, turn.model) });
           break;
         }
         case 'thread/fork': {
           forks += 1;
           const source = (params as { threadId: string }).threadId;
-          send({ id, result: threadForkResponse(`${source}-fork-${String(forks)}`, source) });
+          send({
+            id,
+            result: threadForkResponse(`${source}-fork-${String(forks)}`, source, turn.model),
+          });
           break;
         }
         case 'thread/list': {
@@ -423,10 +428,10 @@ function initializeResponse(): InitializeResponse {
   };
 }
 
-function threadStartResponse(id: string): ThreadStartResponse {
+function threadStartResponse(id: string, model = 'gpt-fake'): ThreadStartResponse {
   return {
     thread: threadOf(id),
-    model: 'gpt-fake',
+    model,
     runtimeWorkspaceRoots: [],
     activePermissionProfile: null,
     multiAgentMode: 'explicitRequestOnly',
@@ -442,9 +447,9 @@ function threadStartResponse(id: string): ThreadStartResponse {
   };
 }
 
-function threadResumeResponse(id: string): ThreadResumeResponse {
+function threadResumeResponse(id: string, model?: string): ThreadResumeResponse {
   return {
-    ...threadStartResponse(id),
+    ...threadStartResponse(id, model),
     collaborationMode: null,
     initialTurnsPage: null,
     turnsBackwardsCursor: null,
@@ -452,8 +457,8 @@ function threadResumeResponse(id: string): ThreadResumeResponse {
   };
 }
 
-function threadForkResponse(id: string, source: string): ThreadForkResponse {
-  const response = threadStartResponse(id);
+function threadForkResponse(id: string, source: string, model?: string): ThreadForkResponse {
+  const response = threadStartResponse(id, model);
   return { ...response, thread: { ...response.thread, forkedFromId: source } };
 }
 

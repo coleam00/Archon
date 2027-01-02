@@ -7,9 +7,11 @@ import {
   checkTriggerRule,
   skipReasonForCause,
 } from '../dag/trigger-rule';
+import { assertIncludeSettings } from '../dag/include-settings';
 import { evaluateCondition } from '../condition-evaluator';
 import { canSuspend, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
 import {
+  bindingShellContext,
   DRY_RUN_ID,
   executesCode,
   firstOperationalFailure,
@@ -20,10 +22,10 @@ import {
   type DryRunContext,
   type OutcomeList,
 } from './context';
+import { readsGeneratedOutput } from './output-provenance';
 import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
-import { simulateLoop } from './nodes/loop';
 import { simulateLoopGroup } from './nodes/loop-group';
 import { simulateWait } from './nodes/wait';
 import { simulateChildRunNode } from './nodes/workflow';
@@ -63,6 +65,11 @@ function isReached(
       recordSkipped(node, outputs, ctx, 'trigger_rule', triggerDecision.cause, iteration);
       return false;
     }
+    assertIncludeSettings(
+      node,
+      bindingShellContext(ctx, outputs),
+      value => !readsGeneratedOutput(value, outputs, ctx.loopBodyScopes, ctx.generatedOutputs)
+    );
     if (node.when) {
       // `ctx.inputs` mirrors the executor's `RunDerived.inputs` (#2610): a `when:`
       // referencing `$INPUTS.<name>` branches on the same effective map a real run reads.
@@ -107,8 +114,6 @@ function simulateNodeKind(
   execution: SimulatedExecution
 ): Promise<void> | void {
   switch (node.kind) {
-    case 'loop':
-      return simulateLoop(node, outputs, ctx, iteration);
     case 'loop_group':
       return simulateLoopGroup(node, outputs, ctx, iteration);
     case 'wait':

@@ -37,7 +37,7 @@ export async function runWorkflowTypes({
   json,
 }: CliRouteContext): Promise<PlainExit> {
   const target = positionals[2];
-  if (target === undefined || positionals[3] !== undefined) throw new WrongUse();
+  if (target === undefined) throw new WrongUse();
   const { workflowTypesCommand } = await loadRoute(() => import('../commands/workflow-types'));
   return await workflowTypesCommand(cwd, target, {
     json,
@@ -66,7 +66,6 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
 
 export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> {
   const { positionals, values, json, effectiveCwd } = ctx;
-  if (positionals[3] !== undefined) throw new WrongUse();
   const list = await loadRoute(() => import('../commands/workflow-list'));
   await list.workflowListCommand(effectiveCwd, {
     json,
@@ -77,10 +76,7 @@ export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> 
 }
 
 export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, effectiveCwd } = route;
-  if (positionals[2] !== undefined) {
-    throw new WrongUse('To show a single run, use: archon workflow get <run-id>');
-  }
+  const { values, json, effectiveCwd } = route;
   await route.commands.workflowStatusCommand(route.host, effectiveCwd, {
     json,
     verbose: values.verbose as boolean | undefined,
@@ -94,7 +90,7 @@ export async function runWorkflowStatus(route: WorkflowRoute): Promise<PlainExit
 export async function runWorkflowGetEvents(route: WorkflowRoute): Promise<CliExit> {
   const { positionals, values, json, effectiveCwd } = route;
   const runId = positionals[2];
-  if (!runId || positionals[3] !== undefined) throw new WrongUse();
+  if (!runId) throw new WrongUse();
   if (json && values.throughput === true)
     throw new WrongUse('--events --json prints the event rows alone: leave out --throughput.');
   // The rows are JSON; as text the flag adds nothing, and an id of no run is the operation's.
@@ -113,7 +109,7 @@ export async function runWorkflowArtifacts(route: WorkflowRoute): Promise<PlainE
 export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> {
   const { positionals, values, effectiveCwd } = route;
   const logsRunId = positionals[2];
-  if (!logsRunId || positionals[3] !== undefined) throw new WrongUse();
+  if (!logsRunId) throw new WrongUse();
   const logsFormat = (values.format as string | undefined) ?? 'jsonl';
   if (logsFormat !== 'jsonl' && logsFormat !== 'text') {
     return await fail(false, `Error: --format must be 'jsonl' or 'text', got '${logsFormat}'.`);
@@ -131,7 +127,6 @@ export async function runWorkflowLogs(route: WorkflowRoute): Promise<PlainExit> 
 function waitTarget({ positionals, values }: WorkflowRoute): { runId: string } | { item: string } {
   const runId = positionals[2];
   const item = values.item as string | undefined;
-  if (positionals[3] !== undefined) throw new WrongUse();
   if (item === undefined) {
     if (runId === undefined) throw new WrongUse();
     return { runId };
@@ -173,7 +168,6 @@ export async function runWorkflowAttention(
   route: WorkflowRoute
 ): Promise<CommandExit<'workflow attention'>> {
   const { positionals, values, json, effectiveCwd } = route;
-  if (positionals[3] !== undefined) throw new WrongUse();
   return await route.commands.workflowAttentionCommand(route.host, effectiveCwd, positionals[2], {
     json,
     project: values.project as string | undefined,
@@ -192,7 +186,7 @@ export async function runWorkflowAttention(
 export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit> {
   const { positionals, values, json, commands } = await loadWorkflowCommands(ctx);
   const text = positionals[2];
-  if (text === undefined || positionals[3] !== undefined) throw new WrongUse();
+  if (text === undefined) throw new WrongUse();
   const { createNodeCommandHost } = await import('../utils/command-host');
   return await commands.workflowNoticeCommand(
     await createNodeCommandHost(process.env),
@@ -203,8 +197,7 @@ export async function runWorkflowNotice(ctx: CliRouteContext): Promise<PlainExit
 }
 
 export async function runWorkflowItems(route: WorkflowRoute): Promise<PlainExit> {
-  const { positionals, values, json, commands, effectiveCwd } = route;
-  if (positionals[2] !== undefined) throw new WrongUse();
+  const { values, json, commands, effectiveCwd } = route;
   const rawLimit = values.limit as string | undefined;
   const limit = rawLimit === undefined ? undefined : wholeNumber('--limit <n>', rawLimit);
   const since = values.since as string | undefined;
@@ -227,8 +220,7 @@ export async function runWorkflowResult(route: WorkflowRoute): Promise<PlainExit
   const { positionals, values, json, commands } = route;
   const runId = positionals[2];
   const projectOf = values['project-of'] as string | undefined;
-  if (runId === undefined || projectOf === undefined || positionals[3] !== undefined)
-    throw new WrongUse();
+  if (runId === undefined || projectOf === undefined) throw new WrongUse();
   return await commands.workflowResultCommand(route.host, runId, projectOf, json);
 }
 

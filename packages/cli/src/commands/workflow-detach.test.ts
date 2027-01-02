@@ -6,7 +6,7 @@ import '../test-support/workflow-command-harness';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
+import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '@archon/paths/run-job-broker';
 import { buildDetachedRunCmd, cliContinueRun } from './workflow-detach';
 
 describe('cliContinueRun', () => {
@@ -68,10 +68,13 @@ describe('cliContinueRun', () => {
     // Bun's failed spawn: no pid and no receipt pipe; the ENOENT arrives later as an event.
     const child = new childProcess.ChildProcess();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, null] });
-    const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
+    const spawnSpy = spyOn(childProcess, 'spawn').mockImplementation((() => {
+      setTimeout(() => child.emit('error', new Error('ENOENT: no such file')), 0);
+      return child;
+    }) as unknown as typeof childProcess.spawn);
     try {
       await expect(cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' })).rejects.toThrow(
-        /Failed to start detached workflow child \(executable: /
+        /Failed to start detached workflow child \(executable: .*ENOENT/
       );
     } finally {
       spawnSpy.mockRestore();

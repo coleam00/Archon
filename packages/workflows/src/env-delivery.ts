@@ -3,8 +3,8 @@
  * `ARCHON_ENV_FILES` lists under its key, and also inline in the environment when it fits in
  * one environment string. `archon:script`'s `input()` reads through that map. A literal
  * environment read of a value too large to be inline is refused before spawn, and so is a
- * `$INPUTS.<name>` that cannot get a value. Both the run (`buildNodeShellEnvironment`) and
- * the dry run compose their env through it.
+ * `$INPUTS.<name>` or engine variable that cannot get a value. Both the run
+ * (`buildNodeShellEnvironment`) and the dry run compose their env through it.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,7 +14,7 @@ import {
   buildExecNodeEnvironment,
   hostCliEnvironment,
 } from './exec-environment';
-import { execInputReferences, lineAt, refusedInputReferences } from './exec-input-references';
+import { execInputReferences, lineAt, refusedReferences } from './exec-references';
 import { scanEnvironmentReads, type ExecInputSource } from './exec-input-validation';
 import { missingInputMessage, type InputDeclaration } from './output-ref';
 import { currentNodeScratchDir } from './workflow-variables';
@@ -73,7 +73,7 @@ export async function buildNodeShellEnvironment(
 
 export interface EnvDeliveryTarget {
   readonly nodeId: string;
-  /** The node's own authored body, scanned for its `$INPUTS.<name>` and environment reads. */
+  /** The node's own authored body, scanned for its references and environment reads. */
   readonly source: ExecInputSource;
   /**
    * Each input and binding key to its declared name. These keys and the user-controlled
@@ -98,15 +98,15 @@ export interface EnvDeliveryTarget {
  * inline. `bag` is the engine-built part of the env only: project env and the host's
  * environment are the operator's configuration and are not measured.
  *
- * @throws before writing anything when the body names `$INPUTS.<name>` where it cannot get a
- *   value, when it reads an oversized key literally through the environment, or when there is
- *   no scratch directory to deliver into; the node fails.
+ * @throws before writing anything when the body names `$INPUTS.<name>` or an engine variable
+ *   where it cannot get a value, when it reads an oversized key literally through the
+ *   environment, or when there is no scratch directory to deliver into; the node fails.
  */
 export async function deliverNodeEnvironment(
   bag: NodeJS.ProcessEnv,
   target: EnvDeliveryTarget
 ): Promise<NodeJS.ProcessEnv> {
-  assertInputReferencesDelivered(target);
+  assertReferencesDelivered(target);
   const values = Object.entries(bag).filter(
     (entry): entry is [string, string] =>
       entry[1] !== undefined && (target.names.has(entry[0]) || USER_CONTROLLED_KEYS.has(entry[0]))
@@ -146,13 +146,13 @@ export async function deliverNodeEnvironment(
  * The load check refuses most of these first. This one also covers a run admitted before that
  * check, a script only the run resolves, and a declared input that has no value in this run.
  */
-function assertInputReferencesDelivered({
+function assertReferencesDelivered({
   nodeId,
   source,
   names,
   declaration,
 }: EnvDeliveryTarget): void {
-  const [refused] = refusedInputReferences(nodeId, source);
+  const [refused] = refusedReferences(nodeId, source);
   if (refused !== undefined) throw new Error(refused);
   for (const { name, offset } of execInputReferences(source)) {
     if (names.get(inputEnvKey(name)) === name) continue;

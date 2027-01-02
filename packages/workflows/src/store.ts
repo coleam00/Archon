@@ -48,6 +48,7 @@ import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './stor
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type { IEndedRunStore } from './run-ended-list';
+import type { IWaitStartStore } from './store/wait-starts';
 import type { IRunListStore } from './run-list';
 import type { AttentionClaim, IAttentionClaimStore } from './schemas/attention-claim';
 import type {
@@ -88,6 +89,7 @@ export * from './store/projects';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
+export * from './store/wait-starts';
 export type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
@@ -121,14 +123,6 @@ export interface IRunTreeStore {
    * guard (reject a child whose target name is already an ancestor).
    */
   getRunAncestry(runId: string): Promise<WorkflowRun[]>;
-}
-
-/** One attention wait as its `wait_started` row recorded it. */
-export interface AttentionWaitStart {
-  runId: string;
-  startedAt: string;
-  /** The row's raw `data`: its labels and ask record, as far as the row recorded them. */
-  data: Record<string, unknown>;
 }
 
 /** One `workflow_notice` row as recorded. */
@@ -196,6 +190,7 @@ export interface IWorkflowStore
     IUsageHistoryStore,
     IWorkflowEventFeed,
     IEndedRunStore,
+    IWaitStartStore,
     IRunListStore,
     IAttentionClaimStore {
   setToolCallAttention(
@@ -626,12 +621,6 @@ export interface IWorkflowStore
    */
   listAttentionQueueRows(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The `wait_started` row of every attention wait on the install, open or answered,
-   * oldest first, for runs that still exist. Rows are raw: `countAttentionWaitStarts`
-   * decides which count.
-   */
-  listAttentionWaitStarts(): Promise<AttentionWaitStart[]>;
-  /**
    * Every `workflow_notice` row on the install, oldest first, for runs that still exist;
    * a run's rows of one moment stay in the order it emitted them.
    * Rows are raw: `listWorkflowNotices` decides which are read.
@@ -847,19 +836,19 @@ export interface IWorkflowStore
   createWorkflowEvent(data: ObservabilityEventInput): Promise<void>;
 
   /**
-   * Persist a correctness-critical workflow event and propagate any storage failure.
-   * Use only when execution must not proceed without the row; ordinary observability
-   * belongs on `createWorkflowEvent`.
+   * Persist a correctness-critical workflow event and propagate any storage failure. Only for a row
+   * execution must not proceed without; ordinary observability belongs on `createWorkflowEvent`.
    */
   persistWorkflowEvent(data: WorkflowEventInput): Promise<void>;
 
   /**
-   * Atomically persist a correctness-critical event while the run is running. Claimed
-   * deterministic work may explicitly extend that claim through a parent pause.
+   * Atomically persist a correctness-critical event while the run is running. Claimed deterministic
+   * work may extend that claim through a parent pause. `liveAttemptEventId`: only while that row is
+   * also the newest of `NODE_STATE_EVENT_TYPES` for `data.step_name`, its attempt still live.
    */
   persistWorkflowEventIfRunning(
     data: WorkflowEventInput,
-    options?: { allowPaused?: boolean }
+    options?: { allowPaused?: boolean; liveAttemptEventId?: string }
   ): Promise<{ persisted: boolean }>;
 
   /**

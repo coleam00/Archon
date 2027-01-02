@@ -48,6 +48,7 @@ const authoredText: { [Op in ForgeMutationRequest['op']]: AuthoredTextMask<Op> }
   'pr.ready': exact,
   'pr.draft': exact,
   'pr.close': exact,
+  'pr.push': exact,
   'pr.thread.resolve': exact,
   'workitem.close': exact,
   'workitem.labels.set': exact,

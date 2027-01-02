@@ -21,7 +21,6 @@ import type {
   ResourceStartBindingIntent,
   StartLimit,
 } from '@archon/workflows/schemas/resource-start';
-import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import {
   startLimitRefusal,
@@ -30,7 +29,8 @@ import {
   type StartLimitReset,
   type StartLimitRow,
 } from '@archon/workflows/start-limit';
-import { getDatabase, getDialect } from './connection';
+import { getDatabase } from './connection';
+import { claimedRun } from './item-step';
 import { recordRefusedStartStop } from './item-stops';
 import { refusalStanding } from './refused-starts';
 import { lockAdmission, type TransactionQuery as Query } from './resource-slots';
@@ -79,8 +79,9 @@ export async function recordStartLimitReset(query: Query, runId: string): Promis
     [run.item_id]
   );
   if (limited.rows.length === 0) return;
-  // Taken only here, after the run row, and no admission updates an existing run row, so
-  // this cannot deadlock with admission.
+  // Taken while holding the completed run's row, and the completion locks the item's failed runs
+  // after it. A resume locks its failed run's row before this lock. Both take the item's turn
+  // (`takeItemTurn`) first, so one waits for the other whole and they do not deadlock.
   await lockAdmission(query);
   const last = await query<{ position: number | string | null }>(
     'SELECT MAX(queue_position) AS position FROM remote_agent_resource_start_requests'
@@ -144,16 +145,15 @@ interface StartLimitRequestRow {
 }
 
 /**
- * The item's limit requests. A binding start's run is written at admission with no execution
- * owner, and the claim records one in the update that makes it running, so a terminal run
- * without one ended while still pending: its start never ran (`endedUnstarted`). A request
- * whose run row is gone keeps counting.
+ * The item's limit requests. A terminal run that was never claimed (`claimedRun`) ended while
+ * still pending: its start never ran (`endedUnstarted`). A request whose run row is gone keeps
+ * counting.
  */
 const startLimitRowsSql =
   (): string => `SELECT q.id, q.queue_position, q.status, q.start_limit, q.grants_limit,
        g.limit_name AS operator_grant,
        CASE WHEN q.status = 'admitted' AND w.status IN (${TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})
-             AND ${getDialect().jsonText('w.metadata', EXECUTION_OWNER_METADATA_KEY)} IS NULL
+             AND NOT (${claimedRun('w')})
             THEN 1 ELSE 0 END AS ended_unstarted
        FROM remote_agent_resource_start_requests q
        LEFT JOIN remote_agent_workflow_runs w ON w.id = q.id

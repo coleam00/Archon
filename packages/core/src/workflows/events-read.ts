@@ -26,11 +26,14 @@ import {
   registeredProjectForPath,
   type resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
+import { bindingRefusal, knownUserIn } from './binding-acceptance';
 import {
   type EventBindingFile,
+  eventFileFault,
   eventFileFaults,
   eventFileIds,
   type EventFiles,
+  eventStartOf,
   readEventFiles,
 } from './event-files';
 import {
@@ -46,6 +49,7 @@ import {
   latestBindingReads,
   readEventWatchers,
   type RecordedEventWatcher,
+  webhookAddressSchema,
 } from './event-watchers';
 import { type ClockRule, type ClockStanding, clockRules } from './clock-rules';
 import { type BundledSourcePlugins, pluginSourceDigest } from './load-source-plugin';
@@ -83,14 +87,24 @@ export const listedEventBindingSchema = z.object({
   /** Whether a watcher's reads start it, and how often its source is polled. */
   observed: z.boolean().nullable(),
   everySeconds: z.number().nullable(),
-  /** Whether a signed delivery to a server starts it by itself. */
+  /** Whether a signed delivery starts it by itself: only one to `archon serve` does. */
   delivered: z.boolean().nullable(),
+  /**
+   * Which of its events reach it through a watcher's webhook address, which only makes a read
+   * happen at once: `some` when a read covers part of them and the rest are `delivered`, `none`
+   * when no read covers any, and `refused` when a read does but its source takes no deliveries
+   * there. Null when no running watcher has such an address, or the binding is not described.
+   */
+  addressTakes: z.enum(['all', 'some', 'none', 'refused']).nullable(),
+  /** What the address does not take of it, and why, as a sentence; null when nothing is to say. */
+  addressNote: z.string().nullable(),
   /** The running watchers that still run the version they loaded, when its files do not load. */
   keptBy: z.array(z.string()),
   /** Why no read serves it, why nothing starts it, or that an earlier version still runs. */
   reason: z.string().nullable(),
   lastRead: z.string().nullable(),
   lastFailure: z.object({ at: z.string(), error: z.string() }).nullable(),
+  /** Why its file does not load, or, when it does, why this install refuses every start of it. */
   fault: triggerFileReportSchema.nullable(),
 });
 export type ListedEventBinding = z.infer<typeof listedEventBindingSchema>;
@@ -182,9 +196,14 @@ export const eventsReadSchema = z.object({
       record: z.string(),
       /** How the files it last read differ from the ones there now. */
       differences: z.array(z.string()),
+      /** Where it takes signed deliveries, or why it does not; null for one without an address. */
+      webhookAddress: webhookAddressSchema.nullable(),
     })
   ),
-  /** The files that do not load as they are, each with its fix; the others are unaffected. */
+  /**
+   * The files that do not load as they are, and the bindings whose every start is refused, each
+   * with its fix; the others are unaffected.
+   */
   faults: z.array(triggerFileReportSchema),
   /** What still names the hand-written sources file, which nothing reads. */
   oldSources: z.array(triggerFileReportSchema),
@@ -203,6 +222,8 @@ export interface EventsReadDeps {
     IWorkflowStore,
     'hasStartReceiptForDelivery' | 'getStartReceipt' | 'readAttentionRule'
   >;
+  /** Where the bindings' run-as users are looked up. */
+  users: Parameters<typeof knownUserIn>[0];
 }
 
 const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
@@ -339,6 +360,26 @@ function reasonOf(
     : null;
 }
 
+/** Which of a binding's events a webhook address takes: those one of its reads covers. */
+function addressPart(
+  source: LoadedSource | undefined,
+  { reads, delivered }: DescribedBinding
+): Pick<ListedEventBinding, 'addressTakes' | 'addressNote'> {
+  if (reads.length === 0)
+    return { addressTakes: 'none', addressNote: 'the webhook address does not take its events' };
+  if (source?.bells === undefined)
+    return {
+      addressTakes: 'refused',
+      addressNote: `the webhook address refuses its deliveries: ${source?.noBells ?? "its source's plugin does not ring for them"}`,
+    };
+  return delivered
+    ? {
+        addressTakes: 'some',
+        addressNote: 'the webhook address takes only its events that a read covers',
+      }
+    : { addressTakes: 'all', addressNote: null };
+}
+
 /** What a binding's plugin says of it, on the source it runs in; nothing when it says nothing. */
 function describedPart(
   source: LoadedSource | undefined,
@@ -362,9 +403,26 @@ function describedPart(
   };
 }
 
+/** By file, each binding whose run-as user this install does not know, as a fault of its file. */
+async function unknownUserFaults(
+  bindings: readonly EventBindingFile[],
+  users: EventsReadDeps['users']
+): Promise<Map<string, TriggerFileReport>> {
+  const isKnownUser = knownUserIn(users);
+  const faults = new Map<string, TriggerFileReport>();
+  for (const file of bindings) {
+    const start = eventStartOf(file);
+    const refusal = start && (await bindingRefusal(start.binding, isKnownUser, start));
+    if (refusal)
+      faults.set(file.file, { ...eventFileFault(file, refusal.problem), fix: refusal.fix });
+  }
+  return faults;
+}
+
 function listedBinding(
   file: EventBindingFile,
   set: EventSetSnapshot,
+  userFaults: ReadonlyMap<string, TriggerFileReport>,
   reads: ReturnType<typeof latestBindingReads>,
   watchers: readonly RecordedEventWatcher[]
 ): ListedEventBinding {
@@ -376,18 +434,25 @@ function listedBinding(
   const { sourceInstanceId = '(unreadable)', bindingId = '(unreadable)' } = ids;
   const last = reads(sourceInstanceId, bindingId);
   const keptBy = source === undefined ? watchersRunning(file.file, watchers) : [];
+  const hasAddress = watchers.some(
+    ({ watcher }) =>
+      watcher.webhookAddress !== undefined && eventWatcherStanding(watcher) === 'running'
+  );
   return {
     sourceInstanceId,
     bindingId,
     file: file.file,
     ...describedPart(source, description),
+    ...(hasAddress && description
+      ? addressPart(source, description)
+      : { addressTakes: null, addressNote: null }),
     settings: file.entry?.settings ?? {},
     pack: file.entry?.pack ?? null,
     keptBy,
     reason: reasonOf(fault, keptBy, source, description),
     lastRead: last?.lastRead ?? null,
     lastFailure: last?.lastFailure ?? null,
-    fault: fault ?? null,
+    fault: fault ?? userFaults.get(file.file) ?? null,
   };
 }
 
@@ -486,6 +551,7 @@ export async function readEvents(
 ): Promise<EventsRead> {
   const set = await createEventSet({ host: 'read', bundled: deps.bundled }).refresh();
   const files = await readEventFiles();
+  const userFaults = await unknownUserFaults(files.bindings, deps.users);
   const watchers = await readEventWatchers();
   const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
   const watched = await readWatchedBindings(getTriggersPath());
@@ -521,7 +587,7 @@ export async function readEvents(
           ]
     ),
     projects: await byProject(
-      files.bindings.map(file => listedBinding(file, set, reads, watchers)),
+      files.bindings.map(file => listedBinding(file, set, userFaults, reads, watchers)),
       clocks,
       attention,
       fires,
@@ -534,8 +600,9 @@ export async function readEvents(
       at: watcher.at,
       record: path,
       differences: eventFileDifferences(watcher, files),
+      webhookAddress: watcher.webhookAddress ?? null,
     })),
-    faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
+    faults: distinct([...set.faults, ...userFaults.values(), ...recordedFaults(watchers, files)]),
     oldSources: distinct([
       ...oldSourcesNotices([...(await oldSourcesUses()), ...uses]),
       ...recordedNotices(watchers),

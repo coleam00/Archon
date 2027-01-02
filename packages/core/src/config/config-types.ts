@@ -239,6 +239,8 @@ export interface MergedConfig {
    * Undefined when no tiers are configured anywhere.
    */
   tiers?: RawTiersConfig;
+  /** The names in `aliases` and `tiers` that the repo config sets; the others are global. */
+  projectBindings: string[];
   streaming: PlatformStreaming;
   attentionNotices: AttentionNoticeRoute[];
   itemTracker?: ItemTrackerConfig;

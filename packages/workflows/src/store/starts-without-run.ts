@@ -43,7 +43,8 @@ export interface IStartsWithoutRunStore {
   /**
    * The starts on any host that wait after a fault stopped their last preparation, oldest first,
    * each with the reason its put-back stored (`resetStartBindingPreparation`). One a hold keeps
-   * now is left out: the hold is then why it waits.
+   * now is left out: the hold is then why it waits. So is one that is prepared again by itself,
+   * until nobody did so in time (`retryOverdueAt`).
    */
   listStartsNotPrepared(): Promise<StartNotPrepared[]>;
 }

@@ -17,7 +17,14 @@ import {
 } from '../lib/graph-layout';
 import { buildRunGraph } from '../lib/run-graph';
 import type { KnownPath } from '../lib/run-paths';
-import { KIND_GLYPH, lookOf, statusBorder, statusFill, statusGlyphClass } from './graph-status';
+import {
+  KIND_GLYPH,
+  kindWord,
+  lookOf,
+  statusBorder,
+  statusFill,
+  statusGlyphClass,
+} from './graph-status';
 import { GraphBox, nameInLoop } from './GraphBox';
 import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
@@ -269,7 +276,7 @@ function stepTitle(
   step: GraphStep,
   { labelOf, plain }: Pick<GraphDrawing, 'labelOf' | 'plain'>
 ): string {
-  const named = `${labelOf?.(step.id) ?? step.id} · ${step.kind}`;
+  const named = `${labelOf?.(step.id) ?? step.id} · ${kindWord(step.kind)}`;
   return plain === true ? named : `${named} · ${lookOf(step)}`;
 }
 
@@ -331,7 +338,7 @@ function GraphNode({
         </span>
         {detailed ? (
           <span className="truncate text-console-11 uppercase tracking-console-label text-text-tertiary">
-            {step.kind}
+            {kindWord(step.kind)}
           </span>
         ) : null}
       </span>

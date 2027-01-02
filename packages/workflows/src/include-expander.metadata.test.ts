@@ -132,7 +132,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     ]);
   });
 
-  test('loop_group body boundaries are renamed when the enclosing block is included again', () => {
+  test('loop body boundaries are renamed when the enclosing block is included again', () => {
     // Regression: lifecycle → ship → deliver. deliver's corrections loop body carried
     // ship-level boundary ids ('gate-direct'); including ship into lifecycle renamed the
     // top-level nodes to 'ship__gate-direct' but left the body's boundary untouched, so
@@ -142,7 +142,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       {
         id: 'loop',
         depends_on: ['seed'],
-        loop_group: {
+        loop: {
           until_bash: 'test 1 = 1',
           max_iterations: 1,
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -196,7 +196,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       'middle',
       ['first', 'second'].map(id => ({
         id,
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
@@ -235,7 +235,7 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     const leaf = wf('leaf', [{ id: 'work', bash: 'exit 99' }]);
     const nested = {
       id: 'two',
-      loop_group: {
+      loop: {
         until_bash: 'true',
         max_iterations: 1,
         nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
@@ -246,13 +246,13 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
       [
         {
           id: 'one.two',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [{ id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" }],
           },
         },
-        { id: 'one', loop_group: { until_bash: 'true', max_iterations: 1, nodes: [nested] } },
+        { id: 'one', loop: { until_bash: 'true', max_iterations: 1, nodes: [nested] } },
       ],
       { inputs: { route: { default: 'stop' } } }
     );
@@ -354,14 +354,14 @@ describe('expandWorkflowIncludes — composed-node metadata survives nesting', (
     }
   });
 
-  test("a loop_group body boundary gets the block's input substituted in its gate", () => {
+  test("a loop body boundary gets the block's input substituted in its gate", () => {
     // A block that gates an include on one of its own inputs: the caller binds the input
     // to a node output. The loop body's copy of that gate kept `$INPUTS.route`, which
     // cannot be evaluated, so every body node was skipped on the first iteration.
     const leaf = wf('leaf', [
       {
         id: 'loop',
-        loop_group: {
+        loop: {
           until_bash: 'test 1 = 1',
           max_iterations: 1,
           nodes: [{ id: 'body', bash: 'echo body' }],
@@ -427,11 +427,11 @@ describe('expandWorkflowIncludes — composed attention waits carry their origin
     expect(composedOrigin(nodeById(workflows.get('parent')!, 'gate'))).toBeUndefined();
   });
 
-  test('a composed wait nested inside a loop_group body is stamped too', () => {
+  test('a composed wait nested inside a loop body is stamped too', () => {
     const block = wf('lg-gate-blk', [
       {
         id: 'group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'gate', wait: { attention: 'Approve?' } }],
@@ -453,7 +453,7 @@ describe('describeExecutionNode — an included node names where it was written'
       {
         id: 'lg',
         depends_on: ['x'],
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'body', prompt: 'go', depends_on: [] }],

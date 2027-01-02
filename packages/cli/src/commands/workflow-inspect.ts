@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import { runThroughputLines } from './workflow-throughput';
@@ -57,13 +58,14 @@ import { readListedProject } from '@archon/core/operations/listed-projects';
 import { readWaitingStart, waitingStartDocument } from '@archon/core/workflows/waiting-start-read';
 import { startLabel, waitingStartLines } from './queued-start-text';
 import { capacityWaitLines } from './capacity-wait-text';
+import { archonLines } from './workflow-archon-text';
 import { definitionLines } from './workflow-definitions-text';
 import {
   readWorkflowNotices,
   type RecordedWorkflowNotice,
 } from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { refusedStartLines, stallMessageLine } from './workflow-run-output';
+import { stallMessageLine } from './workflow-run-output';
 import {
   formatFanOutOutcome,
   fetchVerboseEvents,
@@ -123,7 +125,7 @@ export async function printStatusRun(
 
   if (verbose) {
     const events = await fetchVerboseEvents(host, run.id);
-    if (events === undefined) console.log('  (node events unavailable — see logs)');
+    if (events === undefined) console.log('  (node events unavailable)');
     else printLines(verboseNodeLines(events));
   }
 
@@ -154,7 +156,10 @@ async function stallMessageStatusLines(
     rows = (await host.deps.store.listEventsForRuns([runId], ['stall_message'])).get(runId) ?? [];
   } catch (error) {
     getLog().warn({ err: error as Error, runId }, 'cli.stall_messages_fetch_failed');
-    return ['  Engine: messages to stalled sessions unavailable — see logs'];
+    tellOperator(
+      `Could not read the engine's messages to run ${runId}'s stalled sessions: ${(error as Error).message}`
+    );
+    return ['  Engine: messages to stalled sessions unavailable'];
   }
   const latest = new Map<string, WorkflowEventRow>();
   for (const row of rows)
@@ -455,13 +460,15 @@ export interface RunDetailFacts {
   transcriptPath: string | null;
   /** Undefined when they could not be listed. */
   artifacts: LeftArtifacts | undefined;
+  /** What the run's end could not start (`refusedStartLines`). */
+  refusedStarts: readonly string[];
   verbose: boolean | undefined;
 }
 
 /** The text view of `workflow get`, in its fixed line order. */
 export function runDetailLines(
   { read, needs }: Extract<NamedRunRead, { kind: 'run' }>,
-  { transcriptPath, artifacts, verbose }: RunDetailFacts
+  { transcriptPath, artifacts, refusedStarts, verbose }: RunDetailFacts
 ): string[] {
   const { run, events, terminalRecord } = read;
   const outcome = displayedRunOutcome(run);
@@ -477,10 +484,11 @@ export function runDetailLines(
     `  Path:   ${run.working_path ?? '(none)'}`,
     `  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`,
     ...definitionLines(run),
+    ...archonLines(run, events),
     `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
     `  Status: ${runStatusText(run)}`,
     ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),
-    ...refusedStartLines(run),
+    ...refusedStarts,
     // Why a run that failed, or completed with a failed outcome, ended that way.
     ...terminalReason(terminalRecord).map(reason => `  Reason: ${reason}`),
     runTimeLine(run),

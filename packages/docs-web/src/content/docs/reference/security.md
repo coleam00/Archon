@@ -34,6 +34,12 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+The [webhook address](/deployment/public-url/#the-webhook-address) of the wake watcher is built to be open to the internet. A delivery there can only make Archon read GitHub. It is off until you set `ARCHON_WEBHOOK_PORT`.
+
+- Each source's signature is checked. That is the protection.
+- `ARCHON_WEBHOOK_KEY` in the path only keeps strangers cheap: without it, no body is read. Change it when it leaks.
+- With the key, a body may be 2 MiB and take 5 seconds, and 64 are read at once. One more ends the oldest. So someone who has the key can delay deliveries with a flood. Polling still finds the change.
+
 With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
 
 ## Requests from other websites
@@ -113,8 +119,8 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item get`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
-- **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `workflow limit-waits`, `item get`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow steer`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.
-- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `isolation cleanup`, `isolation complete`, `start retry`, `start withdraw`, `start recover-preparation`, `trigger retry-hand-off`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.
+- **Admin only:** `project add`, `project rename`, `project move`, `project set`, `project remove`, `isolation cleanup`, `isolation complete`, `start retry`, `start withdraw`, `start recover-preparation`, `trigger retry-hand-off`, `workflow cleanup`, `item order`, `workflow config`, `item end`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item change-record`, `item merge-record`, `ruling record`, `ruling withdraw`, `landing record`, `link record`, `link withdraw`, `capacity set`, `capacity release`, `tracker release`, `home backup`, `home backups`, `home restore`, `home compact`, `home recreate-tables`, `home doctor`, `hold set`, `hold allow`, `hold withdraw`, `credential use`, `operator token create`, `operator token list`, `operator token revoke`, `operator oauth-grant list`, `operator oauth-grant revoke`.

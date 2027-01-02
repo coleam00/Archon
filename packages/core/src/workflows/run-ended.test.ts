@@ -18,7 +18,6 @@ import {
   launchProjectKey,
   readOnBindings,
   readStartFiles,
-  readTriggerFileHosts,
   rebuiltStart,
   startRevision,
   triggerRevision,
@@ -26,7 +25,7 @@ import {
 } from './run-ended';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 import { runEndedStops } from './run-ended-stops';
-import { readUnknownTriggerKeys } from './trigger-files';
+import { readUnknownTriggerKeys, readTriggerFileHosts } from './trigger-files';
 
 const track = trackTempRoots();
 
@@ -74,10 +73,15 @@ function facts(fields: Partial<RunEndedFacts> = {}): RunEndedFacts {
   };
 }
 
-function trigger(fields: { cwd?: string; on?: unknown; sourceInstanceId?: string } = {}) {
+function trigger(
+  fields: { cwd?: string; on?: unknown; sourceInstanceId?: string; pack?: string } = {}
+) {
   return {
     version: 1,
     sourceInstanceId: fields.sourceInstanceId ?? 'build-after-plan',
+    ...(fields.pack === undefined
+      ? {}
+      : { pack: { key: fields.pack, repository: 'github.com/acme/widgets', binding: 'build' } }),
     binding: {
       bindingId: 'build',
       bindingRevision: null,
@@ -223,6 +227,23 @@ describe('run-ended starts', () => {
       ],
     });
     expect(receipt?.bindings[0]?.bindingRevision).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test.each([
+    [
+      'of pack a',
+      { dispatch: { base_branch: '', pack: 'a', pack_workflow: 'plan' } },
+      ['a', 'by-hand'],
+    ],
+    ['that recorded no pack', {}, ['by-hand']],
+  ])("a run %s starts no other pack's rule", async (_, metadata, started) => {
+    const starts = await triggersWith({
+      'a.json': trigger({ sourceInstanceId: 'a', pack: 'a' }),
+      'b.json': trigger({ sourceInstanceId: 'b', pack: 'b' }),
+      'by-hand.json': trigger({ sourceInstanceId: 'by-hand' }),
+    });
+    const { receipts } = await starts(facts({ run: endedRun({ metadata }) }));
+    expect(receipts.map(({ receipt }) => receipt.sourceInstanceId).sort()).toEqual(started);
   });
 
   test('the stage started is the one the binding names, whatever the ended run returned', async () => {
@@ -648,7 +669,9 @@ describe('run-ended starts', () => {
   });
 
   test('a binding whose ended run left no checkout is rejected on its receipt, naming why', async () => {
-    const refused = 'the checkout of the ended run is gone';
+    const gone = 'the checkout of the ended run is gone';
+    const secret = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz';
+    const refused = `${gone}: https://bot:${secret}@example.com/acme/widgets`;
     const starts = await triggersWith(
       {
         'build.json': trigger({
@@ -664,7 +687,11 @@ describe('run-ended starts', () => {
       evaluatedBindings: [{ bindingId: 'build', status: 'rejected' }],
     });
     expect(receipt?.reason).toContain('build.json');
-    expect(receipt?.reason).toContain(refused);
+    expect(receipt?.reason).toContain(gone);
+    const refusal = receipt?.evaluatedBindings?.[0]?.refused;
+    expect(refusal?.reason).toBe('checkout_refused');
+    expect(refusal?.problem).toContain(gone);
+    expect(refusal?.problem).not.toContain(secret);
   });
 
   test('a fixed isolation beside checkout: ended-run does not read, so the file starts nothing', async () => {
@@ -1210,6 +1237,59 @@ describe('the outcomes after which an item stops', () => {
       ].sort(byKey)
     );
   });
+});
+
+test("another pack's rule does not hide an outcome that stops the item", async () => {
+  const root = track(await mkdtemp(join(tmpdir(), 'archon-run-ended-packs-')));
+  for (const key of ['a', 'b']) {
+    const pack = join(root, key, '.archon', 'workflows', key);
+    for (const folder of ['.pack', 'plan', 'build'])
+      await mkdir(join(pack, folder), { recursive: true });
+    await writeFile(join(pack, '.pack', 'pack.yaml'), '{}\n');
+    await writeFile(
+      join(pack, 'plan', 'plan.yaml'),
+      "name: plan\ndescription: plan\nreturns: { node: result, outcome: stage }\nnodes:\n  - id: result\n    bash: echo '{}'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n"
+    );
+    await writeFile(
+      join(pack, 'build', 'build.yaml'),
+      'name: build\ndescription: build\nnodes:\n  - id: one\n    bash: echo one\n'
+    );
+  }
+  const fileOf = (key: string) => {
+    const { binding, sourceInstanceId } = trigger({ cwd: root });
+    return {
+      file: `${key}.json`,
+      sourceInstanceId,
+      pack: { key, repository: 'github.com/acme/widgets', binding: 'build' },
+      binding: { ...binding, launch: { ...binding.launch, discoveryCwd: join(root, key) } },
+    };
+  };
+  const follows: OnBinding = {
+    ...fileOf('a'),
+    kind: 'runEnded',
+    trigger: { workflowName: 'plan', outcome: 'planned' },
+  };
+  const other = fileOf('b');
+  const startsPlan = {
+    ...other,
+    binding: { ...other.binding, launch: { ...other.binding.launch, workflowName: 'plan' } },
+  };
+  const deps = {
+    loadConfig: async () => ({
+      assistant: 'claude' as const,
+      assistants: { claude: {}, codex: {} },
+      commands: {},
+    }),
+    isKnownUser: async () => true,
+    projectOf: async () => null,
+    githubDeps: () => ({ store: { getCodebase: async () => null } }),
+    projectKeyOf: async () => 'acme/widgets',
+  };
+
+  expect(await runEndedStops([follows], [], deps)).toEqual([]);
+  expect(await runEndedStops([follows], [startsPlan], deps)).toMatchObject([
+    { workflow: 'plan', outcome: 'planned' },
+  ]);
 });
 
 test('each binding of a project reads the workflows of its own definition source', async () => {

@@ -1,13 +1,19 @@
 /**
  * Item priority (`remote_agent_item_priorities`): a row means the item has its own priority,
- * and every item `part_of` it through active links, at any depth, has it too. This module
- * owns the rule and the queue order it gives: every query that orders or compares queued
- * start requests ranks them through `queueRankSql`, so the drain, a new start's place and
- * every report of what is ahead agree. `queue_position` on the requests is never rewritten,
- * so an older binary sharing the database still admits in its own order.
+ * and every item `part_of` it through active links, at any depth, has it too. This module owns
+ * that rule.
+ *
+ * It also owns the order of the start queue: starts on an item with priority, then starts on an
+ * item already underway on the resource (`underwayOn`), then the rest, each group oldest first.
+ * Every query that orders or compares start requests ranks them through `queueRankSql`, and
+ * admission compares the ranks it gives, so the drain, a new start's place and every report of
+ * what is ahead agree. `queue_position` on the requests is never rewritten, so an older binary
+ * sharing the database still admits in its own order.
  */
 import type { ItemPriority, ItemPriorityTarget } from '@archon/workflows/schemas/item-priority';
+import { queueRankNumber } from '@archon/workflows/schemas/resource-slot';
 import { getDatabase, getDatabaseType, pool } from './connection';
+import { underwayOn } from './item-underway';
 import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
 import type { TransactionQuery } from './resource-slots';
 
@@ -27,15 +33,59 @@ export function partOfClosureCte(name: string, seed: string): string {
    WHERE l.kind = 'part_of' AND l.ended_at IS NULL)`;
 }
 
-/** `prio(item_id, source_id)`: every item with priority and each item whose own row gives it. */
-export const PRIORITY_ITEMS_CTE = partOfClosureCte(
-  'prio',
-  'SELECT item_id FROM remote_agent_item_priorities'
-);
+/**
+ * Each item and resource a start is queued on. Read through the resources' slots, because SQLite
+ * would otherwise look for the queued requests among every request on an item there ever was;
+ * `CROSS JOIN` keeps it to that order.
+ */
+const QUEUED_PAIRS = `SELECT DISTINCT queued.item_id, queued.resource_key
+    FROM remote_agent_resource_slots sl CROSS JOIN remote_agent_resource_start_requests queued
+   WHERE queued.resource_key = sl.resource_key AND queued.status = 'queued'
+     AND queued.item_id IS NOT NULL`;
 
-/** A queued request's rank under `PRIORITY_ITEMS_CTE`: 0 on an item with priority, else 1. */
+/**
+ * What `queueRankSql` reads, for a `WITH RECURSIVE` clause. `prio(item_id, source_id)`: every item
+ * with priority and each item whose own row gives it. `underway(item_id, resource_key)`: each pair
+ * `pairs` selects whose item is underway on the resource, materialized because a statement reads
+ * the rank several times per request.
+ */
+export function queueRankCtes(pairs = QUEUED_PAIRS): string {
+  return `${partOfClosureCte('prio', 'SELECT item_id FROM remote_agent_item_priorities')},
+  underway(item_id, resource_key) AS MATERIALIZED (
+  SELECT q.item_id, q.resource_key FROM (${pairs}) q
+   WHERE ${underwayOn('q.item_id', 'q.resource_key')})`;
+}
+
+/**
+ * The rank (`queueRankNumber`) of the row `alias`, by its `item_id` and `resource_key`, under
+ * `queueRankCtes`. A start on no item is new.
+ */
 export function queueRankSql(alias: string): string {
-  return `(CASE WHEN ${alias}.item_id IN (SELECT item_id FROM prio) THEN 0 ELSE 1 END)`;
+  return `(CASE WHEN ${alias}.item_id IN (SELECT item_id FROM prio) THEN ${String(queueRankNumber('priority'))}
+    WHEN (${alias}.item_id, ${alias}.resource_key) IN (SELECT item_id, resource_key FROM underway)
+    THEN ${String(queueRankNumber('underway'))} ELSE ${String(queueRankNumber('new'))} END)`;
+}
+
+/** The rank a start on `itemId` has on `resource` while it is not queued there yet. */
+export async function readStartRank(
+  query: TransactionQuery,
+  itemId: string | null,
+  resource: string
+): Promise<number> {
+  if (itemId === null) return queueRankNumber('new');
+  const pair = `SELECT i.id AS item_id, sl.resource_key
+    FROM remote_agent_items i CROSS JOIN remote_agent_resource_slots sl
+   WHERE i.id = $1 AND sl.resource_key = $2`;
+  const row = (
+    await query<{ queue_rank: number | string }>(
+      `WITH RECURSIVE ${queueRankCtes(pair)}
+       SELECT ${queueRankSql('p')} AS queue_rank FROM (${pair}) p`,
+      [itemId, resource]
+    )
+  ).rows[0];
+  if (row === undefined)
+    throw new Error(`No item '${itemId}' or no slot '${resource}' to rank a start on`);
+  return Number(row.queue_rank);
 }
 
 /** The queue order of requests aliased `alias`: rank, then first in, first out. */
@@ -59,16 +109,8 @@ export function isQueuedAhead(a: QueuePlace, b: QueuePlace): boolean {
   return a.rank < b.rank || (a.rank === b.rank && a.position < b.position);
 }
 
-/** The items with priority, own or inherited. */
-export async function readPriorityItems(query: TransactionQuery): Promise<Set<string>> {
-  const rows = await query<{ item_id: string }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE} SELECT DISTINCT item_id FROM prio`
-  );
-  return new Set(rows.rows.map(row => String(row.item_id)));
-}
-
 /**
- * The read behind `getItemPriority`, named so a test can explain it: `PRIORITY_ITEMS_CTE` for
+ * The read behind `getItemPriority`, named so a test can explain it: the `prio` pairs of
  * one item. Its sources are the item and the items it is `part_of` through active links, at
  * any depth, that have a priority row: the same pairs walked from the item up rather than
  * from every priority down, so one item's read costs its ancestors, not every priority.

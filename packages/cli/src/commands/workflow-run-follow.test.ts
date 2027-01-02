@@ -21,6 +21,7 @@ import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention'
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { deadlineWaitCursor, type IWorkflowStore } from '@archon/workflows/store';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import type { RunHeldStart } from '@archon/workflows/resource-start-store';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import { WorkflowCredentialPreflightError } from '@archon/workflows/run-preflight';
@@ -28,6 +29,7 @@ import { RunModelPresetValidationError } from '@archon/workflows/model-validatio
 import { failureStopReason } from '@archon/workflows/workflow-run-failure';
 import { QUEUED_START } from '../test-support/queued-start-fixture';
 import { followWakeEnv } from '../utils/follow-wake';
+import type { TriggerExecutorLaunch } from '../utils/run-job-escape';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 
 // The launch is recorded instead of made: no test here starts a process.
@@ -37,13 +39,9 @@ const launchEnvs: Readonly<Record<string, string | undefined>>[] = [];
 const realRunJobEscape = await import('../utils/run-job-escape');
 mock.module('../utils/run-job-escape', () => ({
   ...realRunJobEscape,
-  spawnDetachedCli: async (
-    command: readonly string[],
-    _cwd: string,
-    env: Readonly<Record<string, string | undefined>>
-  ) => {
+  startTriggerExecutor: async ({ command, env }: TriggerExecutorLaunch) => {
     launchEnvs.push(env);
-    return launches.push([...command]);
+    return launches.push(realRunJobEscape.triggerExecutorArgs(command));
   },
 }));
 const { followStartedRun } = await import('./workflow-run-follow');
@@ -175,6 +173,50 @@ test('a launch that failed for another reason keeps its error to `workflow get`'
     code: 1,
     printed: INSPECT,
   });
+});
+
+test('a follow of a failed run waits for the start its failure caused, and prints its refusal', async () => {
+  const run = makeContinuationRun({
+    status: 'failed',
+    item_id: 'item-1',
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+    metadata: { error: 'broken' },
+  });
+  const limit = {
+    ...{ name: 'repairs', starts: 1, granted: 0, used: 1, bindingId: 'b-1', workflow: 'repair' },
+    receiptId: 'receipt-2',
+    startId: 'start-2',
+  };
+  const refused = { ...run, metadata: { ...run.metadata, item_stopped: { summary: null, limit } } };
+  const unprepared: ItemStart = {
+    phase: 'unprepared',
+    startId: 'start-2',
+    receiptId: 'receipt-2',
+    bindingId: 'b-1',
+    workflow: 'repair',
+    receivedAt: '2026-12-01T10:00:00.000Z',
+    cause: { kind: 'run_failed', runId: run.id, sourceInstanceId: 'b-1' },
+    role: 'unprepared',
+  };
+  let reads = 0;
+  const stdout = spyOn(console, 'log').mockImplementation(() => undefined);
+  try {
+    const { code } = await onPollClock(() =>
+      followOn(run, {
+        // The limit refusal is written as the start leaves the unprepared ones.
+        getWorkflowRun: async () => run,
+        listStoppedItemRuns: async () => [reads > 1 ? refused : run],
+        listItemStarts: async () => (reads++ === 0 ? [unprepared] : []),
+        getItem: async () => null,
+      })
+    );
+    expect(code).toBe(1);
+    const printed = stdout.mock.calls.flat().join('\n');
+    expect(printed).toContain('archon start inspect start-2');
+    expect(printed).toContain('archon start retry --start start-2 --grant');
+  } finally {
+    stdout.mockRestore();
+  }
 });
 
 /** A running run whose recorded executor is process `pid` on `host`. */
@@ -1088,7 +1130,7 @@ const followLimitedRun = (change: () => Promise<unknown>) =>
 
 test('a switch to another credential starts one wake pass before the reset', async () => {
   const dueReads = await followLimitedRun(() => useDefault('personal'));
-  expect(launches.map(command => command.slice(-2))).toEqual([['workflow', 'wake']]);
+  expect(launches).toEqual([['workflow', 'wake']]);
   // One read when the pause is seen, one five seconds later, none once the pass is started.
   expect(dueReads).toBe(2);
 });
@@ -1101,7 +1143,7 @@ test("a follower's own wake pass leaves no sign that another waker comes, as a w
   const pass = () =>
     onScratchStore(async store => {
       const host = { deps: { store } } as unknown as WorkflowHost;
-      expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+      expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
       return (await wakerStanding(new Date())).standing === 'absent';
     });
   Object.assign(process.env, followWakeEnv);

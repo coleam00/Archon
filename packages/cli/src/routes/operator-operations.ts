@@ -16,7 +16,6 @@ import {
 } from '@archon/core/operations/operator-declarations';
 import { kebab } from '@archon/core/operations/operation-names';
 import { type CliFlag, declaredFlags, inputFlagName } from '../args';
-import { fail } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import type { CliExit } from '../utils/exit-codes';
 
@@ -228,20 +227,6 @@ export function operationOf<T extends Declarations>(
   );
 }
 
-/**
- * Why `cli`'s command refuses these positionals, if it does: past its command an operation reads
- * only its `word`, and any other would be dropped. Its flags were checked before dispatch (`modeOf`).
- */
-export function operationPositionalRefusal(
-  cli: CliAddress,
-  positionals: readonly string[]
-): string | undefined {
-  const stray = positionals[cli.command.length + (cli.word === undefined ? 0 : 1)];
-  if (stray !== undefined)
-    return `'${stray}' does not apply to this command.\n${operationUsage(cli)}`;
-  return undefined;
-}
-
 /** `route` with the word after `cli`'s command as the value of the input it gives. */
 function withWord(cli: CliAddress, route: WorkflowCommandRoute): WorkflowCommandRoute {
   const word = route.positionals[cli.command.length];
@@ -250,15 +235,14 @@ function withWord(cli: CliAddress, route: WorkflowCommandRoute): WorkflowCommand
   return { ...route, values: { ...route.values, [inputFlagName(cli.word, input)]: word } };
 }
 
-/** Run operation `name` of `operations` from its command, once its argv is checked. */
+/**
+ * Run operation `name` of `operations` from its command. Its flags and words were checked before
+ * dispatch (`rejectFlags`).
+ */
 export async function runOperation<T extends Declarations>(
   route: WorkflowCommandRoute,
   operations: CliOperations<T>,
   name: keyof T & string
 ): Promise<CliExit> {
-  const { positionals, json } = route;
-  const { cli } = operations.declarations[name];
-  const refusal = operationPositionalRefusal(cli, positionals);
-  if (refusal !== undefined) return await fail(json, refusal);
-  return await operations.run(withWord(cli, route), name);
+  return await operations.run(withWord(operations.declarations[name].cli, route), name);
 }

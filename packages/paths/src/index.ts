@@ -85,7 +85,7 @@ export {
 // Detached workflow install identity
 
 // Env loader
-export { loadArchonEnv, isVerboseBoot, getPluginsPath, getArchonEnvNames } from './env-loader';
+export { loadArchonEnv, getPluginsPath, getArchonEnvNames } from './env-loader';
 
 // Logger
 export {

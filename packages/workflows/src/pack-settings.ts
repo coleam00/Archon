@@ -33,12 +33,14 @@
  * from another pack takes nothing from its pack, and its includer passes what it needs
  * through `with:` (`include/inline.ts`).
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readdir, readFile, stat } from 'fs/promises';
 import type { z } from 'zod';
 import { isAbsolute, join, sep } from 'path';
 import { inputEnvKeyCollision } from './loader/workflow-fields';
 import { numbersAsWritten, parseYaml } from './loader/yaml';
 import { parsePackBindings } from './pack-bindings';
+import { packSettingValue } from './pack-setting-value';
 import { isValidWorkflowFolderSegment, PACK_DECLARATION_PATH } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import type { JsonValue } from './output-ref';
@@ -119,41 +121,6 @@ export class FileSettingError extends PackSettingsError {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
-/**
- * A setting's value as its text, or the reason it is not one. YAML booleans are accepted
- * for a `bool` only; any other non-string is refused rather than stringified. A number has
- * already lost what was written (`1.10` reads as 1.1): a settings file and a pack's `default:`
- * hand over its text instead (`numbersAsWritten`), and any other source, such as the JSON of a
- * trigger file, has none left to read.
- */
-export function packSettingValue(
-  spec: PackSettingSpec,
-  raw: unknown
-): { value: string } | { error: string } {
-  if (typeof raw === 'boolean' && spec.type === 'bool') return { value: String(raw) };
-  if (typeof raw !== 'string') {
-    return {
-      error: `must be a string (quote it in YAML), got ${Bun.inspect(raw, { depth: 0, colors: false })}`,
-    };
-  }
-  switch (spec.type) {
-    case 'string':
-      return { value: raw };
-    case 'bool':
-      return raw === 'true' || raw === 'false'
-        ? { value: raw }
-        : { error: `must be true or false, got '${raw}'` };
-    case 'enum':
-      return spec.values.includes(raw)
-        ? { value: raw }
-        : { error: `must be one of ${spec.values.join(', ')}, got '${raw}'` };
-    case 'list':
-      return raw === '' || raw.split(',').every(item => item.trim() !== '')
-        ? { value: raw }
-        : { error: `must be a comma-separated list with no empty items, got '${raw}'` };
-  }
 }
 
 /** Throws a {@link PackSettingsError} prefixed with the file it is about. */
@@ -429,8 +396,10 @@ export async function misnamedPackSettingsFiles(
   try {
     entries = await readdir(folder);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       getLog().warn({ err: error, folder }, 'pack_settings_misnamed_scan_failed');
+      tellOperator(`The pack settings in ${folder} could not be read: ${(error as Error).message}`);
+    }
     return undefined;
   }
   const name = pack.published?.name ?? pack.key;

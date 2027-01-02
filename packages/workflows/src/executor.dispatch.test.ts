@@ -89,7 +89,12 @@ describe('refusals before any side effect', () => {
       name: 'budgeted-loop',
       description: 'loop under a run budget',
       budget: { max_work_units: 5 },
-      nodes: [{ id: 'spin', loop: { until_bash: 'false', max_iterations: 2, prompt: 'p' } }],
+      nodes: [
+        {
+          id: 'spin',
+          loop: { until_bash: 'false', max_iterations: 2, nodes: [{ id: 'step', prompt: 'p' }] },
+        },
+      ],
     });
     await expect(startWorkflow({ store, workflow, cwd: '/tmp/ops' })).rejects.toThrow(
       "node 'spin' is a loop node"

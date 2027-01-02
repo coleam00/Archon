@@ -6,6 +6,7 @@ export type GitFailureKind =
   | 'timeout'
   | 'unclassified'
   | 'not_repository'
+  | 'repository_gone'
   | 'adoption_refused'
   | 'different_clone'
   | 'ownership_unverified'

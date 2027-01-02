@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util';
+import { isLogLevel, type LogLevel } from './logger';
 import { releaseAsset } from './release-asset';
 
 export interface ServerLaunchOptions {
@@ -12,6 +13,11 @@ export interface ServerLaunchOptions {
   webDistPath?: string;
   /** Run no continuation wake pass: this server never continues a due run and writes no watch waker record. */
   noWake?: boolean;
+  /**
+   * The level the server logs at. An argument and not LOG_LEVEL in its environment, which every
+   * process the server starts inherits: there it would read as the operator's own choice.
+   */
+  logLevel?: LogLevel;
 }
 
 export const SERVER_LAUNCH_REQUIRED = 'archon-server is started by `archon serve`';
@@ -25,6 +31,7 @@ export function serverLaunchArgv(options: ServerLaunchOptions): string[] {
   if (options.port !== undefined) argv.push('--port', String(options.port));
   if (options.webDistPath !== undefined) argv.push('--web-dist', options.webDistPath);
   if (options.noWake) argv.push('--no-wake');
+  if (options.logLevel !== undefined) argv.push('--log-level', options.logLevel);
   return argv;
 }
 
@@ -39,6 +46,7 @@ export function parseServerLaunchArgv(args: readonly string[]): ServerLaunchOpti
       port: { type: 'string' },
       'web-dist': { type: 'string' },
       'no-wake': { type: 'boolean' },
+      'log-level': { type: 'string' },
     },
   });
   const seen = new Set<string>();
@@ -52,10 +60,15 @@ export function parseServerLaunchArgv(args: readonly string[]): ServerLaunchOpti
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
     throw new Error('--port must be an integer between 1 and 65535');
   }
+  const logLevel = values['log-level'];
+  if (logLevel !== undefined && !isLogLevel(logLevel)) {
+    throw new Error(`--log-level '${logLevel}' is not a log level`);
+  }
   return {
     cliVersion: values['cli-version'],
     port,
     webDistPath: values['web-dist'],
     noWake: values['no-wake'] === true ? true : undefined,
+    logLevel,
   };
 }

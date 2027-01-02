@@ -874,6 +874,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -1777,11 +1781,67 @@
         "text": {
           "type": "string",
           "minLength": 1
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
         "sessionId",
         "text"
+      ]
+    },
+    "ProviderTurnMessageOutcomeNotification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "delivered"
+            }
+          },
+          "required": [
+            "sessionId",
+            "messageId",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "refused"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "messageId",
+            "outcome",
+            "error"
+          ]
+        }
       ]
     },
     "ProviderChunkNotification": {
@@ -2136,6 +2196,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [

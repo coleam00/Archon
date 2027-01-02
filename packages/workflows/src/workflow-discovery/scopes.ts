@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { basename, join, resolve } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowLoadError } from '../schemas';
@@ -504,11 +505,16 @@ async function workflowsLeftOut(
   return errors;
 }
 
+/** Why a check of a pack folder does not see the file at `path`, and what to do about it. */
+export function gitIgnoredMessage(path: string): string {
+  return `Git ignores ${path}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`;
+}
+
 /** The error of a file, by pack-relative path, that Git ignores. */
 function leftOutError(pack: SourcePackFolder, filename: string): WorkflowLoadError {
   return {
     filename,
-    error: `Git ignores ${join(pack.dir, filename)}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`,
+    error: gitIgnoredMessage(join(pack.dir, filename)),
     errorType: 'validation_error',
   };
 }
@@ -543,11 +549,17 @@ async function warnDeprecatedRepoDefaults(
         { count: oldDefaults.length, repoDefaultsPath, hint: `rm -rf "${repoDefaultsPath}"` },
         'deprecated_workflow_defaults_found'
       );
+      tellOperator(
+        `${repoDefaultsPath} holds copies of old bundled workflows, which are no longer read. Remove it: rm -rf "${repoDefaultsPath}"`
+      );
     }
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
     if (err.code !== 'ENOENT') {
       getLog().warn({ err, repoDefaultsPath }, 'deprecated_defaults_check_failed');
+      tellOperator(
+        `${repoDefaultsPath} could not be checked for old bundled workflows: ${err.message}`
+      );
     }
     // ENOENT (not found) is expected - no defaults folder exists
   }

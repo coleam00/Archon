@@ -105,13 +105,13 @@ nodes:
     expect(result.error?.error).toContain("reserved engine namespace '__archon_resume__'");
   });
 
-  it('rejects scalar shared in a structurally parallel loop_group body', () => {
+  it('rejects scalar shared in a structurally parallel loop body', () => {
     const result = parseSessionContext(`
 name: loop-group-parallel-shared
 description: loop group parallel shared
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: exit 1
       max_iterations: 2
       nodes:
@@ -126,7 +126,7 @@ nodes:
           depends_on: [source]
 `);
 
-    expect(result.error?.error).toContain("loop_group 'group' body: Node 'shared'");
+    expect(result.error?.error).toContain("loop 'group' body: Node 'shared'");
     expect(result.error?.error).toContain('pre-loop-node-id');
     expect(result.error?.error).toContain('depends_on');
   });
@@ -270,7 +270,7 @@ name: prior-contract
 description: prior access
 nodes:
   - id: group
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: 'test $LOOP_PREV.work.output.proposal.typo = add'
       nodes:
@@ -320,7 +320,7 @@ nodes:
 description: Prior iteration syntax
 nodes:
   - id: refine
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 2
       nodes:
@@ -348,7 +348,7 @@ nodes:
 description: Prior iteration numeric syntax
 nodes:
   - id: refine
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 2
       nodes:
@@ -751,7 +751,7 @@ describe('suspension placement', () => {
       `  - id: child
     workflow: child-workflow`,
       `  - id: refine-group
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 2
       nodes:
@@ -781,12 +781,12 @@ name: nested-wait
 description: nested wait
 nodes:
   - id: outer
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: exit 0
       nodes:
         - id: inner
-          loop_group:
+          loop:
             max_iterations: 2
             until_bash: exit 0
             nodes:
@@ -794,6 +794,6 @@ nodes:
                 wait:
                   duration_ms: 1000
 `)
-    ).toContain('wait nodes nested below another loop_group are not supported');
+    ).toContain('wait nodes nested below another loop are not supported');
   });
 });
