@@ -76,7 +76,10 @@ export function githubAppForgeCredential(
           return { response };
         } catch (error) {
           if (error instanceof UnauthorizedCall) return { response: error.response };
-          return { error: tokenFailure(error, path) };
+          return {
+            error: tokenFailure(error, path),
+            appNotInstalled: error instanceof AppNotInstalledError,
+          };
         }
       },
     };

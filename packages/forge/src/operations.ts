@@ -190,9 +190,10 @@ export type WorkItemOpened = z.infer<typeof workItemOpenedSchema>;
 const pluginRemedyKinds = ['unsupported_op', 'no_credential'] as const;
 type PluginRemedyKind = (typeof pluginRemedyKinds)[number];
 /**
- * The `forge check` refusals the operator fixes, each answered with a remedy. A run
- * refused at start reports these kinds as they are; any other failure is the check's own.
- * `authorization` and `not_found` come from the check's read of the repository.
+ * The `forge check` refusals the operator fixes, answered with a remedy unless the message
+ * already holds the next step. A run refused at start reports these kinds as they are; any
+ * other failure is the check's own. `authorization` and `not_found` come from the check's
+ * read of the repository.
  */
 export const forgeAccessRefusalKinds = [
   'no_plugin_for_host',

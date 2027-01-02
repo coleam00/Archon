@@ -5,7 +5,7 @@ import {
   GITHUB_APP_URL_ENV,
   RUN_GITHUB_IDENTITY_HANDOFF_ENV,
 } from '@archon/paths/github-token-env';
-import type { IGitHubAppAuthProvider } from '@archon/core';
+import { AppNotInstalledError, type IGitHubAppAuthProvider } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/github-auth/process-app';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -1185,9 +1185,9 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
     port: 0,
     fetch(request) {
       authorizations.push(request.headers.get('authorization'));
-      return new URL(request.url).pathname === '/api/v3/repos/acme/widgets/pulls'
-        ? Response.json([])
-        : new Response(null, { status: 404 });
+      const { pathname } = new URL(request.url);
+      if (pathname === '/api/v3/repos/acme/widgets/pulls') return Response.json([]);
+      return new Response(null, { status: pathname.includes('/acme/locked/') ? 403 : 404 });
     },
   });
   const { origin, host } = github.url;
@@ -1219,8 +1219,10 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
   process.env.GITHUB_URL = origin;
   registerGitHubAppAuthProvider({
     slug: 'test-app',
-    withRepositoryToken: (_owner: string, _repo: string, run: (token: string) => unknown) =>
-      run(token),
+    withRepositoryToken: async (owner: string, name: string, run: (token: string) => unknown) => {
+      if (owner === 'elsewhere') throw new AppNotInstalledError(owner, name, 'test-app');
+      return run(token);
+    },
   } as unknown as IGitHubAppAuthProvider);
   try {
     expect(await call('check', check, { WORKFLOW_ID: 'run' })).toMatchObject(refused);
@@ -1240,6 +1242,27 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
     expect(JSON.stringify(passed)).not.toContain(token);
     expect(authorizations).toHaveLength(1);
     expect(authorizations[0]).toContain(token);
+
+    // The message holds the next step. No token was refused, so no remedy is about one.
+    const absent = await call('check', { ...check, repo: { host, path: 'elsewhere/widgets' } });
+    expect(absent).toMatchObject({
+      code: 1,
+      response: {
+        error: {
+          kind: 'authorization',
+          message: expect.stringContaining('https://github.com/apps/test-app/installations/new'),
+        },
+      },
+    });
+    expect(absent.response).not.toHaveProperty('remedy');
+
+    expect(await call('check', { ...check, repo: { host, path: 'acme/locked' } })).toMatchObject({
+      code: 1,
+      response: {
+        error: { kind: 'authorization' },
+        remedy: expect.stringContaining('rejected the credential from GitHub App test-app'),
+      },
+    });
   } finally {
     registerGitHubAppAuthProvider(null);
     if (githubUrl === undefined) delete process.env.GITHUB_URL;
