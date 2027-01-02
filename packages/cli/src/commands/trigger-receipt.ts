@@ -12,8 +12,6 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
-import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
-import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
 import { failedRunWayOnLines, restartCancelledText } from '@archon/workflows/run-failed-text';
 import { runFailureReason } from '@archon/workflows/run-failure-reason';
 import {
@@ -44,6 +42,7 @@ import { drainCommand } from '@archon/workflows/trigger-commands';
 import type { PreparationWait } from '../utils/preparation-retries';
 import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
+import { readRunWayOn } from './workflow-run-needs';
 
 /** The holds that keep the receipt's waiting starts, each once. */
 export function receiptHolds(
@@ -261,9 +260,7 @@ async function deadRunLines(
 ): Promise<string[]> {
   const about = [`show the run: archon workflow get ${run.id}`, ...repeatLines(deliveryId)];
   if (run.status === 'cancelled') return [restartCancelledText(run), ...about];
-  const events =
-    (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
-  const wayOn = await readFailedRunWayOn(store, run, await readFailedResume(store, run, events));
+  const { wayOn, events } = await readRunWayOn(store, run);
   return [
     ...(wayOn === null ? [] : failedRunWayOnLines(run.id, wayOn)),
     ...about,

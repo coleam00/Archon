@@ -16,6 +16,8 @@ archon workflow logs <run-id> --format text
 archon workflow resume --run <run-id>
 ```
 
+A run can also fail before its first node, for example because its worktree could not be created. `archon workflow get` and `archon workflow logs` then show the error. The run has no transcript, unless a setup command of the worktree failed: its output is the transcript. Without one, both commands name the log of the process that started the run, when that log is on this machine.
+
 This page is about what a workflow does by itself on a failure, and what you can set. [Stop and resume](/guides/stop-and-resume/) covers runs that are stuck, cancelled or no longer wanted.
 
 ## Which failures are retried

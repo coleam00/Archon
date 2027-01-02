@@ -81,6 +81,20 @@ describe('typed isolation failures', () => {
     });
     expect(isKnownIsolationError(failure)).toBe(true);
     expect(classifyIsolationError(failure)).toContain(message);
+    expect(classifyIsolationError(failure)).toContain('arbitrary vendor wording');
+  });
+
+  test('a timeout keeps its fixed text and says once what timed out, with credentials masked', () => {
+    const command =
+      'git -C /work/tree fetch https://someone:ghp_leaked@example.com/r.git timed out after 10000 ms';
+    const cause = new GitFailure('timeout', command);
+    const message = classifyIsolationError(
+      new Error(`Git's ownership check timed out: ${cause.message}`, { cause })
+    );
+    expect(message).toContain('Timed out creating workspace');
+    expect(message).toContain("Git's ownership check timed out: git -C /work/tree fetch");
+    expect(message.match(/after 10000 ms/g)).toHaveLength(1);
+    expect(message).not.toContain('ghp_leaked');
   });
 
   test('configured missing branch keeps its corrective guidance', () => {

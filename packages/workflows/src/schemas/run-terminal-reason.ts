@@ -86,10 +86,7 @@ export type RunStopReason = z.infer<typeof runStopReasonSchema>;
  * A preflight refusal's own message, from the run's recorded stop reason and error; undefined
  * for any other failure. It can quote a provider's or git's error, with credential values redacted.
  */
-export function preflightRefusalText(
-  stop: RunStopReason | undefined,
-  error: unknown
-): string | undefined {
+function preflightRefusalText(stop: RunStopReason | undefined, error: unknown): string | undefined {
   if (stop?.preflight_refusal !== true) return undefined;
   return typeof error === 'string' && error.trim() !== '' ? error : undefined;
 }

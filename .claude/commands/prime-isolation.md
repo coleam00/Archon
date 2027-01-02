@@ -63,7 +63,7 @@ builds the `ChildIsolationResolver` that gives each `workflow:` child with
 ### 6. Understand Error Classification
 
 Read `packages/isolation/src/errors.ts` in full. Failures carry a typed kind set where they
-are thrown (`failureKind` follows the `cause` chain), and `classifyIsolationError()` maps that
+are thrown (`readFailure` follows the `cause` chain), and `classifyIsolationError()` maps that
 kind (permission denied, no space, timeout, not a git repo, Docker unreachable, ...) to a
 user-friendly message. Every failure gets one: a typed kind its own message, anything else the
 generic one. `createRegisteredWorktree` rethrows it with the original error on `cause`.

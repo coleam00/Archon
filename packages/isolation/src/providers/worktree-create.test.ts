@@ -726,9 +726,11 @@ describe('base branch and remote', () => {
 describe('submodules', () => {
   const submoduleUpdates = (): string[][] =>
     gitCalls().filter(args => args.includes('submodule') && args.includes('update'));
-  const submoduleError = Object.assign(new Error('git submodule update failed'), {
-    stderr: 'fatal: could not read from remote repository',
-  });
+  const submoduleError = new git.GitFailure(
+    'unclassified',
+    'git submodule update failed',
+    Object.assign(new Error('exit'), { stderr: 'fatal: could not read from remote repository' })
+  );
   const failSubmodules = (error: Error, removeError?: Error): void => {
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args.includes('submodule')) throw error;
@@ -794,7 +796,11 @@ describe('submodules', () => {
   });
 
   test.each([
-    ['its stderr', submoduleError, 'fatal: could not read from remote repository'],
+    [
+      'its command and stderr',
+      submoduleError,
+      'git submodule update failed\nfatal: could not read from remote repository',
+    ],
     [
       'its message when stderr is empty (a timeout)',
       Object.assign(new Error('Command failed: git submodule update'), {
@@ -821,7 +827,7 @@ describe('submodules', () => {
     });
 
     await expect(provider.create(taskRequest)).rejects.toThrow(
-      /Submodule initialization failed: cannot read \.gitmodules \(EACCES\)/
+      /Submodule initialization failed: cannot read \.gitmodules \(EACCES/
     );
     expect(submoduleUpdates()).toEqual([]);
   });

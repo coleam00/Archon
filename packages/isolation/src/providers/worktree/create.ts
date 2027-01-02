@@ -733,7 +733,7 @@ async function initSubmodules(worktreePath: string, env?: NodeJS.ProcessEnv): Pr
     getLog().error({ err, worktreePath }, 'worktree.submodule_check_failed');
     throw new IsolationFailure(
       'submodule_failed',
-      `Submodule initialization failed: cannot read .gitmodules (${err.code ?? 'unknown error'})`,
+      `Submodule initialization failed: cannot read .gitmodules (${err.message})`,
       err
     );
   }
@@ -746,12 +746,11 @@ async function initSubmodules(worktreePath: string, env?: NodeJS.ProcessEnv): Pr
     );
     getLog().info({ worktreePath }, 'worktree.submodule_init_completed');
   } catch (error) {
-    const err = error as Error & { stderr?: string };
+    const err = error as Error;
     getLog().error({ err, worktreePath }, 'worktree.submodule_init_failed');
-    const detail = err.stderr?.trim() || err.message;
     throw new IsolationFailure(
       'submodule_failed',
-      `Submodule initialization failed: ${detail}`,
+      `Submodule initialization failed: ${err.message}`,
       err
     );
   }

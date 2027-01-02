@@ -114,9 +114,9 @@ Returns `DestroyResult` tracking partial failures:
 
 ## Error Classification (`packages/isolation/src/errors.ts`)
 
-Isolation failures carry a typed kind set where they are thrown; message text never decides a kind. `IsolationFailure` and `GitFailure` carry a `kind`, `ConfiguredBaseBranchNotFoundError` is its own class, and filesystem errno (`EACCES`/`EPERM`, `ENOSPC`, `ETIMEDOUT`) maps directly. `failureKind()` follows the `cause` chain, so a wrapped failure keeps its kind.
+Isolation failures carry a typed kind set where they are thrown; message text never decides a kind. `IsolationFailure` and `GitFailure` carry a `kind`, `ConfiguredBaseBranchNotFoundError` is its own class, and filesystem errno (`EACCES`/`EPERM`, `ENOSPC`, `ETIMEDOUT`) maps directly. `readFailure()` follows the `cause` chain, so a wrapped failure keeps its kind.
 
-`classifyIsolationError(err)` turns the kind into the user message, for example `permission_denied`, `timeout`, `no_space`, `not_repository`, `docker_unreachable` and `runner_image_missing`. Kinds without a static message (`branch_exists`, `configured_branch_missing`, ...) show the error's own message, which names the branch or path.
+`classifyIsolationError(err)` turns the kind into the user message, for example `permission_denied`, `timeout`, `no_space`, `not_repository`, `docker_unreachable` and `runner_image_missing`. The cause follows that text, masked and cut: the messages down the `cause` chain to the error that named the kind. Kinds without a static message (`branch_exists`, `configured_branch_missing`, ...) show the error's own message, which names the branch or path.
 
 Every failure gets a message; anything unclassified reads `Could not create isolated workspace (...)`. `createRegisteredWorktree` (`packages/core/src/workflows/registered-worktree.ts`) rethrows a provider failure with that message and keeps the original error, with its operation, stderr and exit code, on `cause`.
 

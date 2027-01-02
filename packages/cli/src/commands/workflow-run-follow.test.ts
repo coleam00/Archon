@@ -19,6 +19,7 @@ import { bindingRefusalText } from '@archon/workflows/attention-text';
 import { continuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { OPERATOR_START_BINDING_ID } from '@archon/workflows/schemas/resource-start';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { deadlineWaitCursor, type IWorkflowStore } from '@archon/workflows/store';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
@@ -136,17 +137,28 @@ function follow(
 }
 
 /** Follow a run whose launch already failed with `error`: the exit code and what it printed. */
-async function followFailedLaunch(error: string, preflightRefusal: boolean) {
-  const { code, lines } = await follow([
-    makeContinuationRun({
-      status: 'failed',
-      output_root: join(home, 'workspaces', 'acme', 'web'),
-      metadata: {
-        error,
-        stop_reason: failureStopReason({ exitReason: 'launch_failed', preflightRefusal }),
-      },
-    }),
-  ]);
+async function followFailedLaunch(
+  error: string,
+  preflightRefusal: boolean,
+  store: Partial<IWorkflowStore> = {}
+) {
+  const run = makeContinuationRun({
+    status: 'failed',
+    working_path: null,
+    output_root: join(home, 'workspaces', 'acme', 'web'),
+    metadata: {
+      error,
+      stop_reason: failureStopReason({ exitReason: 'launch_failed', preflightRefusal }),
+    },
+  });
+  const { code, lines } = await followOn(run, {
+    getWorkflowRun: async () => run,
+    listEventsForRuns: async () => new Map(),
+    readCheckoutRefusal: async () => undefined,
+    readRunRepair: async () => null,
+    readFailureCarrier: async () => null,
+    ...store,
+  });
   return { code, printed: lines.join('\n') };
 }
 
@@ -161,18 +173,29 @@ test.each([
     offered: ['low', 'high'],
     field: 'effort',
   }),
-])('a start refused in preflight prints its refusal, then where to inspect it: %p', async error => {
-  expect(await followFailedLaunch(error.message, true)).toEqual({
-    code: 1,
-    printed: `${error.message}\n${INSPECT}`,
-  });
+])('a start refused in preflight prints its refusal and where to inspect it: %p', async error => {
+  const { code, printed } = await followFailedLaunch(error.message, true);
+  expect(code).toBe(1);
+  expect(printed).toContain(error.message);
+  expect(printed).toContain(INSPECT);
 });
 
-test('a launch that failed for another reason keeps its error to `workflow get`', async () => {
-  expect(await followFailedLaunch('setup failed in /private/path', false)).toEqual({
-    code: 1,
-    printed: INSPECT,
+test('a launch that failed for another reason prints its error and how the work goes on', async () => {
+  const { code, printed } = await followFailedLaunch('setup failed in /work/path', false);
+  expect(code).toBe(1);
+  expect(printed).toContain('setup failed in /work/path');
+  expect(printed).toContain('archon workflow restart --run run-1');
+});
+
+test('a failed launch still prints its error when how it goes on cannot be read', async () => {
+  const { code, printed } = await followFailedLaunch('setup failed in /work/path', false, {
+    readRunRepair: async () => {
+      throw new Error('database is locked');
+    },
   });
+  expect(code).toBe(1);
+  expect(printed).toContain('setup failed in /work/path');
+  expect(printed).toContain(INSPECT);
 });
 
 test('a follow of a failed run waits for the start its failure caused, and prints its refusal', async () => {
@@ -728,7 +751,10 @@ test('follows a start sent back to preparation to the run it becomes, and exits 
     admittedAs('request-1'),
   ];
   const getWorkflowRun = async (id: string) => (id === run.id ? run : null);
-  expect(await followReceipts(QUEUED, receipts, undefined, { getWorkflowRun })).toEqual({
+  const step = { workflow_run_id: run.id, event_type: 'node_failed' } as WorkflowEventRow;
+  const listEventsForRuns = async () => new Map([[run.id, [step]]]);
+  const store = { getWorkflowRun, listEventsForRuns };
+  expect(await followReceipts(QUEUED, receipts, undefined, store)).toEqual({
     code: 1,
     lines: [SENT_BACK, 'Workflow run request-1 failed. Inspect it: archon workflow get request-1'],
   });

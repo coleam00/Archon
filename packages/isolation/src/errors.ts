@@ -6,6 +6,7 @@ import {
   type RemovalWork,
 } from '@archon/git';
 import type { BaseBranchSource } from './providers/worktree/create';
+import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import type { WorktreeSetupFailureKind } from '@archon/workflows/schemas/worktree-setup';
 
 export class WorktreePostCreateError extends Error {
@@ -104,6 +105,7 @@ export class MissingLocalBaseError extends IsolationFailure {
   }
 }
 
+/** The fixed text of a kind, which the cause is added to; undefined where the error's own message is shown. */
 const FAILURE_MESSAGES = {
   permission_denied:
     '**Error:** Permission denied while creating workspace. Check file system permissions.',
@@ -181,31 +183,45 @@ function errnoFailureKind(err: Error): IsolationFailureKind | undefined {
   return undefined;
 }
 
-function failureKind(err: Error): IsolationFailureKind | undefined {
-  if (err instanceof WorktreePostCreateError) return undefined;
+/**
+ * The kind of `err`, and the messages from `err` down its `cause` chain to the error that named
+ * the kind, without one that an earlier message already quotes.
+ */
+function readFailure(
+  err: Error,
+  said: readonly string[] = []
+): { kind: IsolationFailureKind | undefined; said: readonly string[] } {
+  const messages = said.some(text => text.includes(err.message)) ? said : [...said, err.message];
+  if (err instanceof WorktreePostCreateError) return { kind: undefined, said: messages };
   const ownKind = namedFailureKind(err) ?? errnoFailureKind(err);
-  if (ownKind) return ownKind;
-  const causeKind = err.cause instanceof Error ? failureKind(err.cause) : undefined;
-  return (
-    causeKind ??
-    (err instanceof IsolationFailure || err instanceof GitFailure ? 'unclassified' : undefined)
-  );
+  if (ownKind) return { kind: ownKind, said: messages };
+  const cause = err.cause instanceof Error ? readFailure(err.cause, messages) : undefined;
+  return {
+    kind:
+      cause?.kind ??
+      (err instanceof IsolationFailure || err instanceof GitFailure ? 'unclassified' : undefined),
+    said: cause?.said ?? messages,
+  };
 }
 
+/**
+ * What an operator reads of an isolation failure: the fixed text of its kind and the cause, masked
+ * and cut (`storedProblem`), or the error's own message when its kind has no fixed text.
+ */
 export function classifyIsolationError(err: Error): string {
-  const kind = failureKind(err);
+  const { kind, said } = readFailure(err);
   const message = kind === undefined ? undefined : FAILURE_MESSAGES[kind];
+  const ownMessage = isKnownIsolationError(err)
+    ? `**Error:** ${err.message}`
+    : `**Error:** Could not create isolated workspace (${err.message}).`;
   const classified =
-    message ??
-    (isKnownIsolationError(err)
-      ? `**Error:** ${err.message}`
-      : `**Error:** Could not create isolated workspace (${err.message}).`);
+    message === undefined ? ownMessage : `${message} The cause: ${storedProblem(said.join(': '))}`;
   const cleanupFailure = (err as ErrorWithCleanupFailure).cleanupFailure;
   return cleanupFailure ? `${classified} ${cleanupFailure}` : classified;
 }
 
 export function isKnownIsolationError(err: Error): boolean {
-  const kind = failureKind(err);
+  const { kind } = readFailure(err);
   return (
     err instanceof WorktreePostCreateError ||
     err instanceof MissingProjectDirectoryError ||
