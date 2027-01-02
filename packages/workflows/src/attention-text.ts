@@ -360,7 +360,8 @@ export function stopCause({
   refused = [],
   handOffIncomplete = [],
   refusedStarts = [],
-}: Pick<StoppedItem, StopRecordKey | 'refusedStarts'>): string | undefined {
+  waitClosed,
+}: Pick<StoppedItem, StopRecordKey | 'refusedStarts' | 'waitClosed'>): string | undefined {
   const causes = [
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
@@ -369,6 +370,11 @@ export function stopCause({
     ),
     ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
     ...refusedStarts.map(refusedStartText),
+    ...(waitClosed === undefined
+      ? []
+      : [
+          `wait '${waitClosed.event}' about '${waitAboutText(waitClosed.about)}' closed: ${oneLine(waitClosed.reason)}`,
+        ]),
   ];
   return causes.length === 0 ? undefined : causes.join(' and ');
 }
@@ -409,6 +415,10 @@ function stopCauseLines(item: StoppedItem): string[] {
   if (refused !== undefined)
     return [
       `${how}; ${refused.some(isRestart) ? 'its restart was' : what(refused.length)} refused`,
+    ];
+  if (item.waitClosed !== undefined)
+    return [
+      `${how}; wait '${item.waitClosed.event}' about '${waitAboutText(item.waitClosed.about)}' closed: ${oneLine(item.waitClosed.reason)}`,
     ];
   const open =
     item.cancelled === true ? '' : ' and nothing it left (an ask or a wait) is still open';

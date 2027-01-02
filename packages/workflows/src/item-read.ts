@@ -86,6 +86,7 @@ import { changeSizeSchema } from './schemas/change-size';
 import {
   readItemStopped,
   stoppedLimitSchema,
+  stoppedWaitSchema,
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
@@ -183,6 +184,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
     .object({
       limit: stoppedLimitSchema.optional(),
       refused: z.array(storedStoppedRefusalSchema).optional(),
+      waitClosed: stoppedWaitSchema.optional(),
     })
     .optional(),
 });
@@ -448,9 +450,9 @@ async function itemRun(
 
 /** What the run's stop recorded about the starts its end caused; empty when it recorded none. */
 function stopRecordOf(run: WorkflowRun): Pick<WindowItemRun, 'stopRecord' | 'handOffIncomplete'> {
-  const { limit, refused, handOffIncomplete } = readItemStopped(run.metadata) ?? {};
+  const { limit, refused, handOffIncomplete, waitClosed } = readItemStopped(run.metadata) ?? {};
   return {
-    ...(limit || refused ? { stopRecord: { limit, refused } } : {}),
+    ...(limit || refused || waitClosed ? { stopRecord: { limit, refused, waitClosed } } : {}),
     ...(handOffIncomplete ? { handOffIncomplete } : {}),
   };
 }

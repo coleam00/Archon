@@ -528,6 +528,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     recordItemWaitReason: itemWaitsDb.recordItemWaitReason,
+    closeWaitCannotMeet: itemWaitsDb.closeWaitCannotMeet,
     listStoppedItemRuns: scope => listStoppedItemRuns(listItemStarts, scope),
     listRunFailures,
     readFailureCarrier,

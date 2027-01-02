@@ -371,10 +371,13 @@ async function observeWaits(
   sourceInstanceId: string,
   config: GitHubSourceConfig,
   { waits, forge, pinnedRead }: ObserveInput
-): Promise<Pick<SourceObservationInput, 'acceptances' | 'unserved' | 'rejected' | 'failed'>> {
+): Promise<
+  Pick<SourceObservationInput, 'acceptances' | 'unserved' | 'rejected' | 'failed' | 'closeOnReplay'>
+> {
   const { targets, unserved, failed, canEnd } = await planTargets(config, waits, pinnedRead);
   const rejected: SourceObservation['rejected'] = [];
   const acceptances: SourceReceiptAcceptance[] = [];
+  const closeOnReplay: string[] = [];
   const receivedAt = new Date().toISOString();
   for (const { target, served } of targets) {
     let read: Awaited<ReturnType<typeof targetEvents>>;
@@ -390,6 +393,10 @@ async function observeWaits(
       const result = acceptancesForWait(sourceInstanceId, receivedAt, config, entry, read);
       const { wait } = entry;
       acceptances.push(...result.acceptances);
+      if (target.kind === 'pr-checks') {
+        for (const acceptance of result.acceptances)
+          closeOnReplay.push(acceptance.receipt.deliveryId);
+      }
       rejected.push(...result.rejected.map(reason => ({ wait, reason })));
       if (result.cannotMeet === null) {
         canEnd.add(wait);
@@ -403,6 +410,7 @@ async function observeWaits(
     // A wait one binding can still meet can end, whatever keeps another from it.
     unserved: unserved.filter(({ wait }) => !canEnd.has(wait)),
     ...(rejected.length > 0 && { rejected }),
+    ...(closeOnReplay.length > 0 && { closeOnReplay }),
     failed,
   };
 }

@@ -20,7 +20,7 @@ import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened
 import { type SourceDeliveries, sourceDeliveries } from './source-deliveries';
 import { labelSeenMarker, seenMarkerAcceptance, deliveryReceiptId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { waitAboutText } from '@archon/workflows/schemas/item-wait';
+import { sameWaitAbout, waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
   ObservationMetNoWaitError,
   type ObservedItemWait,
@@ -67,6 +67,8 @@ export interface SourceObservationAdmitted {
   rejected: SourceObservation['rejected'];
   /** The waits whose read failed, also named in `failures`. */
   failedWaits: SourceObservation['failed'][number]['wait'][];
+  /** Waits whose settled state was already delivered to the item and nothing else met. */
+  closedReplays?: SourceObservation['unserved'][number]['wait'][];
   failures: ObserveFailure[];
 }
 
@@ -190,6 +192,11 @@ export function createWebhookSourceHost(
         ],
       };
       const met = new Set<string>();
+      const closeOnReplay = new Set(observation.closeOnReplay);
+      const replayedCloseOnReplay: {
+        key: string;
+        wait: SourceObservation['unserved'][number]['wait'];
+      }[] = [];
       const record = async (acceptance: SourceReceiptAcceptance): Promise<void> => {
         const wait = observedWaitOf(acceptance);
         try {
@@ -201,8 +208,24 @@ export function createWebhookSourceHost(
           );
           if (admitted.outcome === 'conflict') result.conflicts += 1;
           else result.admitted.push({ receiptId: admitted.receiptId, replay: admitted.replay });
-          if (wait !== undefined && admitted.outcome === 'accepted' && !admitted.replay)
-            met.add(wait);
+          if (wait !== undefined && admitted.outcome === 'accepted') {
+            if (!admitted.replay) {
+              met.add(wait);
+            } else if (closeOnReplay.has(acceptance.receipt.deliveryId)) {
+              const wake = acceptance.bindings[0]?.wake;
+              if (wake?.observedItemKey !== undefined) {
+                replayedCloseOnReplay.push({
+                  key: wait,
+                  wait: {
+                    workflowName: wake.workflowName,
+                    event: wake.wait,
+                    about: wake.about,
+                    itemKey: wake.observedItemKey,
+                  },
+                });
+              }
+            }
+          }
         } catch (error) {
           // One read wakes a wait once. The stage it starts sees everything the read showed, so
           // the read's other events about that wait are recorded as spent. Left unrecorded, each
@@ -242,6 +265,10 @@ export function createWebhookSourceHost(
         }
       };
       for (const acceptance of observation.acceptances) await record(acceptance);
+      const closedReplays = replayedCloseOnReplay
+        .filter(({ key }) => !met.has(key))
+        .map(({ wait }) => wait);
+      if (closedReplays.length > 0) result.closedReplays = closedReplays;
       for (const { acceptance } of observation.labelAcceptances) await record(acceptance);
       // A read is seen after its first pass even when some of that pass's reads failed: the
       // marker's time is the cutoff, and a label added after it starts on a later pass. An
@@ -588,9 +615,11 @@ export function createItemWaitObserver(input: {
       ...(error === undefined ? {} : { error }),
     });
     let result: ObservedSourceReport;
+    let closedReplays: NonNullable<SourceObservationAdmitted['closedReplays']> = [];
     try {
       const admitted = await sources.observe(source, reads, guarded, repos.pinnedRead);
       waitReasons.heard(source, { waits, covered, ...admitted });
+      closedReplays = admitted.closedReplays ?? [];
       result = report(
         admitted,
         admitted.failures.length === 0
@@ -611,7 +640,29 @@ export function createItemWaitObserver(input: {
       log.warn({ sourceInstanceId, ...wait, reason }, 'source_observe_unserved');
     }
     warnUnserved(sourceInstanceId, result.unservedBindings);
-    return { report: result, temporary };
+    return { report: result, temporary, closedReplays };
+  };
+
+  const closeReplayedWaits = async (
+    open: readonly OpenWait[],
+    closedReplays: NonNullable<SourceObservationAdmitted['closedReplays']>,
+    closedIds: Set<string>
+  ): Promise<void> => {
+    for (const closed of closedReplays) {
+      for (const entry of open) {
+        if (
+          closedIds.has(entry.id) ||
+          entry.wait.workflowName !== closed.workflowName ||
+          entry.wait.event !== closed.event ||
+          entry.wait.itemKey !== closed.itemKey ||
+          !sameWaitAbout(entry.wait.about, closed.about)
+        )
+          continue;
+        const reason = `settled checks for ${waitAboutText(entry.wait.about)} were already delivered to item '${entry.wait.itemKey}'`;
+        await store.closeWaitCannotMeet?.(entry.id, reason);
+        closedIds.add(entry.id);
+      }
+    }
   };
 
   /** The report of a source that is not called: only the bindings it cannot observe. */
@@ -637,7 +688,8 @@ export function createItemWaitObserver(input: {
     source: ObservingSource,
     open: readonly OpenWait[],
     repos: ObservedRepos,
-    now: Date
+    now: Date,
+    closedIds: Set<string>
   ): Promise<ObservedSourceReport | undefined> => {
     // This read covers whatever the bells heard so far name.
     await events.take(source, open, repos, now, true);
@@ -691,6 +743,7 @@ export function createItemWaitObserver(input: {
       repos,
       'interval'
     );
+    await closeReplayedWaits(open, observed.closedReplays, closedIds);
     settleBackoff(source, now, observed.temporary);
     const report = observed.report;
     if (fresh.length > 0) report.unserved = [...report.unserved, ...fresh];
@@ -706,12 +759,14 @@ export function createItemWaitObserver(input: {
     source: ObservingSource,
     open: readonly OpenWait[],
     repos: ObservedRepos,
-    now: Date
+    now: Date,
+    closedIds: Set<string>
   ): Promise<ObservedSourceReport | undefined> => {
     const reads = await events.take(source, open, repos, now, false);
     if (reads.waits.length + reads.labels.length + reads.openedIssues.length === 0)
       return undefined;
-    const { report, temporary } = await observeSource(source, reads, repos, 'event');
+    const { report, temporary, closedReplays } = await observeSource(source, reads, repos, 'event');
+    await closeReplayedWaits(open, closedReplays, closedIds);
     settleBackoff(source, now, temporary);
     // A new wait may be one this source binds nothing to.
     if (report.reads === 0 && report.error === undefined && report.unserved.length === 0)
@@ -743,17 +798,18 @@ export function createItemWaitObserver(input: {
     );
     if (due.length + rung.length === 0) return [];
     const { open, repos } = await readOpenWaits(store);
+    const closedIds = new Set<string>();
     const reports: ObservedSourceReport[] = [];
     for (const [group, read] of [
       [due, readSource],
       [rung, readEvents],
     ] as const)
       for (const source of group) {
-        const report = await read(source, open, repos, now);
+        const report = await read(source, open, repos, now, closedIds);
         if (report !== undefined) reports.push(report);
       }
     // After every source of the pass: one that can read a wait outweighs one that cannot.
-    await waitReasons.settle(open);
+    await waitReasons.settle(open.filter(entry => !closedIds.has(entry.id)));
     return reports;
   };
 

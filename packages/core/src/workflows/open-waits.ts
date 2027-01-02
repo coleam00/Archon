@@ -12,7 +12,8 @@ const log = createLogger('webhook-sources');
 export type ItemWaitObserverStore = Pick<
   IWorkflowStore,
   'listOpenItemWaits' | 'recordItemWaitReason' | 'getItem' | 'getWorkflowRun' | 'getCodebase'
->;
+> &
+  Partial<Pick<IWorkflowStore, 'closeWaitCannotMeet'>>;
 
 /** An open wait with the store's id of it, which the plugin contract does not carry. */
 export interface OpenWait {

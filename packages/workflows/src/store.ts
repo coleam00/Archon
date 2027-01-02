@@ -443,6 +443,11 @@ export interface IWorkflowStore
    */
   recordItemWaitReason(waitId: string, reason: string | null): Promise<void>;
   /**
+   * Close an open wait because its settled state was already delivered to the item, recording the
+   * reason on the wait and on the waiting run's stop.
+   */
+  closeWaitCannotMeet(waitId: string, reason: string): Promise<void>;
+  /**
    * The steps (not `observes: true` runs) that stopped their item: a failed one until a later step
    * completes or it is abandoned, but not while a restart or resume of it waits or runs; any other
    * while the item stands at it and nothing moves it. And every `outcome_unknown` failure until resumed

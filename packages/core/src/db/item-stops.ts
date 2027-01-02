@@ -22,6 +22,7 @@ import {
   type ItemStopped,
   type StoppedLimit,
   type StoppedRefusal,
+  type StoppedWait,
   type TriggerFileReport,
 } from '@archon/workflows/schemas/run-metadata';
 import { isRecord } from '@archon/paths/record';
@@ -536,6 +537,18 @@ export async function recordRunRefusedStart(
         : { refused: [...(Array.isArray(stored.refused) ? stored.refused : []), refusal.refused] };
     return { ...stored, ...patch };
   });
+}
+
+/** Record on the waiting run's stop why its wait closed without being met. */
+export async function recordRunWaitClosed(
+  query: Query,
+  runId: string,
+  waitClosed: StoppedWait
+): Promise<void> {
+  await writeRunStop(query, runId, await lockRunStop(query, runId), stored => ({
+    ...(stored ?? { summary: null }),
+    waitClosed,
+  }));
 }
 
 /**
