@@ -41,23 +41,22 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
 }
 
 /**
- * Why a binding start was refused, stored on its binding row (`refusal`) by the write that
- * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
- * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
- * with the setting it is about, `checkout_refused` with who held the checkout when another
- * start was promised it, a binding that cannot start with its file, why and the fix
- * (`binding`), or `rejected_by_source` when the event was rejected before a start was
- * recorded, by the source plugin while mapping it, at admission for the binding's run-as user, or
- * while its wake was resolved (its reason
- * is recorded as `problem` too, and uncut in `preparation_error`, and `route` names how
- * the event reaches the binding again; `fault` names what in the rule is at fault, when its
- * source or admission rejected it). A preparation refused at a bare stage
- * (`launch_preparation_failed` and the like) records what failed as `problem` too, and so does
- * a hand-off or a wake refused with no `binding` report. Each is stored through
- * `storedProblem`, masked and cut. The reader takes any length, since an older binary wrote it
- * whole. An older binary drops it and reads the stage alone. An item's stop records the limit
- * and the setting on its refused entry too. `reason` reads through
- * `storedRefusalReasonSchema`, so a code a newer binary writes still reads here.
+ * Why a binding start was refused, stored on its binding row (`refusal`) by the write that refuses
+ * it, so a read can name the reason without parsing `preparation_error`'s text: a
+ * `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing` with the
+ * setting it is about, `checkout_refused` with who held the checkout when another start was
+ * promised it, a binding that cannot start with its file, why and the fix (`binding`), or
+ * `rejected_by_source` when the event was rejected before a start was recorded, by the source
+ * plugin while mapping it, at admission for the binding's run-as user, or while its wake was
+ * resolved (its reason is recorded as `problem` too, and uncut in `preparation_error`, and `route`
+ * names how the event reaches the binding again; `fault` names what in the rule is at fault, when
+ * its source or admission rejected it). A preparation refused at a bare stage
+ * (`launch_preparation_failed` and the like) records what failed as `problem` too, and so does a
+ * hand-off or a wake refused with no `binding` report. Each is stored through `storedProblem`,
+ * masked and cut. The reader takes any length, since an older binary wrote it whole. An older
+ * binary drops it and reads the stage alone. An item's stop records the limit and the setting on
+ * its refused entry too. `reason` reads through `storedRefusalReasonSchema`, so a code a newer
+ * binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
   reason: storedRefusalReasonSchema,
@@ -447,9 +446,9 @@ function itemlessRefusalClearsText({
 /**
  * Whether a refusal is one a redelivery of its event evaluates again: the event was rejected
  * before a start was recorded, by its source while mapping it, at admission for its binding's
- * run-as user, or while its wake was resolved (`rejected_by_source`), which nothing but that event can start: delivered again, or as Archon
- * kept it. Every other refusal of a delivery was made after the start was recorded, so a
- * redelivery stays a replay and `archon start retry` starts it.
+ * run-as user, or while its wake was resolved (`rejected_by_source`), which nothing but that event
+ * can start: delivered again, or as Archon kept it. Every other refusal of a delivery was made
+ * after the start was recorded, so a redelivery stays a replay and `archon start retry` starts it.
  */
 export function refusalRedelivers(refusal: { reason: string } | null | undefined): boolean {
   return refusal?.reason === 'rejected_by_source';
@@ -480,16 +479,16 @@ export function rejectedPreparationRefusal(input: {
 }
 
 /**
- * The refusal a binding that started nothing records with its receipt, the same in every store.
- * An unmatched binding was not refused; a rejection is the hand-off's, with the binding's own
- * report when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any
- * other was made before a start was recorded, by the source while mapping the event, by admission
- * for the run-as user or by the wake's resolution (`rejected_by_source`): only the event coming
- * back starts it, so it records the route its source named for that (`refusalRedelivers`), the
- * `fault` its source or admission named, which
- * lists it in attention when it is on no item (`messageEntryKey`), and the reason as `problem`,
- * masked and cut (`storedProblem`), so attention shows what to fix. The binding's error is
- * the same reason masked but not cut (`maskedAcceptance`), for `start inspect` and older binaries.
+ * The refusal a binding that started nothing records with its receipt, the same in every store. An
+ * unmatched binding was not refused; a rejection is the hand-off's, with the binding's own report
+ * when it cannot start, or a wake's refused while it mapped, with its `wake` route. Any other was
+ * made before a start was recorded, by the source while mapping the event, by admission for the
+ * run-as user or by the wake's resolution (`rejected_by_source`): only the event coming back
+ * starts it, so it records the route its source named for that (`refusalRedelivers`), the `fault`
+ * its source or admission named, which lists it in attention when it is on no item
+ * (`messageEntryKey`), and the reason as `problem`, masked and cut (`storedProblem`), so attention
+ * shows what to fix. The binding's error is the same reason masked but not cut
+ * (`maskedAcceptance`), for `start inspect` and older binaries.
  */
 export function evaluatedBindingRefusal(
   evaluated: EvaluatedBinding,
