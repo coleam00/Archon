@@ -1258,7 +1258,7 @@ ${extra}`;
     const target = options({ apply: true, repo: 'github.com/acme/widgets' });
     await packCommand('bindings', ['fixture'], { ...target, dryRun: true });
     await expect(packCommand('bindings', ['fixture'], target)).rejects.toThrow(
-      'unknown run-as user'
+      /unknown run-as user .* Fix: pass --run-as <user-id>/
     );
     expect(existsSync(out)).toBe(false);
     expect(existsSync(triggers())).toBe(false);

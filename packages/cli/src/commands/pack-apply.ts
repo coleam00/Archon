@@ -599,7 +599,11 @@ export async function applyPack(
   if (request.generated.length > 0) {
     const users = (await (host ??= createCliCommandHost())).records.users;
     const refusal = await bindingRefusal({ runAsUserId: request.runAsUserId }, knownUserIn(users));
-    if (refusal !== null) throw new Error(refusalText(refusal));
+    // Nothing is written yet, so the fix is the flag, not the binding's `runAsUserId`.
+    if (refusal !== null) {
+      const fix = 'pass --run-as <user-id>; `archon trigger whoami` prints yours';
+      throw new Error(refusalText({ ...refusal, fix }));
+    }
   }
   // A rewrite changes no binding, and an old-format file has no `binding.launch` to compare with.
   const changed = writes({ ...plan.out.plan, rewrite: [] });
