@@ -60,14 +60,13 @@ interface SlotState {
 }
 
 /**
- * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids in that
- * order) across every resource it queues on, and decide each as a drain would
- * (`decideStart`). An admitted start takes a unit of its resource's capacity, a place in
- * `runLimit` (absent without a limit), its item, which then counts as in work, and its checkout: on its own resource, and as
- * a foreign holder on every other, as the stores read an admitted run's row afterwards. A start
- * whose checkout or item a live run or an earlier admit holds keeps its place and is passed
- * over. A start that is not a valid queued start of the host on one of `slots` is left out,
- * as a drain leaves it.
+ * Walk `hostId`'s queued starts in its queue order (`order`, the host's request ids in that order)
+ * across every resource it queues on, and decide each as a drain would (`decideStart`). An admitted
+ * start takes a unit of its resource's capacity, a place in `runLimit` (absent without a limit),
+ * its item, which then counts as in work, and its checkout: on its own resource, and as a foreign
+ * holder on every other, as the stores read an admitted run's row afterwards. A start whose
+ * checkout or item a live run or an earlier admit holds keeps its place and is passed over. A start
+ * that is not a valid queued start of the host on one of `slots` is left out, as a drain leaves it.
  */
 export function decideHostStarts(input: {
   hostId: string;

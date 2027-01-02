@@ -646,12 +646,12 @@ export async function readQueuedRows(
 }
 
 /**
- * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the
- * transaction's `facts`: live holders, capacity waiters, the checkouts live admitted runs
- * hold, the items in work when the resource has an items limit, and the queued start requests in
- * queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot
- * race their admission; `readOnly` locks none, for a report read in a read-only transaction. The checkouts of `sharers` are left out: the start
- * works beside those runs.
+ * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the transaction's
+ * `facts`: live holders, capacity waiters, the checkouts live admitted runs hold, the items in work
+ * when the resource has an items limit, and the queued start requests in queue order
+ * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race their
+ * admission; `readOnly` locks none, for a report read in a read-only transaction. The checkouts of
+ * `sharers` are left out: the start works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,

@@ -2,12 +2,12 @@ import { z } from 'zod';
 import { itemsLimitSchema } from './items-limit';
 
 /**
- * Key under which a pending start records what it waits for, written while it waits and
- * removed by the claim that makes it `running`: `{ kind, heldBy?, since, itemsLimit? }`. `heldBy` is the
- * run that holds what the start waits for, when one does; `since` is when it began waiting for
- * that. It says why a run is still `pending` to every reader of the run row (the run APIs,
- * the item read, the console). A cancelled or failed start may keep it, so it is read only
- * on a pending run (`readStartWait`).
+ * Key under which a pending start records what it waits for, written while it waits and removed by
+ * the claim that makes it `running`: `{ kind, heldBy?, since, itemsLimit? }`. `heldBy` is the run
+ * that holds what the start waits for, when one does; `since` is when it began waiting for that. It
+ * says why a run is still `pending` to every reader of the run row (the run APIs, the item read,
+ * the console). A cancelled or failed start may keep it, so it is read only on a pending run
+ * (`readStartWait`).
  */
 export const START_WAIT_METADATA_KEY = 'start_wait';
 

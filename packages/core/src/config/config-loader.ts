@@ -290,7 +290,8 @@ function mergeBindingPatch<T>(
 }
 
 /**
- * A per-key patch for one of the `concurrency` maps (`ConcurrencyMap`): `null` unsets a number, and a key the patch does not name keeps its number.
+ * A per-key patch for one of the `concurrency` maps (`ConcurrencyMap`): `null` unsets a number, and
+ * a key the patch does not name keeps its number.
  */
 type ConcurrencyNumbersPatch = Record<string, number | null>;
 

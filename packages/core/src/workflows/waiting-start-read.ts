@@ -141,8 +141,8 @@ export type WaitingStartRead<Id extends string | null = string | null> =
   ({ kind: 'queued' } & QueuedStart) | ({ kind: 'pending' } & HeldUnpreparedStart<Id>);
 
 /**
- * Reads the holds, slots, usage limits and items limits that can keep `starts`, once for all of them, as
- * admission sees them now. The answer gives each of these starts with what keeps it.
+ * Reads the holds, slots, usage limits and items limits that can keep `starts`, once for all of
+ * them, as admission sees them now. The answer gives each of these starts with what keeps it.
  */
 export async function readWaits(
   store: WaitingStartStore,

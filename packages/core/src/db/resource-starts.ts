@@ -322,10 +322,10 @@ export async function admitPendingRun(input: {
 }
 
 /**
- * Admit this host's queued requests that fit the slot, its items limit and the run limit; none a hold keeps
- * (`resourceStartOccupancy` leaves those out of the queue). One whose named branch was
- * promised to another start while it waited goes back to preparation, whose own admission
- * refuses it on its receipt (`promisedBranch`).
+ * Admit this host's queued requests that fit the slot, its items limit and the run limit; none a
+ * hold keeps (`resourceStartOccupancy` leaves those out of the queue). One whose named branch was
+ * promised to another start while it waited goes back to preparation, whose own admission refuses
+ * it on its receipt (`promisedBranch`).
  */
 export async function drainResourceStarts(
   options: HostQueueDrain
@@ -460,10 +460,10 @@ export async function listQueuedResourceStartsForHost(
 /**
  * Every resource slot, or the named ones that exist, as admission reads them
  * (`IResourceStartStore.listResourceSlots`): its limit, its live run holders, the paused runs
- * waiting for a slot (`resourceWaiters`), the queued starts a drain considers, in drain
- * order, and with an items limit the items in work (`readItemsInWork`). A start a hold keeps is left out, as `resourceStartOccupancy` leaves it out of the
- * drain. Read in one read transaction (`readHoldsNow`), so it takes no writer lock and releases
- * nothing; a holder whose run ended is skipped, not removed.
+ * waiting for a slot (`resourceWaiters`), the queued starts a drain considers, in drain order, and
+ * the items in work (`readItemsInWork`). A start a hold keeps is left out, as it is of the drain
+ * (`resourceStartOccupancy`). Read in one read transaction (`readHoldsNow`), so it takes no writer
+ * lock and releases nothing; a holder whose run ended is skipped, not removed.
  */
 export async function listResourceSlots({
   resources,

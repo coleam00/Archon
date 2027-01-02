@@ -2,7 +2,8 @@
  * The one decision whether a start may run now. A store reads the facts under its locks and
  * asks `decideStart`, so the order of what holds a start is written only here:
  *
- * holds → item → items limit → request of the same host ahead in queue order → checkout → resource → usage limit → run limit
+ * holds → item → items limit → request of the same host ahead in queue order → checkout → resource
+ * → usage limit → run limit
  *
  * The items limit comes before the queue: a start it holds could not run however empty the queue
  * and the slot are, and says so rather than name what it happens to queue behind.
@@ -151,10 +152,10 @@ function itemStep(facts: StartFacts, start: ResourceFacts | undefined): StartBlo
 }
 
 /**
- * The turn and checkout steps. A queued request of the same host that could run and is ahead of it in queue order goes first even
- * when a slot is free: that host is acting now. Every queued request is older than a new start, so
- * one of its own rank or a lower one is ahead, and it passes the rest. A request of another host
- * waits only for that host to drain it, so it holds nothing here.
+ * The turn and checkout steps. A queued request of the same host that could run and is ahead of it
+ * in queue order goes first even when a slot is free: that host is acting now. Every queued request
+ * is older than a new start, so one of its own rank or a lower one is ahead, and it passes the
+ * rest. A request of another host waits only for that host to drain it, so it holds nothing here.
  */
 function turnOrCheckout(facts: StartFacts, start: ResourceFacts | undefined): StartBlocker | null {
   if (start && !start.queued) {

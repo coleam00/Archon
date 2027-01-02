@@ -1,14 +1,15 @@
 /**
- * The capacity operations: list how many runs each resource admits at once, with its live
- * holders, the paused runs waiting for it, its queued starts and the items in work under its items
- * limit, beside the provider attempts holding capacity; set either number for one resource; and release one provider attempt. Each is
- * the implementation of its declaration in `./operator-declarations`; the operator table holds
- * them.
+ * The capacity operations: list how many runs each resource admits at once, with its live holders,
+ * the paused runs waiting for it, its queued starts and the items in work under its items limit,
+ * beside the provider attempts holding capacity; set either number for one resource; and release
+ * one provider attempt. Each is the implementation of its declaration in `./operator-declarations`;
+ * the operator table holds them.
  *
  * A resource's numbers live in the install config (`concurrency.resources.<resource>` and
- * `concurrency.items.<resource>`) and nowhere else: a set writes it there and then drains, so a start waiting on the resource is
- * admitted as soon as the new number leaves room, instead of at the next run end or wake pass.
- * Lowering one never stops a run; admission only admits less until the holders fall under it.
+ * `concurrency.items.<resource>`) and nowhere else: a set writes it there and then drains, so a
+ * start waiting on the resource is admitted as soon as the new number leaves room, instead of at
+ * the next run end or wake pass. Lowering one never stops a run; admission only admits less until
+ * the holders fall under it.
  */
 import {
   admissionCapacity,
@@ -155,9 +156,9 @@ export const listCapacityResultSchema = z.object({
 });
 
 /**
- * Each resource's limit and where it comes from, its live holders, the paused runs waiting for
- * it, its queued starts and the items in work under its items limit, and the provider attempts holding capacity, whose ids
- * `capacityRelease` takes.
+ * Each resource's limit and where it comes from, its live holders, the paused runs waiting for it,
+ * its queued starts and the items in work under its items limit, and the provider attempts holding
+ * capacity, whose ids `capacityRelease` takes.
  */
 const capacityList = operation(operatorDeclarations.capacityList, {
   input: listCapacityInputSchema,
@@ -205,12 +206,14 @@ export const setCapacityInputSchema = z.union(
 
 /**
  * A set's result: `limit`, the number of runs now in the install config, and `previous`, the one it
- * replaced (null when none was set), both null when the call set no number of runs; `items`, the same
- * of the items limit, null when the call did not touch it, its `limit` null once removed; the hosts the set drained, the starts that drain refused, those it put back to be
- * prepared again, the drains that failed, and the slot read after the drain. A failed host is in
- * `failures`, never in `drainedHosts`. A start still in `slot.queued` waits for room, for a retry of its host's failed drain, or, when its host is in
- * neither list, for that host's own drain: `undrainedHosts` lists those hosts. `slot` is null
- * for a resource no start has used yet, and `undrainedHosts` is then empty.
+ * replaced (null when none was set), both null when the call set no number of runs; `items`, the
+ * same of the items limit, null when the call did not touch it, its `limit` null once removed; the
+ * hosts the set drained, the starts that drain refused, those it put back to be prepared again, the
+ * drains that failed, and the slot read after the drain. A failed host is in `failures`, never in
+ * `drainedHosts`. A start still in `slot.queued` waits for room, for a retry of its host's failed
+ * drain, or, when its host is in neither list, for that host's own drain: `undrainedHosts` lists
+ * those hosts. `slot` is null for a resource no start has used yet, and `undrainedHosts` is then
+ * empty.
  */
 export const setCapacityResultSchema = z.object({
   resource: z.string(),

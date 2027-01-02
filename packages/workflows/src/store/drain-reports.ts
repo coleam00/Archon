@@ -52,8 +52,8 @@ export interface RunHeldStart {
 export interface IDrainReportStore {
   /**
    * Every queued start a provider's usage limit holds now, in no particular order, as the next
-   * drain decides it: none while the install hold is set, since the drain admits nothing then. With `itemId`,
-   * those on that item.
+   * drain decides it: none while the install hold is set, since the drain admits nothing then. With
+   * `itemId`, those on that item.
    */
   listUsageLimitedStarts(itemId?: string): Promise<UsageLimitedStart[]>;
   /**
