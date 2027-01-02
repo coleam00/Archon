@@ -231,8 +231,11 @@ test(
       pids = JSON.parse(readFileSync(file, 'utf8')) as number[];
       const [inGroup, detached] = pids;
       const running = await processes().running();
-      // The child that stayed with the host ends with it, on Windows too.
       expect(running).toEqual([detached]);
+      // The child that stayed with the host ends with it, on Windows too, where a process that is
+      // ending still answers to its PID for a moment.
+      const deadline = Date.now() + 5000;
+      while (!processHasExited(inGroup) && Date.now() < deadline) await Bun.sleep(25);
       expect(processHasExited(inGroup)).toBe(true);
       expect(processHasExited(detached)).toBe(false);
       for (const pid of running) process.kill(pid, 'SIGKILL');

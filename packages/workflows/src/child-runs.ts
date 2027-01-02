@@ -36,7 +36,7 @@ import type {
 import { runFilesRetiredMessage } from './schemas/workflow-run';
 import { findWorkflowLoadError } from './schemas/workflow';
 import { SUBRUN_METADATA_KEYS } from './schemas';
-import { startInputsMetadata } from './schemas/given-inputs';
+import { checksSettings, startInputsMetadata } from './schemas/given-inputs';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
@@ -352,7 +352,8 @@ async function resolveChildWorkflow(
       args.cwd,
       deps.loadConfig,
       childSource.roots,
-      { admittedRun: args.resumeChild !== undefined }
+      // A child of a run accepted before the rule on pack settings goes on as its parent does.
+      { admittedRun: args.resumeChild !== undefined || !checksSettings(args.parentRun) }
     );
     const resolved = resolveWorkflowName(
       childWorkflowName,
@@ -409,7 +410,7 @@ async function guardChildAncestry(
 // child run row exists: a contract violation must never leave an orphan worktree
 // or a doomed child row behind.
 function resolveChildInputs(
-  { nodeId, inputs, input, childIndex }: RunChildWorkflowArgs,
+  { nodeId, inputs, input, childIndex, resumeChild, parentRun }: RunChildWorkflowArgs,
   childWorkflow: ResolvedWorkflow
 ): ChildPhase<ReturnType<typeof resolveCallerInputs>> {
   try {
@@ -420,7 +421,9 @@ function resolveChildInputs(
         `Node '${nodeId}'`,
         `sub-run workflow '${childWorkflow.name}'`,
         // A fan-out item is always the child's message, also when `fan_out.as` names its input.
-        { text: input, implied: childIndex !== undefined }
+        { text: input, implied: childIndex !== undefined },
+        // A child that resumes was admitted with its values: a refusal now would strand it.
+        () => resumeChild === undefined && checksSettings(parentRun)
       )
     );
   } catch (err) {
@@ -682,7 +685,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
 }
 
 function childRunMetadata(
-  { nodeId, childIndex, itemHash }: RunChildWorkflowArgs,
+  { nodeId, childIndex, itemHash, parentRun }: RunChildWorkflowArgs,
   { prepared, inputs, given, placement }: ChildRunPlan
 ): Record<string, unknown> {
   return {
@@ -698,7 +701,7 @@ function childRunMetadata(
     // Named inputs (#2470): the CONTRACT-RESOLVED `with:` map (declared defaults
     // applied), stamped at spawn. The child's own run start layers its pack's settings
     // under it and rewrites the row's inputs with the result, which a cold resume reads.
-    ...startInputsMetadata(inputs, given),
+    ...startInputsMetadata(inputs, given, checksSettings(parentRun)),
     ...(placement.isolationEnv ? childIsolationMetadata(placement.isolationEnv) : {}),
   };
 }
