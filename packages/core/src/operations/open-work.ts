@@ -3,6 +3,7 @@
  * and the server's open-work inbox both take them from here. The store's `getHoldingItemEnd`
  * owns the end rule; a run on no item stays open by the store's status and adopter rules.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readRunItemId } from '@archon/workflows/item-of-run';
 import type { OpenRunCandidate, RunPosition } from '@archon/workflows/run-list';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -99,6 +100,9 @@ async function readAncestor(
     log.error(
       { workflowRunId: candidateId, ancestorRunId: ancestor.runId },
       'open_work_ancestry_unreadable'
+    );
+    tellOperator(
+      `Run ${ancestor.runId} cannot be read, so run ${candidateId} is listed without it.`
     );
     // Unknown ancestry cannot prove a holding end; retain and identify the candidate.
     return null;

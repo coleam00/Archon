@@ -43,6 +43,25 @@ function renameText(result: ResultOf<ProjectEntries['projectRename']>): string {
   return `${named}\nIt follows the repository ${repository}. ${changed}`;
 }
 
+/** A move to the path a project already has still reconnects its worktrees. */
+function moveText(result: ResultOf<ProjectEntries['projectMove']>): string {
+  const { project, previousPath, moved, reconnectedWorktrees, unlinkedWorktrees } = result;
+  return [
+    moved
+      ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
+      : `Project ${project.name} is already at ${project.path}${reconnectedWorktrees === undefined ? '; nothing changed' : ''}.`,
+    ...(reconnectedWorktrees === undefined
+      ? []
+      : ['Worktrees reconnected to it:', ...reconnectedWorktrees.map(path => `  ${path}`)]),
+    ...(unlinkedWorktrees === undefined
+      ? []
+      : [
+          'Worktrees not connected to it, left as they are:',
+          ...unlinkedWorktrees.map(({ path, reason }) => `  ${path}: ${reason}`),
+        ]),
+  ].join('\n');
+}
+
 function removeText(result: ResultOf<ProjectEntries['projectRemove']>): string {
   const { removed, keptCheckout, keptStorage, keptWorktrees } = result;
   return [
@@ -86,12 +105,7 @@ export const PROJECT_OPERATION_TEXT: {
   },
   projectAdd: { text: async result => addText(result) },
   projectRename: { text: async result => renameText(result) },
-  projectMove: {
-    text: async ({ project, previousPath, moved }) =>
-      moved
-        ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
-        : `Project ${project.name} is already at ${project.path}; nothing changed.`,
-  },
+  projectMove: { text: async result => moveText(result) },
   projectSet: {
     text: async result =>
       [

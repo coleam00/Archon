@@ -142,7 +142,7 @@ const after = { id: 'after', depends_on: ['rounds'], bash: 'printf "got:%s" $rou
 /** Four rounds of one agent node; the completion check notes each time it runs. */
 const group = (body: Record<string, unknown> = {}, control: Record<string, unknown> = {}) => ({
   id: 'rounds',
-  loop_group: {
+  loop: {
     max_iterations: 4,
     on_exhausted: 'complete',
     fresh_context: false,
@@ -153,32 +153,15 @@ const group = (body: Record<string, unknown> = {}, control: Record<string, unkno
 });
 
 for (const [name, nodes, firstTurns] of [
-  ['a loop_group that keeps its conversation', [group(), after], 1],
+  ['a loop that keeps its conversation', [group(), after], 1],
   [
-    'a loop_group whose node forks a named session',
+    'a loop whose node forks a named session',
     [
       { id: 'seed', prompt: 'seed' },
       { ...group({ context: { resume: 'seed' } }), depends_on: ['seed'] },
       after,
     ],
     2,
-  ],
-  [
-    'a loop',
-    [
-      {
-        id: 'rounds',
-        loop: {
-          prompt: 'work after [$LOOP_PREV_OUTPUT]',
-          max_iterations: 4,
-          on_exhausted: 'complete',
-          fresh_context: false,
-          until_bash: 'echo checked >> checks; exit 1',
-        },
-      },
-      after,
-    ],
-    1,
   ],
 ] as const) {
   test(`${name}, paused in round one, runs round two only after resume and ends as if never paused`, async () => {
@@ -205,15 +188,20 @@ test('a loop keeps its validated payload across a pause, and can be paused again
     {
       id: 'rounds',
       loop: {
-        prompt: 'work after [$LOOP_PREV_OUTPUT]',
         max_iterations: 4,
         fresh_context: true,
-        until_field: 'done',
-      },
-      output_format: {
-        type: 'object',
-        properties: { done: { type: 'boolean' }, n: { type: 'number' } },
-        required: ['done', 'n'],
+        until_bash: '[ "$work.output.done" = true ]',
+        nodes: [
+          {
+            id: 'work',
+            prompt: 'work after [$LOOP_PREV.work.output]',
+            output_format: {
+              type: 'object',
+              properties: { done: { type: 'boolean' }, n: { type: 'number' } },
+              required: ['done', 'n'],
+            },
+          },
+        ],
       },
     },
   ];
@@ -251,14 +239,14 @@ test('a loop beside a running node stops between rounds, and that node finishes'
 test('a loop inside a round finishes with that round, and none of it runs again', async () => {
   const nested = {
     id: 'rounds',
-    loop_group: {
+    loop: {
       max_iterations: 2,
       on_exhausted: 'complete',
       until_bash: 'exit 1',
       nodes: [
         {
           id: 'inner',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             on_exhausted: 'complete',
             until_bash: 'exit 1',
@@ -282,10 +270,10 @@ test('a group whose question was answered in an earlier round goes on after the 
   const nodes = [
     {
       ...asking,
-      loop_group: {
-        ...asking.loop_group,
+      loop: {
+        ...asking.loop,
         nodes: [
-          ...asking.loop_group.nodes,
+          ...asking.loop.nodes,
           {
             id: 'ask',
             depends_on: ['work'],
@@ -311,7 +299,7 @@ test('a group whose question was answered in an earlier round goes on after the 
 test('a question another group asks while this one stops does not send it back to round one', async () => {
   const asking = {
     id: 'other',
-    loop_group: {
+    loop: {
       max_iterations: 1,
       until_bash: 'exit 0',
       nodes: [

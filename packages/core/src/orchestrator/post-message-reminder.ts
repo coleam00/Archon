@@ -9,6 +9,7 @@
  * This runs after the assistant turn completes, so an error here must never
  * obscure the message the user just received.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   countCommitsOnNoRemoteBranch,
   getCurrentBranch,
@@ -57,6 +58,9 @@ export async function reportUnpushedWorkInSource(
     log.warn(
       { err: err as Error, conversationId, codebaseId: codebase.id },
       'post_message_reminder_failed'
+    );
+    tellOperator(
+      `Whether the project holds unpushed work could not be checked: ${(err as Error).message}`
     );
   }
 }

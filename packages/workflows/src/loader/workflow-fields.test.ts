@@ -804,10 +804,9 @@ describe('run budget (#2814)', () => {
 
   it('rejects loops, workflow: children and fan-out under a budget', () => {
     for (const [nodeYaml, kind] of [
-      ['    loop:\n      until_bash: "true"\n      max_iterations: 1\n      prompt: p', 'loop'],
       [
-        '    loop_group:\n      nodes:\n        - id: b\n          bash: echo hi\n      until_bash: "true"\n      max_iterations: 1',
-        'loop_group',
+        '    loop:\n      nodes:\n        - id: b\n          bash: echo hi\n      until_bash: "true"\n      max_iterations: 1',
+        'loop',
       ],
       ['    workflow: child', 'workflow'],
       ['    workflow: child\n    fan_out:\n      items: \'["a"]\'\n      as: item', 'workflow'],

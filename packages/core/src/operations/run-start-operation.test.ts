@@ -11,7 +11,7 @@ import { startCause } from '@archon/workflows/schemas/resource-start';
 import { shippedIntentSchema } from '../db/shipped-intent.test-fixture';
 import { storableIntent } from '../db/start-receipt-writes';
 import { operatorStart } from '../workflows/operator-start';
-import { runStartInputSchema, startIsolation, takenOverInputs } from './run-start-operation';
+import { runStartInputSchema, startIsolation, takenOver } from './run-start-operation';
 
 describe('startIsolation', () => {
   test('maps each checkout input to the isolation the drain reconciles', () => {
@@ -48,7 +48,8 @@ test.each([
     inputs: { issue: '7', strict: 'false' },
     inputs_values: { issue: 7, strict: false },
   };
-  expect(takenOverInputs({ ...inputs, ...recorded })).toEqual(expected);
+  const run = { id: 'run-1', user_message: 'go', metadata: { ...inputs, ...recorded } };
+  expect(takenOver(run, {})).toEqual({ takenOverInputs: expected });
 });
 
 describe('the runStart input', () => {

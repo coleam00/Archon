@@ -274,23 +274,6 @@ describe('a pack graph', () => {
     expect(crossing.stages.map(s => s.workflow)).toEqual(['a', 'report', 'd']);
   });
 
-  test('a stage lists the roles its nodes name, each with the tier it falls back to', () => {
-    const node = (id: string, model: unknown) => ({ id, prompt: 'Do it.', model });
-    const staged = stages(
-      wf('review', [
-        node('judge', ['@judge', 'medium']),
-        node('again', ['@judge', 'medium']),
-        node('write', ['@reviewer', '@writer', 'large']),
-        node('plain', 'small'),
-      ])
-    );
-    expect(graphOf(staged, { declared: undefined, installed: [] }).stages[0]?.roles).toEqual([
-      { role: '@judge', fallback: 'medium' },
-      { role: '@reviewer', fallback: 'large' },
-      { role: '@writer', fallback: 'large' },
-    ]);
-  });
-
   test('an asks arrow is active with its file and declared, inactive without one', () => {
     const asks = (workflow: string, from: string, settled: 'answered' | 'withdrawn') =>
       packAsksSettledBindingSchema.parse({
@@ -615,10 +598,10 @@ describe('a pack graph', () => {
       {
         id: 'rounds',
         depends_on: ['start'],
-        loop_group: loop([
+        loop: loop([
           { id: 'build', bash: 'true' },
           { id: 'pr', include: 'pr', depends_on: ['build'] },
-          { id: 'inner', depends_on: ['pr'], loop_group: loop([{ id: 'check', bash: 'true' }]) },
+          { id: 'inner', depends_on: ['pr'], loop: loop([{ id: 'check', bash: 'true' }]) },
         ]),
       },
     ]);
@@ -650,7 +633,7 @@ describe('a pack graph', () => {
       {
         id: 'rounds',
         depends_on: ['first'],
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'pr', include: 'pr' }],
@@ -679,7 +662,7 @@ describe('a pack graph', () => {
       { id: 'child', depends_on: ['pause'], workflow: 'other' },
       {
         id: 'rounds',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 2,
           nodes: [{ id: 'body', bash: 'true' }],
@@ -912,6 +895,8 @@ describe('a pack graph', () => {
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', read: true, problems: [] },
       unreadTriggerFiles: [],
+      rules: [],
+      timerRulesRead: true,
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };

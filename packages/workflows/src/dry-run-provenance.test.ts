@@ -130,7 +130,7 @@ describe('dry-run executable input provenance', () => {
           nodes: [
             {
               id: 'rounds',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 until_bash: 'done=$relay.output.done; test "$done" = true && touch accepted',
                 nodes: [
@@ -176,7 +176,7 @@ describe('dry-run executable input provenance', () => {
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'done=$relay.output.done; test "$done" = true && touch accepted',
               nodes: [
@@ -219,7 +219,7 @@ describe('dry-run executable input provenance', () => {
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'done=$relay.output.done; test "$done" = true && touch accepted',
               nodes: [

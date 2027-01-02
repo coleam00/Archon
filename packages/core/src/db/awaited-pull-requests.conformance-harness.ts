@@ -1,6 +1,7 @@
 /**
- * Holds that wait for a pull request, on both SQL stores: what a pass reads and how often, what
- * it records, and how a hold is judged from it. The forge is a map the test edits, and the clock
+ * Pull requests read without a run, on both SQL stores, for a hold that waits for one or an item
+ * left without an active run: what a pass reads and how often, what it records, and how a hold is
+ * judged from it. The forge is a map the test edits, and the clock
  * is the test's, so a minute passes when the test says so.
  */
 import { expect, test } from 'bun:test';
@@ -8,6 +9,7 @@ import { rootLogger, setLogSink } from '@archon/paths';
 import { HoldRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import type { PullRequestAnswer } from '@archon/workflows/pull-request-read';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
+import { stoppedItems } from '@archon/workflows/queue-items-without-run';
 import { unmetHoldItems } from '@archon/workflows/unmet-hold-items';
 import { readAwaitedPullRequests } from '../workflows/awaited-pull-requests';
 import { ATTENTION_SEQUENCE_READ_SQL } from './adapters/attention-sequence-sql';
@@ -18,6 +20,7 @@ type Harness = WorkflowStoreHarness & { db: IDatabase };
 const byCli = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
 /** A little over one, as setting a condition stamps its read by the real clock. */
 const MINUTE = 61_000;
+const HOUR = 60 * MINUTE;
 const COMMIT = 'c0ffee'.padEnd(40, '0');
 const url = (number: number): string => `https://forge.test/acme/app/pull/${String(number)}`;
 
@@ -38,7 +41,7 @@ function answerOf(address: string, state: State): PullRequestAnswer {
 }
 
 async function site(store: IWorkflowStore, db: IDatabase, name = 'awaits') {
-  const { key: projectKey } = await project(db, name);
+  const { id: codebaseId, key: projectKey } = await project(db, name);
   const forge = new Map<string, State>();
   const asked: string[] = [];
   let clock = Date.now();
@@ -82,6 +85,18 @@ async function site(store: IWorkflowStore, db: IDatabase, name = 'awaits') {
     },
     change: (key: string, address: string) =>
       store.recordItemChange({ projectKey, key, change: address, number: null, fromRun: null }),
+    /** Start a run on the item `key`, and return its id. */
+    run: async (key: string) => {
+      const run = await store.createWorkflowRun({
+        workflow_name: 'build',
+        user_message: '',
+        codebase_id: codebaseId,
+        item_key: key,
+      });
+      await store.claimPendingWorkflowRun(run.id);
+      return run.id;
+    },
+    item: (key: string) => store.recordItemTitle({ projectKey, key, title: key }),
     part: (from: string, to: string) =>
       store.recordItemLink({ projectKey, fromKey: from, toKey: to, kind: 'part_of', ...byCli }),
     /** What the holds that keep `key` last found; empty when it may start. */
@@ -392,6 +407,97 @@ export function describeAwaitedPullRequestConformance(makeHarness: () => Promise
         via: 'engine',
       });
       expect(await store.getItemLanding(b.id)).toMatchObject({ branch: 'main' });
+    });
+  });
+
+  test('a merge by hand after the last run was cancelled or failed is recorded by a pass, and ends what waits for it', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      const stopped = async () =>
+        (await stoppedItems(store)).map(stop => ('item' in stop ? stop.item?.key : stop));
+      await on.change('cancelled', url(1));
+      await on.change('failed', url(2));
+      const [cancelled, failed] = [await on.run('cancelled'), await on.run('failed')];
+      for (const number of [1, 2]) on.forge.set(url(number), 'open');
+      await on.pass();
+      expect(on.asked()).toEqual([]);
+
+      await store.cancelWorkflowRun(cancelled);
+      await store.failWorkflowRun(failed, 'broken');
+      await on.pass();
+      expect(on.asked().sort()).toEqual([url(1), url(2)]);
+      expect(await stopped()).toContain('cancelled');
+
+      // Once a hold waits for the item, its pull request is read at the hold's pace.
+      await on.untilItem('held', 'cancelled');
+      for (const number of [1, 2]) on.forge.set(url(number), 'merged');
+      on.later();
+      expect(await on.pass()).toEqual({ merged: true, errors: [] });
+      expect(on.asked()).toEqual([url(1)]);
+      expect(await on.keeping('held')).toEqual([]);
+      on.later(HOUR);
+      await on.pass();
+      for (const [key, number] of [
+        ['cancelled', 1],
+        ['failed', 2],
+      ] as const) {
+        const { id } = await on.item(key);
+        expect(await store.getItemMerge(id)).toMatchObject({
+          change: url(number),
+          commit: COMMIT,
+          at: '2026-01-01T00:00:00.000Z',
+        });
+        expect(await store.getItemLanding(id)).toMatchObject({ branch: 'main' });
+      }
+      expect(await stopped()).toEqual([]);
+    });
+  });
+
+  test('a merge by hand before the last run was cancelled is recorded by the next pass', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      await on.change('a', url(1));
+      const run = await on.run('a');
+      on.forge.set(url(1), 'merged');
+      await store.cancelWorkflowRun(run);
+      await on.pass();
+      expect(await store.getItemMerge((await on.item('a')).id)).toMatchObject({ change: url(1) });
+    });
+  });
+
+  test('items nobody waits for are read two a minute and once an hour each, and an ended one never', async () => {
+    await withStore(async (store, db) => {
+      const on = await site(store, db);
+      const numbers = [1, 2, 3, 4, 5];
+      for (const number of numbers) {
+        on.forge.set(url(number), 'closed');
+        await on.change(`item-${String(number)}`, url(number));
+      }
+      const ended = await on.item('item-5');
+      await store.recordItemEnd({ itemId: ended.id, key: ended.key, reason: 'dropped', ...byCli });
+      const read: string[] = [];
+      const readNow = async (): Promise<number> => {
+        await on.pass();
+        const asked = on.asked();
+        read.push(...asked);
+        return asked.length;
+      };
+      expect(await readNow()).toBe(2);
+      expect(await readNow()).toBe(0);
+      on.later();
+      expect(await readNow()).toBe(2);
+      on.later();
+      expect(await readNow()).toBe(0);
+      const left = [1, 2, 3, 4].map(url);
+      expect(read.splice(0).sort()).toEqual(left);
+      for (const number of numbers)
+        expect(await store.getItemMerge((await on.item(`item-${String(number)}`)).id)).toBeNull();
+
+      on.later(HOUR);
+      expect(await readNow()).toBe(2);
+      on.later();
+      expect(await readNow()).toBe(2);
+      expect(read.sort()).toEqual(left);
     });
   });
 

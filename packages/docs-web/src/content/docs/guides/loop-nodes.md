@@ -9,9 +9,11 @@ sidebar:
   order: 14
 ---
 
-A loop repeats work until a condition holds or the rounds run out. `loop:` repeats one prompt. `loop_group:` repeats several nodes together, such as build, test and review.
+A `loop:` repeats a list of nodes until a check passes or the rounds run out. The list can be one agent, or a small graph such as build, test and review.
 
-## Repeat one prompt
+The loop says how often: its nodes, when it stops, how many rounds, and what running out means. Each node inside is an ordinary node, with every field it has outside a loop.
+
+## Repeat one agent
 
 ```yaml
 name: change-until-green
@@ -20,76 +22,80 @@ nodes:
   - id: change
     timeout: 900000              # limits each until_bash check
     loop:
-      prompt: |
-        Make this change: $ARGUMENTS
-        If $ARTIFACTS_DIR/test.log exists, the tests failed after your last try. Read it and
-        fix the cause. Do not weaken a test.
-      until_bash: bun run test > "$ARTIFACTS_DIR/test.log" 2>&1
       max_iterations: 3
+      until_bash: bun run test > "$ARTIFACTS_DIR/test.log" 2>&1
+      nodes:
+        - id: step
+          prompt: |
+            Make this change: $ARGUMENTS
+            If $ARTIFACTS_DIR/test.log exists, the tests failed after your last try. Read it and
+            fix the cause. Do not weaken a test.
 ```
 
-Each round is a full agent turn. After it, `until_bash` runs in the checkout, and exit code 0 ends the loop. The agent does not see what the check printed, so write that to a file in `$ARTIFACTS_DIR`, as here. `command:` in place of `prompt:` names a [command file](/guides/authoring-commands/).
+Each round is a full agent turn. After it, `until_bash` runs in the checkout, and exit code 0 ends the loop. The agent does not see what the check printed, so write that to a file in `$ARTIFACTS_DIR`, as here.
 
 ## Say when it is done
 
-A loop needs at least one of these:
+`until_bash` is required, and it is the only thing that ends a loop early. What it looks at is up to you:
 
-| The end is | Use |
+| The end is | Let `until_bash` |
 |---|---|
-| Something code can check | `until_bash` |
-| A judgment the agent makes | `until_field`, on `loop:` only |
-| An answer from an operator | A `loop_group` that ends in a question, as [below](#ask-between-rounds) |
-
-`until_field` names a boolean of the node's `output_format`. It must be in `required`, and only the value `true` ends the loop:
+| Something code can check | run that check |
+| A judgment an agent makes | read a field of that agent's `output_format` |
+| An answer from an operator | read the answer of a question at the end of the round, as [below](#ask-between-rounds) |
 
 ```yaml
 name: work-through-backlog
 description: Work through the backlog file one entry at a time
 nodes:
   - id: work
-    output_format:
-      type: object
-      properties:
-        done: { type: boolean }
-        summary: { type: string }
-      required: [done, summary]
     loop:
-      prompt: |
-        You are in a new session. Read BACKLOG.md, do the next open entry, commit it and mark it done.
-        Set done to true only when no entry is open. Put what you did in summary.
-      until_field: done
       max_iterations: 15
       fresh_context: true
+      until_bash: 'done=$step.output.done; [ "$done" = true ]'
+      nodes:
+        - id: step
+          prompt: |
+            You are in a new session. Read BACKLOG.md, do the next open entry, commit it and mark it done.
+            Set done to true only when no entry is open. Put what you did in summary.
+          output_format:
+            type: object
+            properties:
+              done: { type: boolean }
+              summary: { type: string }
+            required: [done, summary]
 
   - id: report
     depends_on: [work]
     prompt: "Write a short report of this: $work.output.summary"
 ```
 
-**Either condition ends the loop. One cannot overrule the other.** With both `until_field: done` and `until_bash: bun run test`, an agent that says it is done ends the loop while tests still fail. If the tests decide, declare only `until_bash`.
-
-Let `until_bash` change nothing but files in `$ARTIFACTS_DIR`. It does not run in a round that `until_field` already ended. It has no time limit unless the node sets `timeout`.
+- Assign a reference to a variable first and quote the variable, as here. Archon quotes a text it puts into a script, so `"$step.output.summary"` would hold quote marks.
+- **Decide which word counts.** When the tests decide, do not also ask the agent whether it is done: with `[ "$done" = true ] || bun run test`, an agent that says so ends the loop while tests still fail.
+- Let `until_bash` change nothing but files in `$ARTIFACTS_DIR`. It has no time limit unless the loop sets `timeout`.
+- `until_bash` cannot read a node that was skipped in the round: that fails the loop. End the round in a `script` node that reads it with [`if_skipped`](/reference/variables/#bind-values-with-with), and check the output of that.
 
 ## When the rounds run out
 
-`max_iterations` is required. Reaching it fails the node. Set `on_exhausted: complete` when running out is a normal ending: the node then completes with the output of the last round, and a later node tests the field that never became true. [Two agents disagree, then an operator decides](/guides/agree-or-ask/) is a complete example. A round that fails still fails the node.
+`max_iterations` is required. Reaching it fails the loop. Set `on_exhausted: complete` when running out is a normal ending: the loop then completes with the output of the last round, and a later node tests the field that never became true. [Two agents disagree, then an operator decides](/guides/agree-or-ask/) is a complete example. A round that fails still fails the loop.
 
 ## What a loop gives back
 
-The output is **the last round's only**. With `output_format` it is that JSON. To collect something from every round, have each round write to a file in `$ARTIFACTS_DIR`.
+The output is **the last round's only**, and it is the output of the node that nothing else inside depends on. In the example above `$work.output` is the output of `step`.
+
+When that is one node, the loop also has its `output_format`. So a wrong field such as `$work.output.sumary` does not load, and [`returns:`](/guides/results/#give-the-workflow-a-result) can name the loop and take the `outcome`, `summary` or `asks` from its fields. When several nodes end the round, the loop has no format of its own.
+
+To collect something from every round, have each round write to a file in `$ARTIFACTS_DIR`, or [bind all outputs of a type](/reference/variables/#collect-every-output-of-one-type).
 
 ## What carries over between rounds
 
-- `fresh_context: false` is the default: each round continues the agent's conversation. Use it when the agent should remember what it tried.
-- `fresh_context: true` starts a new conversation each round. Use it for long loops. The prompt must then say where the work stands: a file, git, or `$LOOP_PREV_OUTPUT`, the output of the round before.
+- **The conversation.** `fresh_context: false` is the default: the first agent of a round continues the conversation of the round before. Use it when the agent should remember what it tried. `fresh_context: true` starts each round new. Use it for long loops. The prompt must then say where the work stands: a file, git, or an output of the round before.
+- **Outputs.** `$LOOP_PREV.<id>.output` is what a node returned in the round before. **It is empty in round one, and also after a round that skipped the node**, so empty does not mean "first round". To keep a value for longer, let a node that runs every round return it again. It works in prompts, command files, `when:` and `with:`.
+- **Files** in the worktree and in `$ARTIFACTS_DIR`. `$NODE_SCRATCH_DIR` is new for each node in each round.
 
-## Fields a loop reads
+[`context:`](/guides/sessions/) on a node inside chooses more exactly: `same` continues that node's own conversation, `fresh` starts a new one, and `{ resume: plan }` goes on from a node before the loop.
 
-Of the agent fields, `loop:` reads `provider`, `model`, `pi`, `allowed_tools`, `denied_tools` and `output_format`. The rest of them, such as `mcp`, `skills`, `plugins`, `tools`, `hooks`, `effort` and `maxBudgetUsd`, are dropped with a warning. **So a loop has no cost cap of its own**: `max_iterations` is the limit. `agents:` fails to load. When a round needs those, use a `loop_group` with a `prompt:` node in it.
-
-A failed round is retried like any agent node, also once when its output does not fit `output_format`, and a retry does not use up a round. `retry:` on the loop changes what is retried, with at most `on_error: schema_unmet`; `on_error: all` is refused. See [Failure and resume](/guides/failure-and-resume/).
-
-`idle_timeout` counts per round.
+A node after the loop does not continue the loop's conversation by itself. `context: { resume: work }` does, when the round ends in one `prompt:` or `command:` node. Otherwise a node that continues by default goes on from the agent before the loop.
 
 ## Repeat several nodes
 
@@ -98,7 +104,7 @@ name: build-and-review
 description: Build a change and review it until the review accepts
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 3
       until_bash: 'ready=$review.output.ready; [ "$ready" = true ]'
       nodes:
@@ -129,25 +135,28 @@ nodes:
 ```
 
 - The nodes inside form their own graph and all run again each round. Their `depends_on` can name only each other. They can still read the output of nodes before the loop.
-- `until_bash` is the only end condition. Assign a reference to a variable first and quote the variable, as above: `"$review.output.ready"` would compare a value with quote marks in it.
-- `$LOOP_PREV.<id>.output` is a node's output in the round before. **It is empty in round one, and also after a round that skipped the node**, so empty does not mean "first round". To keep a value for longer, let a node that runs every round return it again. It works in prompts, command files, `when:` and `with:`.
 - `$rounds.output` is the output of the node that nothing else inside depends on, here `review`.
-- One failed node inside fails the whole loop. In the example the test node prints `failed` and exits 0, so the review still runs.
-- `provider` and `model` on the loop are the defaults for the agents inside.
-- `context: same` lets the builder continue its own conversation from round to round, and `context: fresh` gives each review a new one. [Sessions](/guides/sessions/) explains both.
+- One failed node inside fails the round, and with it the loop. In the example the test node prints `failed` and exits 0, so the review still runs.
+- `context: same` lets the builder continue its own conversation from round to round, and `context: fresh` gives each review a new one.
 
-A `loop_group` takes no `retry`, `output_format` or `until_field`: put them on the nodes inside. It can hold an `include:` but not a `workflow:` node.
+## Settings on the loop or on a node
+
+`provider` and `model` on the loop are the defaults for the agents inside. Everything else about an agent's turn belongs on the node: its tools, `mcp`, `skills`, `hooks`, `output_format`, `maxBudgetUsd` and so on. `idle_timeout`, `allowed_tools`, `denied_tools`, `pi` and `retry` on a loop do not load. The other agent fields do nothing there, with a warning.
+
+A failed node is [retried](/guides/failure-and-resume/#which-failures-are-retried) as outside a loop, also once when its output does not fit `output_format`, and a retry does not use up a round. The loop has no cost cap of its own: `max_iterations` is the limit, and `maxBudgetUsd` on a node counts per round.
+
+A loop can hold an `include:` or another loop, but not a `workflow:` node.
 
 ## Ask between rounds
 
-End the group in a [question](/guides/waits/). The run pauses there, and the next round reads the answer:
+End the round in a [question](/guides/waits/). The run pauses there, and the next round reads the answer:
 
 ```yaml
 name: release-notes
 description: Draft release notes until an operator approves them
 nodes:
   - id: notes
-    loop_group:
+    loop:
       max_iterations: 5
       until_bash: 'decision=$review.output.decision; [ "$decision" = approve ]'
       nodes:
@@ -176,9 +185,7 @@ A loop inside a round of another loop, or inside an item of a list, does not sto
 
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues a `loop_group` in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a `loop_group` that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and use `archon workflow restart` instead.
-
-A `loop:` that failed or whose process died starts again at round one. It runs, and pays for, all its rounds again.
+`archon workflow resume --run <run-id>` continues a loop in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and start a new run with `archon workflow restart --run <run-id>` instead.
 
 ## Test a loop
 

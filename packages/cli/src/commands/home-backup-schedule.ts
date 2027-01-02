@@ -299,7 +299,7 @@ export async function homeBackupScheduleCommand(
   values: Values,
   scheduler: NativeScheduleOptions = {}
 ): Promise<CliExit> {
-  if (args[0] === 'run' && args.length === 1) return runHomeBackupSchedule(values);
+  if (args[0] === 'run') return runHomeBackupSchedule(values);
   return runScheduleCommand('home backup-schedule', args[0], values.json === true, async () => {
     const operation = parseScheduleOperation(args);
     if (operation === 'install') return installHomeBackupSchedule(values, scheduler);

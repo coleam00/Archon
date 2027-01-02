@@ -4,6 +4,7 @@
  * (`@archon/workflows/run-document`) and decides what a failed read costs: the row, its events and
  * its project must read, and any other fact is left undefined, which the document names in `unread`.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
 import { observeRunOwners } from '@archon/workflows/owner-observation';
@@ -77,6 +78,9 @@ async function optionalFact<T>(
     return await read();
   } catch (error) {
     log().warn({ err: error as Error, runId, fact }, 'workflow.run_fact_unread');
+    tellOperator(
+      `Could not read '${fact.replaceAll('_', ' ')}' of run ${runId}: ${(error as Error).message}`
+    );
     return undefined;
   }
 }
@@ -97,7 +101,7 @@ async function readHistory(
     log().warn({ err: error as Error, runId: run.id }, 'workflow.run_events_unread');
     throw new RunHistoryError(
       `Workflow run events unavailable: ${messageOf(error)}`,
-      `Workflow run events unavailable: ${run.id} (see logs)`,
+      `Workflow run events unavailable: ${run.id}: ${messageOf(error)}`,
       { cause: error }
     );
   }

@@ -588,7 +588,7 @@ describe('tier and alias listings read the CLI user without writing', () => {
       throw new Error('db down');
     });
     expect(await aiTierListCommand(false)).toBe(0);
-    expect(out()).toContain('(could not read your per-user prefs — showing install config only)');
+    expect(out()).toContain('db down');
   });
 });
 

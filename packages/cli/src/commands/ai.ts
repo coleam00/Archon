@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { buildTierRows, printTierList } from './ai-tier-output';
 import { missingProviderMessage } from '@archon/provider-contract';
 /**
@@ -408,6 +409,10 @@ export async function aiTierUnsetCommand(
         builtIn = buildAiProfile(config.assistant).aliases[tier];
       } catch (err) {
         getLog().warn({ err: err as Error, tier }, 'cli.ai_tier_unset_default_lookup_failed');
+        console.log(
+          `✓ Unset tier '${tier}'. Its built-in default could not be read: ${(err as Error).message}`
+        );
+        return 0;
       }
       console.log(
         builtIn
@@ -430,16 +435,19 @@ export async function aiTierUnsetCommand(
 async function readUserPrefsBestEffort(): Promise<UserAiPrefs> {
   const user = await resolveCliUser(cliId => findUserByPlatformIdentity('cli', cliId));
   if (user.kind === 'unidentified') return {};
+  let cause: Error;
   if (user.kind === 'user') {
     try {
       return await getUserAiPrefs(user.userId);
     } catch (err) {
-      getLog().warn({ err: err as Error }, 'cli.ai_user_prefs_read_failed');
+      cause = err as Error;
+      getLog().warn({ err: cause }, 'cli.ai_user_prefs_read_failed');
     }
-  }
-  // An unresolved lookup was already warned by resolveCliUser.
+  } else cause = user.error;
   // Visible notice so the listing isn't mistaken for "you have no overrides".
-  console.error('(could not read your per-user prefs — showing install config only)');
+  console.error(
+    `(could not read your per-user prefs, showing install config only: ${cause.message})`
+  );
   return {};
 }
 
@@ -458,6 +466,9 @@ export async function aiTierListCommand(json?: boolean): Promise<PlainExit> {
     defaults = buildAiProfile(effectiveAssistant).aliases;
   } catch (err) {
     getLog().warn({ err: err as Error }, 'cli.ai_tier_list_defaults_failed');
+    tellOperator(
+      `The built-in tier defaults could not be read, so none are listed: ${(err as Error).message}`
+    );
   }
   const rows = buildTierRows(configured, userTiers, defaults);
 

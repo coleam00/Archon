@@ -42,7 +42,7 @@ Codex takes `mcp`, `plugins` and `tools` from the first row. Pi takes `skills`, 
 
 An MCP file or a skill can be marked `optional: true`. The node then runs without it when the file or skill is missing or the provider cannot load it, and the run records why. `optional` does not cover a server that is configured but fails to connect.
 
-These fields belong on `prompt:` and `command:` nodes. A `loop:` node reads only `allowed_tools` and `denied_tools` of them; see [Loops](/guides/loop-nodes/).
+These fields belong on `prompt:` and `command:` nodes, also inside a [loop](/guides/loop-nodes/), not on the loop itself.
 
 ## Limit the tools
 

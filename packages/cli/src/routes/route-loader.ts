@@ -1,4 +1,5 @@
 import { BUNDLED_IS_BINARY, getPluginsPath, shutdownTelemetry } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { exitWithDrain } from '../utils/exit-with-drain';
 import { recordLoadedPlugins } from '../utils/loaded-plugins';
@@ -14,7 +15,9 @@ function installFatalErrorHandlers(): void {
     event: 'unhandled_rejection' | 'uncaught_exception',
     origin?: NodeJS.UncaughtExceptionOrigin
   ): void => {
-    getLog().fatal({ reason, origin }, `${event}.fatal`);
+    getLog().fatal({ err: reason, origin }, `${event}.fatal`);
+    // No command reports this one, and the process is about to exit.
+    console.error(`Error: ${reason instanceof Error ? reason.message : String(reason)}`);
     void shutdownTelemetry()
       .catch((error: unknown) => {
         getLog().error({ err: error }, 'telemetry_shutdown_failed');
@@ -108,5 +111,6 @@ export async function closeDb(): Promise<void> {
     const err = error as Error;
     // Log with details but don't throw - we want the original error to be visible
     getLog().warn({ err }, 'db_close_failed');
+    tellOperator(`The database did not close cleanly: ${err.message}`);
   }
 }

@@ -249,7 +249,7 @@ describe('comparing an output', () => {
           nodes: [
             {
               id: 'rounds',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 on_exhausted: 'complete',
                 until_bash: 'false',

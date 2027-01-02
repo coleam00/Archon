@@ -15,8 +15,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
-
-const LABEL_PREFIX = 'com.archon.trigger.';
+import { LABEL_PREFIX, scheduleLogPath } from '../utils/background-log';
 
 /**
  * The environment variable a keyed job's definition sets to its launch key, so a process can
@@ -196,18 +195,6 @@ export function scheduleId(label: string): string {
   if (!label.startsWith(LABEL_PREFIX))
     throw new Error(`'${label}' is not a native schedule label Archon wrote`);
   return label.slice(LABEL_PREFIX.length);
-}
-
-/**
- * Every platform writes its job's output to the same place, and status reads it from there.
- * The path is joined by the target platform's rules, as the job's other paths are checked.
- */
-function scheduleLogPath(
-  archonHome: string,
-  label: string,
-  platform: NodeJS.Platform = process.platform
-): string {
-  return (platform === 'win32' ? win32 : posix).join(archonHome, 'schedules', `${label}.log`);
 }
 
 /** Validates against the target platform's path rules, so Windows jobs validate anywhere. */

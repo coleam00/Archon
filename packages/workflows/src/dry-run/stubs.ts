@@ -9,14 +9,12 @@ import {
   isComposeFanOutNode,
   isLoopGroupNode,
   definedOutputPaths,
-  isLoopNode,
   isWaitNode,
   isWorkflowNode,
   type DagNode,
   type NodeOutput,
   type ResolvedWorkflow,
 } from '../schemas';
-import { checkLoopCompletion } from '../dag/loop-completion';
 import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
@@ -270,15 +268,6 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
   }
 
   const value = schemaPlaceholder(node.output_format, node.output_format);
-  if (isLoopNode(node) && node.loop.until_field !== undefined) {
-    if (!isRecord(value)) {
-      throw new Error(
-        `Cannot generate dry-run stub for node '${node.id}': loop.until_field requires an object-typed output_format`
-      );
-    }
-    value[node.loop.until_field] = true;
-  }
-
   let compileError: string | undefined;
   const validation = validateNodeOutput(node, value, message => {
     compileError = message;
@@ -301,22 +290,13 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
   return typeof value === 'string' ? JSON.stringify(value) : value;
 }
 
-async function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): Promise<boolean> {
+function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): boolean {
   try {
     assertAuthoredStubSatisfiesSchema(node, stub);
+    return true;
   } catch {
     return false;
   }
-  if (isLoopNode(node)) {
-    const output = completedOutput(node, stub);
-    const completion = await checkLoopCompletion<never>(node.loop, {
-      payload: 'structuredOutput' in output ? output.structuredOutput : undefined,
-      // A scaffold is made without running code, so the check is assumed to pass.
-      runUntilBash: () => Promise.resolve(true),
-    });
-    return completion.kind === 'checked' && completion.checks.some(({ completed }) => completed);
-  }
-  return true;
 }
 
 /**
@@ -332,10 +312,7 @@ async function stubSatisfiesNode(node: DagNode, stub: DryRunStubValue): Promise<
  * the errors out: they can quote the stub, whose contents stay out of a fixture report.
  *
  * `stubFor` runs this check for every authored stub except those of time and event waits,
- * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone. The check sat at the two
- * hydration sites first and one of them was missed — the loop one, which is the one that
- * matters most: `loop:` is how a workflow declares an iterated verdict, so its schema is
- * usually the contract a composition is built on.
+ * which `stubWaitResult` in `dry-run/nodes/wait.ts` judges alone.
  */
 export function assertAuthoredStubSatisfiesSchema(node: DagNode, stub: DryRunStubValue): void {
   if (node.output_format === undefined) return;

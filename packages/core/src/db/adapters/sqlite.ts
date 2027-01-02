@@ -968,7 +968,7 @@ export class SqliteAdapter implements IDatabase {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS idx_until_holds_awaited
         ON remote_agent_until_holds(item_id, awaited_item_id) WHERE awaited_item_id IS NOT NULL;
-      -- What the forge last said of an awaited pull request; see migrations/000_combined.sql.
+      -- What the forge last said of a pull request read without a run; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_pull_request_reads (
         pull_request TEXT PRIMARY KEY,
         url TEXT,

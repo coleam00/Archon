@@ -1,4 +1,5 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   knownMissingProviderMessage,
   missingProviderMessage,
@@ -124,6 +125,7 @@ export function getDefaults(): MergedConfig {
     botName: DEFAULT_BOT_NAME,
     assistant: providers.length === 1 ? providers[0].id : undefined,
     assistants: registeredAssistants,
+    projectBindings: [],
     streaming,
     attentionNotices: [],
     concurrency: {
@@ -233,6 +235,9 @@ function applyEnvAssistant(
       { envAssistant, available: getRegisteredProviderNames() },
       'config.env_assistant_unknown_ignored'
     );
+    tellOperator(
+      `DEFAULT_AI_ASSISTANT='${envAssistant}' names no installed provider and is ignored; the config file sets the assistant.`
+    );
   }
 }
 
@@ -340,6 +345,7 @@ export function mergeRepoConfig(merged: MergedConfig, repo: RepoConfig): MergedC
 
   result.aliases = mergeAliases(result.aliases, repo.aliases);
   result.tiers = mergeTiers(result.tiers, repo.tiers);
+  result.projectBindings = Object.keys({ ...repo.tiers, ...repo.aliases });
 
   if (repo.workflows) {
     result.workflows = { ...result.workflows, ...repo.workflows };
@@ -395,6 +401,7 @@ function mergeRepoWorktreeSettings(result: MergedConfig, repo: RepoConfig): void
       result.docsPath = trimmed;
     } else {
       getLog().warn({ key: 'docs.path' }, 'config.docs_path_whitespace_ignored');
+      tellOperator("The config's docs.path is blank and is ignored.");
     }
   }
 }

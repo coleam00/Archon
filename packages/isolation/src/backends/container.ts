@@ -19,6 +19,7 @@
  * any node whose provider lacks the `containerExec` capability.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { releaseRunVerificationImages } from '../container/verification-images';
 import { IsolationFailure } from '../errors';
 import { randomUUID } from 'crypto';
@@ -169,6 +170,7 @@ export class ContainerBackend implements IIsolationBackend {
           { volume, detail: extractDockerError(rmErr) },
           'isolation.container_prepare_volume_cleanup_failed'
         );
+        tellOperator(`Docker volume ${volume} could not be removed: ${extractDockerError(rmErr)}`);
       });
       throw startErr;
     }
@@ -280,6 +282,9 @@ export class ContainerBackend implements IIsolationBackend {
       const teardownFailure = { error: error.message, at: new Date().toISOString() };
       await this.store.updateMetadata(envId, { teardownFailure }).catch((recordErr: unknown) => {
         log.error({ err: recordErr, envId }, 'isolation.container_destroy_failure_record_failed');
+        tellOperator(
+          `That the container of environment ${envId} was not removed could not be recorded: ${(recordErr as Error).message}`
+        );
       });
       throw error;
     }
@@ -770,12 +775,16 @@ export class ContainerBackend implements IIsolationBackend {
         { containerName, detail: extractDockerError(err) },
         'isolation.container_unwind_rm_failed'
       );
+      tellOperator(
+        `Docker container ${containerName} could not be removed: ${extractDockerError(err)}`
+      );
     });
     await this.docker(['volume', 'rm', '-f', volume]).catch(err => {
       log.warn(
         { volume, detail: extractDockerError(err) },
         'isolation.container_unwind_volume_failed'
       );
+      tellOperator(`Docker volume ${volume} could not be removed: ${extractDockerError(err)}`);
     });
   }
 }

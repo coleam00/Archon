@@ -247,7 +247,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       nodes: [
         dagNodeSchema.parse({
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: false,
@@ -686,7 +686,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -725,7 +725,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       dagNodeSchema.parse({ id: 'gate', bash: "printf 'skip'", depends_on: [] }),
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -771,7 +771,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 1',
           max_iterations: 1,
           fresh_context: false,
@@ -829,7 +829,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 1',
           max_iterations: 1,
           fresh_context: false,
@@ -1054,42 +1054,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     expect(failure).toContain("Did you mean: 'gate'?");
   });
 
-  it("sends a loop node's previous output exactly as written", async () => {
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: calls === 1 ? quoted : 'DONE' };
-      yield { type: 'result', sessionId: `verbatim-loop-${calls}` };
-    });
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-loop',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                prompt: 'Previous: [$LOOP_PREV_OUTPUT]',
-                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
-                max_iterations: 3,
-                fresh_context: true,
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-loop-run'),
-      })
-    );
-
-    expect(prompts()[1]).toBe(`Previous: [${quoted}]`);
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it('sends a previous-iteration output exactly as written to a loop_group body prompt', async () => {
+  it('sends a previous-iteration output exactly as written to a loop body prompt', async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       calls++;

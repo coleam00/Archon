@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import type { RunRecord } from './schemas/restart-from';
 import type { WorkflowRun } from './schemas/workflow-run';
@@ -42,6 +43,7 @@ export async function readParentRecord(
       },
       'workflow.parent_record_unreadable'
     );
+    tellOperator(`Run ${run.parent_run_id}, which started run ${run.id}, cannot be read.`);
     return undefined;
   }
 }

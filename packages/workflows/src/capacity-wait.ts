@@ -6,6 +6,7 @@
  * whatever kind of wait it was on. The mark names no resource or holder, and stays when the
  * resource frees, so both are read now.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import { readContinuationGiveUp } from './schemas/continuation-give-up';
@@ -110,6 +111,7 @@ export async function readCapacityWaitNow(
     // This only adds to what the caller shows. A record that does not read must not fail the
     // read it is part of, nor end a follow, which may be the run's only waker.
     getLog().warn({ err: error as Error, runId: run.id }, 'workflow.capacity_wait_read_failed');
+    tellOperator(`What run ${run.id} waits for could not be read: ${(error as Error).message}`);
     return undefined;
   }
 }

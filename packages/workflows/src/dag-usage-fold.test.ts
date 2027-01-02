@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it, spyOn } from 'bun:test';
 import * as paths from '@archon/paths';
+import { serializeDeferredNodeUsage, startStoredLoop } from './test-utils';
 import {
   countedUsage,
   foldUsageHistory,
@@ -9,7 +10,7 @@ import {
 } from './dag-usage-fold';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
-import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
+import { serializeNodeStateRecord } from './node-record-serialization';
 
 /**
  * Every warning the fold logs. The fold caches its logger on first use, so this file runs in
@@ -63,17 +64,7 @@ describe('shared usage selection', () => {
   });
 
   it('keeps the node kind across a scheduled retry for a later usage-only row', () => {
-    const start = startNodeExecution({
-      runId: 'run',
-      path: 'loop',
-      node: {
-        id: 'loop',
-        kind: 'loop',
-        loop: { prompt: 'Work', until_bash: 'true', max_iterations: 2, fresh_context: false },
-      },
-      invocation: newNodeInvocation(),
-      provider: 'claude',
-    });
+    const start = startStoredLoop();
     const interrupted = serializeDeferredNodeUsage(
       finishNodeExecution(
         start,
@@ -219,22 +210,7 @@ describe('shared usage selection', () => {
   });
 
   it('replaces a carried loop baseline while retaining deferred measurement provenance', () => {
-    const start = startNodeExecution({
-      runId: 'run',
-      path: 'loop',
-      node: {
-        id: 'loop',
-        kind: 'loop',
-        loop: {
-          prompt: 'private-prompt',
-          until_bash: 'true',
-          max_iterations: 2,
-          fresh_context: false,
-        },
-      },
-      invocation: newNodeInvocation(),
-      provider: 'claude',
-    });
+    const start = startStoredLoop();
     const failed = finishNodeExecution(
       start,
       { status: 'failed', error: 'private-error', failureKind: 'config' },
@@ -363,17 +339,7 @@ describe('shared usage selection', () => {
     'restores a saved loop cost of $saved as a baseline only when it counts',
     ({ saved, baseline }) => {
       const failed = finishNodeExecution(
-        startNodeExecution({
-          runId: 'run',
-          path: 'loop',
-          node: {
-            id: 'loop',
-            kind: 'loop',
-            loop: { prompt: 'p', until_bash: 'true', max_iterations: 2, fresh_context: false },
-          },
-          invocation: newNodeInvocation(),
-          provider: 'claude',
-        }),
+        startStoredLoop(),
         { status: 'failed', error: 'private-error', failureKind: 'config' },
         { costUsd: 0.25 }
       );
