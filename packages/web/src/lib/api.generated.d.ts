@@ -15171,6 +15171,14 @@ export interface components {
         };
     AttentionGetResult: {
       item: components['schemas']['AttentionQueueItem'];
+      /** @description Present when an end is recorded on the question's item but could not be read, so Archon cannot say whether it holds */
+      degraded?: {
+        /** @enum {string} */
+        type: 'degraded';
+        /** @enum {string} */
+        reason: 'end_unreadable';
+        endId: string;
+      }[];
     };
     AttentionRefusalError: {
       error: string;

@@ -13,7 +13,11 @@ import {
   type AskQueueItem,
 } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
-import { itemEndSchema, type ItemEnd } from '@archon/workflows/schemas/item-end';
+import {
+  itemEndDegradedSchema,
+  itemEndSchema,
+  type ItemEnd,
+} from '@archon/workflows/schemas/item-end';
 import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
@@ -30,8 +34,8 @@ import {
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import {
+  actorText,
   attentionClaimSchema,
-  claimHolderText,
   claimText,
   type AttentionClaim,
 } from '@archon/workflows/schemas/attention-claim';
@@ -230,21 +234,15 @@ export function itemClosed(
   });
 }
 
-/** Who ended an item: the run whose outcome ended it, or an operator. */
-function enderText({ via, fromRun, by, byProof }: ItemEnd): string {
-  if (via === ENGINE_RECORD_SURFACE && fromRun !== null) return `run ${fromRun.runId}`;
-  return `${by === null ? 'an operator who gave no name' : claimHolderText(by, byProof)} via ${via}`;
-}
-
 function hiddenByItemEnd(ref: string, item: AskQueueItem, end: ItemEnd) {
   const ended = item.item === undefined ? 'its item' : `its item '${item.item.key}'`;
-  const answer = spellWorkflowCommand(
-    CLI_WORKFLOW_SURFACE,
-    `answer --ref ${ref} --choose <option>`
-  );
+  const ender =
+    end.via === ENGINE_RECORD_SURFACE && end.fromRun !== null
+      ? `Run ${end.fromRun.runId}`
+      : `An operator (${actorText(end)})`;
   return refuse({
     code: 'hidden_by_item_end',
-    message: `Question '${ref}' is open, but the end of ${ended} hides it from the attention list. The item was ended at ${end.at} by ${enderText(end)}, with the reason: ${end.reason}\nYou can still answer the question with ${operatorDeclarations.attentionAnswer.name} (on the CLI: \`${answer}\`).`,
+    message: `Question '${ref}' is open, but the end of ${ended} hides it from the attention list. ${ender} ended the item at ${end.at}, with the reason: ${end.reason}\nYou can still answer the question with ${operatorDeclarations.attentionAnswer.name} (on the CLI: \`${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `answer --ref ${ref} --choose <option>`)}\`).`,
     end,
     item,
   });
@@ -280,7 +278,15 @@ export function itemMoved(ref: string, movedTo: string) {
 export const getAttentionItemInputSchema = z.strictObject({
   ref: refSchema.describe('The open attention item to read, by the ref the attention queue lists'),
 });
-export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
+export const getAttentionItemResultSchema = z.object({
+  item: attentionQueueItemSchema,
+  degraded: z
+    .array(itemEndDegradedSchema)
+    .optional()
+    .describe(
+      "Present when an end is recorded on the question's item but could not be read, so Archon cannot say whether it holds"
+    ),
+});
 
 /** Read the open item a ref names. */
 const attentionGet = operation(operatorDeclarations.attentionGet, {
@@ -296,7 +302,10 @@ const attentionGet = operation(operatorDeclarations.attentionGet, {
       case 'found':
         return {
           ok: true,
-          result: { item: read.item },
+          result: {
+            item: read.item,
+            ...(read.unreadEnd === undefined ? {} : { degraded: [read.unreadEnd] }),
+          },
         };
       case 'unknown':
         return unknownRef(ref);

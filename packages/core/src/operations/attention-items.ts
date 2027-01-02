@@ -22,11 +22,11 @@ import {
 } from '@archon/workflows/attention-queue';
 import {
   askQueueItem,
-  endHidingLeftWork,
+  endHidesLeftWork,
   waitQueueItem,
 } from '@archon/workflows/queue-items-without-run';
 import type { ItemAskClosure, StoredItemAsk } from '@archon/workflows/schemas/item-ask';
-import type { ItemEnd } from '@archon/workflows/schemas/item-end';
+import type { ItemEnd, ItemEndDegraded } from '@archon/workflows/schemas/item-end';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { AttentionLabels } from '@archon/workflows/schemas/wait-node';
@@ -348,8 +348,9 @@ async function answerHeldItem(
 
 /** What reading the item a ref names found. */
 export type AttentionItemReadResult = (
-  | { kind: 'found'; item: AttentionQueueItem }
   | { kind: 'unknown' }
+  /** `unreadEnd`: an end is recorded on the ask's item but does not read, so it hides nothing. */
+  | { kind: 'found'; item: AttentionQueueItem; unreadEnd?: ItemEndDegraded }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
   /** An open ask that the end of its item keeps out of the list; it can still be answered. */
@@ -374,8 +375,9 @@ export async function readAttentionItem(
   if (ask === null) return { kind: 'unknown' };
   if (ask.closed !== null) return { kind: 'none', closedAs: ask.closed.as };
   const item = await claimedAskItem(deps, ask);
-  const end = await endHidingLeftWork(deps.queue.store, ask.itemId);
-  return end === null ? { kind: 'found', item } : { kind: 'hidden', item, end };
+  const end = await deps.queue.store.getHoldingItemEnd(ask.itemId);
+  if (endHidesLeftWork(end)) return { kind: 'hidden', item, end };
+  return { kind: 'found', item, ...(end === null ? {} : { unreadEnd: end }) };
 }
 
 /** The queue item `ask` is, with the claim on it. */

@@ -56,7 +56,7 @@ import {
 } from './attention-queue';
 import { projectRefForIdentity, projectRefForRun } from './project-ref';
 import { isPartLink } from './item-parts';
-import type { ItemEnd } from './schemas/item-end';
+import type { ItemEnd, ItemEndDegraded } from './schemas/item-end';
 import { readItemStopped, type ItemStopped, type TriggerFileReport } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
 import { refusedMessagesSchema } from './schemas/binding-refusal';
@@ -94,27 +94,23 @@ type LeftOnItemReads =
 export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;
 
 /**
- * The end that hides the asks and waits runs left on item `itemId`, or null when none holds or
- * the one that does is unreadable. What it hides shows again once a newer step opens the item.
- * The list and the read of an ask by its ref both take the rule from here.
+ * Whether `end`, as `getHoldingItemEnd` read it, hides the asks and waits runs left on its item:
+ * one that reads does, until a newer step opens the item; an unreadable one hides nothing. The
+ * list and the read of an ask by its ref both take the rule from here.
  */
-export async function endHidingLeftWork(
-  store: Pick<IWorkflowStore, 'getHoldingItemEnd'>,
-  itemId: string
-): Promise<ItemEnd | null> {
-  const held = await store.getHoldingItemEnd(itemId);
-  return held !== null && 'type' in held ? null : held;
+export function endHidesLeftWork(end: ItemEnd | ItemEndDegraded | null): end is ItemEnd {
+  return end !== null && !('type' in end);
 }
 
-/** `endHidingLeftWork`, read once per item for a listing. */
-function holdingEndOn(
+/** Whether an item's end hides what runs left on it, read once per item for a listing. */
+function hiddenByEnd(
   store: Pick<IWorkflowStore, 'getHoldingItemEnd'>
-): (itemId: string) => Promise<ItemEnd | null> {
-  const read = new Map<string, Promise<ItemEnd | null>>();
+): (itemId: string) => Promise<boolean> {
+  const read = new Map<string, Promise<boolean>>();
   return itemId => {
-    const end = read.get(itemId) ?? endHidingLeftWork(store, itemId);
-    read.set(itemId, end);
-    return end;
+    const hidden = read.get(itemId) ?? store.getHoldingItemEnd(itemId).then(endHidesLeftWork);
+    read.set(itemId, hidden);
+    return hidden;
   };
 }
 
@@ -172,18 +168,18 @@ export async function askQueueItem(
 
 /**
  * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`, but for those on
- * an item whose end hides them (`endHidingLeftWork`); with `itemId`, those on that item.
+ * an item whose end hides them (`endHidesLeftWork`); with `itemId`, those on that item.
  */
 export async function openAskItems(
   store: AskItemStore & Pick<IWorkflowStore, 'getHoldingItemEnd'>,
   itemId?: string
 ): Promise<AttentionRead<AskQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
-  const ended = holdingEndOn(store);
+  const hidden = hiddenByEnd(store);
   const items: AttentionRead<AskQueueItem>[] = [];
   for (const ask of await store.listOpenItemAsks(itemId)) {
     if (isAttentionDegraded(ask)) items.push(ask);
-    else if (!(await ended(ask.itemId))) items.push(await askQueueItem(store, ask, codebases));
+    else if (!(await hidden(ask.itemId))) items.push(await askQueueItem(store, ask, codebases));
   }
   return items;
 }
@@ -235,11 +231,11 @@ export async function overdueWaitItems(
   itemId?: string
 ): Promise<AttentionQueueItemWithoutRun[]> {
   const codebases: CodebaseCache = new Map();
-  const ended = holdingEndOn(store);
+  const hidden = hiddenByEnd(store);
   const items: AttentionQueueItemWithoutRun[] = [];
   const now = Date.now();
   for (const set of waitSets(await store.listOpenItemWaits(itemId)))
-    if (Date.parse(waitSetDeadline(set)) <= now && !(await ended(set[0].itemId)))
+    if (Date.parse(waitSetDeadline(set)) <= now && !(await hidden(set[0].itemId)))
       items.push(await waitQueueItem(store, set, codebases));
   return items;
 }

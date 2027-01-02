@@ -57,7 +57,15 @@ export const ATTENTION_OPERATION_TEXT: {
   [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name], Name>;
 } = {
   attentionGet: {
-    text: async result => attentionItemLines(result.item, 'full').join('\n'),
+    text: async result =>
+      [
+        ...attentionItemLines(result.item, 'full'),
+        ...(result.degraded === undefined
+          ? []
+          : [
+              '    An end is recorded on this item but could not be read, so Archon cannot say whether it holds.',
+            ]),
+      ].join('\n'),
     refusal: refusalText,
   },
   attentionAnswer: {
