@@ -110,8 +110,9 @@ export function getRunScratchDir(artifactsDir: string): string {
  * One node invocation's scratch directory, `$NODE_SCRATCH_DIR`:
  * `<run scratch>/nodes/<invocation-id>`. The engine creates it before the node runs and
  * removes it, with the git worktrees under it, when the invocation completes, fails or is
- * skipped. Keeping it under the run's scratch makes run-end release the backstop for an
- * invocation that never reached its end.
+ * skipped, and before a resume runs an interrupted invocation again. Keeping it under the
+ * run's scratch makes run-end release the backstop for an invocation that never reached its
+ * end.
  */
 export function getNodeScratchDir(artifactsDir: string, invocationId: string): string {
   return join(getNodeScratchRoot(artifactsDir), invocationId);
