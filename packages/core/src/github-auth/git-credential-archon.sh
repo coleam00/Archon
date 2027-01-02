@@ -106,9 +106,11 @@ esac
 # goes through stdin from the printf builtin, so the credential is in no process argument.
 # A curl failure is the status that matters, not printf's. No -f: a refusal's body is read
 # below, and any answer without a token fails there.
+# --noproxy, because curl would otherwise send this loopback request, and the credential in
+# its body, to the proxy the environment names.
 resp=$(printf '{"protocol":"%s","host":"%s","path":"%s","credential":"%s"}' \
   "$protocol" "$host" "$path" "$credential" |
-  curl -sS --connect-timeout 2 --max-time 5 -X POST \
+  curl -sS --noproxy 127.0.0.1 --connect-timeout 2 --max-time 5 -X POST \
     -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
 curl_status=$?
 if [ "$curl_status" -ne 0 ]; then

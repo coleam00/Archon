@@ -21,7 +21,10 @@ import {
   hashGitCredentialSecret,
   newGitCredential,
 } from '@archon/workflows/run-git-credential-binding';
-import { installCredentialHelper } from './credential-helper-install';
+import {
+  installCredentialHelper,
+  installCredentialHelperScript,
+} from './credential-helper-install';
 import { OutsideTokenReachError } from './errors';
 import { createGitCredentialHandler } from './git-credential-source';
 import { credentialHelperScript } from './credential-helper-script';
@@ -474,6 +477,46 @@ describe('installCredentialHelper', () => {
         expect(requests).toHaveLength(1);
       } finally {
         server.stop(true);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32').each(['http_proxy', 'ALL_PROXY'])(
+    'a proxy in %s never sees the loopback request',
+    async variable => {
+      const helperPath = await installCredentialHelperScript();
+      const source = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch: () => Response.json({ token: 'loopback-test-token' }),
+      });
+      const proxied: string[] = [];
+      const proxy = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch(request) {
+          proxied.push(request.url);
+          return new Response('proxy');
+        },
+      });
+      try {
+        // Not spread from process.env: an inherited no_proxy or ~/.curlrc would decide the result.
+        const { stdout } = await runHelper(
+          [helperPath, 'get'],
+          'protocol=https\nhost=github.com\npath=owner/repo\n\n',
+          {
+            PATH: process.env.PATH,
+            HOME: archonHome,
+            [GIT_CREDENTIAL_PORT_ENV]: String(source.port),
+            ARCHON_GIT_CREDENTIAL: CREDENTIAL,
+            [variable]: `http://127.0.0.1:${String(proxy.port)}`,
+          }
+        );
+        expect(proxied).toEqual([]);
+        expect(stdout).toContain('password=loopback-test-token');
+      } finally {
+        source.stop(true);
+        proxy.stop(true);
       }
     }
   );
