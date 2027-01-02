@@ -451,10 +451,8 @@ const refusedStartItemSchema = z
     /**
      * A binding start refused as its binding row records it (`bindingRefusalSchema`). A run
      * caused it when `causedBy` names one; when that run is on another item, its stop there shows
-     * it too. When the binding itself cannot start, `binding` names the file, why and the
-     * fix. While a stop on its item is listed, it shows on that stop instead (`refused` or `limit` when the
-     * stop records it, else `refusedStarts`).
-     * `pausedAt` is when it was refused; the description below says what closes it.
+     * it too. `binding` names a file whose binding cannot start. While a stop on its item is listed,
+     * it shows there instead (`refused` or `limit` when that stop records it, else `refusedStarts`).
      */
     start: refusedStartSchema,
     /**
