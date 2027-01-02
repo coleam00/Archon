@@ -13,6 +13,7 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -31,6 +32,7 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
+import { keepRecordsOfRun } from '../output-policy';
 import { type WakeControl, wakeControl } from './wake-control';
 import { loadedEngine } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
@@ -44,7 +46,6 @@ import {
 import { attentionLoop } from './wake-attention';
 import { eventSetReporter, oweOwnStarts, type WakeObservation } from './wake-event-set';
 import { COMMAND_EXITS, type CommandExit } from '../utils/exit-codes';
-import { WrongUse } from '../utils/wrong-use';
 
 type Values = Record<string, unknown>;
 function errorMessage(error: unknown): string {
@@ -75,6 +76,9 @@ async function admit(
         kind: 'ready',
         platform: new HeadlessPlatform(history.record, CLI_WORKFLOW_SURFACE),
         conversationId: freshRun.conversation_id ?? freshRun.id,
+        onAccepted: async () => {
+          keepRecordsOfRun();
+        },
       };
     },
     cursor,
@@ -202,7 +206,6 @@ export async function continueSignaledWait(
  * observation, loaded only when wake asks for it, runs over the same host.
  */
 export async function cliWorkflowContinuationCommand(
-  args: string[],
   values: Values,
   forgeTrustedEnv: NodeJS.ProcessEnv,
   onFailure?: (reason: string) => void
@@ -213,7 +216,6 @@ export async function cliWorkflowContinuationCommand(
   const host = await createCliWorkflowHost({ forgeTrustedEnv, onRunEndStarts });
   return workflowContinuationCommand(
     host,
-    args,
     values,
     async () => {
       const { wakeObservation } = await import('./wake-observation');
@@ -235,7 +237,6 @@ export async function cliWorkflowContinuationCommand(
 
 export async function workflowContinuationCommand(
   host: WorkflowHost,
-  args: string[],
   values: Values,
   observation?: () => Promise<WakeObservation>,
   /** Told the error that fails the command, so a watch's exit record can name it. */
@@ -243,7 +244,6 @@ export async function workflowContinuationCommand(
   /** The runs started and not yet reported, which `host`'s run ends add to; each result empties it. */
   started: StartedRun[] = []
 ): Promise<CommandExit<'workflow wake'>> {
-  if (args.length) throw new WrongUse(); // Before the try: no failed start of the watch.
   const json = values.json === true;
   try {
     return await wake(host, values, json, started, await observation?.());
@@ -589,6 +589,7 @@ function handPassRecorder(
   return (ok, errors) =>
     recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
       createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+      tellOperator(`That this wake ran could not be recorded: ${errorMessage(error)}`);
     });
 }
 

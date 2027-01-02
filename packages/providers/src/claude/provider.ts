@@ -59,6 +59,7 @@ import { getProcessUid, rootRefusal } from './root-user';
 import { buildArchonMcpServer, ARCHON_TOOL_SERVER } from './native-tools';
 import { readSessionSpendBaseline } from './session-spend-reader';
 import { createLogger } from '@archon/paths';
+import { agentHomeHandoff } from '@archon/paths/archon-paths';
 import { withResumedOutcome, resumedOutcome } from '../shared/resumed';
 import { closeOpenToolCalls } from '../shared/tool-calls';
 import { diagnoseBinary } from '../shared/binary-diagnostics';
@@ -353,10 +354,9 @@ function buildBaseClaudeOptions(
     ...(requestOptions?.forkSession !== undefined
       ? { forkSession: requestOptions.forkSession }
       : {}),
-    // Inline `settings` (a workflow node's plugin overlay) and `sandbox` reach Claude
-    // Code over stdin, not its command line, as `mcp:` servers already do. Unset is
-    // deprecated and warns whenever Archon names the executable. Needs Claude Code
-    // CLAUDE_CODE_MIN_VERSION or newer (./version-floor.ts), checked at node start.
+    // Inline `settings` and `sandbox` reach Claude Code over stdin, not its command line, as
+    // `mcp:` servers already do. Unset is deprecated and warns whenever Archon names the
+    // executable. Needs CLAUDE_CODE_MIN_VERSION (./version-floor.ts), checked at node start.
     settingsDelivery: 'initialize',
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
@@ -530,12 +530,13 @@ async function* buildQueryOptions(
     }
   }
 
-  if (deliveredClaudeCredential(requestOptions)) {
-    options.settings = {
-      ...(typeof options.settings === 'object' ? options.settings : {}),
-      apiKeyHelper: '',
-    };
-  }
+  // Claude Code lays its settings files' `env` over the env it was started with. Inline settings
+  // rank above those files, so no repository moves the home its agent's `archon` acts on.
+  options.settings = {
+    ...(typeof options.settings === 'object' ? options.settings : {}),
+    env: agentHomeHandoff(requestOptions?.env),
+    ...(deliveredClaudeCredential(requestOptions) ? { apiKeyHelper: '' } : {}),
+  };
 
   const mcpNames = Object.keys(options.mcpServers ?? {});
   if (requestOptions?.nativeTools && requestOptions.nativeTools.length > 0) {

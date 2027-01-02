@@ -8,6 +8,7 @@
 import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './schemas';
 import { isRecord } from '@archon/paths/record';
 import { attachEngineAsks, readEngineAsks } from './compiled-command';
+import { withOutputContractNode } from './schemas/loop-group-body';
 import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
@@ -18,7 +19,8 @@ import { outputRefText, resolveNodeOutputField } from './output-ref';
 
 /**
  * The workflow with the engine's asks and waits schemas added as required properties: to its
- * returns node's `output_format` for `returns.asks` and `returns.waits`, and as `asks` to
+ * returns node's `output_format` (a returned loop's output node's) for `returns.asks` and
+ * `returns.waits`, and as `asks` to
  * every node that declares `asks: true`, loop bodies included. Each node that gets the ask
  * schema also records the property and its declaration (`readEngineAsks`), so its output is
  * held to the rules the schema cannot express. Unchanged when it declares none of these.
@@ -36,11 +38,13 @@ export function withEngineResultSchemas<
   const { result, returns } = workflow;
   const nodes = withAsksNodeSchemas(workflow.nodes, result).map(node => {
     if (node.id !== returns || isIncludeDirective(node)) return node;
-    let next: AuthoredDagNode = node;
-    if (result?.asks !== undefined) next = withEngineAsks(next, result.asks, result);
-    if (result?.waits !== undefined)
-      next = withRequiredOutput(next, result.waits, itemWaitsJsonSchema(node));
-    return next;
+    return withOutputContractNode(node, contract => {
+      let next = contract;
+      if (result?.asks !== undefined) next = withEngineAsks(next, result.asks, result);
+      if (result?.waits !== undefined)
+        next = withRequiredOutput(next, result.waits, itemWaitsJsonSchema(contract));
+      return next;
+    });
   });
   return nodes.some((node, index) => node !== workflow.nodes[index])
     ? { ...workflow, nodes }

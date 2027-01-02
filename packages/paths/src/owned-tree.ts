@@ -5,11 +5,14 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import { envPath } from './env-path';
 import { createLogger } from './logger';
+import { tellOperator } from './operator-warning';
 import { WindowsJob } from './windows-job';
 import {
   readWindowsProcesses,
   terminateWindowsTree,
   toFileTime,
+  toTreeProcess,
+  type TreeProcess,
   WindowsProcessTree,
 } from './windows-process-tree';
 
@@ -43,13 +46,14 @@ export interface OwnedTree<Child extends ChildProcess = ChildProcess> {
    */
   stop(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
   /**
-   * The pids of the tree's processes, the keeper's own left out, without signalling any.
+   * The tree's processes, the keeper's own left out, without signalling any. Names and start
+   * times come from the Windows process table; a job and the keeper list only pids.
    * Rejects when the tree cannot be listed: the process table cannot be read, the keeper is
    * gone, or the tree is no longer owned. On Windows without `windowsJob`, ask once as soon as
    * the command exited: that listing pins what it left, and later ones follow it. A process
    * whose own parent exited before that listing is not found there.
    */
-  members(): Promise<number[]>;
+  members(): Promise<TreeProcess[]>;
   /**
    * End ownership. Processes still in the tree keep running. Every owner calls it, also after a
    * stop: on Windows it is what closes the job.
@@ -197,6 +201,7 @@ function leaderShell(env: NodeJS.ProcessEnv): readonly [string, ...string[]] {
   if (bash !== null) return [bash, '--posix'];
   // Without bash the command still runs, as it does for every other variable.
   createLogger('paths.owned-tree').warn({ names }, 'owned_tree.env_names_may_be_dropped');
+  tellOperator(`Without bash, the shell may drop these environment variables: ${names.join(', ')}`);
   return ['/bin/sh'];
 }
 
@@ -262,13 +267,13 @@ function spawnWindowsTree(
       if (pid === undefined) return [];
       if (released) throw new Error(NO_LONGER_OWNED);
       if (job instanceof Error) throw job;
-      if (job !== undefined) return job.pids();
+      if (job !== undefined) return job.pids().map(pid => ({ pid }));
       const listing = readWindowsProcesses();
       const spawned = toFileTime(spawnedAt);
       const tree = exitObserved(child)
         ? (left ??= WindowsProcessTree.fromExitedRoot(pid, listing, spawned))
         : WindowsProcessTree.fromRoot(pid, listing, spawned);
-      return tree.observe(listing).map(member => member.pid);
+      return tree.observe(listing).map(toTreeProcess);
     },
     release: () => {
       if (released) return;
@@ -398,7 +403,7 @@ function spawnPosixTree(
         .slice('members'.length)
         .split(' ')
         .filter(pid => pid !== '')
-        .map(Number);
+        .map(pid => ({ pid: Number(pid) }));
     },
     release: () => {
       if (ended) return;

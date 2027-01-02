@@ -270,7 +270,7 @@ export function registerBoundaryReportingTests(
       const parent = fixture.buildWf('boundary-reporting', [
         {
           id: 'cycle',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 3,
             on_exhausted: 'complete',
@@ -635,7 +635,7 @@ export function registerBoundaryReportingTests(
     const review = { id: 'review', include: 'leaf', when: "$INPUTS.route == 'run'" };
     const group = (id: string, nodes: object[]) => ({
       id,
-      loop_group: { until_bash: 'true', max_iterations: 1, nodes },
+      loop: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const parent = {
       ...fixture.buildWf('scoped-parent', [

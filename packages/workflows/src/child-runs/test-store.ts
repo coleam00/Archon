@@ -55,7 +55,7 @@ export class InMemoryStore {
   listUsageHistories: IWorkflowStore['listUsageHistories'] = async (ids, types) =>
     readEventsForRuns(this.events, ids, types);
   listMetricRecords: IWorkflowStore['listMetricRecords'] = async () => [];
-  listAttentionWaitStarts: IWorkflowStore['listAttentionWaitStarts'] = async () => [];
+  listWaitStarts: IWorkflowStore['listWaitStarts'] = async () => [];
   listWorkflowNoticeRows: IWorkflowStore['listWorkflowNoticeRows'] = async () => [];
   findWorkflowRunsByIdPrefix: IWorkflowStore['findWorkflowRunsByIdPrefix'] = async () => [];
 

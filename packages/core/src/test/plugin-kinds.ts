@@ -21,8 +21,6 @@ export interface PluginKind {
   /** The `initialize` result of a plugin of this kind that advertises `protocol`. */
   reply(protocol: number | string): unknown;
   otherProtocol: number | string;
-  label(executable: string): string;
-  refusal(executable: string): string;
 }
 
 export const chatKind: PluginKind = {
@@ -31,8 +29,6 @@ export const chatKind: PluginKind = {
   descriptor: chatDescriptor,
   reply: protocol => ({ ...chatDescriptor, protocol }),
   otherProtocol: 'archon-chat/2',
-  label: executable => `Chat plugin ${executable}`,
-  refusal: executable => `Chat plugin ${executable} failed initialize`,
 };
 
 export const providerKind: PluginKind = {
@@ -45,9 +41,6 @@ export const providerKind: PluginKind = {
     authMethods: [],
   }),
   otherProtocol: PROVIDER_PLUGIN_PROTOCOL + 1,
-  label: executable => `Provider plugin ${executable}`,
-  refusal: executable =>
-    `Provider plugin ${executable} failed initialize; no provider was installed`,
 };
 
 export const pluginKinds = [chatKind, providerKind];

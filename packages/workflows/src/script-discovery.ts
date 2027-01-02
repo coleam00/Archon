@@ -95,6 +95,9 @@ export function resolveNamedScript(
   };
 }
 
+/** One folder holds two scripts of one name, so the name resolves to neither. */
+export class DuplicateScriptNameError extends Error {}
+
 /**
  * Maximum subfolder depth we descend into when scanning scripts.
  *
@@ -217,7 +220,7 @@ async function scanScriptDir(
 
     const existing = scripts.get(name);
     if (existing !== undefined) {
-      throw new Error(
+      throw new DuplicateScriptNameError(
         `Duplicate script name "${name}": found "${existing.path}" and "${entryPath}". ` +
           'Script names must be unique across extensions.'
       );

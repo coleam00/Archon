@@ -60,7 +60,7 @@ Archon checks the output against the schema on every provider, before another no
 
 Enforced is not a promise: a refusal or a cut-off reply can still miss the schema. Asking again does not use up a round of a loop, and its tokens count for the node.
 
-After that an agent node, or a round of a `loop`, starts again once, with the files it changed still there. If that output does not fit either, the node fails. For more tries, set `retry: { max_attempts: 3, on_error: schema_unmet }`. For none, when what the node does outside the run must not happen twice, set `retry: { max_attempts: 2, on_error: transient }`. See [when a node fails](/guides/failure-and-resume/#retry-a-node). A reply cut off at the provider's output limit fails without another question or try, even when it is valid JSON: return less, or write a file.
+After that an agent node starts again once, with the files it changed still there. If that output does not fit either, the node fails. For more tries, set `retry: { max_attempts: 3, on_error: schema_unmet }`. For none, when what the node does outside the run must not happen twice, set `retry: { max_attempts: 2, on_error: transient }`. See [when a node fails](/guides/failure-and-resume/#retry-a-node). A reply cut off at the provider's output limit fails without another question or try, even when it is valid JSON: return less, or write a file.
 
 A `bash` or `script` node must print exactly one JSON document on stdout. Send anything else to stderr:
 
@@ -86,7 +86,7 @@ A schema cannot tell whether an answer is true. When it matters, let the agent q
 - A field that the schema does not declare is an error, when the workflow loads or at the latest when the node runs.
 - A declared field that the output leaves out reads as empty text.
 - Without an `output_format`, Archon reads the output as JSON when you ask for a field, and fails the reader if it is not JSON or lacks the field.
-- A `loop_group` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. An `outcome` cannot come from it. For that, add a `script` node after it.
+- A `loop:` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. When one node ends the round, the loop has that node's `output_format`, so an `outcome` can come from the loop too.
 
 ## Give the workflow a result
 

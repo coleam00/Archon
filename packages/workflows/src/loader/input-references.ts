@@ -53,12 +53,12 @@ export function undeclaredCommandInputProblems(
 ): NodeLoadProblem[] {
   const declaration = inputDeclaration(workflow);
   if (declaration.open) return [];
-  return commandFileUses(workflow.nodes).flatMap(({ nodeId, field, name, boundInputs }) => {
+  return commandFileUses(workflow.nodes).flatMap(({ nodeId, name, boundInputs }) => {
     const command = commandContents.get(name);
     if (command?.kind !== 'found') return [];
     return undeclaredReads(command.content, 'prompt', declaration, boundInputs).map(message => ({
       nodeId,
-      field,
+      field: 'command',
       message: `${command.path}: ${message}`,
     }));
   });

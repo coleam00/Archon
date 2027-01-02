@@ -1,8 +1,8 @@
 import type { AuthoredNode } from './schemas';
-import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
-import { readCompiledLoopCommand, readComposedFanOutBody } from './compiled-command';
+import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
+import { readComposedFanOutBody } from './compiled-command';
 
-/** One node's use of a command file: where it is, the field that names it, and the name. */
+/** One command node's use of a command file: where it is, and the name. */
 export interface CommandFileUse {
   /**
    * The node's id, or for a node inside a loop group or a composed fan-out body, its path
@@ -10,12 +10,9 @@ export interface CommandFileUse {
    * named once under each, such as `a__fan/fan__ask` and `b__fan/fan__ask`.
    */
   nodeId: string;
-  field: 'command' | 'loop.command';
   name: string;
   /** The names a command node's own `with:` supplies to its body. */
   boundInputs: readonly string[];
-  /** A loop's prompt as composition compiled it, with its caller's `with:` values in place. */
-  compiledPrompt?: string;
   /**
    * Inside a composed fan-out body. The fan-out node's own `with:` carries every value
    * such a body receives, so what the body reads is decided there, not here.
@@ -35,20 +32,9 @@ export function commandFileUses(nodes: readonly AuthoredNode[]): CommandFileUse[
     if (isAgentNode(node) && node.source.kind === 'command') {
       uses.push({
         nodeId,
-        field: 'command',
         name: node.source.name,
         boundInputs: Object.keys(node.source.with ?? {}),
         inFanOutBody,
-      });
-    } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
-      const compiled = readCompiledLoopCommand(node);
-      uses.push({
-        nodeId,
-        field: 'loop.command',
-        name: node.loop.command,
-        boundInputs: [],
-        inFanOutBody,
-        ...(compiled?.prompt !== undefined ? { compiledPrompt: compiled.prompt } : {}),
       });
     }
     if (isLoopGroupNode(node)) {

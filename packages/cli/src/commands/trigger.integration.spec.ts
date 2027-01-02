@@ -88,7 +88,7 @@ async function commitProject(projectRoot: string): Promise<void> {
 describe('trigger durable execution', () => {
   // That inspect and `workflow get --json` carry a failed launch's whole error is proved on
   // the file store (trigger-store.integration.spec.ts); this is the worktree-setup failure.
-  test('a launch whose worktree setup fails is admitted with a caveat and exposes its full error', async () => {
+  test('a launch whose worktree setup fails is admitted and exposes its full error', async () => {
     const fixture = await heldTriggerRun('launch-failure');
     fixture.writeWorkflow('echo unreachable');
     // A project with a base to read its definitions from, so the start is admitted and
@@ -110,7 +110,6 @@ describe('trigger durable execution', () => {
     const failed = fixture.runs()[0];
     expect(failed?.status).toBe('failed');
     if (!failed) throw new Error('Expected the failed run');
-    expect(fired.stderr).toContain(`Run ${failed.id} is admitted; its checkout is prepared`);
     expect(fired.stderr).toContain(`archon workflow get ${failed.id}`);
     const metadata = JSON.parse(failed.metadata);
     expect(metadata.error).toContain('exit code 3');
@@ -158,7 +157,10 @@ describe('trigger durable execution', () => {
   test.each([
     ['ambiguous remotes', 'multiple remotes exist (feb, jan)'],
     ['a local base that does not exist', "Base branch 'does-not-exist' does not exist"],
-    ['a start point that does not exist', "Start point 'missing-start' does not exist"],
+    [
+      'a new branch and a start point that does not exist',
+      "Start point 'missing-start' does not exist",
+    ],
   ])(
     'a start with %s fails the fire and takes no slot',
     async (state, reason) => {
@@ -176,10 +178,11 @@ describe('trigger durable execution', () => {
           join(fixture.projectRoot, '.archon', 'config.yaml'),
           'worktree:\n  baseBranch: does-not-exist\n'
         );
+      else await publishProject(fixture.projectRoot);
       fixture.editConfig(config => {
         config.binding.launch.isolation =
-          state === 'a start point that does not exist'
-            ? { kind: 'worktree', fromBranch: 'missing-start' }
+          state === 'a new branch and a start point that does not exist'
+            ? { kind: 'worktree', branch: 'new-branch', fromBranch: 'missing-start' }
             : { kind: 'default' };
       });
       await inProcess(fixture.archonHome, async host => {

@@ -71,3 +71,8 @@ export function clockTimes(clock: ClockTrigger, now: Date): { last: ClockTime; n
     throw new Error(`No time of ${JSON.stringify(clock)} within ${String(SCAN_DAYS)} days`);
   return { last, next };
 }
+
+/** A rule's next time after `now`, as the commands that register or change one print it. */
+export function nextClockTime(clock: ClockTrigger, now: Date): { next: string; timeZone: string } {
+  return { next: clockTimes(clock, now).next.scheduledFor, timeZone: clock.timeZone };
+}

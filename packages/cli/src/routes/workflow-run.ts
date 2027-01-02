@@ -4,7 +4,7 @@
  * `workflow dry-run` (a trace that starts nothing).
  */
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import { fail, pathFrom } from './context';
+import { pathFrom } from './context';
 import type { WorkflowCommandRoute } from './workflow';
 import { pairsValue } from '../utils/command-flags';
 import type { CliExit, PlainExit } from '../utils/exit-codes';
@@ -22,12 +22,7 @@ export async function runResumeOwner(route: WorkflowCommandRoute): Promise<Plain
 
 /** `workflow try [--source <dir>]`: `runStart`'s flags, on a start that reads `<dir>` as it is. */
 export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<CliExit> {
-  const { positionals, values, json, cwd, forgeTrustedEnv } = route;
-  if (positionals[2] !== undefined)
-    return await fail(
-      json,
-      `'${positionals[2]}' does not apply to this command; name the workflow with --workflow.`
-    );
+  const { values, json, cwd, forgeTrustedEnv } = route;
   const source = typeof values.source === 'string' ? values.source : '.';
   return await route.commands.workflowTryCommand(values, json, { forgeTrustedEnv, cwd, source });
 }
@@ -36,7 +31,7 @@ export async function runWorkflowTry(route: WorkflowCommandRoute): Promise<CliEx
 export async function runWorkflowDryRun(route: WorkflowCommandRoute): Promise<PlainExit> {
   const { positionals, values, json, cwd, effectiveCwd } = route;
   const workflowName = positionals[2];
-  if (workflowName === undefined || positionals[3] !== undefined) throw new WrongUse();
+  if (workflowName === undefined) throw new WrongUse();
   // A start's own `--input` and `--input-file`; `effectiveCwd` is the checkout root, so a
   // file's path is read from `cwd`, as `--config` is.
   const { inputs } = operatorDeclarations.runStart.cli.input;

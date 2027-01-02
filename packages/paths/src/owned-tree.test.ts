@@ -253,7 +253,7 @@ describe.skipIf(process.platform !== 'win32')('a Windows tree held in a job', ()
   test('names and ends a process whose own parent and whose root both exited', async () => {
     const { tree, grandchild } = await orphaned();
     try {
-      expect(await tree.members()).toEqual([grandchild]);
+      expect(await tree.members()).toEqual([{ pid: grandchild }]);
       expect(await tree.stop()).toBe(true);
       expect(await tree.members()).toEqual([]);
       expect(processHasExited(grandchild)).toBe(true);

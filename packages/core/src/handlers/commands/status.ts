@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isAbsolute } from 'node:path';
 import { getCurrentBranch, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
@@ -95,9 +96,15 @@ async function formatRepoContext(
         { isolationEnvId, found: !!env, hasBranchName: !!env?.branch_name },
         'isolation_env_incomplete'
       );
+      tellOperator(
+        "This conversation's worktree has no complete record, so the branch shown is the project's."
+      );
       // Fallthrough to git branch detection
     } catch (error) {
       getLog().error({ err: error, isolationEnvId }, 'isolation_env_lookup_failed');
+      tellOperator(
+        `This conversation's worktree could not be read, so the branch shown is the project's: ${(error as Error).message}`
+      );
       // Fallthrough to git branch detection on DB error
     }
   }

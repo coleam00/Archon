@@ -91,6 +91,13 @@ export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): AgentH
 export const AGENT_HOME_ENV_KEYS = ['ARCHON_HOME', 'ARCHON_INSTALL_HOME', 'ARCHON_DOCKER'] as const;
 export type AgentHomeEnv = Record<(typeof AGENT_HOME_ENV_KEYS)[number], string>;
 
+/** The agent home handoff keys `env` carries, and nothing else from it. */
+export function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
+  );
+}
+
 /**
  * Get the workspaces directory (where repos are cloned)
  */

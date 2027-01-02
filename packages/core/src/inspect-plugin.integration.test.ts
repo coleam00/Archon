@@ -4,12 +4,13 @@ import * as childProcess from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { confirmProcessGroupsGone } from '@archon/paths/plugin-process';
+import { confirmProcessGroupsGone, type PluginCheckFailure } from '@archon/paths/plugin-process';
 import { processHasExited, trackTempRoots } from '@archon/paths/test-utils';
 import {
   PluginProtocolMismatchError,
   PROVIDER_PLUGIN_PROTOCOL,
 } from '@archon/provider-contract/plugin';
+import { PluginCheckError } from './inspect-plugin';
 import { chatKind, pluginKinds, providerKind, type PluginKind } from './test/plugin-kinds';
 
 const nativeSpawn = childProcess.spawn;
@@ -68,13 +69,14 @@ const validReply = (kind: PluginKind): { result: unknown } => ({
   result: kind.reply(kind.descriptor.protocol),
 });
 
-async function refusalOf(inspection: Promise<unknown>): Promise<string> {
-  return await inspection.then(
-    () => {
-      throw new Error('the plugin was accepted');
-    },
-    (error: unknown) => (error as Error).message
+async function failureOf(inspection: Promise<unknown>): Promise<PluginCheckFailure> {
+  const error: unknown = await inspection.then(
+    () => new Error('the plugin was accepted'),
+    (error: unknown) => error
   );
+  if (!(error instanceof PluginCheckError)) throw error;
+  expect(error.message).not.toContain('secret-initialize-sentinel');
+  return error.failure;
 }
 
 describe.skipIf(process.platform === 'win32')('plugin inspection with real processes', () => {
@@ -114,7 +116,7 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
         startup: startHelper,
         reply: { result: kind.reply('secret-initialize-sentinel') },
       });
-      expect(await refusalOf(kind.inspect(executable))).toBe(kind.refusal(executable));
+      expect(await failureOf(kind.inspect(executable))).toEqual({ kind: 'invalid_answer' });
       await expectGroupGone();
     });
 
@@ -132,16 +134,16 @@ describe.skipIf(process.platform === 'win32')('plugin inspection with real proce
           },
         })
       );
-      const refusal = refusalOf(kind.inspect(executable));
+      const failure = failureOf(kind.inspect(executable));
       while (!existsSync(ready)) await Bun.sleep(5);
       expire?.();
-      expect(await refusal).toBe(kind.refusal(executable));
+      expect(await failure).toEqual({ kind: 'timed_out' });
       await expectGroupGone();
     });
 
     test('refuses a plugin that exits early', async () => {
       const executable = plugin({ startup: 'process.exit(3);' });
-      expect(await refusalOf(kind.inspect(executable))).toBe(kind.refusal(executable));
+      expect(await failureOf(kind.inspect(executable))).toEqual({ kind: 'ended_early' });
       await expectGroupGone();
     });
 
@@ -154,7 +156,7 @@ writeFileSync(${JSON.stringify(left)}, String(child.pid));
 process.exit(3);`,
       });
       const started = Date.now();
-      expect(await refusalOf(kind.inspect(executable))).toBe(kind.refusal(executable));
+      expect(await failureOf(kind.inspect(executable))).toEqual({ kind: 'ended_early' });
       // The handshake's own limit is ten seconds.
       expect(Date.now() - started).toBeLessThan(8_000);
       expect(processHasExited(Number(readFileSync(left, 'utf8')))).toBe(true);
@@ -162,10 +164,10 @@ process.exit(3);`,
 
     test('refuses a file that is missing or not executable', async () => {
       const missing = join(newRoot(), 'missing');
-      expect(await refusalOf(kind.inspect(missing))).toBe(kind.refusal(missing));
+      expect(await failureOf(kind.inspect(missing))).toEqual({ kind: 'did_not_start' });
       const plain = join(newRoot(), 'plain');
       writeFileSync(plain, '#!/bin/sh\n', { mode: 0o644 });
-      expect(await refusalOf(kind.inspect(plain))).toBe(kind.refusal(plain));
+      expect(await failureOf(kind.inspect(plain))).toEqual({ kind: 'did_not_start' });
       expect(children.filter(child => child.pid !== undefined)).toEqual([]);
     });
   });
@@ -193,7 +195,7 @@ process.exit(3);`,
       reply: { error: { code: -32000, message: 'secret-initialize-sentinel' } },
     });
     for (let attempt = 0; attempt < repeats; attempt++)
-      expect(await refusalOf(chatKind.inspect(executable))).toBe(chatKind.refusal(executable));
+      expect(await failureOf(chatKind.inspect(executable))).toEqual({ kind: 'invalid_answer' });
   });
 
   test('reports a protocol mismatch across repeated macOS inspections', async () => {

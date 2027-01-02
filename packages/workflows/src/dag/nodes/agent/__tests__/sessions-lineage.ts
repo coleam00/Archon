@@ -80,7 +80,7 @@ function chainThroughGroup(maxIterations: number): DagNode[] {
     makeTestResolvedNode({
       id: 'corrections',
       depends_on: ['fix'],
-      loop_group: {
+      loop: {
         max_iterations: maxIterations,
         until_bash: 'exit 1',
         on_exhausted: maxIterations === 2 ? 'complete' : 'fail',
@@ -233,13 +233,11 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'outer',
         depends_on: ['fix'],
-        loop_group: loop(
+        loop: loop(
           [
             {
               id: 'inner',
-              loop_group: loop([
-                { id: 'owner', prompt: 'owner', context: { resume: 'implement' } },
-              ]),
+              loop: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'implement' } }]),
             },
             ...(withOuterApproval
               ? [
@@ -282,7 +280,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'g',
         depends_on: ['s'],
-        loop_group: {
+        loop: {
           max_iterations: maxIterations,
           until_bash: untilBash,
           on_exhausted: 'complete',
@@ -525,12 +523,12 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
-        loop_group: loop(2, [
+        loop: loop(2, [
           { id: 'flag', prompt: 'flag' },
           {
             id: 'inner',
             depends_on: ['flag'],
-            loop_group: loop(1, [
+            loop: loop(1, [
               { id: 'a', prompt: 'a', context: { resume: 's' } },
               {
                 id: 'b',
@@ -597,7 +595,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'g',
         depends_on: ['s'],
-        loop_group: {
+        loop: {
           max_iterations: 1,
           until_bash: 'exit 1',
           on_exhausted: 'complete',
@@ -649,7 +647,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'corrections',
         depends_on: ['implement'],
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'exit 1',
           on_exhausted: 'complete',
@@ -678,7 +676,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'exit 1',
           on_exhausted: 'complete',
@@ -686,7 +684,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
             {
               id: 'inner',
               when: "$LOOP_PREV.marker.output != 'marker'",
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'exit 0',
                 nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],
@@ -721,14 +719,14 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       makeTestResolvedNode({
         id: 'outer',
         depends_on: ['s'],
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'exit 1',
           on_exhausted: 'complete',
           nodes: [
             {
               id: 'inner',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'exit 0',
                 nodes: [{ id: 'owner', prompt: 'owner', context: { resume: 's' } }],

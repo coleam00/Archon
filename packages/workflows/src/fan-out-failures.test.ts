@@ -136,7 +136,7 @@ for (const [step, block] of [
 
 test("a list inside a loop round is told by its own round's join", async () => {
   const rounds = (join: string): string => `  - id: rounds
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: exit 1
       nodes:

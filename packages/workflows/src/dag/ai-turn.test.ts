@@ -81,43 +81,4 @@ describe('executeDagWorkflow -- break at settled (no hang on subprocess exit)', 
       })
     );
   });
-
-  it('loop node completes at settled — does not block on a subprocess that never exits', async () => {
-    // Generator settles then hangs forever
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'All done.' };
-      yield { type: 'result', sessionId: 'sess-loop-break' };
-      yield { type: 'settled' };
-      await new Promise<void>(() => {});
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    // A regression hangs until the test's own budget fails it.
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'loop-break-test',
-          nodes: [
-            {
-              id: 'loop1',
-              kind: 'loop',
-              loop: {
-                fresh_context: false,
-                prompt: 'Do the thing.',
-                until_bash: 'true',
-                max_iterations: 3,
-              },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-  });
 });

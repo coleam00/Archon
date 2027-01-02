@@ -44,14 +44,11 @@ function flattenNodes(nodes: readonly DagNode[], prefix = ''): { path: string; n
 function commandOf(node: DagNode): string | undefined {
   if (node.kind === 'agent' && node.source.kind === 'command')
     return unqualifiedResourceName(node.source.name);
-  if (node.kind === 'loop' && node.loop.command !== undefined)
-    return unqualifiedResourceName(node.loop.command);
   return undefined;
 }
 
 function inlinePromptOf(node: DagNode): string | undefined {
   if (node.kind === 'agent' && node.source.kind === 'inline') return node.source.prompt;
-  if (node.kind === 'loop') return node.loop.prompt;
   return undefined;
 }
 

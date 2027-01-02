@@ -320,13 +320,13 @@ describe('dry-run reachability and missing stubs', () => {
     expect(result.missingStubs).toEqual(['gate']);
   });
 
-  test('tolerates a missing stub on an all_done node nested in a loop_group body (#2869)', async () => {
+  test('tolerates a missing stub on an all_done node nested in a loop body (#2869)', async () => {
     const workflow = makeTestWorkflow({
       name: 'loop-group-join-tolerance',
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             nodes: [
@@ -353,62 +353,18 @@ describe('dry-run reachability and missing stubs', () => {
     expect(result.missingStubs).toEqual(['review-complete']);
   });
 
-  test('tolerates a missing stub on a bare all_done loop node, on every channel (#2966)', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'loop-join-tolerance',
-      nodes: [
-        { id: 'lens', prompt: 'lens' },
-        {
-          id: 'field',
-          loop: { prompt: 'refine', until_field: 'done', max_iterations: 3 },
-          output_format: {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          },
-          depends_on: ['lens'],
-          trigger_rule: 'all_done',
-        },
-        {
-          id: 'checked',
-          loop: { prompt: 'refine', until_bash: 'bun run test', max_iterations: 3 },
-          depends_on: ['field'],
-          trigger_rule: 'all_done',
-        },
-        { id: 'synthesize', prompt: 'synthesize', depends_on: ['checked'] },
-      ],
-    });
-    const result = await dryRunWorkflow({
-      workflow,
-      stubs: { lens: 'ok', synthesize: 'done' },
-    });
-
-    expect(result.outcome).toBe('completed');
-    expect(result.missingStubs).toEqual(['checked', 'field']);
-    expect(result.toleratedMissingStubs).toEqual(['checked', 'field']);
-    for (const nodeId of ['field', 'checked']) {
-      const entry = result.trace.find(traced => traced.nodeId === nodeId);
-      expect(entry?.state).toBe('stubbed');
-      expect(entry?.reason).toContain('all_done');
-      expect(entry?.reason).toContain('after 1 iteration(s)');
-    }
-    expect(result.trace.find(entry => entry.nodeId === 'field')?.reason).toContain(
-      "'done' is true"
-    );
-    expect(result.trace.find(entry => entry.nodeId === 'checked')?.reason).toContain(
-      'assumed complete'
-    );
-    expect(result.trace.find(entry => entry.nodeId === 'synthesize')?.state).toBe('stubbed');
-  });
-
-  test('still fails the run when a plain (non-all_done) loop node is missing its stub', async () => {
+  test('fails the run when a loop body node is missing its stub', async () => {
     const workflow = makeTestWorkflow({
       name: 'loop-no-tolerance',
       nodes: [
         { id: 'lens', prompt: 'lens' },
         {
           id: 'refine',
-          loop: { prompt: 'refine', until_bash: 'exit 1', max_iterations: 3 },
+          loop: {
+            until_bash: 'exit 1',
+            max_iterations: 3,
+            nodes: [{ id: 'step', prompt: 'refine' }],
+          },
           depends_on: ['lens'],
         },
       ],
@@ -419,7 +375,7 @@ describe('dry-run reachability and missing stubs', () => {
     });
 
     expect(result.outcome).toBe('failed');
-    expect(result.missingStubs).toEqual(['refine']);
+    expect(result.missingStubs).toEqual(['step']);
     expect(result.toleratedMissingStubs).toEqual([]);
   });
 });

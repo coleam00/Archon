@@ -51,7 +51,7 @@ function restorationError(
   reason: string
 ): Error {
   return new Error(
-    `Loop group '${run.node.id}' cannot restore iteration ${String(iteration)} node '${bodyId}': ${reason}`
+    `Loop '${run.node.id}' cannot restore iteration ${String(iteration)} node '${bodyId}': ${reason}`
   );
 }
 
@@ -82,7 +82,7 @@ export async function findInterruptedIteration(
   );
   if (executionStart === -1) {
     throw new Error(
-      `Loop group '${run.node.id}' cannot find the iteration it stopped in: the start of its execution is missing`
+      `Loop '${run.node.id}' cannot find the iteration it stopped in: the start of its execution is missing`
     );
   }
   const rounds = new Map<number, Map<string, ReadExecutionEvent>>();
@@ -91,7 +91,7 @@ export async function findInterruptedIteration(
     rows.slice(executionStart),
     (stepName, reason) =>
       new Error(
-        `Loop group '${run.node.id}' cannot find the iteration it stopped in from node '${stepName}': ${reason}`
+        `Loop '${run.node.id}' cannot find the iteration it stopped in from node '${stepName}': ${reason}`
       )
   )) {
     if (iteration === undefined) continue;

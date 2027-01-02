@@ -12,6 +12,7 @@ import {
 } from '@archon/paths/run-job-broker';
 import { keepDesktopForDetachedChild } from '@archon/paths/windows-desktop-handoff';
 import { cliArgOptions } from '../args';
+import { backgroundLogEnv } from './background-log';
 import { withDrainedExit } from './exit-with-drain';
 import { writeStderr, writeStdout } from './stdout';
 
@@ -184,7 +185,7 @@ export async function spawnDetachedCli(
       detached: true,
       stdio: ['ignore', file.fd, file.fd],
       windowsHide: true,
-      env,
+      env: { ...env, ...backgroundLogEnv(log) },
     });
     keepDesktopForDetachedChild(child.pid);
     // Node sets `pid` before `spawn` fires, so a missing pid means nothing started.

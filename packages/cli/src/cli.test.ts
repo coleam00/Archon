@@ -45,17 +45,15 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
+import { modeOf } from './accepted-flags';
+import { commandLogLevel } from './output-policy';
 import { shouldShowUpdateNotice } from './run-cli';
-import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
+import { COMMANDS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
 import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import {
-  operationOf,
-  operationPositionalRefusal,
-  operationUsage,
-} from './routes/operator-operations';
+import { operationOf, operationUsage } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
@@ -931,7 +929,7 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts --%s on an operation', flag => {
-    expect(rejectFlags(['workflow', 'run', 'wf'], { [flag]: true })).toBeUndefined();
+    expect(rejectFlags(['workflow', 'run'], { [flag]: true })).toBeUndefined();
   });
 
   it("refuses workflow run's --input-file on trigger fire, pointing at --inputs", () => {
@@ -1205,16 +1203,8 @@ describe('isolation list and cleanup as operator operations', () => {
       strict: true,
     });
     const operation = operationOf(operatorDeclarations, positionals, values);
-    const flagRefusal = rejectFlags(positionals, values);
-    return {
-      accepted: flagRefusal === undefined,
-      operation,
-      refusal:
-        flagRefusal ??
-        (operation === undefined
-          ? undefined
-          : operationPositionalRefusal(operatorDeclarations[operation].cli, positionals)),
-    };
+    const refusal = rejectFlags(positionals, values);
+    return { accepted: refusal === undefined, operation, refusal };
   }
 
   // A timer installed by 0.19 carries this argv; reinstalling it is not required.
@@ -1300,14 +1290,9 @@ describe('a three-word operation command', () => {
   });
 
   it('refuses a positional past its third word', () => {
-    expect(
-      operationPositionalRefusal(operatorDeclarations.operatorTokenList.cli, [
-        'operator',
-        'token',
-        'list',
-        'extra',
-      ])
-    ).toStartWith("'extra' does not apply to this command.\nUsage: archon operator token list");
+    expect(rejectFlags(['operator', 'token', 'list', 'extra'], {})).toStartWith(
+      "'extra' does not apply to this command.\nUsage: archon operator token list"
+    );
   });
 });
 
@@ -1989,7 +1974,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 
   it('home takes only the status subcommand', async () => {
-    for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
+    for (const argv of [['home'], ['home', 'clean']]) {
       const refused = await jsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
       expect(refused.status).toBe(1);
       expect(refused.envelope()).toMatchObject({ ok: false });
@@ -2377,52 +2362,39 @@ const WRONG_USES: readonly (readonly [command: string, args: string[], says?: st
   ['ai tier set', ['large', 'claude'], '(small, medium, large), a provider and a model'],
   ['ai tier unset', []],
   ['chat', ['']],
-  ['docs', ['a', 'b']],
   ['event add', []],
-  ['event move', ['x']],
-  ['event remove', ['a', 'b']],
-  ['event set', ['a', 'b'], '--no-labellers'],
+  ['event remove', []],
+  ['event set', [], '--no-labellers'],
   ['event source add', []],
   ['event source remove', []],
   ['event source set', ['x'], 'Pass what to set: --every'],
   ['home backup-schedule', ['install'], 'Pass --to <dir> and --keep <n>.'],
-  ['home status', ['x']],
-  ['isolation cleanup schedule', ['install', 'x'], '--interval'],
-  ['metrics', ['a', 'b']],
   ['pack bindings', ['x'], '--labellers'],
   ['pack graph', []],
   ['plugin add', []],
-  ['plugin list', ['x']],
   ['project config', []],
   ['provider add', []],
   ['script preload', []],
   ['script types', ['--check'], 'need --out <file>'],
-  ['skill add', ['a', 'b']],
   ['skill export', []],
   ['start execute', ['x']],
   ['start inspect', []],
-  ['tracker sync', ['x']],
   ['trigger add', []],
   ['trigger drain', []],
   ['trigger fire', [], '--delivery-id'],
   ['trigger remove', []],
   ['trigger schedule', ['install'], '--binding <file>'],
+  ['trigger set', ['x'], 'Pass what to set: --at'],
   ['user link', ['x']],
-  ['user list', ['x']],
   ['user role', ['x']],
   ['workflow artifacts', []],
-  ['workflow attention', ['a', 'b']],
   ['workflow dry-run', [], '--input-file'],
   ['workflow event emit', ['--run-id', 'x'], '--type is required'],
-  ['workflow items', ['x'], '--after'],
-  ['workflow list', ['a', 'b']],
   ['workflow logs', []],
   ['workflow notice', []],
   ['workflow result', ['x']],
-  ['workflow status', ['x'], 'archon workflow get <run-id>'],
   ['workflow types', []],
   ['workflow wait', ['x', '--item', 'y'], 'not both'],
-  ['workflow wake', ['schedule', 'install', 'x'], '--interval'],
 ];
 
 describe('a command used wrongly', () => {
@@ -2446,19 +2418,15 @@ describe('a command used wrongly', () => {
     const rows = lines.filter(line => /^ {2}\S/.test(line));
     const path = declaredCommand([...words, ...args]).path.join(' ');
     expect(flagsIn([...usage, ...rows].join('\n'))).toEqual(
-      expect.arrayContaining([...(COMMAND_FLAGS[path] ?? [])])
+      expect.arrayContaining([...(COMMANDS[path]?.flags ?? [])])
     );
   });
 
-  it.each([
-    [['workflow', 'dry-run'], '--input-file'],
-    [['workflow', 'wake', 'schedule', 'install', 'x'], 'archon workflow wake'],
-    [['isolation', 'cleanup', 'schedule', 'install', 'x'], '--interval'],
-    [['plugin', 'list', 'x'], '--updates'],
-  ])('%j --json prints one document', async (argv, says) => {
-    const { status, envelope } = await jsonError([...argv, '--json', '--cwd', listRepo]);
+  it('prints one document with --json', async () => {
+    const argv = ['workflow', 'dry-run', '--json', '--cwd', listRepo];
+    const { status, envelope } = await jsonError(argv);
     expect(status).toBe(1);
-    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining(says) });
+    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining('--input-file') });
   });
 });
 
@@ -2474,6 +2442,58 @@ describe('setup argument refusals', () => {
     const result = await captureCli(argv, { ARCHON_HOME: jsonEnvelopeHome });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(refusal);
+  });
+});
+
+/** What `archon <argv>` prints, on a scratch home it must leave as it was, its store unopened. */
+async function refusedUntouched(argv: string[]) {
+  const home = mkdtempSync(join(tmpdir(), 'archon-refused-'));
+  const store = spyOn(routeLoader, 'usesDatabaseStore');
+  try {
+    const result = await captureCli(argv, { ARCHON_HOME: home });
+    expect(store).not.toHaveBeenCalled();
+    // No config, database or install record.
+    expect(readdirSync(home)).toEqual([]);
+    return result;
+  } finally {
+    store.mockRestore();
+    await removeTempTree(home);
+  }
+}
+
+describe('a word the command does not read', () => {
+  it.each([
+    [['doctor', '/other/dir', '--json'], '/other/dir'],
+    [['version', 'extra'], 'extra'],
+    [['ai', 'tier', 'list', 'extra', '--json'], 'extra'],
+    [['ai', 'default', 'claude', 'sonnet', 'extra'], 'extra'],
+    [['update', '1.2.3', '--json'], '1.2.3'],
+    [['trigger', 'check', 'my-rule.json', '--json'], 'my-rule.json'],
+    [['trigger', 'list', 'extra', '--json'], 'extra'],
+    [['workflow', 'runs', '3fa9c1d2', '--json'], '3fa9c1d2'],
+    [['workflow', 'runs', '--item', 'x', 'extra', '--json'], 'extra'],
+    [['workflow', 'event', 'emit', '--run-id', 'x', '--type', 'node_started', 'extra'], 'extra'],
+  ])('%j is refused by name and does nothing else', async (argv, word) => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    const says = expect.stringContaining(`'${word}'`);
+    if (argv.includes('--json')) expect(JSON.parse(stdout)).toEqual({ ok: false, error: says });
+    else {
+      expect(stderr).toEqual(says);
+      // The command's help, and nothing the command itself prints.
+      expect(stdout.trimEnd()).toBe(renderHelpFor(argv).trimEnd());
+    }
+  });
+
+  it.each([
+    [['ai', 'key', 'set', 'openrouter', 'sk-fake-123', '--name', 'work']],
+    [['ai', 'login', 'anthropic', 'sk-fake-123', '--token', '--name', 'work']],
+    [['auth', 'github', 'sk-fake-123']],
+    [['setup', 'sk-fake-123']],
+  ])('%j is refused without repeating a word that may be a credential', async argv => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    expect(stdout + stderr).not.toContain('sk-fake-123');
   });
 });
 
@@ -2495,22 +2515,12 @@ describe('--json on a command that prints only text', () => {
       'It already prints JSON, one document per line; --format text prints it as text.',
     ],
   ])('refuses %j in JSON and does nothing else', async (argv, path, reason) => {
-    const home = mkdtempSync(join(tmpdir(), 'archon-no-json-'));
-    const store = spyOn(routeLoader, 'usesDatabaseStore');
-    try {
-      const result = await captureCli([...argv, '--json'], { ARCHON_HOME: home });
-      expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
-        status: 1,
-        stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
-        stderr: '',
-      });
-      expect(store).not.toHaveBeenCalled();
-      // No config, database or install record.
-      expect(readdirSync(home)).toEqual([]);
-    } finally {
-      store.mockRestore();
-      await removeTempTree(home);
-    }
+    const result = await refusedUntouched([...argv, '--json']);
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
+      status: 1,
+      stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
+      stderr: '',
+    });
   });
 
   it('is accepted where Archon itself passes it: an update, the wake timer and a run', () => {
@@ -2561,6 +2571,67 @@ describe('number flag refusals', () => {
   }
 });
 
+describe('log level of an invocation', () => {
+  type Given = Partial<Pick<Parameters<typeof commandLogLevel>[0], 'explicit' | 'unattended'>>;
+  /** The level `line` logs at, its mode named by `modeOf` as for a real invocation. */
+  const level = (line: string, given: Given) => {
+    const words = line.split(' ');
+    const values = Object.fromEntries(
+      words.filter(word => word.startsWith('--')).map(word => [word.slice(2), true])
+    );
+    const path = modeOf(
+      words.filter(word => !word.startsWith('--')),
+      values
+    )?.path;
+    return commandLogLevel({ path, values, explicit: undefined, unattended: false, ...given });
+  };
+
+  it.each<[string, Given, ReturnType<typeof commandLogLevel>]>([
+    ['workflow list', {}, 'silent'],
+    ['workflow attention', {}, 'silent'],
+    ['workflow wake', {}, 'silent'],
+    ['workflow signal', {}, 'silent'],
+    ['serve', {}, 'info'],
+    ['serve --download-only', {}, 'silent'],
+    ['workflow attention --watch', {}, 'warn'],
+    ['workflow wake --watch', {}, 'warn'],
+    ['trigger fire', { unattended: true }, 'warn'],
+    ['workflow list --json', { explicit: 'debug' }, 'silent'],
+    ['workflow wake --watch --json', {}, 'silent'],
+    ['workflow logs', { explicit: 'debug' }, 'silent'],
+    ['workflow list --verbose', {}, 'debug'],
+    ['workflow list', { explicit: 'info' }, 'info'],
+    ['start execute', { explicit: 'error', unattended: true }, 'error'],
+    ['workflow list --quiet', {}, 'silent'],
+    ['workflow list --quiet', { explicit: 'info' }, 'warn'],
+    ['workflow list --quiet', { explicit: 'error' }, 'error'],
+    ['serve --quiet', {}, 'warn'],
+  ])('%s %j logs at %s', (line, given, expected) => {
+    expect(level(line, given)).toBe(expected);
+  });
+
+  it('a failed command prints its error alone, and its records with LOG_LEVEL', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-cli-failure-'));
+    try {
+      const fail = (logLevel: string) =>
+        captureCli(['ai', 'tier', 'set', 'small', 'claude', 'haiku', '--scope', 'install'], {
+          ARCHON_HOME: home,
+          LOG_LEVEL: logLevel,
+        });
+      // The command refuses to write a config that would not load.
+      writeFileSync(join(home, 'config.yaml'), 'assistants:\n  claude: 5\n');
+      const failed = await fail('');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr.trim()).not.toBe('');
+      expect(failed.stderr.trim().split('\n')).toHaveLength(1);
+      expect(failed.stderr).not.toContain('"level"');
+      expect((await fail('info')).stderr).toContain('"level":50');
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+});
+
 describe('log output channel (#3444)', () => {
   // The contract is the split between the process's stdout and stderr, so the
   // CLI runs as a subprocess.
@@ -2570,7 +2641,7 @@ describe('log output channel (#3444)', () => {
       .filter(line => line.startsWith('{"level"'))
       .map(line => JSON.parse(line) as Record<string, unknown>);
 
-  it('keeps log records off stdout and records below warn out of a default listing', async () => {
+  it('prints a warning in place of its record, and the record with LOG_LEVEL', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-log-channel-'));
     const repo = join(root, 'repo');
     const workflows = join(repo, '.archon', 'workflows');
@@ -2587,13 +2658,13 @@ describe('log output channel (#3444)', () => {
       join(workflows, 'typo.yaml'),
       'name: typo\ndescription: Has a typo.\nnodes:\n  - id: b\n    bash: echo b\n    contxt: fresh\n'
     );
-    // A problem only the log reports: it must stay visible, on stderr.
+    // A problem no result carries: the operator must still hear of it, on stderr.
     writeFileSync(
       join(workflows, 'bad-tags.yaml'),
       'name: bad-tags\ndescription: Bad tags.\ntags: nope\nnodes:\n  - id: c\n    bash: echo c\n'
     );
-    const run = (args: string[]): { status: number | null; stdout: string; stderr: string } =>
-      spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+    const list = (logLevel: string): { status: number | null; stdout: string; stderr: string } =>
+      spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'list', 'listed', '--full'], {
         cwd: repo,
         encoding: 'utf8',
         env: {
@@ -2601,17 +2672,20 @@ describe('log output channel (#3444)', () => {
           ARCHON_HOME: join(root, 'home'),
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
-          LOG_LEVEL: '',
+          LOG_LEVEL: logLevel,
         },
       });
 
     try {
-      const listed = run(['workflow', 'list', 'listed', '--full']);
+      const listed = list('');
       expect(listed.status).toBe(0);
       expect(listed.stdout).toContain('The listed workflow.');
-      expect(logRecords(listed.stdout)).toEqual([]);
+      expect(logRecords(listed.stdout + listed.stderr)).toEqual([]);
+      expect(listed.stderr).toContain('bad-tags.yaml');
+      const logged = list('warn');
+      expect(logRecords(logged.stdout)).toEqual([]);
       // bad-tags.yaml warns; typo.yaml's unknown key logs only at debug.
-      const records = logRecords(listed.stderr);
+      const records = logRecords(logged.stderr);
       expect(records.length).toBeGreaterThan(0);
       expect(records.every(r => Number(r.level) >= 40)).toBe(true);
     } finally {

@@ -8,7 +8,7 @@ inputs:
 returns: { node: result, outcome: outcome, ends: [agreed, decided, dropped] }
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 3
       on_exhausted: complete        # no agreement is a normal ending, not a failure
       until_bash: 'agreed=$verdict.output.agreed; [ "$agreed" = true ]'
@@ -86,7 +86,13 @@ nodes:
               agreed: { type: boolean }
               text: { type: string }
               objections: { type: string }
-              options: { type: array, items: { type: object } }
+              options:
+                type: array
+                items:
+                  type: object
+                  properties: { id: { type: string }, label: { type: string }, does: { type: string } }
+                  required: [id, label, does]
+                  additionalProperties: false
             required: [agreed, text, objections, options]
             additionalProperties: false
 

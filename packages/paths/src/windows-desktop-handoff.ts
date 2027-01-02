@@ -1,5 +1,6 @@
 import { dlopen, FFIType } from 'bun:ffi';
 import { createLogger } from './logger';
+import { tellOperator } from './operator-warning';
 
 const PROCESS_DUP_HANDLE = 0x0040;
 const DUPLICATE_SAME_ACCESS = 0x0002;
@@ -83,6 +84,9 @@ export function keepDesktopForDetachedChild(pid: number | undefined): void {
     createLogger('paths.windows-desktop-handoff').warn(
       { err: error as Error, pid },
       'windows_desktop.child_handoff_failed'
+    );
+    tellOperator(
+      `The started process could not keep the schedule's desktop, so its programs may fail once this command ends: ${(error as Error).message}`
     );
   }
 }

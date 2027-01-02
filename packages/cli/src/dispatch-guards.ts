@@ -13,9 +13,11 @@ import { CHAT_PROJECT_ID_ARG } from '@archon/paths/workflow-scope';
 import { kebab } from '@archon/core/operations/operation-names';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import {
+  CREDENTIAL_COMMANDS,
   DID_YOU_MEAN,
   NO_JSON_REASONS,
   UNADVERTISED_PATHS,
+  WORD_HINTS,
   declaredCommand,
   hasOwnDocument,
   modeOf,
@@ -105,7 +107,8 @@ export function wordRefusal(
  * Refuses words that name no declared command, at any depth and before anything opens: a
  * mistyped word is reported as unknown wherever it is typed, not as the project gate's refusal,
  * and with `--help` too, so asking for the help of a command never says that it exists. Words
- * after a command that has no subcommands are its own positionals.
+ * after a command that has no subcommands are its own positionals, which `rejectSurplusWord`
+ * counts.
  */
 export function rejectWords(
   positionals: readonly string[],
@@ -125,7 +128,36 @@ export function rejectWords(
   return wordRefusal(path, word, declarations);
 }
 
-/** The refusal of words that name no command, or of a flag the command does not read. */
+/**
+ * Refuses the first word past those the mode argv selects reads (`CommandMode.reads`), which the
+ * command would otherwise ignore. It counts from the mode, not from the declared path:
+ * `isolation cleanup schedule install --days 3` runs the two-word `isolation cleanup`.
+ */
+function rejectSurplusWord(
+  positionals: readonly string[],
+  values: Readonly<Record<string, unknown>>,
+  declarations?: Declarations
+): string | undefined {
+  const mode = modeOf(positionals, values, declarations);
+  const word = mode === undefined ? undefined : positionals[mode.reads];
+  if (mode === undefined || word === undefined) return undefined;
+  if (mode.kind === 'operation')
+    return `'${word}' does not apply to this command.\n${operationUsage(mode.cli)}`;
+  const command = hasOwnDocument(mode.path) ? positionals.slice(0, 2).join(' ') : mode.path;
+  const takesCredential = CREDENTIAL_COMMANDS[mode.path];
+  if (takesCredential !== undefined)
+    return (
+      `Error: archon ${command} does not take that many words. The extra one is not repeated here, as it may be a credential. ` +
+      `${takesCredential} If it was a credential, replace it: a command line can end up in a log.`
+    );
+  const hint = WORD_HINTS[mode.path];
+  return `Error: '${word}' does not apply to archon ${command}.${hint === undefined ? '' : ` ${hint}`}`;
+}
+
+/**
+ * The refusal of words that name no command, or of a flag or a word the command does not read.
+ * Flags come before the surplus word, because they select the mode whose words are counted.
+ */
 export function rejectFlags(
   positionals: readonly string[],
   values: Readonly<Record<string, unknown>>,
@@ -133,7 +165,8 @@ export function rejectFlags(
 ): string | undefined {
   return (
     rejectWords(positionals, values, declarations) ??
-    rejectUndeclaredFlag(positionals, values, declarations)
+    rejectUndeclaredFlag(positionals, values, declarations) ??
+    rejectSurplusWord(positionals, values, declarations)
   );
 }
 

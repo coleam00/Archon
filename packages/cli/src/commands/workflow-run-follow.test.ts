@@ -1098,7 +1098,7 @@ test("a follower's own wake pass leaves no sign that another waker comes, as a w
   const pass = () =>
     onScratchStore(async store => {
       const host = { deps: { store } } as unknown as WorkflowHost;
-      expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+      expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
       return (await wakerStanding(new Date())).standing === 'absent';
     });
   Object.assign(process.env, followWakeEnv);

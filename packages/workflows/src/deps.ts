@@ -231,6 +231,11 @@ export interface WorkflowConfig {
   protectedCredentialValues?: readonly string[];
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;
+  /**
+   * The names in `tiers` and `aliases`, which merge the install's and the project's, that the
+   * project's own config file sets. Absent, each counts as the install's.
+   */
+  projectBindings?: readonly string[];
   commands: { folder?: string };
   workflows?: ResolvedWorkflowPolicy;
   defaults?: {
