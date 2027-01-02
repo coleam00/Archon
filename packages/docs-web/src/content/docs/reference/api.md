@@ -123,7 +123,7 @@ curl -N http://localhost:3090/api/runs/attention/stream
 
 The progress stream takes no filter: pick your run by `runId`. Each message is JSON with a `type`. `workflow_status` says that a run started, changed or ended, `dag_node` that a node did, and `heartbeat` comes every 30 seconds. `workflow_step` says that one iteration of a loop started, completed or failed, with its number in `iteration`. The loop node's own end is its `dag_node`. `starts_changed` names nothing: a start, a hold or a run may have changed, so read the lists again. It is the only message before a run begins to work, and none is kept for a client that is away. Ignore types you do not know. A message can be missed and none has the outcome, so read `GET /api/workflows/runs/<id>` when a run ends. `DagNodeSseEvent` and `WorkflowStepSseEvent` in `openapi.json` have the fields of a node's and an iteration's message.
 
-A conversation's stream also sends JSON with a `type`. `messages_stored` says that new messages can be read at `GET /api/conversations/<id>/messages`. `warning` has a `message` to show, for example when a reply could not be saved. `conversation_lock` with `locked: false` says that the turn ended. Here too, ignore types you do not know.
+A conversation's stream also sends JSON with a `type`. `messages_stored` says that new messages can be read at `GET /api/conversations/<id>/messages`. `warning` has a `message` to show, for example when a reply could not be saved. `conversation_lock` with `locked: false` says that the turn ended. Here too, ignore types you do not know. `MessagesStoredSseEvent`, `WarningSseEvent` and `ConversationLockSseEvent` in `openapi.json` have the fields of these three.
 
 ## Talk to the assistant
 

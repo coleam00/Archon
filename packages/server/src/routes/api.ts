@@ -23,7 +23,11 @@ import { readPackGraph } from '@archon/core/workflows/pack-graph';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { getTriggersPath, launchProjectKey } from '@archon/core/workflows/run-ended';
 import type { WebAdapter } from '../adapters/web';
-import { messagesStoredSseEventSchema } from '../adapters/web/conversation-event.schemas';
+import {
+  conversationLockSseEventSchema,
+  messagesStoredSseEventSchema,
+  warningSseEventSchema,
+} from '../adapters/web/conversation-event.schemas';
 import {
   dagNodeSseEventSchema,
   startsChangedSseEventSchema,
@@ -121,6 +125,8 @@ export function registerApiRoutes(
   app.openAPIRegistry.register('WorkflowStepSseEvent', workflowStepSseEventSchema);
   app.openAPIRegistry.register('StartsChangedSseEvent', startsChangedSseEventSchema);
   app.openAPIRegistry.register('MessagesStoredSseEvent', messagesStoredSseEventSchema);
+  app.openAPIRegistry.register('WarningSseEvent', warningSseEventSchema);
+  app.openAPIRegistry.register('ConversationLockSseEvent', conversationLockSseEventSchema);
   app.openAPIRegistry.register('MessageAttachments', messageAttachmentsSchema);
   app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
