@@ -396,8 +396,10 @@ export function runOperatorConformance(
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
-        continueRun: async run => {
-          await store.resumeWorkflowRun(run.id);
+        // No workflow backs the run, so the claim records what was asked with no step planned for it.
+        continueRun: async (run, _actor, rerun) => {
+          const plan = rerun && { request: rerun, steps: [] };
+          await store.resumeWorkflowRun(run.id, undefined, undefined, plan);
           return { ok: true };
         },
         hostWaking,

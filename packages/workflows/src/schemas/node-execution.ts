@@ -422,8 +422,11 @@ export const nodeCacheRecordSchema = z.object({
     z.object({ action: z.literal('reset'), prior: executionOutputSchema }),
     z.object({
       action: z.literal('invalidated'),
-      prior: executionOutputSchema,
+      /** Absent on a rerun's record: the step's earlier completion row still holds the output. */
+      prior: executionOutputSchema.optional(),
       invalidatingDeps: z.array(z.string()),
+      /** An operator's rerun asked for it; absent when a dependency changed. */
+      requestedBy: z.literal('operator').optional(),
     }),
   ]),
 });

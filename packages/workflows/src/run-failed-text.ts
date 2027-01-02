@@ -48,7 +48,7 @@ const RESUME_REFUSAL_TEXT: Record<FailedResumeRefusal, { why: string; first?: st
     first: 'raise or change the budget in the workflow, then ',
   },
   max_iterations: {
-    why: 'a loop in it used all its max_iterations, and a resume starts no other round',
+    why: 'a loop in it used all its max_iterations, and a resume starts no other round, unless it does a step before the loop again (--rerun <step>), which starts the loop from round one, where that step can be done again',
     first: 'raise max_iterations in the workflow, then ',
   },
   child_limit: {
@@ -205,7 +205,7 @@ function resumeText(runId: string, { childLimits = [] }: FailedResume, run: stri
           checkout === undefined ? '' : ` in this run's checkout (${checkout})`
         )
       : 'fix what its error names';
-  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
+  return `${fix}, then resume ${run}; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, one you name with --rerun <step> because what it recorded is out of date, or the steps of a loop round that did not finish: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', runId)}`;
 }
 
 /** The resume of a failed run, here or in the home that can make it; none when nothing can. */

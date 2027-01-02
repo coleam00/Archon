@@ -185,7 +185,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'runResume',
-      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
+      "Resume a failed, paused or killed run from completed nodes, in a background owner\nWith --item: the item's failed or paused run; refuses when several are\nWith --rerun: does a finished agent, bash or script step again, and everything that\ndepends on it, when what it recorded is out of date; every other result is kept\nReturns once the run continues; follow it with 'workflow logs <run-id> --follow'\nA refusal's final says whether resuming again can work without something else\nchanging the run first"
     ),
     operationEntry(
       'runRestart',
