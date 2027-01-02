@@ -65,11 +65,9 @@ import { readItemAnswers, type ItemAnswers } from './item-answers';
 export {
   getTriggersPath,
   type OnBindingFile,
-  type RunEndedBinding,
   type AsksSettledBinding,
   type OnBinding,
   readOnBindings,
-  readTriggerFileHosts,
   readStartFiles,
   readAsksSettledBindings,
 } from './trigger-files';
