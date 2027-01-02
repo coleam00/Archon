@@ -1,5 +1,6 @@
 /** The `item` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
+import type { ITEM_GET_CLI_COMMAND, ITEM_GET_OPERATION } from '@archon/workflows/item-get-command';
 import { ITEM_SCOPE, ITEM_TARGET } from './item-target';
 import { RUN_TARGET_SCOPE } from './scopes';
 
@@ -42,6 +43,36 @@ export const itemDeclarations = declareOperations({
       summary:
         "Order an issue or pull request by its URL: fires its project's registered order binding, as a fire of that file by hand would, unless the item is already in work",
       failure: 'Failed to order the item',
+    },
+  },
+  itemGet: {
+    resource: 'item',
+    action: 'get',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      input: {
+        project: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: { kind: 'string', value: '<key>', description: "With --project: the item's key" },
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description:
+            'In place of --project and --item: the item this run is on, by the full id of the run',
+        },
+      },
+      noProjectScope: 'a read of one item: it names its project, or a run on the item, itself.',
+    },
+    http: {
+      // POST: the input is one of two forms, which a query does not carry.
+      method: 'post',
+      summary:
+        'Read one item whole, by its project and key or by a run on it: its runs, open questions, answers with the option chosen, rulings and links with their ids, and its pull request',
+      failure: 'Failed to read the item',
     },
   },
   itemList: {
@@ -260,3 +291,15 @@ export const itemDeclarations = declareOperations({
     },
   },
 });
+
+// Attention and refusals name the item read and spell its CLI command from
+// `@archon/workflows/item-get-command`: a rename here fails the build rather than leaving them
+// naming what is gone. Type-only, so the declarations stay plain data.
+type ItemGetDeclared =
+  typeof itemDeclarations.itemGet.cli.command extends typeof ITEM_GET_CLI_COMMAND
+    ? typeof ITEM_GET_OPERATION extends keyof typeof itemDeclarations
+      ? true
+      : never
+    : never;
+const itemGetDeclared: ItemGetDeclared = true;
+void itemGetDeclared;

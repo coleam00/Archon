@@ -7,6 +7,7 @@ import { hostname } from 'node:os';
 import { shellWord } from '@archon/paths/shell-word';
 import type { RunFailedQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
+import { getItemCommand } from './item-get-command';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
@@ -429,7 +430,7 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
       { run, separate: item.item === undefined }
     ),
     `show the run: ${command(`get ${runId}`)}`,
-    ...(item.item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
+    ...(item.item === undefined ? [] : [`read the item: ${getItemCommand({ run: runId })}`]),
   ];
 }
 

@@ -1,5 +1,5 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
@@ -452,14 +452,16 @@ describe('POST /api/conversations/:id/message', () => {
     const { app } = makeApp();
     const form = new FormData();
     form.set('message', 'Hello');
-    form.append('files', new File(['hello'], 'file.txt', { type: 'text/plain' }));
+    form.append('files', new File(['hello'], 'sent-first.txt', { type: 'text/plain' }));
     form.append('files', new File(['x'], 'p.heic', { type: 'image/heic' }));
     const response = await app.request('/api/conversations/web-test-mixed/message', {
       method: 'POST',
       body: form,
     });
     expect(response.status).toBe(400);
-    expect(existsSync(join(getArchonHome(), 'artifacts', 'uploads', 'web-test-mixed'))).toBe(false);
+    const uploadDir = join(getArchonHome(), 'artifacts', 'uploads');
+    const stored = existsSync(uploadDir) ? readdirSync(uploadDir) : [];
+    expect(stored.filter(name => name.endsWith('sent-first.txt'))).toEqual([]);
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockAddMessage).not.toHaveBeenCalled();
   });

@@ -1,9 +1,10 @@
 /**
  * The list of a project's items by where they stand now (the `itemList` operation, `archon
  * item list`): every item of the project, run or not, placed by `placeItem` (so by
- * `itemStanding`) and kept by its state. Each entry is short: the item, its standing, the run it
- * stands at and what it waits on. One item's whole history is the item read's (`item-read.ts`),
- * and the items with a run in a window are the window read's (`item-window.ts`).
+ * `itemStanding`) and kept by its state. Each entry is short: the item, its priority, its
+ * standing, the run it stands at and what it waits on. One item's whole history is the item read's
+ * (`item-read.ts`), and the items with a run in a window are the window read's
+ * (`item-window.ts`).
  */
 import { z } from 'zod';
 import { attentionQueueItemVariants, type AttentionQueueItem } from './attention-queue-item';
@@ -16,6 +17,7 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { eventWaitRef } from './run-queue-items';
 import { attentionDegradedSchema } from './schemas/attention-degraded';
 import { holdSchema } from './schemas/hold';
+import { itemPrioritySchema } from './schemas/item-priority';
 import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { operatorPause } from './schemas/operator-pause';
@@ -81,6 +83,8 @@ export type ItemWaitsOn = z.infer<typeof itemWaitsOnSchema>;
 export const itemListEntrySchema = z
   .object({
     item: workflowItemSchema,
+    /** Its own or through the items it is `part_of`; null when it has none. */
+    priority: itemPrioritySchema.nullable(),
     standing: itemStandingSchema,
     /**
      * The run `standing.runId` names: its live step, else its last. The stage it is at is
@@ -219,7 +223,7 @@ export function itemWaitsOn(
 }
 
 export interface ItemListSource extends ItemReadSource {
-  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems'>;
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems' | 'listItemPriorities'>;
 }
 
 /** Every item of the project, run or not, standing in one of `states`, unpaged. */
@@ -233,13 +237,16 @@ export async function readItemList(
     source.store.listProjectItems({ projectKey, ...page })
   );
   const { kept, totals } = await placeItems(source, candidates, { states }, install);
-  const pullRequests = await source.store.listItemPullRequests(
-    kept.map(place => place.facts.item.id)
-  );
+  const itemIds = kept.map(place => place.facts.item.id);
+  const [pullRequests, priorities] = await Promise.all([
+    source.store.listItemPullRequests(itemIds),
+    source.store.listItemPriorities(itemIds),
+  ]);
   return {
     states: [...states],
     items: kept.map(place => ({
       item: place.facts.item,
+      priority: priorities.get(place.facts.item.id) ?? null,
       standing: place.standing,
       run: place.run === undefined ? null : runFields(place.run),
       pullRequest: pullRequests.get(place.facts.item.id) ?? null,

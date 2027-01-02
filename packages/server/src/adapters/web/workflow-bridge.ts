@@ -41,7 +41,6 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
       return JSON.stringify({
         type: 'workflow_status',
         runId: event.runId,
-        workflowName: '',
         status: 'running',
         timestamp: Date.now(),
       } satisfies WorkflowStatusSsePayload);
@@ -93,7 +92,6 @@ export function mapWorkflowEvent(event: WorkflowEmitterEvent): string | null {
       return JSON.stringify({
         type: 'workflow_status',
         runId: event.runId,
-        workflowName: '',
         status: 'cancelled',
         timestamp: Date.now(),
       } satisfies WorkflowStatusSsePayload);
@@ -127,7 +125,6 @@ function mapWorkflowStatusEvent(
   return JSON.stringify({
     type: 'workflow_status',
     runId: event.runId,
-    workflowName: event.workflowName,
     status:
       event.type === 'workflow_started'
         ? 'running'
@@ -214,13 +211,10 @@ function loopIterationFrame(
   return JSON.stringify(payload);
 }
 
-/** Read the first present string field from a parsed event `data` object. */
-function dataStr(data: Record<string, unknown>, ...keys: string[]): string | undefined {
-  for (const k of keys) {
-    const v = data[k];
-    if (typeof v === 'string') return v;
-  }
-  return undefined;
+/** A string field of a parsed event `data` object, or undefined. */
+function dataStr(data: Record<string, unknown>, key: string): string | undefined {
+  const value = data[key];
+  return typeof value === 'string' ? value : undefined;
 }
 
 function dataSkipReason(data: Record<string, unknown>): NodeSkipReason | undefined {
@@ -275,7 +269,6 @@ function rowNodeStatus(eventType: string): RowNodeStatus | undefined {
 interface WorkflowStatusSsePayload {
   type: 'workflow_status';
   runId: string;
-  workflowName: string;
   status: RowWorkflowStatus;
   error?: string;
   timestamp: number;
@@ -335,7 +328,6 @@ function mapWorkflowStatusRow(
   const payload: WorkflowStatusSsePayload = {
     type: 'workflow_status',
     runId,
-    workflowName: dataStr(data, 'workflow_name', 'workflowName') ?? '',
     status: workflowStatus,
     error: row.event_type === TERMINAL_RUN_EVENT_TYPE.failed ? dataStr(data, 'error') : undefined,
     timestamp,

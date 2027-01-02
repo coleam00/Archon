@@ -157,9 +157,9 @@ export const HOME_ENTRIES = {
   },
   artifacts: {
     holds:
-      'files uploaded in the console, until the reply ends; a run started from the message keeps its own copies',
+      'files sent with a console or Slack message, until the reply ends; a run started from it keeps its own copies',
     backup: 'skip',
-    reason: 'web UI uploads, ephemeral',
+    reason: 'files sent with a chat message, ephemeral',
   },
   'server.json': {
     holds: 'where the running server listens',

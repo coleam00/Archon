@@ -25,6 +25,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
+import { projectFlag } from '@archon/workflows/schemas/registered-project';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { withdrawCommand } from '@archon/workflows/start-commands';
 import { z } from 'zod';
@@ -258,13 +259,17 @@ export function unknownItemRefusal(
   project: ProjectRef,
   key: string
 ): z.infer<typeof unknownItemRefusalSchema> {
+  const { itemList, runList } = operatorDeclarations;
+  const inProject = projectFlag({ item: { projectKey: project.key }, project });
+  const spell = ({ cli }: typeof itemList | typeof runList): string =>
+    `\`archon ${cli.command.join(' ')} ${inProject}\``;
   return {
     code: 'unknown_item',
     message:
       `No item '${key}' in project ${project.name}. Check the item key and the project: ` +
-      `${operatorDeclarations.itemList.name} lists the project's items in flight, and ` +
-      `${operatorDeclarations.runList.name} its runs with the item each is on ` +
-      '(on the CLI: `archon workflow items` and `archon workflow runs`).',
+      `${itemList.name} lists the project's items in flight, and ` +
+      `${runList.name} its runs with the item each is on ` +
+      `(on the CLI: ${spell(itemList)} and ${spell(runList)}).`,
   };
 }
 

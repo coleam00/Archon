@@ -499,9 +499,6 @@ const NO_GIT_COMMANDS = [
   'isolation',
 ];
 
-/** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs'];
-
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
  * `--chat-project-id` names the project, so either needs no directory and skips the gate.
@@ -524,16 +521,15 @@ function requiresGitRepo(
   // refused it on a command that does not read it. `workflow attention` resolves its own
   // scope: `--all`, `--project`, or the working directory's project, which need not be
   // registered or a git repository. `workflow notice` acts on the run its environment
-  // names, wherever the node runs, and so does an `--item-of` read or write or a `result
-  // --project-of` read, which `archon:script` makes from any directory.
+  // names, wherever the node runs, and so does a `result --project-of` read, which
+  // `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
   if (modeOf(positionals, values, operations.declarations)?.kind === 'operation') return false;
   if (command !== 'workflow') return true;
   if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  if (subcommand === 'result' && values['project-of'] !== undefined) return false;
-  return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
+  return !(subcommand === 'result' && values['project-of'] !== undefined);
 }
 
 /** What the project gate settles: the directory a command acts on, and whether it is in no project. */
@@ -688,8 +684,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowLogs(route);
         case 'wait':
           return commandExit('workflow wait', await workflowRoutes.runWorkflowWait(route));
-        case 'runs':
-          return await workflowRoutes.runWorkflowRuns(route);
         case 'attention':
           return commandExit(
             'workflow attention',

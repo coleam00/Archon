@@ -93,6 +93,7 @@ beforeEach(async () => {
     resultFooter: async () => {},
     runEvent: async () => {},
     attentionNotice: async () => ({}),
+    readFile: async () => ({ status: 'unavailable', message: 'no files' }),
     onInbound: handler => {
       inbound = handler;
     },

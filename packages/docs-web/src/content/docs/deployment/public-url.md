@@ -135,7 +135,7 @@ Forward to Archon's port: 3090, or 3000 in Docker. Keep the path as it is, and s
 | `/api/health` | No login |
 | `/api/stream/*` | No buffering. Timeouts above 60 seconds. Same login as the API |
 | `/api/auth/*` | No login of the proxy when Archon's own is used |
-| `/mcp`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server/api/auth`, `/api/auth/oauth2/*` | No login. Archon checks these itself, and a login page in front breaks the client |
+| `/mcp`, `/mcp/*`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server/api/auth`, `/api/auth/.well-known/oauth-authorization-server`, `/api/auth/oauth2/*` | No login. Archon checks these itself, and a login page in front breaks the client |
 | everything else | Your proxy's login, if you use one |
 
 An example for nginx, with Archon's own login:

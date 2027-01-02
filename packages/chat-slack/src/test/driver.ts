@@ -54,6 +54,7 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
         ts: '1',
         user: message.sender.platformUserId,
         text: message.text,
+        files: message.files,
       },
     });
     if (!inboundResult) throw new Error('Slack did not dispatch inbound');
@@ -87,6 +88,7 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
     port: 0,
     async fetch(request) {
       const path = new URL(request.url).pathname;
+      if (path === '/file') return new Response('fixture file');
       try {
         if (!started) throw new Error('fixture not started');
         const raw: unknown = await request.json();
@@ -138,6 +140,13 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
       }
     },
   });
+  slack.files.set('fixture', {
+    name: 'fixture.txt',
+    mimetype: 'text/plain',
+    size: 'fixture file'.length,
+    is_external: false,
+    url_private_download: new URL('/file', server.url).toString(),
+  });
   console.error(JSON.stringify({ fixtureUrl: server.url.toString() }));
   try {
     await actualServeChat(
@@ -157,6 +166,7 @@ export async function serveFixture(plugin: ChatPlugin): Promise<void> {
           started = true;
         },
         send: plugin.send.bind(plugin),
+        readFile: plugin.readFile?.bind(plugin),
         resultFooter: plugin.resultFooter?.bind(plugin),
         onRunEvent: plugin.onRunEvent?.bind(plugin),
         attentionNotice: plugin.attentionNotice?.bind(plugin),

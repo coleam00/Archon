@@ -16,6 +16,7 @@ import { getDatabase, getDatabaseType, pool } from './connection';
 import { underwayOn } from './item-underway';
 import { ensureItemInProject, ITEM_COLUMNS, itemOf, type ItemRow } from './items';
 import type { TransactionQuery } from './resource-slots';
+import { sqlInList } from './sql-in-list';
 
 /**
  * `name(item_id, source_id)`: each item `seed` selects (one `item_id` column), paired with
@@ -110,39 +111,60 @@ export function isQueuedAhead(a: QueuePlace, b: QueuePlace): boolean {
 }
 
 /**
- * The read behind `getItemPriority`, named so a test can explain it: the `prio` pairs of
- * one item. Its sources are the item and the items it is `part_of` through active links, at
- * any depth, that have a priority row: the same pairs walked from the item up rather than
- * from every priority down, so one item's read costs its ancestors, not every priority.
+ * The read behind every priority of named items, exported so a test can explain it: the `prio`
+ * pairs of the items `idList` (the placeholders of an `IN`) names, `for_item_id` with each item
+ * whose own row gives it priority. They are walked from the named items up rather than from
+ * every priority down, so a read costs those items' ancestors, not every priority.
  */
-export function itemPrioritySql(): string {
+export function itemPrioritiesSql(idList: string): string {
   // Without statistics SQLite seeks the from side by `idx_item_links_from_item_id`, which
   // holds ended links too.
   const active = getDatabaseType() === 'sqlite' ? ' INDEXED BY idx_item_links_active' : '';
-  return `WITH RECURSIVE up(item_id) AS (
-       SELECT id FROM remote_agent_items WHERE id = $1
+  return `WITH RECURSIVE up(item_id, source_id) AS (
+       SELECT id, id FROM remote_agent_items WHERE id IN (${idList})
        UNION
-       SELECT l.to_item_id FROM remote_agent_item_links l${active}
-         JOIN up u ON l.from_item_id = u.item_id
+       SELECT u.item_id, l.to_item_id FROM remote_agent_item_links l${active}
+         JOIN up u ON l.from_item_id = u.source_id
         WHERE l.kind = 'part_of' AND l.ended_at IS NULL)
-     SELECT DISTINCT ${ITEM_COLUMNS} FROM up
-       JOIN remote_agent_item_priorities p ON p.item_id = up.item_id
+     SELECT up.item_id AS for_item_id, ${ITEM_COLUMNS} FROM up
+       JOIN remote_agent_item_priorities p ON p.item_id = up.source_id
        JOIN remote_agent_items i ON i.id = p.item_id
       ORDER BY i.key, i.id`;
 }
 
+/** The priority of each of `itemIds` that has one, by item id, in one query. */
+async function readPriorities(
+  query: TransactionQuery,
+  itemIds: readonly string[]
+): Promise<ReadonlyMap<string, ItemPriority>> {
+  const priorities = new Map<string, ItemPriority>();
+  if (itemIds.length === 0) return priorities;
+  const params: unknown[] = [];
+  const { rows } = await query<ItemRow & { for_item_id: string }>(
+    itemPrioritiesSql(sqlInList(params, itemIds)),
+    params
+  );
+  for (const row of rows) {
+    const priority = priorities.get(row.for_item_id) ?? { own: false, inheritedFrom: [] };
+    if (row.id === row.for_item_id) priority.own = true;
+    else priority.inheritedFrom.push(itemOf(row));
+    priorities.set(row.for_item_id, priority);
+  }
+  return priorities;
+}
+
 async function readPriority(query: TransactionQuery, itemId: string): Promise<ItemPriority | null> {
-  const rows = await query<ItemRow>(itemPrioritySql(), [itemId]);
-  if (rows.rows.length === 0) return null;
-  const sources = rows.rows.map(itemOf);
-  return {
-    own: sources.some(source => source.id === itemId),
-    inheritedFrom: sources.filter(source => source.id !== itemId),
-  };
+  return (await readPriorities(query, [itemId])).get(itemId) ?? null;
 }
 
 export function getItemPriority(itemId: string): Promise<ItemPriority | null> {
   return readPriority(pool.query, itemId);
+}
+
+export function listItemPriorities(
+  itemIds: readonly string[]
+): Promise<ReadonlyMap<string, ItemPriority>> {
+  return readPriorities(pool.query, itemIds);
 }
 
 /** Give the item its own priority, inside the caller's transaction; already given is no change. */

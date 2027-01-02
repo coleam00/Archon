@@ -23,6 +23,7 @@ import {
   runOn,
   STAGE_A,
   STAGE_B,
+  PROJECT,
 } from '../test-support/run-ended-fixture';
 import { writeArchonDb } from '../test-support/archon-db';
 
@@ -201,7 +202,17 @@ bindings:
       inputs: { plan: 'planned: p1', issue: 'i1' },
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     // The item's path: the build was started by the plan's end, through the graph's arrow.
     expect(read.runs[1]?.cause).toEqual({
@@ -279,7 +290,17 @@ bindings:
       executor: null,
     };
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.runs.map(run => run.awaitingExecution)).toEqual([null, waiting]);
     // Nothing runs it, so the item needs someone: it stands stopped at that run, and its
@@ -292,9 +313,9 @@ bindings:
         start: { requestId: stranded.id, hostId: HOST },
       }),
     ]);
-    expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-      `archon start execute ${stranded.id} --host ${HOST}`
-    );
+    expect(
+      await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+    ).toContain(`archon start execute ${stranded.id} --host ${HOST}`);
     const listed = JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
       awaitingExecution: unknown[];
     }[];
@@ -339,7 +360,17 @@ bindings:
     // The item read names the binding's own file, its pointer failure and the fix, once: on
     // the stop of the run whose end it was.
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject({
@@ -427,7 +458,17 @@ bindings:
       files: expect.arrayContaining([expect.objectContaining({ file: broken })]),
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(stop);
@@ -472,14 +513,31 @@ bindings:
       files: unread,
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(refused);
     expect(read.runs.find(run => run.id === planRun?.id)).toMatchObject({
       handOffIncomplete: unread,
     });
     // The text prints it under the run, in the Runs section, which ends at its first blank line.
-    const text = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']);
+    const text = await fixture.cli(route.item, [
+      'item',
+      'get',
+      '--project',
+      PROJECT,
+      '--item',
+      'issue-1',
+    ]);
     const runsSection = text.slice(text.indexOf('Runs:\n')).split('\n\n')[0];
     expect(runsSection).toContain(broken);
     expect(runsSection).toContain(`fix the JSON in ${broken} or delete it`);

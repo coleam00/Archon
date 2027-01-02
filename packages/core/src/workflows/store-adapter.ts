@@ -509,6 +509,7 @@ export function createWorkflowStore(): IWorkflowStore {
     recordItemChange: itemChangesDb.recordItemChange,
     recordItemTitle: itemsDb.recordItemTitle,
     getItemPriority: itemPrioritiesDb.getItemPriority,
+    listItemPriorities: itemPrioritiesDb.listItemPriorities,
     setItemPriority: itemPrioritiesDb.setItemPriority,
     withdrawItemPriority: itemPrioritiesDb.withdrawItemPriority,
     listItemLinks: itemLinksDb.listItemLinks,

@@ -37,14 +37,9 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context, MiddlewareHandler } from 'hono';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { getMcpOAuth, isApiGateEnabled } from '../auth';
+import { isMcpPath } from '../auth/mcp-login-free-paths';
 import { MCP_OAUTH_OFF_HINTS, mcpOAuthChallenge } from '../auth/mcp-oauth';
-import {
-  bearerOf,
-  bearerRefusal,
-  isMcpPath,
-  requireWebUser,
-  resolveAuthContext,
-} from './api-request-auth';
+import { bearerOf, bearerRefusal, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { apiError } from './api-route-kit';
 import { RUN_ATTENTION_PATHS } from './api.run-attention';
 

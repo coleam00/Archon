@@ -10,7 +10,14 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { route } from '../test-support/cli-route';
-import { detail, itemRuns, makeFixture, REVIEW, run } from '../test-support/item-results-fixture';
+import {
+  detail,
+  itemRuns,
+  makeFixture,
+  PROJECT,
+  REVIEW,
+  run,
+} from '../test-support/item-results-fixture';
 
 const track = trackTempRoots();
 
@@ -123,9 +130,13 @@ test('each run that ended at a commit shows the size of its own change over the 
 
   // The read takes the recorded sizes and runs no diff.
   const trace = join(root, '..', 'git-trace');
-  const read = await fixture.attempt(route.runs, ['workflow', 'runs', '--item', 'issue-1'], {
-    GIT_TRACE: trace,
-  });
+  const read = await fixture.attempt(
+    route.item,
+    ['item', 'get', '--project', PROJECT, '--item', 'issue-1'],
+    {
+      GIT_TRACE: trace,
+    }
+  );
   expect(read.exitCode).toBe(0);
   expect(existsSync(trace) ? readFileSync(trace, 'utf8') : '').not.toContain('git diff');
   const lines = read.stdout.split('\n');

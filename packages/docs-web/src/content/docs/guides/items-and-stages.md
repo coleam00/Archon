@@ -35,25 +35,25 @@ An item is a key in a project, such as `issue-42`. Archon gives the key no meani
 archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --input issue=42
 ```
 
-Every run a rule starts from there stays on that item. Only one run of a workflow works on an item at a time.
+Every run a rule starts from there stays on that item. Only one run of a workflow works on an item at once.
 
 ```bash
-archon item list --project my-app       # where each open item stands
-archon workflow runs --item issue-42    # one item: runs, questions, answers, what it waits for
+archon item list --project my-app                    # where each open item stands
+archon item get --project my-app --item issue-42     # one item: runs, questions, answers, what it waits for
 ```
 
 | State | Meaning |
 |---|---|
 | `running`, `queued` | A run is at work, or a start waits for its slot |
 | `waiting` | It waits for an answer, an event, or an item it depends on |
-| `failed` | Attention still lists a failure of one of its runs |
+| `failed` | Attention lists a failed run of it |
 | `stopped` | Nothing moves it. Someone must decide what is next |
 | `done` | Its change merged, an outcome finished it, or all its parts are done |
 | `resting` | An operator ended it or abandoned its failure, or its work goes on in parts |
 
-`archon workflow items` lists the items of the last 30 days with all that happened. `item list` leaves out `done` and `resting` unless `--state` names them.
+`archon workflow items` lists the items of the last 30 days with all that happened. `item list` leaves out `done` and `resting` unless you pass `--state`, and shows priority, the item's own or its work order's.
 
-These reads and `archon workflow runs` name the item's pull request: address, number, and whether Archon recorded its merge. They show what Archon recorded and never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
+These reads and `archon workflow runs` name the item's pull request: address, number, and whether Archon recorded its merge. They never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
 
 ## A stage ends with an outcome
 
@@ -267,7 +267,7 @@ A rule with `wake` starts the next stage when that happens:
 - On a busy branch, add `since_commit`, the full id of the red commit: green at it or a newer one then counts.
 - Several waits are alternatives: the first one met closes the others.
 - Past `within_minutes` nothing starts. Attention shows `overdue_wait`, and the event can still arrive.
-- When a wait cannot end, such as when the required checks cannot be read, attention and `archon workflow runs --item <item>` show the reason until a read succeeds.
+- When a wait cannot end, such as when the required checks cannot be read, attention and `archon item get` show the reason until a read succeeds.
 - Someone has to read GitHub: the [source must poll](/guides/event-sources/#which-events-need-a-webhook).
 
 ## Read what earlier stages returned

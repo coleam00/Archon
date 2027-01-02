@@ -620,12 +620,9 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     }
   });
 
-  it.each([
-    ['claude', 1],
-    ['pi', 4],
-  ] as const)(
+  it.each(['claude', 'pi'] as const)(
     '%s rejects a schema-echo and fails instead of completing the producer',
-    async (provider, attempts) => {
+    async provider => {
       const echo = {
         type: 'object',
         properties: { verdict: { type: 'string', enum: ['review', 'skip'] } },
@@ -671,7 +668,7 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
         })
       );
 
-      expect(mockSendQueryDag).toHaveBeenCalledTimes(attempts);
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(4);
       const events = persistedEvents(store);
       expect(events.filter(event => event.event_type === 'node_completed')).toHaveLength(0);
       const failed = events.find(
@@ -1114,6 +1111,111 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     // A fresh node stays fresh: the correction's resume is Archon's, not the node's.
     expect(completed?.data?.binding).toMatchObject({ sessionOrigin: 'fresh' });
     expect(completed?.data?.tokens).toMatchObject({ input: 120, output: 15 });
+  });
+
+  // Issue 8817: an answer that fits its schema can still break a rule only Archon checks.
+  const askWith = (...ids: string[]) => ({
+    asks: [
+      {
+        question: 'Which format?',
+        context: 'Nothing settles it.',
+        options: ids.map(id => ({ id, does: 'd', cost: 'c' })),
+        recommendation: { option: 'csv', why: 'w' },
+        artifacts: [],
+      },
+    ],
+  });
+  const metricOf = (value: unknown) => ({
+    metrics: [{ name: 'merged', kind: 'count', value, unit: 'prs', subject: null }],
+  });
+
+  /** One Claude node whose passes give `answers` in turn, the last one again when they run out. */
+  async function runClaudeDecider(
+    field: 'asks' | 'metrics',
+    answers: { payload: unknown; cost?: number }[],
+    maxBudgetUsd?: number
+  ) {
+    let pass = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      const answer = answers[Math.min(pass++, answers.length - 1)]!;
+      yield {
+        type: 'result',
+        sessionId: 'claude-session',
+        structuredOutput: answer.payload,
+        tokens: { input: 100, output: 10 },
+        ...(answer.cost !== undefined ? { cost: answer.cost } : {}),
+      };
+      yield { type: 'settled' };
+    });
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun(),
+        workflow: {
+          name: 'claude-rule-miss',
+          returns: 'decide',
+          ...(field === 'asks' ? { result: { asks: 'asks' } } : {}),
+          nodes: [
+            {
+              id: 'decide',
+              kind: 'agent',
+              source: { kind: 'inline', prompt: 'decide the format' },
+              output_format: { type: 'object', properties: { [field]: { type: 'array' } } },
+              retry: { max_attempts: 1, on_error: 'transient' },
+              ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
+            },
+          ],
+        },
+      })
+    );
+    const ended = persistedEvents(store).find(
+      row => row.event_type === 'node_completed' || row.event_type === 'node_failed'
+    );
+    return { ended, calls: mockSendQueryDag.mock.calls };
+  }
+
+  it.each([
+    ['asks', askWith('csv', 'json', 'other'), askWith('csv', 'json')],
+    ['metrics', metricOf('three'), metricOf(3)],
+  ] as const)(
+    'claude corrects a broken %s rule in the same session',
+    async (field, broken, corrected) => {
+      const { ended, calls } = await runClaudeDecider(field, [
+        { payload: broken, cost: 0.4 },
+        { payload: corrected, cost: 0.1 },
+      ]);
+
+      expect(calls).toHaveLength(2);
+      const [prompt, , session, options] = calls[1]!;
+      expect(prompt).toContain(`/${field}`);
+      expect(prompt).not.toContain('decide the format');
+      expect(session).toBe('claude-session');
+      expect(options?.forkSession).toBe(false);
+      expect(ended?.event_type).toBe('node_completed');
+      expect(JSON.parse(String(ended?.data?.node_output))).toEqual(corrected);
+      expect(ended?.data?.cost_usd).toBeCloseTo(0.5);
+      expect(ended?.data?.tokens).toMatchObject({ input: 200, output: 20 });
+    }
+  );
+
+  it('a correction gets only what is left of maxBudgetUsd, and none starts on an unknown cost', async () => {
+    const broken = askWith('csv', 'json', 'other');
+    const known = await runClaudeDecider(
+      'asks',
+      [
+        { payload: broken, cost: 0.4 },
+        { payload: broken, cost: 0.6 },
+      ],
+      1
+    );
+    expect(known.calls.map(call => call[3]?.maxBudgetUsd)).toEqual([1, 0.6]);
+
+    mockSendQueryDag.mockClear();
+    const unknown = await runClaudeDecider('asks', [{ payload: broken }], 1);
+    expect(unknown.calls).toHaveLength(1);
+    expect(unknown.ended?.data?.error).toContain('/asks');
   });
 
   it('best-effort provider: idle-timeout on an output_format node does NOT reask', async () => {

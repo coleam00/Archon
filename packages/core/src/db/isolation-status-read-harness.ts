@@ -438,7 +438,7 @@ export function isolationStatusReadTests(
     const held = await cleanupLock(env);
     expect(held).toMatchObject({ kind: 'locked', blocker: { reason: 'pending_handoff' } });
     expect(held.kind === 'locked' && held.blocker.display).toContain(
-      `archon workflow runs --item ${asking.itemKey}`
+      `archon item get --run ${asking.id}`
     );
     // Only the recorded worktree is held, not every environment of the codebase.
     expect(await holderOf(other.id)).toBeNull();
