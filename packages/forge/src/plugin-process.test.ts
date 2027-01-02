@@ -11,6 +11,15 @@ const candidate = (mode: string) => ({
   args: [fixture, '--mode', mode],
 });
 
+/**
+ * An unreaped Linux zombie already reads as exited. On Windows a process that is ending still
+ * answers to its PID for a moment, so wait up to 3 s; one the stop missed never exits at all.
+ */
+async function expectExited(pid: number): Promise<void> {
+  for (let attempt = 0; attempt < 120 && !processHasExited(pid); attempt++) await Bun.sleep(25);
+  expect(processHasExited(pid)).toBe(true);
+}
+
 describe('forge plugin process', () => {
   test('captures Unicode JSON and exposes only the selected credential', async () => {
     const result = await runPluginProcess(candidate('structured-error'), ['op', 'resolve'], {
@@ -96,7 +105,7 @@ describe('forge plugin process', () => {
       env: process.env,
     });
     expect(result).toMatchObject({ exitCode: 3, timedOut: false, outputExceeded: false });
-    expect(processHasExited(Number(result.stdout))).toBe(true);
+    await expectExited(Number(result.stdout));
   });
 
   test('terminates descendants on timeout', async () => {
@@ -112,14 +121,7 @@ describe('forge plugin process', () => {
         { env: process.env, timeoutMs: process.platform === 'win32' ? 1000 : 300 }
       );
       expect(result.timedOut).toBe(true);
-      const pid = Number(await readFile(pidFile, 'utf8'));
-      // An unreaped Linux zombie already reads as exited. Windows TerminateProcess returns
-      // before the process is gone, so wait up to 3 s for the exit; a descendant the kill
-      // missed never exits at all.
-      for (let attempt = 0; attempt < 120 && !processHasExited(pid); attempt++) {
-        await Bun.sleep(25);
-      }
-      expect(processHasExited(pid)).toBe(true);
+      await expectExited(Number(await readFile(pidFile, 'utf8')));
     } finally {
       await removeTempTree(directory);
     }

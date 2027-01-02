@@ -256,7 +256,8 @@ describe.skipIf(process.platform !== 'win32')('a Windows tree held in a job', ()
       expect(await tree.members()).toEqual([{ pid: grandchild }]);
       expect(await tree.stop()).toBe(true);
       expect(await tree.members()).toEqual([]);
-      expect(processHasExited(grandchild)).toBe(true);
+      // A process that is ending still answers to its PID for a moment.
+      await until('the grandchild to end', () => processHasExited(grandchild));
     } finally {
       killIfAlive(grandchild);
       tree.release();

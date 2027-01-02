@@ -183,7 +183,7 @@ test(
     await until(async () => (await pids()).length === 2);
     const ids = (await pids()).map(value => Number(value.replace('child:', '')));
     await supervisor.stop();
-    expect(ids.every(processHasExited)).toBe(true);
+    await until(() => ids.every(processHasExited));
   },
   testTimeout(15_000)
 );

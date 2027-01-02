@@ -234,6 +234,10 @@ test(
       // On Windows a detached child is still in the host's job.
       const ended = process.platform === 'win32';
       expect(running).toEqual(ended ? [] : [detached]);
+      // What was ended can, on Windows, still answer to its PID for a moment.
+      const ending = ended ? pids : [inGroup];
+      const deadline = Date.now() + 5000;
+      while (!ending.every(processHasExited) && Date.now() < deadline) await Bun.sleep(25);
       expect(processHasExited(inGroup)).toBe(true);
       expect(processHasExited(detached)).toBe(ended);
       for (const pid of running) process.kill(pid, 'SIGKILL');
