@@ -453,7 +453,10 @@ export interface QueuedStart {
   launch: PreparedWorkflowLaunch;
   /** The item the start names; null for a start on no item. */
   itemId: string | null;
-  /** Its rank in the queue, as its store read it (`queueRankNumber`): lower goes first. */
+  /**
+   * Its rank in the queue, as its store read it, lower first: its item's position in the priority
+   * list, or `queueRankNumber`'s.
+   */
   rank: number;
 }
 

@@ -7,7 +7,6 @@ import { execFileAsync } from '@archon/git';
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { dryRunResultSchema } from '@archon/workflows/dry-run';
-import { readArchonDb } from '../test-support/archon-db';
 import { captureCli } from '../test-support/command';
 
 const track = trackTempRoots();
@@ -85,11 +84,8 @@ test('code in a dry run or a fixture cannot change the install, and can read it'
     expect(run.status, run.output).toBe(0);
     return JSON.parse(run.stdout);
   };
-  // No command lists the items with priority.
-  const priorities = () =>
-    readArchonDb(home, db => db.query('SELECT * FROM remote_agent_item_priorities').all());
   const install = async () => ({
-    priorities: priorities(),
+    priorities: await json('item', 'priority-list'),
     projects: await json('project', 'list'),
     holds: await json('hold', 'list'),
     items: await json('item', 'list', '--project', 'p', '--state', 'resting'),

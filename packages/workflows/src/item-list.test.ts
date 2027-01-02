@@ -53,6 +53,7 @@ function placed(
       held: [],
       preparing: [],
       holds: [],
+      ended: null,
       degraded: [],
       ...facts,
     },

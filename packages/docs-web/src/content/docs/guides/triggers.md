@@ -248,7 +248,7 @@ archon trigger fire --rule review-kit/review-by-hand --project acme/widgets --in
 - The rule must be [registered](#register-a-packs-rules). A timer counts only while it is installed, so add `--schedule`. Where Archon cannot install timers, as in most containers, fire the timer's file by hand with `--binding`, or let [your own scheduler](#what-a-timer-needs) run it.
 - No match, or more than one, is refused with the files that were found. A rule for several outcomes or options has a file for each: fire the one you mean with `--binding`.
 - A rule that starts from an event cannot be fired.
-- `priority: true`, or `--priority`, puts the item of the start ahead of others. Without an item it is refused.
+- `priority: true`, or `--priority`, puts the item of the start ahead of those without, at the end of the [priority list](/reference/capacity/#which-start-goes-next). Without an item it is refused.
 
 Fire a rule file that you [wrote yourself](#write-a-rule) by path, with `--binding <file>` or `trigger.fire('<file>')`.
 

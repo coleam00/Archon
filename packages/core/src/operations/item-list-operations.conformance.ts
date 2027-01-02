@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
-import type { ItemList } from '@archon/workflows/item-list';
+import type { ItemList, PriorityList } from '@archon/workflows/item-list';
 import type { ConformanceHost } from './operation.conformance';
 
 export function itemListConformance(host: ConformanceHost): void {
@@ -175,6 +175,46 @@ export function itemListConformance(host: ConformanceHost): void {
       } finally {
         await host.call('holdWithdraw', { project: 'conformance' });
       }
+    });
+
+    test('the priority list is read in its order, without finished items, and an item goes before another', async () => {
+      const keys = ['ranked-first', 'ranked-second', 'ranked-ended'];
+      const set = (item: string, more: Record<string, unknown> = {}) =>
+        host.call('itemPrioritySet', { project: 'conformance', item, ...more });
+      // The install holds other suites' items too, so a case reads its own keys.
+      const read = async () => {
+        const outcome = await host.call('itemPriorityList', {});
+        if (!outcome.ok) throw new Error(outcome.refusal.message);
+        return (outcome.result as PriorityList).items.filter(({ item }) => keys.includes(item.key));
+      };
+      const order = async () => (await read()).map(({ item }) => item.key);
+      for (const key of keys) expect((await set(key)).ok).toBe(true);
+      expect(await order()).toEqual(keys);
+      const ended = await host.call('itemEnd', {
+        project: 'conformance',
+        item: 'ranked-ended',
+        reason: 'Nothing more.',
+      });
+      expect(ended.ok).toBe(true);
+      const before = { before: 'ranked-first', beforeProject: 'conformance' };
+      expect((await set('ranked-second', before)).ok).toBe(true);
+      expect(await order()).toEqual(['ranked-second', 'ranked-first']);
+      expect((await read())[0]).toEqual({
+        item: expect.objectContaining({ key: 'ranked-second' }),
+        project: { id: host.codebaseId, name: 'conformance' },
+        standing: { runId: null, state: 'resting', pack: null },
+      });
+
+      const refusals = [
+        ['ranked-first', { before: 'ranked-nobody' }, 'unknown_item'],
+        ['ranked-first', { before: 'ranked-first' }, 'shares_place'],
+        ['ranked-first', { beforeProject: 'conformance' }, 'input_invalid'],
+      ] as const;
+      for (const [key, more, code] of refusals)
+        expect(await set(key, more)).toEqual({
+          ok: false,
+          refusal: expect.objectContaining({ code }),
+        });
     });
 
     test('an unknown project and a state no item stands in are refused', async () => {

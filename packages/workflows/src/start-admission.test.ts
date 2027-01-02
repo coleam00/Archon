@@ -5,7 +5,7 @@ import { observesItemMetadata } from './schemas/item-role';
 import { heldCheckouts, type ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
-import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
+import { queueRankNumber } from './schemas/resource-slot';
 import {
   decideBindingStart,
   decideStart,
@@ -160,31 +160,35 @@ test('the run limit holds a start only for one of its own rank or ahead of it', 
     heldItems: new Map(),
     usageLimits: NO_USAGE_LIMITS,
   };
-  const heldFor = (rank: QueueRank, ahead: QueueRank[]) => {
+  const heldFor = (rank: number, ahead: number[]) => {
     const held = decideStart({
       resource: {
         slot,
         launch: launch('start', { kind: 'in-place' }),
         hostId: 'host',
         itemId: null,
-        rank: queueRankNumber(rank),
+        rank,
       },
       runLimit: {
         limit: 2,
         trees: ['tree'],
-        ahead: ahead.map(other => ({ id: other, rank: queueRankNumber(other) })),
+        ahead: ahead.map(other => ({ id: String(other), rank: other })),
       },
     });
     return held?.holds === 'run-limit' ? held.blocker : held;
   };
 
-  expect(heldFor('priority', ['underway', 'new'])).toBeNull();
-  expect(heldFor('underway', ['new'])).toBeNull();
+  const underway = queueRankNumber('underway');
+  const fresh = queueRankNumber('new');
+  const behind = (rank: number) => ({ kind: 'request' as const, id: String(rank) });
+  // Below `underway`, a rank is a position in the priority list.
+  expect(heldFor(2, [3, underway, fresh])).toBeNull();
+  expect(heldFor(2, [1, 3])).toEqual(behind(1));
+  expect(heldFor(underway, [fresh])).toBeNull();
   // Within one rank, queue order holds: the older start goes first.
-  for (const rank of ['priority', 'underway', 'new'] as const)
-    expect(heldFor(rank, [rank])).toEqual({ kind: 'request', id: rank });
-  expect(heldFor('underway', ['priority', 'new'])).toEqual({ kind: 'request', id: 'priority' });
-  expect(heldFor('new', ['underway'])).toEqual({ kind: 'request', id: 'underway' });
+  for (const rank of [1, underway, fresh]) expect(heldFor(rank, [rank])).toEqual(behind(rank));
+  expect(heldFor(underway, [1, fresh])).toEqual(behind(1));
+  expect(heldFor(fresh, [underway])).toEqual(behind(underway));
 });
 
 test('a waiting run is kept out by an earlier one only when that leaves it no room', () => {
@@ -218,10 +222,10 @@ test('the items limit holds only a start that would begin one item more', () => 
     usageLimits: NO_USAGE_LIMITS,
     itemsInWork: { limit: 1, items: inWork },
   };
-  const begin = (itemId: string | null, rank: QueueRank = 'new', metadata = {}) => {
+  const begin = (itemId: string | null, rank = queueRankNumber('new'), metadata = {}) => {
     const start = launch('start', { kind: 'worktree' });
     Object.assign(start.run.metadata, metadata);
-    const resource = { slot, launch: start, hostId: 'host', itemId, rank: queueRankNumber(rank) };
+    const resource = { slot, launch: start, hostId: 'host', itemId, rank };
     return decideStart({ resource });
   };
   const held = begin('other');
@@ -232,11 +236,11 @@ test('the items limit holds only a start that would begin one item more', () => 
   });
   expect(storedBlocker(held)).toEqual({ kind: 'run', id: 'counted-run' });
 
-  expect(begin('other', 'priority')).toBeNull();
-  expect(begin('other', 'underway')).toBeNull();
+  expect(begin('other', 1)).toBeNull();
+  expect(begin('other', queueRankNumber('underway'))).toBeNull();
   expect(begin('counted')).toBeNull();
   expect(begin(null)).toBeNull();
-  expect(begin('other', 'new', observesItemMetadata({ observes: true }))).toBeNull();
+  expect(begin('other', undefined, observesItemMetadata({ observes: true }))).toBeNull();
 
   // Held at the head of the queue, it keeps back neither a later start nor a failed run's resume.
   slot.queue = [

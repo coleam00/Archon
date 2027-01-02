@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { ItemPriorityRefusedError, type IWorkflowStore } from '@archon/workflows/store';
 import {
   CONFORMANCE_CODEBASE_ID,
   CONFORMANCE_CONVERSATION_ID,
@@ -331,6 +331,93 @@ export function describeItemPriorityConformance(makeHarness: () => Promise<Harne
       await finish(running);
       expect((await fire('third')).status).toBe('queued');
       expect((await fire('older')).status).toBe('admitted');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the queue follows the list of items with priority, which an item joins at the end or before another', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store, db } = harness;
+      const { launch } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      const fire = (item: string) =>
+        fireOn(store, launch, { resource: 'build', capacity: 1, item });
+      const set = (key: string, before?: string) =>
+        store.setItemPriority({
+          projectKey,
+          key,
+          ...(before === undefined ? {} : { before: { projectKey, key: before } }),
+        });
+      const listed = async () => (await store.listPriorityItems()).map(item => item.key);
+
+      await partOf(store, 'member', 'order');
+      let running = (await fire('holder')).id;
+      const queued = new Map<string, string>();
+      for (const item of ['plain', 'legacy', 'member', 'oldest', 'newest'])
+        queued.set(item, (await fire(item)).id);
+      // An older binary on the same database writes a row without a place.
+      await db.query('INSERT INTO remote_agent_item_priorities (item_id) VALUES ($1)', [
+        await itemId(store, 'legacy'),
+      ]);
+      for (const key of ['oldest', 'order', 'newest']) await set(key);
+      expect(await listed()).toEqual(['legacy', 'oldest', 'order', 'newest']);
+      await db.query('UPDATE remote_agent_item_priorities SET place = NULL WHERE item_id = $1', [
+        await itemId(store, 'legacy'),
+      ]);
+      expect(await listed()).toEqual(['oldest', 'order', 'newest', 'legacy']);
+      // Given again without a place, it stays where it is.
+      await set('newest', 'oldest');
+      await set('newest');
+      // A member named as the one to go before stands where its order does.
+      await set('late', 'member');
+      await set('last');
+      expect(await listed()).toEqual(['newest', 'oldest', 'late', 'order', 'legacy', 'last']);
+
+      const refused = async (key: string, before: string) =>
+        set(key, before).then(
+          () => 'set',
+          (error: unknown) => (error instanceof ItemPriorityRefusedError ? error.code : error)
+        );
+      expect(await refused('unwritten', 'nobody')).toBe('unknown_item');
+      expect(await refused('unwritten', 'plain')).toBe('no_priority');
+      expect(await refused('order', 'member')).toBe('shares_place');
+      expect(await refused('order', 'order')).toBe('shares_place');
+      expect(await store.getItemRuns(projectKey, 'unwritten')).toBeNull();
+      expect(await listed()).toEqual(['newest', 'oldest', 'late', 'order', 'legacy', 'last']);
+
+      // The slot list, what is ahead, a new start's place and the drain all follow it.
+      const order = ['newest', 'oldest', 'member', 'legacy', 'plain'];
+      const ids = order.map(item => queued.get(item) ?? item);
+      const [slot] = await store.listResourceSlots({ resources: ['build'] });
+      expect(slot?.queued.map(start => start.requestId)).toEqual(ids);
+      for (const [place, item] of order.entries())
+        expect((await store.listQueuedItemStarts(await itemId(store, item)))[0]?.ahead).toBe(place);
+      const end = (id: string) =>
+        db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [id]);
+      const drain = async () =>
+        (await store.drainResourceStarts({ resource: 'build', hostId: 'host' })).map(
+          row => row.requestId
+        );
+      for (const id of ids.slice(0, 2)) {
+        await end(running);
+        expect(await drain()).toEqual([id]);
+        running = id;
+      }
+      // The slot is free: `last` waits behind the queued member, `late` passes it.
+      await end(running);
+      const last = await fire('last');
+      const late = await fire('late');
+      expect([last.status, late.status]).toEqual(['queued', 'admitted']);
+      running = late.id;
+      for (const id of [...ids.slice(2, 4), last.id, ...ids.slice(4)]) {
+        await end(running);
+        expect(await drain()).toEqual([id]);
+        running = id;
+      }
     } finally {
       await harness.close();
     }

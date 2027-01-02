@@ -158,7 +158,13 @@ A run that pauses at a question, a time or an event gives its slot back and keep
 
 `overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that nothing holds but a provider's usage limit or the [items limit](/reference/capacity/#limit-the-items-in-work) is kept under both.
 
-Queued starts on an item with priority go first, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To give an item priority: `archon item priority-set --project <project> --item <key>`.
+Queued starts on an item with priority go first, in the order of the priority list, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. 
+
+```bash
+archon item priority-set --project my-app --item issue-42                     # at the end of the list
+archon item priority-set --project my-app --item issue-41 --before issue-42   # in front of issue-42
+archon item priority-list                                                     # read the order
+```
 
 To limit all runs of the install, see [capacity](/reference/capacity/).
 
@@ -193,8 +199,17 @@ archon hold set --project my-app --item issue-42 --until-pull-request https://gi
 
 The first ends by itself when `issue-41` has landed: its merge is recorded, or every part of a work order has landed. The second ends when the pull request has merged, in any repository and whoever merges it. A [waker](#who-starts-the-work) looks about once a minute and starts what the hold kept.
 
+When work that is underway needs another item first, put that item in front and hold the work until it has landed:
+
+```bash
+archon item priority-set --project my-app --item issue-41 --before issue-42
+archon hold set --project my-app --item issue-42 --until-item issue-41
+```
+
+`--before` needs `issue-42` to have priority; leave it out when it has none. The first command also makes `issue-41` known to Archon, which the hold needs.
+
 - A stage can set it in a `bash:` node and end. Its next start waits, then goes on in the same checkout.
-- Archon must know the awaited item. If it does not, record a title first: `archon item title-set`.
+- Archon must know the awaited item. If it does not, record something on it first, such as a title: `archon item title-set`.
 - The hold stays when the awaited item or pull request closes without a merge, when Archon cannot read the pull request, or when items wait on each other. Attention then shows `unmet_hold` with the cause and what to do about it.
 - Withdrawing the hold starts the held work. If its URL is wrong, set a hold on the right one first.
 - The log of the server and of `archon workflow wake` says when a pull request cannot be read. An installed wake job keeps no log: use `archon hold list`.

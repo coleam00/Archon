@@ -6,7 +6,7 @@ import { drainableStarts } from './host-start-decision';
 import { decideStart, storedBlocker, type ResumeFacts } from './start-admission';
 import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 import { itemHoldKey } from './item-hold';
-import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
+import { queueRankNumber } from './schemas/resource-slot';
 
 const NEW = queueRankNumber('new');
 
@@ -35,11 +35,8 @@ const newStartBlocker = (
   launch: PreparedWorkflowLaunch,
   hostId: string,
   itemId: string | null,
-  rank: QueueRank = 'new'
-) =>
-  storedBlocker(
-    decideStart({ resource: { slot, launch, hostId, itemId, rank: queueRankNumber(rank) } })
-  );
+  rank = NEW
+) => storedBlocker(decideStart({ resource: { slot, launch, hostId, itemId, rank } }));
 /** The blocker a failed or paused run's resume is refused for (`decideStart` on its slot). */
 const resumeBlocker = (slot: ResourceSlotOccupancy, run: ResumeFacts['run']) =>
   storedBlocker(decideStart({ resume: { slot, run } }));
@@ -173,14 +170,14 @@ test('a free slot goes to a new start before an older start of another host, nev
 });
 
 test('a new start passes the queued starts of its host behind its rank, never one of its own rank or a held slot', () => {
-  const queued = (rank: QueueRank) => ({
-    id: rank,
+  const queued = (rank: number) => ({
+    id: String(rank),
     hostId: 'host',
     launch: launch(false),
     itemId: null,
-    rank: queueRankNumber(rank),
+    rank,
   });
-  const behind = (rank: QueueRank, queue: QueueRank[], holders: { id: string }[] = []) =>
+  const behind = (rank: number, queue: number[], holders: { id: string }[] = []) =>
     newStartBlocker(
       { ...slot(), capacity: 1, holders, queue: queue.map(queued) },
       launch(false),
@@ -188,13 +185,16 @@ test('a new start passes the queued starts of its host behind its rank, never on
       null,
       rank
     );
-  expect(behind('priority', ['underway', 'new'])).toBeNull();
-  expect(behind('underway', ['new'])).toBeNull();
-  for (const rank of ['priority', 'underway', 'new'] as const)
-    expect(behind(rank, [rank])).toEqual({ kind: 'request', id: rank });
-  expect(behind('underway', ['priority', 'new'])).toEqual({ kind: 'request', id: 'priority' });
-  expect(behind('new', ['underway'])).toEqual({ kind: 'request', id: 'underway' });
-  expect(behind('priority', ['new'], [{ id: 'holder' }])).toEqual({ kind: 'run', id: 'holder' });
+  const underway = queueRankNumber('underway');
+  const request = (rank: number) => ({ kind: 'request' as const, id: String(rank) });
+  // Below `underway`, a rank is a position in the priority list.
+  expect(behind(2, [3, underway, NEW])).toBeNull();
+  expect(behind(2, [1, 3])).toEqual(request(1));
+  expect(behind(underway, [NEW])).toBeNull();
+  for (const rank of [1, underway, NEW]) expect(behind(rank, [rank])).toEqual(request(rank));
+  expect(behind(underway, [1, NEW])).toEqual(request(1));
+  expect(behind(NEW, [underway])).toEqual(request(underway));
+  expect(behind(1, [NEW], [{ id: 'holder' }])).toEqual({ kind: 'run', id: 'holder' });
 });
 
 test('failed resume ignores foreign-blocked promises but yields to runnable read-only ones', () => {

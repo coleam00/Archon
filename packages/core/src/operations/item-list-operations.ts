@@ -6,8 +6,18 @@
  * `state` it keeps the items not settled (`UNSETTLED_STANDING_STATES`): in flight, or waiting
  * on a decision. `archon workflow items` stays the windowed history read: the items with a run
  * started in a window, each whole.
+ *
+ * The priority list (`archon item priority-list`) reads the items of every project that have their
+ * own priority, in the order their starts go, without the finished ones (`readPriorityList`).
  */
-import { itemListSchema, readItemList, type ItemListSource } from '@archon/workflows/item-list';
+import {
+  itemListSchema,
+  priorityListSchema,
+  readItemList,
+  readPriorityList,
+  type ItemListSource,
+  type PriorityListSource,
+} from '@archon/workflows/item-list';
 import { ITEM_STANDING_STATES, UNSETTLED_STANDING_STATES } from '@archon/workflows/item-standing';
 import { z } from 'zod';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
@@ -54,5 +64,16 @@ const itemList = operationOver<{
   },
 });
 
-/** The item list operation; an entry on the operator table. */
-export const itemListOperationEntries = { itemList } as const;
+/** Anyone may read the order of the items with priority. */
+const itemPriorityList = operationOver<{ queue: PriorityListSource }>()(
+  operatorDeclarations.itemPriorityList,
+  {
+    input: z.strictObject({}),
+    result: priorityListSchema,
+    refusals: { set: itemListRefusals, codes: [] },
+    run: async deps => ({ ok: true, result: await readPriorityList(deps.queue) }),
+  }
+);
+
+/** The item list operations; each is an entry on the operator table. */
+export const itemListOperationEntries = { itemList, itemPriorityList } as const;

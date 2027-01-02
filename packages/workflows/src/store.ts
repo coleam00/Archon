@@ -356,9 +356,17 @@ export interface IWorkflowStore
   }): Promise<import('./schemas/workflow-run').WorkflowItem>;
   /** The item's priority, its own or through items it is `part_of`; null when it has none. */
   getItemPriority(itemId: string): Promise<import('./schemas/item-priority').ItemPriority | null>;
-  /** Give the item `key` names its own priority, writing the item on first use. */
+  /** Every item with its own priority, in the order of the list. */
+  listPriorityItems(): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
+  /**
+   * Give the item `key` names its own priority, writing the item on first use: at the end of the
+   * list, or where it stands when it has one. With `before`, put it in front of that item, moving
+   * it when it has a place; `ItemPriorityRefusedError` when that cannot be done.
+   */
   setItemPriority(
-    input: import('./schemas/item-priority').ItemPriorityTarget
+    input: import('./schemas/item-priority').ItemPriorityTarget & {
+      before?: import('./schemas/item-priority').ItemPriorityTarget;
+    }
   ): Promise<import('./schemas/item-priority').ItemPriority>;
   /**
    * Remove the item's own priority and return what it still has through items it is

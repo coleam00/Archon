@@ -182,7 +182,7 @@ const listWindow = (
   everyItem(page => source.store.listItemsInWindow({ ...range, ...page }));
 
 /** Place `item`; items are never deleted, so one the store listed is still there. */
-async function placed(source: ItemReadSource, item: WorkflowItem, install: Install) {
+export async function placed(source: ItemReadSource, item: WorkflowItem, install: Install) {
   const place = await placeItem(source, item, install);
   if (place === null) throw new Error(`Item '${item.key}' was listed but not found`);
   return place;

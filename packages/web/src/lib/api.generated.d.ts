@@ -6121,7 +6121,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go first */
+    /** Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go ahead of those without, in the order of the one list itemPriorityList reads. Without before, an item new to the list goes to its end and one on it stays where it is; with before, the item goes in front of that one */
     post: {
       parameters: {
         query?: never;
@@ -6153,7 +6153,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemRefusalError'];
+            'application/json': components['schemas']['ItemPrioritySetRefusalError'];
           };
         };
         /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
@@ -6162,16 +6162,31 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemRefusalError'];
+            'application/json': components['schemas']['ItemPrioritySetRefusalError'];
           };
         };
-        /** @description - `unknown_project`: No registered project matches the one named. */
+        /**
+         * @description - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with the key given as before. Nothing was set.
+         */
         404: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['ItemRefusalError'];
+            'application/json': components['schemas']['ItemPrioritySetRefusalError'];
+          };
+        };
+        /**
+         * @description - `no_priority`: The item given as before has no priority, so it has no place to go in front of. Nothing was set.
+         *     - `shares_place`: The item given as before is the item itself or is part_of it, so it always takes its place. Nothing was set.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPrioritySetRefusalError'];
           };
         };
         /** @description The body is not a JSON document */
@@ -6771,6 +6786,60 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/item/priority-list': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; finished items are left out */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemPriorityListResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['ItemListRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -23360,9 +23429,57 @@ export interface components {
         }[];
       };
     };
+    ItemPrioritySetRefusalError: {
+      error: string;
+      refusal: components['schemas']['ItemPrioritySetRefusal'];
+    };
+    ItemPrioritySetRefusal:
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_priority';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'shares_place';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
     ItemPrioritySetInput: {
       project: string;
       item: string;
+      /** @description Put the item in front of this one, which has priority */
+      before?: string;
+      /** @description With before: the project that item is in, when it is not the item's own */
+      beforeProject?: string;
     };
     ItemPriorityWithdrawResult: {
       item: {
@@ -25199,6 +25316,26 @@ export interface components {
     ItemListInput: {
       project: string;
       state?: ('running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting')[];
+    };
+    ItemPriorityListResult: {
+      items: {
+        item: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        };
+        project: {
+          id: string;
+          name: string;
+        } | null;
+        standing: {
+          runId: string | null;
+          /** @enum {string} */
+          state: 'running' | 'waiting' | 'queued' | 'failed' | 'stopped' | 'done' | 'resting';
+          pack: string | null;
+        };
+      }[];
     };
     RulingRecordResult: {
       ruling: {

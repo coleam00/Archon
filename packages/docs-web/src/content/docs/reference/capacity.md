@@ -84,13 +84,27 @@ A new item that waits shows `waits for the items limit` with the number, in `arc
 
 ## Which start goes next
 
-Starts that wait for the same resource go in this order, the oldest first within each group:
+Starts that wait for the same resource go in this order:
 
-1. Starts on an item with priority, its own or from a work order it is part of.
+1. Starts on an item with priority, in the order of the priority list.
 2. Starts on an item that has already run on this resource, such as a repair of a change that was built there.
 3. All others. An item that ended, or whose pull request merged, and was ordered again counts as new.
 
-There is nothing to set, and no start takes a slot that is held. New work waits longer while work underway keeps coming. With `runs` set, the same groups order the starts of one host across its resources.
+Starts of one item or one work order, and those in groups 2 and 3, go oldest first. No start takes a slot that is held. New work waits longer while work underway keeps coming. With `runs` set, the same order holds for the starts of one host across its resources.
+
+The priority list is one list for all projects. You set its order:
+
+```bash
+archon item priority-set --project my-app --item issue-42                     # at the end
+archon item priority-set --project my-app --item issue-41 --before issue-42   # in front of issue-42
+archon item priority-list
+```
+
+- To go before an item of another project, add `--before-project <project>`.
+- An item that is part of a work order takes the order's place, or its own when that is earlier.
+- `--before` a part that has no place of its own puts the item in front of its work order.
+- Without `--before`, an item that is on the list stays where it is. To move it to the end, use `archon item priority-withdraw`, then set it again.
+- `priority-list` leaves out finished items. They keep their place, for when they are opened again.
 
 ## Too much runs
 

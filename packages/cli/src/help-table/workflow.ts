@@ -378,7 +378,11 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemPrioritySet',
-      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain; a held\nslot is never taken'
+      'Give an item priority, writing the item on first use. Its queued starts, and those of items\npart_of it, go ahead of every start without priority on each resource at the next drain, in the\norder of item priority-list; a held slot is never taken. An item new to the list goes to its end,\nand one on it stays where it is; with --before, the item goes in front of that one'
+    ),
+    operationEntry(
+      'itemPriorityList',
+      'The items of every project that have their own priority, in the order their starts go.\nFinished items are left out'
     ),
     operationEntry(
       'itemPriorityWithdraw',

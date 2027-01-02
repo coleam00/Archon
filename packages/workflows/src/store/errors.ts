@@ -506,6 +506,21 @@ export async function assertResumeCheckoutExists(
 }
 
 /**
+ * A place in the priority list refused, with nothing written: the item to go before does not exist
+ * (`unknown_item`), has no priority (`no_priority`), or is the item itself or `part_of` it, so it
+ * always takes its place (`shares_place`).
+ */
+export class ItemPriorityRefusedError extends Error {
+  constructor(
+    readonly code: 'unknown_item' | 'no_priority' | 'shares_place',
+    message: string
+  ) {
+    super(message);
+    this.name = 'ItemPriorityRefusedError';
+  }
+}
+
+/**
  * A hold or allow write refused before anything was written, with the code a caller acts on:
  * `allowed` (a hold on a scope an allow opens), `held` (an allow on a scope that is held itself)
  * `not_held` (an allow on a scope no broader hold keeps), `conditional` (an allow past a condition,

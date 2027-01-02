@@ -1353,13 +1353,16 @@ ALTER TABLE remote_agent_item_changes ADD COLUMN IF NOT EXISTS number_of TEXT;
 -- this is what says that a later pull request on the item merged.
 ALTER TABLE remote_agent_item_changes ADD COLUMN IF NOT EXISTS merged_change TEXT;
 
--- An item's priority (`archon workflow priority`): the row existing means the item has its
+-- An item's priority (`archon item priority-set`): the row existing means the item has its
 -- own priority. An item `part_of` one with priority has it too. A queued start of an item
 -- with priority goes ahead of ordinary ones on its resource and host; queue_position on the
 -- start requests is unchanged, so an older binary still admits in its own order.
 CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (
   item_id UUID PRIMARY KEY REFERENCES remote_agent_items(id)
 );
+-- Where the item stands in the one list of items with priority, lower first. Gaps mean nothing.
+-- NULL, which an older binary writes, stands after every placed row, the oldest item first.
+ALTER TABLE remote_agent_item_priorities ADD COLUMN IF NOT EXISTS place INTEGER;
 
 -- A hold on one project or one item (`archon hold set --project|--item`): no new run starts in
 -- it, nor on an item `part_of` a held item, unless an allow excepts the hold. The install hold

@@ -204,12 +204,44 @@ export const itemDeclarations = declareOperations({
     permission: 'admin',
     readOnly: false,
     deletes: null,
-    cli: { input: ITEM_TARGET, noProjectScope: ITEM_SCOPE },
+    cli: {
+      input: {
+        ...ITEM_TARGET,
+        before: {
+          kind: 'string',
+          value: '<key>',
+          description:
+            'Put the item in front of this one, which has priority; without it, a new one goes to the end of the list',
+        },
+        beforeProject: {
+          kind: 'string',
+          value: '<id|name|key>',
+          description: "With --before: the project that item is in, when it is not the item's own",
+        },
+      },
+      noProjectScope: ITEM_SCOPE,
+    },
     http: {
       method: 'post',
       summary:
-        'Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go first',
+        'Give an item priority, writing the item on first use: its queued starts, and those of items part_of it, go ahead of those without, in the order of the one list itemPriorityList reads. Without before, an item new to the list goes to its end and one on it stays where it is; with before, the item goes in front of that one',
       failure: 'Failed to set the item priority',
+    },
+  },
+  itemPriorityList: {
+    resource: 'item',
+    action: 'priorityList',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      input: {},
+      noProjectScope: 'the one priority list of the install: it spans every project.',
+    },
+    http: {
+      method: 'get',
+      summary:
+        'List the items of every project that have their own priority, in the order their starts go, each with its project and where it stands; finished items are left out',
+      failure: 'Failed to read the priority list',
     },
   },
   itemPriorityWithdraw: {

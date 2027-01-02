@@ -544,6 +544,9 @@ export async function createFileWorkflowStore(
     getItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    listPriorityItems: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     setItemPriority: async () => {
       throw new FileStoreUnsupportedError('items');
     },

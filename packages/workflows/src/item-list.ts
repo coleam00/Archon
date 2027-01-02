@@ -4,6 +4,9 @@
  * `itemStanding`) and kept by its state. Each entry is short: the item, its standing, the run it
  * stands at and what it waits on. One item's whole history is the item read's (`item-read.ts`),
  * and the items with a run in a window are the window read's (`item-window.ts`).
+ *
+ * Beside it, the priority list (the `itemPriorityList` operation, `archon item priority-list`):
+ * the items of every project that have their own priority, in the order of the list.
  */
 import { z } from 'zod';
 import { attentionQueueItemVariants, type AttentionQueueItem } from './attention-queue-item';
@@ -11,7 +14,7 @@ import { attentionItemBrief } from './attention-brief';
 import { waitsOn } from './item-depends-on';
 import { itemOpenWaitSchema, readInstallFacts, type ItemReadSource } from './item-read';
 import { itemStandingSchema, type ItemStanding } from './item-standing';
-import { everyItem, itemStateTotalsSchema, placeItems } from './item-window';
+import { everyItem, itemStateTotalsSchema, placed, placeItems } from './item-window';
 import { runFields, runFieldsSchema } from './run-fields';
 import { eventWaitRef } from './run-queue-items';
 import { attentionDegradedSchema } from './schemas/attention-degraded';
@@ -22,6 +25,7 @@ import { operatorPause } from './schemas/operator-pause';
 import { runStopRequest } from './schemas/run-stop-request';
 import { runAttention } from './schemas/run-attention';
 import { pendingScheduledResume, pendingWorkflowWaitDeadline } from './schemas/run-wait';
+import { registeredProjectSchema } from './schemas/registered-project';
 import { readStartWait, startWaitSchema } from './schemas/start-wait';
 import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
@@ -248,4 +252,40 @@ export async function readItemList(
     })),
     totals,
   };
+}
+
+/**
+ * The items with their own priority, the first to go first. `project` is the registered project
+ * that has the item's key now; null when none has.
+ */
+export const priorityListSchema = z.object({
+  items: z.array(
+    z.object({
+      item: workflowItemSchema,
+      project: registeredProjectSchema.nullable(),
+      standing: itemStandingSchema,
+    })
+  ),
+});
+export type PriorityList = z.infer<typeof priorityListSchema>;
+
+export interface PriorityListSource extends ItemReadSource {
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listPriorityItems'>;
+}
+
+/**
+ * The priority list without its finished items: those `done`, and those at rest because they were
+ * ended. Each keeps its place, so one that is opened again is back where it stood.
+ */
+export async function readPriorityList(source: PriorityListSource): Promise<PriorityList> {
+  const install = await readInstallFacts(source);
+  const items: PriorityList['items'] = [];
+  for (const listed of await source.store.listPriorityItems()) {
+    const { standing, facts } = await placed(source, listed, install);
+    if (standing.state === 'done' || (standing.state === 'resting' && facts.ended !== null))
+      continue;
+    const { item } = facts;
+    items.push({ item, project: await source.store.getProjectByKey(item.projectKey), standing });
+  }
+  return { items };
 }
