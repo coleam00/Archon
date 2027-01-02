@@ -429,6 +429,17 @@ export interface WorkflowDeps {
       children: readonly WorkflowRun[]
     ): Promise<CompletedWorktree[]>;
   };
+  /**
+   * Optional: run the project's worktree setup in `copy`, a throwaway copy of the run's
+   * checkout whose root is `checkout`. Returns a sentence for each configured file the copy
+   * goes without; throws when the setup failed. Absent, a copy holds no file Git ignores.
+   */
+  setUpCheckoutCopy?: (input: {
+    run: WorkflowRun;
+    environment: WorkflowEnvironment;
+    checkout: string;
+    copy: string;
+  }) => Promise<readonly string[]>;
   getAgentProvider: AgentProviderFactory;
   loadConfig: (cwd: string) => Promise<WorkflowConfig>;
   /** Seal a run-owned config layer before it is persisted in public run metadata. */

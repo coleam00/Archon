@@ -1,14 +1,26 @@
 // @archon-test-windows
 import { describe, expect, test } from 'bun:test';
-import { symlinkSync } from 'node:fs';
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  addCheckoutCopy,
   putCheckoutBack,
   readCheckoutState,
   sameCheckout,
   saveCheckoutState,
 } from './checkout-state';
-import { commit, git, home, look, remove, root, state, write } from './test-fixtures/checkout-repo';
+import {
+  commit,
+  files,
+  git,
+  gitIn,
+  home,
+  look,
+  remove,
+  root,
+  state,
+  write,
+} from './test-fixtures/checkout-repo';
 
 const windows = process.platform === 'win32';
 const RECOVERY = 'archon/recovered/test';
@@ -158,4 +170,45 @@ describe('putting a checkout back', () => {
     await expect(saveCheckoutState(root, now, RECOVERY)).rejects.toThrow();
     expect(git('rev-parse', RECOVERY)).toBe(tip);
   });
+});
+
+describe('a copy of a checkout', () => {
+  /** Names what is staged by blob, so with the files it says all that is open. */
+  const status = (dir: string): string =>
+    gitIn(dir, 'status', '--porcelain=v2', '--untracked-files=all');
+  const visible = (dir: string): Record<string, string> => {
+    const ignored = gitIn(dir, 'ls-files', '-z', '--others', '--ignored', '--exclude-standard');
+    const all = files(dir);
+    for (const path of ignored.split('\0')) delete all[path];
+    return all;
+  };
+
+  test.each<[string, () => void]>([
+    ['the open changes it starts with', () => undefined],
+    ...attempts,
+  ])('holds %s, and the checkout stays as it was', async (_name, change) => {
+    change();
+    const before = look();
+    const copy = await addCheckoutCopy(root, await state(), join(home, 'copy'));
+    expect(status(copy.path)).toBe(status(root));
+    expect(visible(copy.path)).toEqual(visible(root));
+    expect(look()).toEqual(before);
+  });
+
+  test.skipIf(windows)(
+    'leaves the files of a folder outside alone that a staged symlink points to',
+    async () => {
+      const outside = join(home, 'outside');
+      mkdirSync(outside);
+      writeFileSync(join(outside, 'a.txt'), 'outside\n');
+      git('add', '-A');
+      git('commit', '-qm', 'all');
+      remove('dir');
+      symlinkSync(outside, join(root, 'dir'));
+      git('add', 'dir');
+      const copy = await addCheckoutCopy(root, await state(), join(home, 'copy'));
+      expect(status(copy.path)).toBe(status(root));
+      expect(readFileSync(join(outside, 'a.txt'), 'utf8')).toBe('outside\n');
+    }
+  );
 });

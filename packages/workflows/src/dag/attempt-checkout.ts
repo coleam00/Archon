@@ -32,7 +32,8 @@ import type { RunLayersContext } from './run-context';
 
 /**
  * Whether a step's checkout may be put back. `own`: the run made this worktree and holds it
- * alone, so only a step beside this one (`besideOthers`) can still be in the way. `shared`:
+ * alone, so only a step beside this one (`besideOthers`) can still be in the way; a step's own
+ * copy is such a worktree with nothing beside it. `shared`:
  * something else may work in it. Anything else, such as a checkout in place, a worktree another
  * run made or a container, is `not_made_for_run`.
  */
@@ -224,7 +225,10 @@ export class AttemptCheckout {
     if (busy !== undefined) return busy;
     let now: CheckoutRead;
     try {
-      now = await readCheckoutState(path, { exclude: excludes(this.ctx), since: base.state });
+      now = await readCheckoutState(path, {
+        exclude: checkoutSnapshotExcludes(this.ctx),
+        since: base.state,
+      });
       if (now.kind === 'unrestorable') return kept(now.code, now.detail);
       if (sameCheckout(now.state, base.state)) return { outcome: 'unchanged' };
       if (!reported)
@@ -290,7 +294,12 @@ export class AttemptCheckout {
     }
     this.savedOn.push(branch);
     try {
-      const result = await putCheckoutBack(this.path, now, base, excludes(this.ctx));
+      const result = await putCheckoutBack(
+        this.path,
+        now,
+        base,
+        checkoutSnapshotExcludes(this.ctx)
+      );
       return result.put
         ? { outcome: 'put_back', branch }
         : kept('not_put_back', `it could not be put back (${result.reason})`, branch);
@@ -310,7 +319,7 @@ export function withNotice(prompt: string, notice: string | undefined): string {
 
 /** Never throws: a failed read keeps the checkout at every later retry. */
 function readBase(ctx: CheckoutContext, path: WorktreePath): Promise<CheckoutRead | Kept> {
-  return readCheckoutState(path, { exclude: excludes(ctx) }).catch(gitFailed);
+  return readCheckoutState(path, { exclude: checkoutSnapshotExcludes(ctx) }).catch(gitFailed);
 }
 
 /** Undefined when Git cannot list them: the next attempt is then told of none. */
@@ -321,10 +330,6 @@ async function localBranches(path: WorktreePath, step: string): Promise<LocalBra
     getLog().warn({ err, step }, 'dag.attempt_branches_unknown');
     return undefined;
   }
-}
-
-function excludes(ctx: CheckoutContext): readonly string[] {
-  return checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
 }
 
 /** What the run says about the checkout; undefined when there is nothing to say. */

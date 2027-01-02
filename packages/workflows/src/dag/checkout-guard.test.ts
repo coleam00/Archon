@@ -366,11 +366,12 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       await mkdir(engineRoot, { recursive: true });
       await writeFile(join(engineRoot, 'output'), 'before');
       await writeFile(join(parent, 'user.txt'), 'before');
-      const excludes = checkoutSnapshotExcludes(
-        join(parent, 'artifacts'),
-        join(parent, 'state'),
-        join(parent, 'logs')
-      );
+      const excludes = checkoutSnapshotExcludes({
+        cwd: parent,
+        artifactsDir: join(parent, 'artifacts'),
+        stateDir: join(parent, 'state'),
+        logDir: join(parent, 'logs'),
+      });
       const before = await snapshotCheckout(parent, excludes);
       expect([...(before?.keys() ?? [])]).toEqual(['untracked/user.txt']);
       await writeFile(join(engineRoot, 'output'), 'after');
@@ -635,28 +636,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     });
     expect(nodeFailedError(deps, 'first')).toBeUndefined();
     expect(nodeFailedError(deps, 'second')).toBeUndefined();
-  });
-
-  it('a write in a concurrent guarded layer fails every guarded node whose window it landed in', async () => {
-    await initRepo(testDir);
-    // The writer writes only after the reader has started, and the reader exits only
-    // after the write, so the write lands inside both nodes' windows.
-    const deps = await runGuardedLayer({
-      writer:
-        'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
-        '[ $i -gt 40 ] && exit 1; sleep 0.1; done; touch stray.txt',
-      reader:
-        'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
-        'while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
-    });
-    const writerError = nodeFailedError(deps, 'writer');
-    expect(writerError).toBe(
-      'The checkout changed while node `writer` ran: `stray.txt`. The node declared `mutates_checkout: false`. Archon cannot see whether the node, a guarded sibling in its parallel layer (`reader`), an operator or another run changed it.'
-    );
-    // The innocent reader fails too: one repo-wide snapshot cannot tell whose write it saw.
-    const readerError = nodeFailedError(deps, 'reader');
-    expect(readerError).toContain('stray.txt');
-    expect(readerError).toContain('parallel layer (`writer`)');
   });
 
   it('a loop declaring mutates_checkout: false still serializes its layer', async () => {

@@ -1,7 +1,8 @@
 /**
  * A checkout's state that can be saved on a branch and restored: what HEAD names, the index
  * and the working files. Trees are written through a copy of the index, so reading and saving
- * a state never touch the checkout; only {@link putCheckoutBack} moves it.
+ * a state never touch the checkout; only {@link putCheckoutBack} moves it. A state can also be
+ * laid out in a second worktree ({@link addCheckoutCopy}).
  *
  * Files Git ignores are not part of a state and are never changed or removed.
  */
@@ -18,6 +19,7 @@ import { execFileAsync, execFileBytes } from './exec';
 import { GIT_TREE_TIMEOUT_MS } from './git-timeouts';
 import { inspectRemoteHeads } from './remote-branches';
 import { toRepoPath, toWorktreePath, type WorktreePath } from './types';
+import { runWorktreeCommand } from './worktree-command';
 
 export interface CheckoutState {
   commit: string;
@@ -570,6 +572,47 @@ export async function putCheckoutBack(
   throw new Error(
     `The checkout at ${root} could not be put back (${failed}), nor returned to how the attempt left it (${back === undefined ? left : failureReason(back)}).`
   );
+}
+
+export interface CheckoutCopy {
+  /** The root of the checkout the copy was made from. */
+  source: string;
+  root: WorktreePath;
+  /** The copy's counterpart of the folder it was made from, which may be below the root. */
+  path: WorktreePath;
+}
+
+/**
+ * Lay `state`, read from the checkout at `from`, out in a new worktree at `dest`, with HEAD
+ * detached. Throws when it does not read as `state` afterwards; what is at `dest` is then the
+ * caller's to remove. Files Git ignores are not in it.
+ */
+export async function addCheckoutCopy(
+  from: WorktreePath,
+  state: CheckoutState,
+  dest: string
+): Promise<CheckoutCopy> {
+  const source = await checkoutRoot(from);
+  await runWorktreeCommand(source, {
+    run: 'add',
+    path: dest,
+    checkout: state.commit,
+    detach: true,
+  });
+  const root = toWorktreePath(dest);
+  await restoreCheckoutCopy(root, state);
+  return { source, root, path: toWorktreePath(join(dest, relative(source, resolve(from)))) };
+}
+
+/** Bring a copy back to `state`, such as after a setup command ran in it, and prove it. */
+export async function restoreCheckoutCopy(root: WorktreePath, state: CheckoutState): Promise<void> {
+  // The source has the branch checked out, so the copy names the commit alone.
+  const target = { ...state, branch: null, branchTip: null };
+  const now = await readAt(root, { exclude: [], since: target });
+  if (now.kind === 'unrestorable') throw new Error(now.detail);
+  if (sameCheckout(now.state, target)) return;
+  const result = await putCheckoutBack(root, now.state, target, []);
+  if (!result.put) throw new Error(result.reason);
 }
 
 /**

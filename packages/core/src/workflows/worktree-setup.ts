@@ -3,16 +3,18 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
   configureIsolation,
+  setUpWorktreeCopy,
   validateWorktreeConfig,
   WorktreePostCreateError,
   type WorktreeCreateConfig,
   type WorktreeSetupExecutor,
   type WorktreeSetupInput,
 } from '@archon/isolation';
-import { resolveBashPath } from '@archon/git';
+import { resolveBashPath, toRepoPath } from '@archon/git';
 import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { archonHomeEnv } from '@archon/paths/archon-paths';
+import { GIT_CREDENTIAL_ENV_KEY } from '@archon/paths/github-token-env';
 import { withoutTelemetryChoice } from '@archon/paths/telemetry-env';
 import {
   collectCredentialValues,
@@ -272,6 +274,40 @@ export function createRunWorktreeSetupExecutor(
       { logDir, workflowRunId: run.id, label: '<worktree.postCreate>' },
       attribution
     )(input);
+  };
+}
+
+/**
+ * The engine's `setUpCheckoutCopy`: the setup a run's own worktree gets, in a copy of its
+ * checkout. Nothing applies to a run without a project or in a folder project, which gets no
+ * worktree either.
+ */
+export function createCheckoutCopySetup(
+  deps: WorktreeSetupDeps
+): NonNullable<WorkflowDeps['setUpCheckoutCopy']> {
+  return async ({ run, environment, checkout, copy }) => {
+    if (!run.codebase_id) return [];
+    const codebase = await deps.store.getCodebase(run.codebase_id);
+    if (!codebase) throw new Error(`the run's project ${run.codebase_id} is gone`);
+    if (codebase.kind === 'folder') return [];
+    const { runProjectConfigRoot } = await import('@archon/workflows/workflow-source');
+    const { remoteReadIdentity } = await import('./remote-read');
+    // Submodules are read as the run's user, as in the run's own worktree.
+    const remote = await remoteReadIdentity(deps, codebase, run.user_id ?? undefined);
+    // `postCreate` never holds the run's git credential, which the run's own steps do.
+    const { [GIT_CREDENTIAL_ENV_KEY]: _credential, ...envVars } = environment.envVars ?? {};
+    ensureIsolationConfigured();
+    return setUpWorktreeCopy(
+      {
+        codebaseId: codebase.id,
+        remoteEnv: remote.env,
+        repoPath: toRepoPath(codebase.default_cwd),
+        configRoot: runProjectConfigRoot(run.metadata, codebase.default_cwd),
+        copyFrom: checkout,
+        worktreePath: copy,
+      },
+      createRunWorktreeSetupExecutor(deps, run, { ...environment, envVars })
+    );
   };
 }
 

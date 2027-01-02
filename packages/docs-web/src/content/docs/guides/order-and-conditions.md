@@ -33,7 +33,7 @@ nodes:
     prompt: Say in two sentences what changed on this branch.
 ```
 
-Archon runs the graph in layers. Nodes whose dependencies are all in earlier layers form the next one and run at the same time, in the same checkout. If two of them write files, put one after the other. **A layer starts only when the whole layer before it has ended,** so a node can wait for a slow node that it does not depend on.
+Archon runs the graph in layers. Nodes whose dependencies are all in earlier layers form the next one and run at the same time, in the same checkout. If two of them write files, put one after the other. Nodes that only read can each get [a copy of their own](/guides/worktrees/#read-only-nodes-side-by-side). **A layer starts only when the whole layer before it has ended,** so a node can wait for a slow node that it does not depend on.
 
 Two reviewers at the same time, and a third agent that decides:
 

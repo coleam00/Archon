@@ -7,6 +7,10 @@
 
 import type { IIsolationProvider, RepoConfigLoader, WorktreeSetupExecutor } from './types';
 import { WorktreeProvider } from './providers/worktree';
+import {
+  setUpWorktreeCopy as setUpCopy,
+  type WorktreeSetupTarget,
+} from './providers/worktree/setup';
 
 let configuredExecutor: WorktreeSetupExecutor | undefined;
 let provider: IIsolationProvider | null = null;
@@ -33,4 +37,16 @@ export function configureIsolation(
 export function getIsolationProvider(): IIsolationProvider {
   provider ??= new WorktreeProvider(configuredLoader, configuredExecutor);
   return provider;
+}
+
+/**
+ * Run the project's worktree setup in a throwaway copy of a run's checkout, with the
+ * `worktree` block the configured loader reads at `configRoot`. Returns a warning for each
+ * configured file the copy goes without; throws when the setup failed.
+ */
+export async function setUpWorktreeCopy(
+  target: WorktreeSetupTarget & { configRoot: string },
+  setupExecutor: WorktreeSetupExecutor
+): Promise<string[]> {
+  return setUpCopy(target, configuredLoader, setupExecutor);
 }

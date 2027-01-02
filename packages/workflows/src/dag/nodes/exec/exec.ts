@@ -20,7 +20,7 @@ import { executeScriptNode } from './script';
 /** What stands around a step's attempts. */
 interface ExecSurroundings {
   /** The checkout a `mutates_checkout: false` step is held to. */
-  guard: Parameters<typeof snapshotGuardedNode>[0];
+  guard: Parameters<typeof snapshotGuardedNode>[0] & Parameters<typeof assertCheckoutUntouched>[0];
   /** Directories the engine itself writes, which never count as a change to the checkout. */
   excludes: readonly string[];
   attempt: () => Promise<NodeExecutionResult>;
@@ -48,7 +48,7 @@ export async function runExecNode(
 ): Promise<NodeExecutionResult> {
   return settleExecNode(node, {
     guard: ctx,
-    excludes: checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir),
+    excludes: checkoutSnapshotExcludes(ctx),
     attempt: () =>
       runBudgetedAttempt(ctx, node, async reserve => {
         if (node.runtime === 'sh') {

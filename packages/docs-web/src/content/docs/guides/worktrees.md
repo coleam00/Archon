@@ -93,9 +93,29 @@ worktree:
 - Do not leave a server running.
 - A reused worktree is not set up again.
 
+**The same setup runs in each copy** that Archon makes for [read-only nodes side by side](#read-only-nodes-side-by-side), so their tests can run there. There, `copyFiles` come from the run's own checkout, and a setup that fails does not stop the run: the node works in the run's checkout. A linked path is the shared original also in a copy, so a node can change it.
+
 **Submodules** are fetched in each new worktree, and one that cannot be fetched stops the start. `initSubmodules: false` skips them.
 
 `copyFiles`, `postCreate` and `initSubmodules` work only in the repository's file. `linkFiles` can also be in `~/.archon/config.yaml`, for every project; a project's own list replaces that one.
+
+## Read-only nodes side by side
+
+When every node of a layer has `mutates_checkout: false` and at least two of them run, each works in its own throwaway copy of the checkout. A node that changes its copy fails alone, also when it only adds a file. The others finish, and the checkout stays as it was.
+
+- **The copy** has the same commit and the same staged, open and new files. `HEAD` is detached, so it has no current branch.
+- **Files that git ignores are not in it**, such as installed packages and `.env`. The project's [worktree setup](#give-a-new-worktree-what-git-does-not-have) runs in each copy and puts them there.
+- **The copy is removed when the node ends**, with any ignored file the node wrote. Write results to `$ARTIFACTS_DIR`.
+- **It is not a sandbox.** A node that writes to the checkout by its full path fails, and so does every node of the layer that ran at that moment.
+
+A node works in the checkout itself when:
+
+- git cannot give the checkout's whole state, for example during an unfinished merge;
+- its agent session is used outside the node: with `context: same` or `resume`, with a session that persists between runs, or when a later node resumes it;
+- its copy or the setup in it failed;
+- the run is in a container, or in a folder without git.
+
+A change there fails every such node that ran at that moment. A notice on the run says which nodes share the checkout and why, except in those last two cases. To run nodes one after the other in the checkout instead, connect them with `depends_on`.
 
 ## A folder with several repositories
 

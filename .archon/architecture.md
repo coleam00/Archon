@@ -175,6 +175,9 @@ The allowed edges live in `PACKAGE_LAYERING` ([`scripts/check-package-edges.ts`]
 - **Retried agent attempt.** Between two attempts of an agent node, also inside a `loop:`, [`workflows/src/dag/attempt-checkout.ts`](../packages/workflows/src/dag/attempt-checkout.ts) decides whether the checkout is put back and records what happened;
   [`git/src/checkout-state.ts`](../packages/git/src/checkout-state.ts) notes, saves and restores it.
   Whether the attempt's processes are gone comes from the provider call's owned tree ([`paths/src/owned-tree.ts`](../packages/paths/src/owned-tree.ts)), through `onProcesses`.
+- **Read-only nodes side by side.** [`workflows/src/dag/checkout-copy.ts`](../packages/workflows/src/dag/checkout-copy.ts) decides which nodes of a layer work in their own copy of the checkout, and makes and releases each copy.
+  [`git/src/checkout-state.ts`](../packages/git/src/checkout-state.ts) writes the checkout's state into it, and the injected `setUpCheckoutCopy` ([`core/src/workflows/worktree-setup.ts`](../packages/core/src/workflows/worktree-setup.ts)) runs the project's worktree setup there.
+  What counts as a change stays with [`checkout-guard.ts`](../packages/workflows/src/dag/checkout-guard.ts).
 - **Started process trees.** `spawnOwnedTree` ([`paths/src/owned-tree.ts`](../packages/paths/src/owned-tree.ts)) starts and ends providers, plugins and workflow commands with all their children.
   On Windows a job object holds each provider and plugin; a detached run leaves that job through a broker ([`paths/src/run-job-broker.ts`](../packages/paths/src/run-job-broker.ts) starts it, [`cli/src/utils/run-job-escape.ts`](../packages/cli/src/utils/run-job-escape.ts) serves it).
 - **Leftover processes.** On macOS and Linux, what an agent's shell detaches is in no process group Archon stops.
