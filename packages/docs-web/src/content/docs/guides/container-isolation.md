@@ -76,7 +76,7 @@ A run that fails, also at a usage limit, stops its container and keeps it with e
 
 - The kept container uses no memory or CPU, but its changes take disk space until the run is completed or you run `archon workflow abandon --run <run-id>`, which deletes both.
 - A `restart` is a new run in a new container. It does not delete the old one.
-- If the start fails after its container was created but before the run began, the container is removed and `resume` is refused. Correct the cause and `restart` the run. If the container was never created, [do neither](#when-it-does-not-start-or-stays-behind).
+- All of this is about a run that had begun. If a `--container` start failed before that, [do not `resume` or `restart` it](#when-it-does-not-start-or-stays-behind).
 - If the container and its volume were removed by hand, the first `resume` finds that out and says so. Only a `restart` or a new run goes on then.
 
 ## When applying fails
@@ -106,6 +106,6 @@ Credentials are also visible for a moment in the host's process list. Read [`SEC
 
 - `container_unavailable`: Docker cannot be reached, or the image is missing. The run never falls back to the host.
 - A missing `/dev/fuse`, or an image from an older Archon, also stops the start. Build the image again.
-- If a run failed because its container could not be created, do not `resume` or `restart` it: both can run its steps **on the live folder**. Start it again with the original command, including `--container`.
+- If a `--container` start failed before the run began, do not `resume` or `restart` it: both can run its steps **on the live folder**. Correct the cause and start it again with the original command, including `--container`.
 - `archon workflow attention` lists a `container_leaked` item when Archon could not remove a container. `archon workflow release-container --run <run-id>` tries again.
 - `archon isolation list` shows the containers, and `archon isolation cleanup --days <n>` removes old ones that no run can still use. The container of a [failed run](#when-the-run-fails) is not one of them.
