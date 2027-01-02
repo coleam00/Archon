@@ -6,7 +6,11 @@ import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import type { RunRecord } from '@archon/workflows/schemas/restart-from';
-import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTAINER_ISOLATION_MARKER,
+  ISOLATION_ENV_ID_METADATA_KEY,
+  SUBRUN_METADATA_KEYS,
+} from '@archon/workflows/schemas/run-metadata';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
@@ -138,12 +142,34 @@ export function claimCheckoutReleased(): string {
 }
 
 /**
- * How the checkout the run starts from is released, as text, or NULL when it is not: `gone`
- * when it has worktree records and none is active, so no removal claim can still clear and
- * leave it in place; `removing` while `withCheckoutRemoval` holds its claim on an active one.
- * A checkout with no records is not released.
+ * How the checkout the run starts from is released, as text, or NULL when it is not. For a
+ * worktree: `gone` when it has records and none is active, so no removal claim can still clear
+ * and leave it in place; `removing` while `withCheckoutRemoval` holds its claim on an active
+ * one. A container run works in its own container, so it is `gone` when that environment, found
+ * by id because every run of a folder project shares the path, is not active. A checkout with
+ * no records is not released.
  */
 function checkoutRelease(): string {
+  return `COALESCE(${worktreeRelease()}, ${containerRelease()})`;
+}
+
+/** The CASE looks an environment up only for a container run. */
+function containerRelease(): string {
+  const run = (key: string): string =>
+    validJson(
+      'remote_agent_workflow_runs.metadata',
+      getDialect().jsonText('remote_agent_workflow_runs.metadata', key)
+    );
+  return `(CASE WHEN ${run(CONTAINER_ISOLATION_MARKER.key)} = '${CONTAINER_ISOLATION_MARKER.value}' THEN
+             (SELECT 'gone'
+                FROM remote_agent_isolation_environments c
+               WHERE c.provider = 'container'
+                 AND CAST(c.id AS TEXT) = ${run(ISOLATION_ENV_ID_METADATA_KEY)}
+                 AND c.status <> 'active')
+           END)`;
+}
+
+function worktreeRelease(): string {
   const claimed = getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER);
   return `(SELECT CASE
               WHEN SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0 THEN 'gone'

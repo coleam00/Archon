@@ -541,14 +541,16 @@ test.each(['restart', 'credentials'] as const)(
       expect(failed?.metadata).not.toHaveProperty('pause_cause');
       expect(failed?.metadata.pending_writeback).toEqual(candidate.metadata.pending_writeback);
       expect(failed?.metadata.wait).toEqual(candidate.metadata.wait);
-      expect(await f.store.listWorkflowEvents(candidate.id)).toEqual([
+      const events = await f.store.listWorkflowEvents(candidate.id);
+      expect(events.filter(event => event.event_type !== 'container_stopped')).toEqual([
         ...beforeEvents,
         expect.objectContaining({ event_type: 'workflow_unpaused' }),
         expect.objectContaining({ event_type: 'workflow_failed' }),
       ]);
       expect(f.overlay.contents).toBe('unapplied edits');
       expect(f.destroy).not.toHaveBeenCalled();
-      expect(f.suspend).not.toHaveBeenCalled();
+      // Only a container this resume restarted has to be stopped again.
+      expect(f.suspend).toHaveBeenCalledTimes(failure === 'restart' ? 0 : 1);
       expect(f.apply).not.toHaveBeenCalled();
       expect(f.accepted).not.toHaveBeenCalled();
       expect(f.execute).not.toHaveBeenCalled();
@@ -562,6 +564,31 @@ test.each(['restart', 'credentials'] as const)(
     });
   }
 );
+
+test('a resume that finds the container and its changes gone names the restart, not a resume', async () => {
+  await fixture(async f => {
+    const { id, codebase_id } = await f.paused();
+    if (!codebase_id) throw new Error('Missing project');
+    const env = await f.host.records.isolation.create({
+      codebase_id,
+      workflow_type: 'task',
+      workflow_id: id,
+      provider: 'container',
+      working_path: f.cwd,
+      branch_name: git.toBranchName('container'),
+    });
+    await f.store.updateWorkflowRun(id, { metadata: { isolation_env_id: env.id } });
+    const candidate = await f.store.getWorkflowRun(id);
+    if (!candidate) throw new Error('Missing paused run');
+    f.resume.mockImplementationOnce(async envId => {
+      await f.host.records.isolation.updateStatus(envId, 'destroyed');
+      throw new Error('both the container and its overlay volume are gone');
+    });
+    const error = await f.command(candidate).catch((e: unknown) => e);
+    expect((error as Error).message).toContain(`archon workflow restart --run ${id}`);
+    expect((error as Error).message).not.toContain('archon workflow resume');
+  });
+});
 
 test('a preparation failure whose failed-status write is refused does not claim the run failed', async () => {
   await fixture(async f => {
@@ -698,12 +725,12 @@ for (const [index, stage] of (['admission', 'restart', 'credentials'] as const).
         expect(f.resume).toHaveBeenCalledTimes(stage === 'admission' ? 0 : 1);
         const failed = await f.store.getWorkflowRun(candidate.id);
         expect(failed?.status).toBe('failed');
-        expect((await f.store.listWorkflowEvents(candidate.id)).at(-1)?.event_type).toBe(
-          'workflow_failed'
-        );
+        expect(
+          (await f.store.listWorkflowEvents(candidate.id)).map(event => event.event_type)
+        ).toContain('workflow_failed');
         expect(f.overlay.contents).toBe('unapplied edits');
         expect(f.destroy).not.toHaveBeenCalled();
-        expect(f.suspend).not.toHaveBeenCalled();
+        expect(f.suspend).toHaveBeenCalledTimes(stage === 'admission' ? 0 : 1);
         expect(f.apply).not.toHaveBeenCalled();
         expect(f.accepted).not.toHaveBeenCalled();
         expect(f.execute).not.toHaveBeenCalled();
@@ -807,7 +834,7 @@ test('prepared context rejection retains the resumed overlay for retry', async (
     );
     expect(f.resume).toHaveBeenCalledTimes(1);
     expect(f.destroy).not.toHaveBeenCalled();
-    expect(f.suspend).not.toHaveBeenCalled();
+    expect(f.suspend).toHaveBeenCalledTimes(1);
     expect(f.execute).not.toHaveBeenCalled();
     const failed = await f.store.getWorkflowRun(candidate.id);
     expect(failed?.status).toBe('failed');

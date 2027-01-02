@@ -1043,6 +1043,9 @@ describe("a container run's container when the run ends", () => {
     mocked(backend.destroy).mockImplementation(async () => {
       calls.push(`destroy while ${row.status}`);
     });
+    mocked(backend.suspend).mockImplementation(async () => {
+      calls.push(`stop while ${row.status}`);
+    });
     const execute = () =>
       startWorkflow({
         store,
@@ -1068,15 +1071,31 @@ describe("a container run's container when the run ends", () => {
     expect(recordedEvents(store, 'container_destroyed')).toHaveLength(1);
   });
 
-  it('is kept when the run fails with its write-back unresolved', async () => {
-    const { backend, calls, execute } = drained({ pending_writeback: { envId: 'env-boxed' } });
+  it.each([
+    ['', {}],
+    [' with its write-back unresolved', { pending_writeback: { envId: 'env-boxed' } }],
+  ])('is stopped once and kept when the run fails%s', async (_, metadata) => {
+    const { calls, execute } = drained(metadata);
     mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
-      await deps.store.failWorkflowRun(workflowRun.id, 'apply failed');
+      await deps.store.failWorkflowRun(workflowRun.id, 'node failed');
       return undefined;
     });
     await execute();
-    expect(calls).toEqual(['fail:boxed-run']);
-    expect(backend.destroy).not.toHaveBeenCalled();
+    expect(calls).toEqual(['stop while running', 'fail:boxed-run']);
+  });
+
+  it('is removed on exit when a cancel landed before the failure was written', async () => {
+    const { row, store, calls, execute } = drained();
+    mocked(store.failWorkflowRun).mockImplementation(async () => {
+      row.status = 'cancelled';
+      return { failed: false };
+    });
+    mockExecuteDagWorkflow.mockImplementationOnce(async ({ deps, workflowRun }) => {
+      await deps.store.failWorkflowRun(workflowRun.id, 'node failed');
+      return undefined;
+    });
+    await execute();
+    expect(calls).toEqual(['stop while running', 'destroy while cancelled']);
   });
 
   it.each([

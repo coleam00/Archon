@@ -106,7 +106,7 @@ nodes:
           bash: 'true'
 `);
     const [rounds] = workflow.nodes;
-    expect(rounds).toMatchObject({ loop_group: { nodes: [{ id: 'verdict' }] } });
+    expect(rounds).toMatchObject({ loop: { nodes: [{ id: 'verdict' }] } });
     expect(JSON.stringify(rounds)).not.toContain('Each verdict');
     expect(warnings.join('\n')).toContain("loop node 'verdict': display is invalid");
   });

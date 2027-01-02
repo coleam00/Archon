@@ -50,7 +50,7 @@ export async function executeAgentNode(
   const { deps, platform, conversationId, workflowRun, logDir } = ctx;
   const nodeStartTime = Date.now();
   const nodeContext: SendMessageContext = { workflowId: workflowRun.id, nodeName: node.id };
-  // Persisted step_name is namespaced ('<groupId>.' prefix) for loop_group bodies;
+  // Persisted step_name is namespaced ('<groupId>.' prefix) for loop bodies;
   // '' for the top-level DAG → identical to node.id. The in-process emitter payloads
   // below stay raw (node.id) — live SSE/CLI consumers key off those. See #2090.
   const stepName = stepNamePrefix + node.id;

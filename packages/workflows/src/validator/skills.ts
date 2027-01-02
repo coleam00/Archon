@@ -12,6 +12,7 @@ import {
   resolveNodeSkills,
 } from '../dag/provider-resolution';
 import type { NodeValidation, ResourceValidation } from './context';
+import { reportMissing } from './missing';
 
 /** Where one node's provider looks for skills, and which of those roots are the project's. */
 interface SkillScope {
@@ -29,7 +30,7 @@ export async function validateSkills(
 ): Promise<void> {
   const { node, capabilities } = scope;
   if (!('skills' in node) || !Array.isArray(node.skills)) return;
-  // A kind that never loads `skills` (a loop_group, an exec node) gets the loader's
+  // A kind that never loads `skills` (a loop, an exec node) gets the loader's
   // ignored-field warning instead; the run never looks its skills up.
   if (nodeIgnoresField(node, 'skills')) return;
   // Only validate filesystem names when the provider actually consumes the
@@ -103,8 +104,7 @@ async function validateSkill(
 
   if (unreachable) {
     const displayName = descriptor?.displayName ?? invocation?.provider;
-    issues.push({
-      level: 'error',
+    reportMissing(validation, skillName, {
       nodeId: node.id,
       field: 'skills',
       message: `${displayName} skill '${skillName}' not found in an enabled skill directory, though it is installed elsewhere`,

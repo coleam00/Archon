@@ -353,7 +353,7 @@ describe('substituteNodeOutputRefs', () => {
   });
 
   it('failed producer (#2713): whole-text $node.output throws instead of splicing stale output', () => {
-    // Mirrors a loop_group's failure paths: real, non-empty leftover text — not the
+    // Mirrors a loop's failure paths: real, non-empty leftover text — not the
     // '' a plain node's failure usually leaves — must never be spliced into a
     // consumer's prompt/bash body as though the producer had succeeded.
     const outputs = new Map([['corrections', makeOutput('failed', 'CORRECTIONS_APPLIED')]]);

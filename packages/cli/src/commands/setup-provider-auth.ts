@@ -6,12 +6,17 @@ import { select, password, confirm, note, text, isCancel, cancel, log } from '@c
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
-import { execSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
 import type { GlobalConfig } from '@archon/core/config';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { isBatchFile } from '@archon/providers/binary-resolution';
+import {
+  CLAUDE_BINARY_NAME,
+  CLAUDE_INSTALLER,
+  claudeInstallPath,
+  findInstalledClaude,
+} from '@archon/providers/claude/binary-resolver';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
 import { getArchonConfigPath } from '@archon/paths';
@@ -54,87 +59,6 @@ export const PI_DEFAULT_MODELS: Record<string, string> = {
   cerebras: 'cerebras/gpt-oss-120b',
   huggingface: 'huggingface/MiniMaxAI/MiniMax-M2.5',
 };
-
-/**
- * Probe wrappers — exported so tests can spy on each tier independently.
- * Direct imports of `existsSync` and `execSync` cannot be intercepted by
- * `spyOn` (esm rebinding limitation), so we route the probes through these
- * thin wrappers and let the test mock them in isolation.
- */
-export function probeFileExists(path: string): boolean {
-  return existsSync(path);
-}
-
-export function probeNpmRoot(): string | null {
-  try {
-    const out = execSync('npm root -g', {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    }).trim();
-    return out || null;
-  } catch {
-    return null;
-  }
-}
-
-export function probeWhichClaude(): string | null {
-  try {
-    const checkCmd = process.platform === 'win32' ? 'where' : 'which';
-    const resolved = execSync(`${checkCmd} claude`, {
-      encoding: 'utf-8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    }).trim();
-    // On Windows, `where` can return multiple lines — take the first.
-    const first = resolved.split(/\r?\n/)[0]?.trim();
-    return first ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Try to locate the Claude Code executable on disk.
- *
- * Compiled Archon binaries need an explicit path because the Claude Agent
- * SDK's `import.meta.url` resolution is frozen to the build host's filesystem.
- * The SDK's `pathToClaudeCodeExecutable` accepts either:
- *   - A native compiled binary (from the curl/PowerShell/winget installers — current default)
- *   - A JS `cli.js` (from `npm install -g @anthropic-ai/claude-code` — older path)
- *
- * We probe the well-known install locations in order:
- *   1. Native installer (`~/.local/bin/claude` on macOS/Linux, `%USERPROFILE%\.local\bin\claude.exe` on Windows)
- *   2. npm global `cli.js`
- *   3. `which claude` / `where claude` — fallback if the user installed via Homebrew, winget, or a custom layout
- *
- * Returns null on total failure so the caller can prompt the user.
- * Detection is best-effort; the caller should let users override.
- *
- * Exported so the probe order can be tested directly by spying on the
- * tier wrappers above (`probeFileExists`, `probeNpmRoot`, `probeWhichClaude`).
- */
-export function detectClaudeExecutablePath(): string | null {
-  // 1. Native installer default location (primary Anthropic-recommended path)
-  const nativePath =
-    process.platform === 'win32'
-      ? join(homedir(), '.local', 'bin', 'claude.exe')
-      : join(homedir(), '.local', 'bin', 'claude');
-  if (probeFileExists(nativePath)) return nativePath;
-
-  // 2. npm global cli.js
-  const npmRoot = probeNpmRoot();
-  if (npmRoot) {
-    const npmCliJs = join(npmRoot, '@anthropic-ai', 'claude-code', 'cli.js');
-    if (probeFileExists(npmCliJs)) return npmCliJs;
-  }
-
-  // 3. Fallback: resolve via `which` / `where` (Homebrew, winget, custom layouts)
-  const fromPath = probeWhichClaude();
-  if (fromPath && probeFileExists(fromPath)) return fromPath;
-
-  return null;
-}
 
 /**
  * Try to read Codex tokens from ~/.codex/auth.json
@@ -356,43 +280,48 @@ async function probeClaudeBinarySpawns(
   }
 }
 
+/** The Claude Code an unpinned run would use, if it starts; otherwise why setup offers none. */
+async function findClaudeToOffer(): Promise<{ path: string } | { problem: string }> {
+  const found = findInstalledClaude();
+  if (!found) {
+    return {
+      problem: `Archon found no ${CLAUDE_BINARY_NAME} on PATH or at ${claudeInstallPath()}.`,
+    };
+  }
+  const probe = await probeClaudeBinarySpawns(found.path);
+  if (probe.ok) return { path: found.path };
+  return { problem: `Found ${found.path}, but it does not start: ${probe.reason}` };
+}
+
 /**
- * Resolve the Claude Code executable path for CLAUDE_BIN_PATH.
- * Auto-detects common install locations and falls back to prompting the user.
- * Returns undefined if the user declines to configure (setup continues; the
- * compiled binary will error with clear instructions on first Claude query).
+ * Ask for the path to save as CLAUDE_BIN_PATH: the Claude Code found on this machine, or
+ * one the user types. Returns undefined when the user saves none: a compiled Archon then
+ * searches for Claude Code at each run.
  */
 export async function collectClaudeBinaryPath(): Promise<string | undefined> {
-  const detected = detectClaudeExecutablePath();
+  const offer = await findClaudeToOffer();
 
-  if (detected) {
-    const probe = await probeClaudeBinarySpawns(detected);
-    const suffix = probe.ok ? '(spawns OK)' : `(could not spawn: ${probe.reason})`;
+  if ('path' in offer) {
     const useDetected = await confirm({
-      message: `Found Claude Code at ${detected} ${suffix}. Write this to CLAUDE_BIN_PATH?`,
+      message: `Found Claude Code at ${offer.path} (spawns OK). Write this to CLAUDE_BIN_PATH?`,
       initialValue: true,
     });
     if (isCancel(useDetected)) cancelSetup();
-    if (useDetected) return detected;
+    if (useDetected) return offer.path;
   }
 
-  const nativeExample =
-    process.platform === 'win32' ? '%USERPROFILE%\\.local\\bin\\claude.exe' : '~/.local/bin/claude';
-
   note(
-    'Compiled Archon binaries need CLAUDE_BIN_PATH set to the Claude Code executable.\n' +
-      'In dev (`bun run`) this is ignored — the SDK resolves it via node_modules.\n\n' +
-      'Recommended (Anthropic default — native installer):\n' +
-      `  macOS/Linux: ${nativeExample}\n` +
-      '  Windows:     %USERPROFILE%\\.local\\bin\\claude.exe\n\n' +
-      'Alternative (npm global install):\n' +
-      '  $(npm root -g)/@anthropic-ai/claude-code/cli.js',
+    ('problem' in offer ? `${offer.problem}\n\n` : '') +
+      "Install Claude Code with Anthropic's installer (on Windows, in PowerShell):\n" +
+      `  ${CLAUDE_INSTALLER}\n` +
+      'Archon finds what it installs without CLAUDE_BIN_PATH.\n\n' +
+      "An Archon run from source uses the Claude Agent SDK's own binary unless you set a path.",
     'Claude binary path'
   );
 
   const customPath = await text({
     message: 'Absolute path to the Claude Code executable (leave blank to skip):',
-    placeholder: nativeExample,
+    placeholder: claudeInstallPath(),
   });
 
   if (isCancel(customPath)) cancelSetup();

@@ -343,7 +343,7 @@ export interface RunRow {
   metadata: string;
 }
 
-// The order `workflow runs --item` reads: start time, then the order the rows were written.
+// The order `item get` reads: start time, then the order the rows were written.
 export const RUNS_SQL =
   'SELECT id, workflow_name, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid';
 

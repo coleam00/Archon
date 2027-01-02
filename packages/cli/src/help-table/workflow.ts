@@ -84,32 +84,6 @@ total counts them, next is not null, and the rest, with the same project or --al
       'runListLimitWaits',
       "List the waits for a provider's limit in a window, over or not: how often and how long runs\nwaited, and for which provider. The time counts only the part inside the window, and runs that\nwaited side by side add up. Starts that a limit held back are not listed"
     ),
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs --item <key> [--json]',
-      description: 'Read one item of this project',
-      prints:
-        "the item's runs, questions, answers and merge; with --json, the item as one JSON document",
-      scopedFlags: [
-        { spec: '--item <key>', description: "Read the item's runs, open questions and answers" },
-      ],
-    },
-    {
-      kind: 'command',
-      command: 'workflow',
-      subcommand: 'runs',
-      spec: 'workflow runs --item-of <run-id> [--json]',
-      description: 'Read the item a run belongs to',
-      prints: 'what --item prints',
-      scopedFlags: [
-        {
-          spec: '--item-of <run-id>',
-          description: "Read the item a run belongs to (its root run's item), as --item reads it",
-        },
-      ],
-    },
     operationEntry(
       'runGet',
       "Read one run at any status: why it failed and how to go on, what it waits for or needs, its\nresult and what it leaves behind; or the start that still waits under the id. In the run's\nproject its short id works too"
@@ -306,11 +280,11 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'attentionClaim',
-      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it. --as names who holds it: answer and release with the same --as,\nor your own claim refuses you"
     ),
     operationEntry(
       'attentionRelease',
-      'Release your claim on an attention item by its ref, so another operator can claim it'
+      'Release your claim on an attention item by its ref, so another operator can claim it; use the\n--as you claimed with'
     ),
     operationEntry(
       'attentionLabel',
@@ -344,6 +318,10 @@ total counts them, next is not null, and the rest, with the same project or --al
     operationEntry(
       'linkWithdraw',
       'Withdraw a link by its id; the record stays and says who withdrew it and when'
+    ),
+    operationEntry(
+      'itemGet',
+      'Read one item whole, by its project and key or by a run on it: its runs, questions, answers,\nrulings and links with their ids, pull request and merge'
     ),
     operationEntry(
       'itemList',

@@ -20,7 +20,7 @@ import {
   setSessionArgument,
 } from './compiled-command';
 import { expandWorkflowIncludes } from './include-expander';
-import { loopGroupNodes, mapOf, nodeById, wf } from './include-expander.fixtures';
+import { loopOf, mapOf, nodeById, wf } from './include-expander.fixtures';
 import type { DagNode } from './schemas';
 
 function bashNode(id: string): DagNode {
@@ -55,9 +55,9 @@ describe('engine metadata', () => {
     ]);
     const fanOutBody = bashNode('each');
     attachHomeMcpDirectory(fanOutBody, '/home/each');
-    const [step, group] = leaf.nodes as DagNode[];
+    const [step, loop] = leaf.nodes as DagNode[];
     attachEveryValue(step!, fanOutBody);
-    attachEveryValue(loopGroupNodes(group)![0]!, fanOutBody);
+    attachEveryValue(loopOf(loop)!.nodes[0]!, fanOutBody);
 
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(
@@ -71,7 +71,7 @@ describe('engine metadata', () => {
     const expanded = workflows.get('c')!;
     const copies = [
       nodeById(expanded, 'b__a__l__n')!,
-      loopGroupNodes(nodeById(expanded, 'b__a__l__g'))![0]!,
+      loopOf(nodeById(expanded, 'b__a__l__g'))!.nodes[0]!,
     ];
 
     for (const copy of copies) {

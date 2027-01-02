@@ -59,7 +59,7 @@ export type TypedOutputsDirective = z.infer<typeof typedOutputsDirectiveSchema>;
 export type TypedOutputRecord = {
   /** The producing node's id, as the flattened workflow names it. */
   node: string;
-  /** The enclosing loop_group iterations, outermost first; empty at top level. */
+  /** The enclosing loop iterations, outermost first; empty at top level. */
   loop: { group: string; iteration: number }[];
   /** When the engine recorded the output (ISO-8601). */
   at: string;

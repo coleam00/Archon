@@ -145,7 +145,7 @@ describe('checkInstallKind', () => {
     });
     process.env.ARCHON_INSTALL_KIND = 'docker';
     expect((await checkInstallKind()).message).toBe(
-      'docker (archon update prints how to update it)'
+      'docker (update with archon update, before and after you replace the image)'
     );
   });
 });

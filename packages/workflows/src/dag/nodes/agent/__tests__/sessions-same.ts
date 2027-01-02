@@ -127,7 +127,7 @@ export function registerSameContextTests(): void {
         {
           id: 'group',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             max_iterations: 3,
             fresh_context: options.freshContext ?? false,
             until_bash: 'test $check.output.done = true',
@@ -251,7 +251,7 @@ export function registerSameContextTests(): void {
     it('a loop node forks the last round of the earlier run, then continues in place', async () => {
       const store = await sessionStore();
       await run(loopWorkflow(), { store, itemId: 'K', runId: 'run-1' });
-      // Rows land under the run's workflow, not the loop group, at the node's qualified path.
+      // Rows land under the run's workflow, not the loop, at the node's qualified path.
       expect(
         await store.listWorkflowNodeSessions({ workflow_name: 'same-test', scope_key: 'item:K' })
       ).toEqual([
@@ -345,7 +345,7 @@ export function registerSameContextTests(): void {
         {
           id: 'group',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             fresh_context: false,
             until_bash: 'exit 1',
@@ -392,7 +392,7 @@ export function registerSameContextTests(): void {
         {
           id: 'group',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             max_iterations: 2,
             fresh_context: false,
             until_bash: 'exit 1',

@@ -921,7 +921,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     {
       claim: 'age cleanup',
       start: (store: IWorkflowStore) =>
-        store.deleteOldWorkflowRuns(7).then(({ runs }) => runs.map(run => run.id)),
+        store.deleteOldWorkflowRuns(7, { limit: 100 }).then(({ runs }) => runs.map(run => run.id)),
     },
     {
       claim: 'run-file retirement',

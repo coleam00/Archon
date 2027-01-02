@@ -337,7 +337,7 @@ test('a wake admits a start left pending on a host only an observing event bindi
     });
   });
   const item = () =>
-    fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--project', PROJECT]);
+    fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1']);
 
   const waiting = await item();
   expect(waiting).toContain('waits to be prepared on host build-host');
@@ -476,7 +476,17 @@ describe('a start limit', () => {
 
     // A stage finds the limit of the binding its outcome would start by that binding.
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     const limit = read.startLimits.find(entry =>
       entry.bindings?.some(binding => binding.bindingId === 'check-again')

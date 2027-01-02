@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import {
   declaredOutputPathsSchema,
   rootOutputFields,
@@ -248,7 +249,7 @@ export function persistedOutputContract(
 
 /**
  * Whether a node row's spend is its own, or a restatement of spend rows the same run
- * already carries. `accounting` is the seam: a `loop_group` roll-up sums its body rows, a
+ * already carries. `accounting` is the seam: a loop's roll-up sums its body rows, a
  * composed fan-out wrapper sums its instances, an instance terminal sums its own leaves,
  * and an amendment re-states the attempt it amends. `serializeNodeStateRecord` marks every
  * of them `aggregate: true`, and the resume fold skips a marked row because its scope's
@@ -382,7 +383,7 @@ function usageFields(record: NodeExecutionRecord): SerializedNodeData {
   const { node, binding, timing, spend } = record;
   return {
     ...(timing.durationMs !== undefined ? { duration_ms: timing.durationMs } : {}),
-    ...(spend.tokens.source === 'provider' && node.kind !== 'loop_group'
+    ...(spend.tokens.source === 'provider' && node.kind !== STORED_LOOP_KIND
       ? { tokens: spend.tokens.value }
       : {}),
     ...(spend.costUsd.source === 'provider' ? { cost_usd: spend.costUsd.value } : {}),

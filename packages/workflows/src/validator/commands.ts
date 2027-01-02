@@ -14,6 +14,7 @@ import {
 } from '../command-resolution';
 import { retiredVariableProblem } from '../workflow-variables';
 import type { ResourceValidation } from './context';
+import { reportMissing } from './missing';
 import type { CommandValidationResult, ValidationIssue } from './types';
 import { getLog } from './log';
 
@@ -122,8 +123,10 @@ async function validateCommandReference(
     async () => validation.availableCommands
   );
   if (issue !== undefined) {
-    const { kind: _kind, ...reported } = issue;
-    validation.issues.push({ ...reported, nodeId, field: 'command' });
+    const { kind, ...missing } = issue;
+    const reported = { ...missing, nodeId, field: 'command' };
+    if (kind === 'not_found') reportMissing(validation, commandName, reported);
+    else validation.issues.push(reported);
   }
   return true;
 }

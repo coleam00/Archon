@@ -1,4 +1,5 @@
 /** The state one dry-run simulation threads through every node, and the helpers each node kind shares. */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type { WorkflowConfig } from '../deps';
 import type { InteractionAdmission } from '../interaction-admission';
 import { join } from 'node:path';
@@ -89,18 +90,18 @@ export interface DryRunContext
    */
   inputs: InputScope;
   /**
-   * The enclosing loop_group's previous-iteration outputs, the snapshot a body `when:`
+   * The enclosing loop's previous-iteration outputs, the snapshot a body `when:`
    * resolves `$LOOP_PREV.*` against. Empty on the first iteration; undefined outside a
-   * loop_group body, where the condition parser rejects `$LOOP_PREV`.
+   * loop body, where the condition parser rejects `$LOOP_PREV`.
    */
   loopPrevOutputs?: ReadonlyMap<string, NodeOutput>;
   /**
-   * One scope per enclosing loop_group iteration, outermost first; every body text
+   * One scope per enclosing loop iteration, outermost first; every body text
    * resolves against them, as in a real run (`RunLayersContext.loopBodyScopes`).
    */
   loopBodyScopes: readonly LoopBodyScope[];
-  /** The enclosing loop_group iterations, outermost first, as a real run records them. */
-  loopGroupPath: readonly NodeArtifactLoopFrame[];
+  /** The enclosing loop iterations, outermost first, as a real run records them. */
+  loopPath: readonly NodeArtifactLoopFrame[];
   /**
    * Every typed output the simulation has produced, in order, for typed bindings.
    * With execution enabled, authored and executed outputs are also published once.
@@ -158,13 +159,13 @@ export interface DryRunContext
  * `nodeSessionHandles`, `resumeEntryLineages` and `bodySessionCursors` (#6470).
  */
 export interface DryRunSessionScope {
-  /** The graph's nodes: the workflow's, or a loop_group body's. */
+  /** The graph's nodes: the workflow's, or a loop body's. */
   nodes: readonly DagNode[];
-  /** Per outside source, the lineage the enclosing group was reached with. */
+  /** Per outside source, the lineage the enclosing loop was reached with. */
   entry: ReadonlyMap<string, ResumeLineage>;
   /** Simulated sessions of the resumers this scope completed, and the exports it can see. */
   handles: Map<string, SessionCursor>;
-  /** Inside a body: owner cursors and nested exports, kept across the group's iterations. */
+  /** Inside a body: owner cursors and nested exports, kept across the loop's iterations. */
   bodyCursors: Map<string, SessionCursor> | undefined;
 }
 
@@ -271,7 +272,7 @@ export function bindingShellContext(
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
   const type = nodeTypeName(node);
-  if (type !== 'command' && type !== 'prompt' && type !== 'loop_group') {
+  if (type !== 'command' && type !== 'prompt' && type !== STORED_LOOP_KIND) {
     return undefined;
   }
   const resolved = resolveNodeModelScope(node, ctx.scope, ctx.assistantModels, ctx.aiProfile);
@@ -368,9 +369,9 @@ export function firstOperationalFailure(
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
 
-/** The path a real run records for a node: its enclosing loop groups, then its id. */
+/** The path a real run records for a node: its enclosing loops, then its id. */
 export function simulatedNodePath(nodeId: string, ctx: DryRunContext): string {
-  return [...ctx.loopGroupPath.map(frame => frame.groupId), nodeId].join('.');
+  return [...ctx.loopPath.map(frame => frame.groupId), nodeId].join('.');
 }
 
 export function recordNodeOutcome(
@@ -379,7 +380,7 @@ export function recordNodeOutcome(
   ctx: DryRunContext
 ): void {
   const path = simulatedNodePath(node.id, ctx);
-  const frames = [...ctx.loopGroupPath];
+  const frames = [...ctx.loopPath];
   const key = nodeInvocationKey(path, frames);
   if (result === undefined) {
     ctx.outcomeList.push({ key, outcome: undefined });
@@ -409,7 +410,7 @@ export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
 
 /**
  * Whether a run records a structured value for this node whenever it has one. The engine makes
- * the value of a wait, a child run or a group; an agent, a `bash` or a `script` node
+ * the value of a wait, a child run or a loop; an agent, a `bash` or a `script` node
  * has one only by its `output_format`, also where an object stub gave the simulation one.
  */
 export function recordsStructuredOutput(node: DagNode): boolean {

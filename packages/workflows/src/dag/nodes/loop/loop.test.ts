@@ -25,7 +25,7 @@ import type { DagNode } from '../../../schemas';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
 import { OutputRefError } from '../../../output-ref';
 
-describe('executeDagWorkflow -- loop_group node', () => {
+describe('executeDagWorkflow -- loop node', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -46,7 +46,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     await removeTempTree(testDir);
   });
 
-  it('completes an exhausted loop_group with its last payload under on_exhausted: complete', async () => {
+  it('completes an exhausted loop with its last payload under on_exhausted: complete', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -71,7 +71,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
             {
               id: 'fixer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 2,
                 on_exhausted: 'complete',
@@ -105,7 +105,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       })
     );
 
-    // The group's last payload reaches downstream by field; `done` says it ran out.
+    // The loop's last payload reaches downstream by field; `done` says it ran out.
     expect(callCount).toBe(2);
     expect(result).toContain("done=false note='round 2'");
     expect(mockDeps.store.persistWorkflowEvent).toHaveBeenCalledWith(
@@ -140,7 +140,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
             {
               id: 'group',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 // Stops as soon as the listing names a `verdict` artifact. The body
                 // publishes one in iteration 1, so iteration 1's condition must see it.
                 until_bash: 'grep -q \'"verdict"\' "${TYPED_ARTIFACTS_FILE}"',
@@ -187,7 +187,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'grp',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'test $gen.output = DONE',
           max_iterations: 3,
           fresh_context: false,
@@ -301,7 +301,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
               {
                 id: 'group',
                 kind: 'loop_group',
-                loop_group: {
+                loop: {
                   until_bash:
                     `current=$work.output${field}; previous=$LOOP_PREV.work.output${field}; ` +
                     `test $compare.output = done && test "$current" ${current === previous ? '=' : '!='} "$previous"`,
@@ -404,7 +404,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
   // --- Edge cases ---
 
   it('EDGE B: body prompt can reference an outer-DAG upstream node via $nodeId.output', async () => {
-    // The loop_group depends_on an outer bash node `setup`. The body prompt references
+    // The loop depends_on an outer bash node `setup`. The body prompt references
     // $setup.output. outerNodeOutputs is seeded into the scoped map, so the ref resolves.
     let receivedPrompt = '';
     mockSendQueryDag.mockImplementation(async function* (prompt: string) {
@@ -428,7 +428,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'consumer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
@@ -467,8 +467,8 @@ describe('executeDagWorkflow -- loop_group node', () => {
 
   it('EDGE F (#2142): an outer scope throws on a typo and leaves a nested-owned ref to the inner scope', () => {
     // The executor path threads the transitive `knownBodyIds` and immediate `directBodyIds`.
-    // Simulate the OUTER group's iteration-1 scope (no prior outputs). Outer body =
-    // { review, refine(nested group) }; refine's inner body = { polish }.
+    // Simulate the OUTER loop's iteration-1 scope (no prior outputs). Outer body =
+    // { review, refine(nested loop) }; refine's inner body = { polish }.
     const outer: LoopBodyScope = {
       loopPrevOutputs: undefined,
       knownBodyIds: new Set(['review', 'refine', 'polish']),
@@ -507,11 +507,11 @@ describe('executeDagWorkflow -- loop_group node', () => {
     ).toThrow(OutputRefError);
   });
 
-  it('EDGE F (#2165): a nested inner loop_group resolves its OWN prior-iteration $LOOP_PREV end-to-end', async () => {
-    // The semantics the L3417 comment promises: an inner loop_group body node referencing
+  it('EDGE F (#2165): a nested inner loop resolves its OWN prior-iteration $LOOP_PREV end-to-end', async () => {
+    // The semantics the L3417 comment promises: an inner loop body node referencing
     // its own sibling's previous iteration (`$LOOP_PREV.w.output`) must see that output on
-    // the inner group's 2nd+ iteration — even though the inner group is nested inside an
-    // outer loop_group. Before #2165 the outer loop's substitution pass eagerly destroyed
+    // the inner loop's 2nd+ iteration — even though the inner loop is nested inside an
+    // outer loop. Before #2165 the outer loop's substitution pass eagerly destroyed
     // the token to '' before the inner loop ran, so it was empty on EVERY inner iteration.
     //
     // Body node `w` emits a distinct marker each call; we capture the prompt it receives.
@@ -534,16 +534,16 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'outer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
-          // One outer iteration is enough to run the inner group to its own completion.
+          // One outer iteration is enough to run the inner loop to its own completion.
           max_iterations: 1,
           fresh_context: false,
           nodes: [
             {
               id: 'inner',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'echo $w.output | grep -q INNER_DONE',
                 max_iterations: 3,
                 fresh_context: false,
@@ -684,7 +684,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'cancellable',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 5,
           fresh_context: false,
@@ -720,9 +720,9 @@ describe('executeDagWorkflow -- loop_group node', () => {
 
   // --- Dimension 3: cost/token accumulation across iterations ---
 
-  it('COST: accumulates total_cost_usd across loop_group iterations', async () => {
+  it('COST: accumulates total_cost_usd across loop iterations', async () => {
     // 2 iterations: iter 1 no signal (cost 0.01), iter 2 DONE (cost 0.02).
-    // The group sums per-iteration cost into its NodeExecutionResult; the outer runLayers
+    // The loop sums per-iteration cost into its NodeExecutionResult; the outer runLayers
     // then aggregates it into the run's total_cost_usd.
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -742,7 +742,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'paid',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
@@ -771,10 +771,10 @@ describe('executeDagWorkflow -- loop_group node', () => {
     );
 
     expect(calls).toBe(2);
-    // 0.01 + 0.02 = 0.03 accumulated across the group's 2 iterations.
+    // 0.01 + 0.02 = 0.03 accumulated across the loop's 2 iterations.
     expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.03 }]);
 
-    // #2469 producer half: the group's own node_completed row restates the cost its
+    // #2469 producer half: the loop's own node_completed row restates the cost its
     // `<groupId>.<nodeId>` body rows already carry, so it must be marked as derived —
     // getDagResumeSnapshot skips marked rows when rebuilding cost across a resume.
     // Without the marker a resumed run seeds ~2x the true prior spend, silently.
@@ -790,9 +790,9 @@ describe('executeDagWorkflow -- loop_group node', () => {
       .map(call => call[0])
       .filter(e => e.event_type === 'node_completed');
 
-    const groupRollUp = completedEvents.find(e => e.step_name === 'paid');
-    expect(groupRollUp?.data?.cost_usd).toBeCloseTo(0.03, 5);
-    expect(groupRollUp?.data?.aggregate).toBe(true);
+    const loopRollUp = completedEvents.find(e => e.step_name === 'paid');
+    expect(loopRollUp?.data?.cost_usd).toBeCloseTo(0.03, 5);
+    expect(loopRollUp?.data?.aggregate).toBe(true);
 
     // The body rows are the authoritative leaves and must NOT be marked.
     const bodyRows = completedEvents.filter(e => e.step_name?.startsWith('paid.'));
@@ -820,7 +820,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
     ).toBeCloseTo(0.03, 5);
   });
 
-  it('COST: accumulates token usage across loop_group iterations', async () => {
+  it('COST: accumulates token usage across loop iterations', async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       calls++;
@@ -845,7 +845,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'paid',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
@@ -887,12 +887,12 @@ describe('executeDagWorkflow -- loop_group node', () => {
     ]);
     // The GROUP row must NOT repeat the same total under the same field name: body
     // rows and the aggregate live in one event stream, so a consumer summing
-    // `data.tokens` would otherwise count this group twice (600/60 for 300/30).
-    const groupEvent = eventCalls.find(
+    // `data.tokens` would otherwise count this loop twice (600/60 for 300/30).
+    const loopEvent = eventCalls.find(
       ([arg]) => arg.event_type === 'node_completed' && arg.step_name === 'paid'
     );
-    expect(groupEvent).toBeDefined();
-    expect(groupEvent?.[0].data).not.toHaveProperty('tokens');
+    expect(loopEvent).toBeDefined();
+    expect(loopEvent?.[0].data).not.toHaveProperty('tokens');
     // The property the persisted stream must hold: a naive consumer summing every
     // node_completed row's tokens gets the run's real usage, with no discriminator.
     const naiveSum = eventCalls
@@ -923,7 +923,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'stateful',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 5,
           fresh_context: false,
@@ -983,7 +983,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'gated',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'test $gate.output = go',
           max_iterations: 3,
           fresh_context: true,
@@ -1024,9 +1024,9 @@ describe('executeDagWorkflow -- loop_group node', () => {
     expect(result).toContain('work ran');
   });
 
-  it('EDGE A2: a failed upstream body node skips its dependent and fails the group with the real error', async () => {
+  it('EDGE A2: a failed upstream body node skips its dependent and fails the loop with the real error', async () => {
     // Multi-node body: implement fails → verify (depends_on implement) is skipped by
-    // trigger-rule semantics → group fails fast with implement's error, one iteration.
+    // trigger-rule semantics → loop fails fast with implement's error, one iteration.
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* (prompt: string) {
       calls++;
@@ -1045,7 +1045,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'pipeline',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 3,
           fresh_context: false,
@@ -1091,9 +1091,9 @@ describe('executeDagWorkflow -- loop_group node', () => {
 
   // --- Dimension 2: output_type typed artifact from final iteration ---
 
-  it('OUTPUT_TYPE: loop_group with output_type writes a sidecar from the final terminal output', async () => {
-    // The group declares output_type: 'result'. On completion, the outer runLayers writes
-    // nodes/{groupId}.md from the group's NodeExecutionResult.output (= final iteration's
+  it('OUTPUT_TYPE: loop with output_type writes a sidecar from the final terminal output', async () => {
+    // The loop declares output_type: 'result'. On completion, the outer runLayers writes
+    // nodes/{groupId}.md from the loop's NodeExecutionResult.output (= final iteration's
     // terminal output).
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1113,7 +1113,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
         id: 'producer',
         output_type: 'result',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'echo $work.output | grep -q DONE',
           max_iterations: 3,
           fresh_context: false,
@@ -1170,7 +1170,7 @@ describe('executeDagWorkflow -- loop_group node', () => {
       {
         id: 'fixer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 3,
           fresh_context: false,

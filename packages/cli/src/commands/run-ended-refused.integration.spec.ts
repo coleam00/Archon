@@ -86,7 +86,17 @@ describe('a start refused before launch', () => {
     };
     const stopped = async () => {
       const read = itemReadSchema.parse(
-        JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+        JSON.parse(
+          await cli(route.item, [
+            'item',
+            'get',
+            '--project',
+            PROJECT,
+            '--item',
+            'issue-1',
+            '--json',
+          ])
+        )
       );
       const attention = JSON.parse(
         await cli(route.attention, ['workflow', 'attention', '--json'])
@@ -129,7 +139,7 @@ describe('a start refused before launch', () => {
     // caused it, the item read and attention.
     const texts = [
       view,
-      await cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']),
+      await cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1']),
       await cli(route.attention, ['workflow', 'attention']),
     ];
     for (const text of texts)
@@ -189,7 +199,15 @@ describe('a start refused before launch', () => {
       itemReadSchema
         .parse(
           JSON.parse(
-            await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json'])
+            await fixture.cli(route.item, [
+              'item',
+              'get',
+              '--project',
+              PROJECT,
+              '--item',
+              'issue-1',
+              '--json',
+            ])
           )
         )
         .questions.flatMap(question => (question.kind === 'stopped' ? [question] : []));
@@ -375,7 +393,9 @@ describe('a start refused before launch', () => {
     // The order goes on in its part, but nothing starts its next stage: it needs someone,
     // and its question is the listed refusal.
     const order = itemReadSchema.parse(
-      JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
+      JSON.parse(
+        await cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'order-1', '--json'])
+      )
     );
     expect(order.standing.state).toBe('stopped');
     const onOrder = listed.find(entry => entry.kind === 'refused_start');
@@ -454,7 +474,9 @@ describe('a start refused before launch', () => {
       refusal: { code: 'not_retryable' },
     });
     const order = itemReadSchema.parse(
-      JSON.parse(await cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
+      JSON.parse(
+        await cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'order-1', '--json'])
+      )
     );
     expect(order.standing.state).toBe('stopped');
     expect(order.questions.map(question => question.ref)).toEqual([String(onOrder?.ref)]);

@@ -356,9 +356,12 @@ describe('GET /api/workflows', () => {
 
     const response = await makeApp().request(`/api/workflows${inDefault}`);
     // The response schema accepts what the route sends, shell steps included at every depth.
-    const list = workflowListResponseSchema.parse(await response.json());
+    const served: unknown = await response.json();
+    const list = workflowListResponseSchema.parse(served);
     const nodes = list.workflows[0]?.workflow.nodes ?? [];
 
+    // A loop's settings go out as `loop_group` only, wherever the response holds a node.
+    expect(JSON.stringify(served)).not.toContain('"loop":');
     expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([
       { id: 'sh', kind: 'bash', depends_on: undefined },
       { id: 'gate', kind: 'wait', depends_on: ['sh'] },
@@ -369,7 +372,7 @@ describe('GET /api/workflows', () => {
     ]);
     // The rest of a node is served as before: a shell step keeps its normalized fields.
     expect(nodes[0]).toMatchObject({ script: 'echo []', runtime: 'sh' });
-    // A loop group's body nodes carry their closed kind too.
+    // A loop's body nodes carry their closed kind too.
     expect(nodes[3]?.loop_group?.nodes).toEqual([
       expect.objectContaining({ id: 'b', kind: 'bash', script: 'true', runtime: 'sh' }),
     ]);

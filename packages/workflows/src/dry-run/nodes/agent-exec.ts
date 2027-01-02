@@ -173,7 +173,7 @@ function startNamedResume(
     };
   }
   const sessionId = [
-    ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
+    ...ctx.loopPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
     node.id,
   ].join('/');
   return {

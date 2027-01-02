@@ -413,7 +413,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
 
     it('omits the exit code of a timed-out process that traps SIGTERM and exits with one', async () => {
       // A real run installs a recorder, which routes the node through the owned process
-      // group, whose rejection keeps the numeric exit status of a timed-out child.
+      // loop, whose rejection keeps the numeric exit status of a timed-out child.
       const trees = recordNodeProcessTrees();
       try {
         const data = await failedData("trap 'exit 3' TERM; while :; do :; done", {
@@ -434,7 +434,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
       {
         id: 'shell',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -450,7 +450,7 @@ describe('executeDagWorkflow -- bash nodes', () => {
       const source = `printf before > ${JSON.stringify(marker)} # '\0'\nexit 7`;
       if (node.kind === 'exec') node = { ...node, script: source };
       else if (node.kind === 'loop_group') {
-        node = { ...node, loop_group: { ...node.loop_group, until_bash: source } };
+        node = { ...node, loop: { ...node.loop, until_bash: source } };
       } else throw new Error('Expected a Bash invocation fixture');
       const deps = createMockDeps();
       await executeDagWorkflow(

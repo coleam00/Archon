@@ -147,8 +147,8 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 
 ENV HOME=/home/appuser
 
-# Marks this image as an install kind (`resolveInstallKind`), so `archon update` refuses here
-# and names the image update instead. Only a label: the home is chosen by ARCHON_DOCKER.
+# Marks this image as an install kind (`resolveInstallKind`), so `archon update` runs its two
+# calls around the image change here. Only a label: the home is chosen by ARCHON_DOCKER.
 ENV ARCHON_INSTALL_KIND=docker
 
 # Without login the server defaults to loopback; a container must listen on its own interface
@@ -221,6 +221,12 @@ RUN gosu appuser git config --global --fixed-value --replace-all safe.directory 
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Names this build, so `archon update` can tell that the image was replaced. Keep it the last
+# layer: it is new only when a layer before it is. publish.yml names the release tag; empty is a
+# build from the repository.
+ARG ARCHON_RELEASE=
+RUN bun -e 'import { writeImageBuild } from "@archon/paths/image-build"; writeImageBuild(process.argv[1] || null);' "$ARCHON_RELEASE"
 
 # Default port (matches .env.example PORT=3000)
 EXPOSE 3000

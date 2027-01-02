@@ -24,10 +24,10 @@ A start ends without a run when it is skipped or withdrawn. A refused start did 
 ## Why a start has not run
 
 ```bash
-archon workflow attention --all      # refused starts, lost owners, hosts nobody drains
-archon trigger list                  # the latest starts and their ids, with refusals and holds
-archon start inspect <start-id>      # one start: its state, its blocker, what to do
-archon workflow runs --item <key>    # everything started or waiting on one item
+archon workflow attention --all                      # refused starts, lost owners, hosts nobody drains
+archon trigger list                                  # the latest starts and their ids, with refusals and holds
+archon start inspect <start-id>                      # one start: its state, its blocker, what to do
+archon item get --project <project> --item <key>     # everything started or waiting on one item
 ```
 
 The start id is `startId` in what `workflow run --json`, `trigger list` and attention print. It stays the same when the start waits under a hold, queues or is prepared again, so `archon workflow get <start-id>` says what it waits for, and later shows the run. In the console, a project's **Runs** page lists the starts that wait, with what each waits for, and the refused ones with the reason.

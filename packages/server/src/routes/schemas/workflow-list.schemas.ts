@@ -14,7 +14,7 @@ import { workflowLoadErrorSchema, workflowSourceSchema } from './workflow.schema
 /**
  * A node in the list response, as the route serializes it: the engine's normalized node with
  * its closed kind (`nodeTypeName`) under `kind`, the same value the pack graph serves, in
- * place of the engine's discriminator. A loop group's body nodes are list nodes too. Only the
+ * place of the engine's discriminator. A loop's body nodes are list nodes too. Only the
  * fields every node carries are declared; the rest of the engine node passes through as it is.
  * Not the authored `DagNode`: the route sends normalized nodes (a shell step is
  * `{ script, runtime: 'sh' }`, not `{ bash }`), which the authored schema rejects.

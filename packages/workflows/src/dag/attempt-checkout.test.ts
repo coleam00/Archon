@@ -226,14 +226,14 @@ describe('a retried attempt', () => {
     expect(seen[1].checkout).toEqual(before);
   });
 
-  test('inside a loop group that runs alone is put back', async () => {
-    const group = {
+  test('inside a loop that runs alone is put back', async () => {
+    const loop = {
       id: 'group',
       kind: 'loop_group',
-      loop_group: { nodes: [agent], until_bash: 'true', max_iterations: 1 },
+      loop: { nodes: [agent], until_bash: 'true', max_iterations: 1 },
     } as unknown as DagNode;
     const before = look();
-    const { seen, recoveries } = await run([interruptedWork], { node: group });
+    const { seen, recoveries } = await run([interruptedWork], { node: loop });
     expect(recoveries.map(recovery => recovery?.outcome)).toEqual(['put_back']);
     expect(seen[1].checkout).toEqual(before);
   });

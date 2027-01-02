@@ -28,8 +28,8 @@ run failed or was cancelled still exits 1.
 | `workflow result`, either run unknown | `{ ok, runId, error: "not_found" }` | `unknown_run`. Fields: `runId` |
 | `workflow result`, the `--project-of` run is in no project | `error: "no_project"` | `no_project`. Fields: `runId` |
 | `workflow result`, a run of another project | `error: "other_project"` | `other_project`. Fields: `runId` |
-| `workflow runs --item <key>`, unknown | `{ ok, error: "not_found", item, refused }` | `unknown_item`. Fields: `item`, `refused` |
-| `workflow runs --item-of <run>`, a run on no item, or unknown | `{ ok, error: "not_found", run }` | `no_item`. Fields: `run` |
+| `workflow runs --item <key>`, unknown | `{ ok, error: "not_found", item, refused }` | The command is `item get` (issue 7960): `unknown_item`, with the refused starts in `refusal.refused`. No fields |
+| `workflow runs --item-of <run>`, a run on no item, or unknown | `{ ok, error: "not_found", run }` | The command is `item get --run` (issue 7960): `no_item`. No fields |
 | `workflow wait --item <key>`, unknown | `{ ok, action, item, reason: "not_found", error: <text> }` | `unknown_item`. Fields: `action`, `item` |
 | the same, the item does not read | `reason: "unreadable"` | `item_unreadable`. Fields: `action`, `item` |
 | the same, outside a project | `reason: "no_project"` | `no_project`. Fields: `action`, `item` |
@@ -108,7 +108,7 @@ started and failed still exits 1, and `archon chat` still exits 1 for all of the
 **How to see it.** Search your scripts and workflows for `not_found`, `no_project`,
 `other_project`, `workflow_events_unavailable` and `.reason` next to an `archon`
 command, and for tests of exit code 1 after `workflow get`, `workflow wait`,
-`workflow result`, `workflow runs --item`, `workflow run`, `workflow try`,
+`workflow result`, `workflow runs --item` (now `item get`), `workflow run`, `workflow try`,
 `trigger fire`, `metrics` and `validate`.
 
 **What to do.**

@@ -114,18 +114,18 @@ registerProvider({
 
 export function composeScope(
   nodeId = 'fan',
-  loopGroupPath: readonly { groupId: string; iteration: number }[] = []
+  loopPath: readonly { groupId: string; iteration: number }[] = []
 ): string {
-  return composeFanOutScopeSegment(nodeId, loopGroupPath);
+  return composeFanOutScopeSegment(nodeId, loopPath);
 }
 
 export function composeInnerStep(
   identity: string,
   innerNodeId: string,
   nodeId = 'fan',
-  loopGroupPath: readonly { groupId: string; iteration: number }[] = []
+  loopPath: readonly { groupId: string; iteration: number }[] = []
 ): string {
-  const scope = composeScope(nodeId, loopGroupPath);
+  const scope = composeScope(nodeId, loopPath);
   return `${scope}__${identity}__${nodeId}__${identity}__${innerNodeId}`;
 }
 
@@ -590,7 +590,7 @@ export function node(id: string, depends_on?: string[], opts?: Partial<AgentNode
   };
 }
 
-/** Substitution outside any loop_group: no enclosing loop scope. */
+/** Substitution outside any loop: no enclosing loop scope. */
 export function substituteNodeOutputRefs(
   prompt: string,
   nodeOutputs: Map<string, NodeOutput>,

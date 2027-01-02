@@ -19,7 +19,7 @@ import {
   inProcess,
   registerTriggerScratch,
 } from '../test-support/trigger-scratch';
-import { workflowRunsCommand } from './workflow';
+import { operatorOperationCommand } from './operator-operations';
 
 registerTriggerScratch();
 
@@ -38,7 +38,7 @@ test('a trigger start whose checkout is held at its claim waits, says for which 
   fixture.editConfig(config => {
     config.binding.launch.isolation = { kind: 'worktree', branch: 'topic' };
   });
-  const { archonHome, projectRoot: cwd, hostId } = fixture;
+  const { archonHome, hostId } = fixture;
   const run = async (id: string) =>
     (await inProcess(archonHome, host => host.deps.store.getWorkflowRun(id))).value;
   const admit = async (item?: string) =>
@@ -100,7 +100,9 @@ test('a trigger start whose checkout is held at its claim waits, says for which 
     expect(await Bun.file(ran).text()).toBe('ran\n');
     if (item !== undefined) {
       // It ran once, after its wait: the wait leaves no gap in what the item spent.
-      const { spend } = await printed(host => workflowRunsCommand(host, cwd, { item, json: true }));
+      const { spend } = await printed(host =>
+        operatorOperationCommand(host, 'itemGet', { run: id }, true, process.env)
+      );
       expect(spend.coverage.usd.gaps).toEqual([]);
     }
   };

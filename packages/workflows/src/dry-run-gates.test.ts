@@ -611,7 +611,7 @@ describe('dry-run waits', () => {
 // The wait is the body's sole terminal sink, the one place a loop body may pause.
 const suspension = { wait: { attention: 'Please decide' } } as const;
 for (const failed of [true, false]) {
-  test(`loop-group wait ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
+  test(`loop wait ${failed ? 'yields to a body failure' : 'pauses after a clean body'}`, async () => {
     const workflow = makeTestWorkflow({
       name: 'failure-before-suspension',
       nodes: [

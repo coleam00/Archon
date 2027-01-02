@@ -1,5 +1,5 @@
 /**
- * The read of one item (`workflow runs --item`): its runs, its starts that have no run yet,
+ * The read of one item (`itemGet`): its runs, its starts that have no run yet,
  * the questions open in its runs, the answers recorded in them with the rulings recorded
  * on the item, each oldest first, and the links from and to it. Its starts still waiting
  * are listed with the queue order recorded for them, and its refused starts beside them. A
@@ -159,7 +159,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * held at commits.
    */
   resultCommit: z.string().nullable(),
-  /** The change the run ended with, as `archon workflow runs --item` documents it; null when unknown, never zero. */
+  /** The change the run ended with, as `archon item get` prints it; null when unknown, never zero. */
   changeSize: changeSizeSchema.nullable(),
   /**
    * The pull request and head commit a `checkout: pr-head` start checked out, with the ref it

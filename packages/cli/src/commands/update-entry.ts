@@ -4,34 +4,50 @@
  * (`updateInstall`) and its printed report.
  */
 import { existsSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { runningCheckout } from '@archon/git/archon-commit';
 import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
   resolveInstallKind,
+  type InstallKind,
   type InstallKindInput,
 } from '@archon/paths/install-kind';
+import { readImageBuild } from '@archon/paths/image-build';
 import { pathFrom } from '../routes/context';
 import { writeStdout } from '../utils/stdout';
 import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } from './update';
-import { releaseLookup } from './update-pages';
+import { onMount } from './update-image';
 import { renderResult } from './update-report';
 import type { PlainExit } from '../utils/exit-codes';
 
 /**
  * Where the pre-upgrade backup goes by default: beside the home (`~/.archon-backups` for
- * `~/.archon`), so deleting the home does not delete its backup.
+ * `~/.archon`), so deleting the home does not delete its backup. In Docker, in the user's home:
+ * beside `/.archon` is the container's own layer, which goes with the container.
  */
-function defaultBackupDir(archonHome: string): string {
+function defaultBackupDir(archonHome: string, installKind: InstallKind): string {
   const home = resolve(archonHome);
-  return join(dirname(home), `${basename(home)}-backups`);
+  return join(installKind === 'docker' ? homedir() : dirname(home), `${basename(home)}-backups`);
+}
+
+/**
+ * Every flag the CLI parsed, as argv again. Not `--ref`: the Docker update, which repeats them,
+ * refuses it.
+ */
+function givenFlags(values: Record<string, unknown>): string[] {
+  return Object.entries(values).flatMap(([name, value]) => {
+    if (name === 'ref' || value === undefined || value === false) return [];
+    return value === true ? [`--${name}`] : [`--${name}`, String(value)];
+  });
 }
 
 export function parseUpdateFlags(
   values: Record<string, unknown>,
   archonHome: string,
-  cwd: string
+  cwd: string,
+  installKind: InstallKind
 ): UpdateFlags {
   const text = (name: string) => (typeof values[name] === 'string' ? values[name] : undefined);
   const waitMinutes = Number(text('wait-minutes') ?? '60');
@@ -41,12 +57,13 @@ export function parseUpdateFlags(
   return {
     dryRun: values['dry-run'] === true,
     ref: text('ref'),
-    backupDir: pathFrom(cwd, values['backup-dir']) ?? defaultBackupDir(archonHome),
+    backupDir: pathFrom(cwd, values['backup-dir']) ?? defaultBackupDir(archonHome, installKind),
     waitMinutes,
     pollSeconds: 30,
     restartSeconds: 120,
     databaseBackedUp: values['database-backed-up'] === true,
     workflowSources: source === undefined ? [] : [source],
+    given: givenFlags(values),
   };
 }
 
@@ -69,18 +86,27 @@ export interface RunningArchon extends InstallKindInput {
 }
 
 /**
- * How the update reaches this install: its kind, and for an install it updates, the CLI the
- * update and its checks run. A release binary runs as its executable path, so after the swap
- * every command runs the new binary; a Homebrew binary runs as `<prefix>/bin/archon`
- * (`stableExecutable`), the link `brew upgrade` repoints, for the same reason.
+ * How the update reaches this install: its kind, and the CLI the update and its checks run. A
+ * release binary runs as its executable path, so after the swap every command runs the new
+ * binary; a Homebrew binary runs as `<prefix>/bin/archon` (`stableExecutable`), the link
+ * `brew upgrade` repoints, for the same reason.
  */
 export function updateEntry(
   running: RunningArchon,
+  archonHome: string,
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): UpdateEntry {
   const installKind = resolveInstallKind(running);
   if (installKind === 'docker')
-    return { installKind, version: running.version, lookup: releaseLookup };
+    return {
+      installKind,
+      version: running.version,
+      release: readImageBuild()?.release ?? null,
+      home: archonHome,
+      invokedFrom: running.cwd,
+      onMount,
+      connect: () => connect(archonCliInvocation()),
+    };
   if (installKind === 'homebrew') {
     const executable = stableExecutable(running.execPath);
     // The brew of the prefix this keg sits under, so a launchd job and a shell find the same.
@@ -112,7 +138,7 @@ export function updateEntry(
   };
 }
 
-/** `archon update` from its command line. Docker is refused without opening the install. */
+/** `archon update` from its command line. */
 export async function updateFromCommandLine(
   values: Record<string, unknown>,
   archonHome: string,
@@ -121,6 +147,7 @@ export async function updateFromCommandLine(
   running: RunningArchon,
   connect: (archon: [string, ...string[]]) => Promise<UpdateDeps>
 ): Promise<PlainExit> {
-  const flags = parseUpdateFlags(values, archonHome, cwd);
-  return updateCommand(values.json === true, flags, updateEntry(running, connect));
+  const entry = updateEntry(running, archonHome, connect);
+  const flags = parseUpdateFlags(values, archonHome, cwd, entry.installKind);
+  return updateCommand(values.json === true, flags, entry);
 }

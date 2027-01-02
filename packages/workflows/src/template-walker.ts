@@ -4,7 +4,7 @@ import type {
   ComposeFanOutNode,
   DagNode,
   ExecNode,
-  AuthoredLoopGroupNode,
+  AuthoredLoopNode,
   WaitNode,
   WorkflowNode,
 } from './schemas';
@@ -18,7 +18,7 @@ import {
   isExecNode,
   isHaltNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './schemas';
@@ -165,9 +165,9 @@ function walk(
   walkSharedSlots(node, emit);
   if (isAgentNode(node)) walkAgent(node, emit);
   else if (isExecNode(node)) walkExec(node, emit);
-  else if (isLoopGroupNode(node)) {
-    walkLoopGroup(node, emit);
-    if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
+  else if (isLoopNode(node)) {
+    walkLoop(node, emit);
+    if (recursive) walkLoopBodies(node, callbacks, prefix);
   } else if (isHaltNode(node))
     emit.slot('cancel.reason', 'cancel', node.reason, value => (node.reason = value));
   else if (isWaitNode(node)) walkWait(node, emit);
@@ -283,21 +283,17 @@ function walkExec(node: ExecNode, emit: SlotEmitter): void {
   });
 }
 
-function walkLoopGroup(node: AuthoredLoopGroupNode, emit: SlotEmitter): void {
+function walkLoop(node: AuthoredLoopNode, emit: SlotEmitter): void {
   emit.slot(
     'loop.until_bash',
     'loop.until_bash',
-    node.loop_group.until_bash,
-    value => (node.loop_group.until_bash = value)
+    node.loop.until_bash,
+    value => (node.loop.until_bash = value)
   );
 }
 
-function walkLoopGroupBodies(
-  node: AuthoredLoopGroupNode,
-  callbacks: WalkCallbacks,
-  prefix: string
-): void {
-  for (const [index, body] of node.loop_group.nodes.entries())
+function walkLoopBodies(node: AuthoredLoopNode, callbacks: WalkCallbacks, prefix: string): void {
+  for (const [index, body] of node.loop.nodes.entries())
     if (!isIncludeDirective(body)) walk(body, callbacks, `${prefix}loop.nodes.${index}.`, true);
 }
 

@@ -118,12 +118,12 @@ test.each([
   [
     'asks',
     held('asks', { itemKey: 'issue-1' }),
-    `: run ${HOLDER} had left open asks that will hand the checkout to another start (answer or withdraw them; archon workflow runs --item issue-1 lists them)`,
+    `: run ${HOLDER} had left open asks that will hand the checkout to another start (answer or withdraw them; archon item get --run ${HOLDER} lists them)`,
   ],
   [
     'waits',
     held('waits', { itemKey: 'issue-1' }),
-    `: run ${HOLDER} had left open waits that will hand the checkout to another start (archon workflow runs --item issue-1 lists them)`,
+    `: run ${HOLDER} had left open waits that will hand the checkout to another start (archon item get --run ${HOLDER} lists them)`,
   ],
 ])(
   "an item a refused start stopped says the server's words, and links its holder: %s",

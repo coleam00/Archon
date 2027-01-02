@@ -132,9 +132,8 @@ function startInstanceExecution(
       node: { kind: 'compose_fan_out_instance', id: scopeName },
       // Set on a resumed invocation too: an earlier version may have recorded it without.
       invocation: {
-        ...(resumeSnapshot.unfinishedInvocations?.get(
-          nodeInvocationKey(scopeName, ctx.loopGroupPath)
-        )?.invocation ?? newNodeInvocation(ctx.loopGroupPath)),
+        ...(resumeSnapshot.unfinishedInvocations?.get(nodeInvocationKey(scopeName, ctx.loopPath))
+          ?.invocation ?? newNodeInvocation(ctx.loopPath)),
         fanOutPath: instanceFanOutPath(scope, snapshot),
       },
     }),
@@ -244,7 +243,7 @@ function instanceRunContext(
     totalTokens: undefined,
     totalTokensUnknown: false,
     stepNamePrefix: instance.stepNamePrefix,
-    loopGroupPath: ctx.loopGroupPath,
+    loopPath: ctx.loopPath,
     fanOutPath: instanceFanOutPath(instance.scope, instance.snapshot),
     // A composed instance is its own workflow: its prompts never took the enclosing
     // loop's substitution pass, so its command bodies don't either.
@@ -480,7 +479,7 @@ function keptFailure(
   ordinal: number
 ): ComposeInstanceOutcome | undefined {
   const lifecycle = scope.resumeSnapshot.unfinishedInvocations?.get(
-    nodeInvocationKey(scopeName, scope.ctx.loopGroupPath)
+    nodeInvocationKey(scopeName, scope.ctx.loopPath)
   )?.lifecycle;
   if (lifecycle?.status !== 'failed' || !scope.pass.keepsFailure(ordinal)) return undefined;
   const { error, providerFailure, failureProvider, failureCredential } = lifecycle;
@@ -508,7 +507,7 @@ export async function runComposeInstance(
   try {
     const boundaryScope = [
       boundaryIdComponent(scope.ctx.stepNamePrefix),
-      scope.ctx.loopGroupPath.map(frame => boundaryIdComponent(frame.groupId)).join('.'),
+      scope.ctx.loopPath.map(frame => boundaryIdComponent(frame.groupId)).join('.'),
       boundaryIdComponent(scope.node.id),
       boundaryIdComponent(snapshot.identity),
     ].join('/');

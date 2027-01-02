@@ -572,7 +572,7 @@ export interface WorkflowWithSource {
   readonly source: WorkflowSource;
   /**
    * Author-facing warnings for this workflow: unknown keys and deprecation notices from
-   * parsing the file, plus the loop_group sink-shape verdicts discovery computes on the
+   * parsing the file, plus the loop sink-shape verdicts discovery computes on the
    * expanded graph (#2756). Never hard-fails.
    */
   readonly parseWarnings?: readonly string[];

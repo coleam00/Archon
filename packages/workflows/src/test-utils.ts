@@ -72,12 +72,12 @@ export function makeTestResolvedWorkflow(overrides: TestWorkflowOverrides): Reso
  */
 export function makeTestResolvedNode(authored: unknown): DagNode {
   const loop = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
-  const [group] = makeTestResolvedWorkflow({
+  const [enclosing] = makeTestResolvedWorkflow({
     name: 'fixture',
-    nodes: [{ id: 'group', loop }],
+    nodes: [{ id: 'enclosing', loop }],
   }).nodes;
-  if (group?.kind !== 'loop_group') throw new Error('Expected the enclosing group');
-  return group.loop_group.nodes[0];
+  if (enclosing?.kind !== 'loop_group') throw new Error('Expected the enclosing loop');
+  return enclosing.loop.nodes[0];
 }
 
 /**

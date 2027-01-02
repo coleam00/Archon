@@ -2,7 +2,7 @@
  * Container runs of a folder project: whether a start runs in a container and how its
  * container is set up for the run. The start drain prepares the container
  * (`resource-start-host`) and a resume on a surface that can restart it does so
- * (`restartRunContainer`); the engine tears it down when the run ends (`releaseRunContainer`).
+ * (`restartRunContainer`); the engine settles it when the run ends (`releaseRunContainer`).
  */
 import { mkdir } from 'node:fs/promises';
 import {
@@ -13,6 +13,8 @@ import {
   type PreparedEnv,
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { releaseRunContainer } from '@archon/workflows/container-gate';
+import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import { resolveProjectPaths } from '@archon/workflows/run-paths';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
@@ -20,6 +22,7 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ContainerConfig } from '../config/config-types';
 import type { Codebase } from '../schemas/codebase';
+import type { RunLiveOwner } from '../services/run-live-owner';
 import type { WorkflowHost } from './host-store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -54,6 +57,21 @@ export function containerRunOptions(
       ...(overlayMode ? { overlayMode } : {}),
     },
   };
+}
+
+/**
+ * Settle `container` for a process a signal ends, whose exit skips the engine's release. The
+ * run's row decides; a stop the operator requested is recorded `cancelled` only after the exit.
+ */
+export async function releaseContainerOnSignal(
+  deps: Pick<WorkflowDeps, 'store'>,
+  runId: string,
+  container: RunContainer | undefined,
+  liveOwner: Pick<RunLiveOwner, 'isStopRequested'>
+): Promise<void> {
+  if (!container) return;
+  const ending = liveOwner.isStopRequested() ? 'cancelled' : 'if-ended';
+  await releaseRunContainer(deps, runId, container, ending);
 }
 
 /**

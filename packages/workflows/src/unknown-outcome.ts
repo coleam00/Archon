@@ -12,7 +12,7 @@
  * terminal record uses, so an aggregate cannot forget it: one that does not complete over
  * the failure leaves it live. A composed fan-out whose join occurrence (its loop round)
  * completed after the failure absorbed it, an `all_done` join as today; a recomputed join
- * replays it rather than running the instance again. A loop group that completes over a
+ * replays it rather than running the instance again. A loop that completes over a
  * body failure keeps it live (issue 6327).
  *
  * A step whose latest record cannot be read (`readNodeRow`) is one more unknown outcome: the

@@ -92,7 +92,7 @@ function subjectNode(shape: Shape): DagNode {
       return {
         id: 'subject',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash,
           max_iterations: 5,
           fresh_context: false,

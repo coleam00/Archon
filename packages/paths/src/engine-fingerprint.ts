@@ -1,6 +1,8 @@
 import { statSync } from 'node:fs';
 import { BUNDLED_IS_BINARY } from './bundled-build';
 import { archonCliInvocation, stableExecutable } from './cli-command';
+import { readImageBuild } from './image-build';
+import { resolveInstallKind } from './install-kind';
 import { readSourceCommit } from './source-commit';
 
 /**
@@ -9,8 +11,9 @@ import { readSourceCommit } from './source-commit';
  * with its start value tells it the install moved on. A compiled binary is named by its file identity: an
  * upgrade replaces or rewrites the file, while `BUNDLED_GIT_COMMIT` is a
  * compile-time constant that never changes in a running process. A source
- * install is named by the commit of the checkout this file sits in.
- * Undefined when neither can be read.
+ * install is named by the commit of the checkout this file sits in, and Archon's Docker image,
+ * which carries no git, by the id of its build (`readImageBuild`).
+ * Undefined when none can be read.
  *
  * `executable` is the binary to name, the running one by default. Its file is read through
  * any link, so a Homebrew `<prefix>/bin/archon` is named by the versioned file it leads to now:
@@ -21,7 +24,11 @@ export function engineFingerprint(
   executable: string = process.execPath,
   binary: boolean = BUNDLED_IS_BINARY
 ): string | undefined {
-  if (!binary) return readSourceCommit(import.meta.dir);
+  if (!binary)
+    return resolveInstallKind({ env: process.env, execPath: executable, isBinary: binary }) ===
+      'docker'
+      ? readImageBuild()?.id
+      : readSourceCommit(import.meta.dir);
   try {
     const file = statSync(executable);
     return `${file.dev}:${file.ino}:${file.size}:${file.mtimeMs}`;

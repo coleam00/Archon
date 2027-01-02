@@ -10,13 +10,13 @@ import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
 import type { NodeInvocation } from '../../../schemas/node-execution';
 import { restoredNodeOutput } from '../../resume-state';
-import type { InterruptedIteration, LoopGroupRun } from './loop-group-state';
+import type { InterruptedIteration, LoopRun } from './loop-state';
 
-type PreviousIterationRun = Pick<LoopGroupRun, 'node' | 'bodyNodes' | 'bodyStepNamePrefix'> & {
-  ctx: Pick<LoopGroupRun['ctx'], 'workflowRun' | 'loopGroupPath'> & {
+type PreviousIterationRun = Pick<LoopRun, 'node' | 'bodyNodes' | 'bodyStepNamePrefix'> & {
+  ctx: Pick<LoopRun['ctx'], 'workflowRun' | 'loopPath'> & {
     deps: { store: Pick<IWorkflowStore, 'listEventsForRuns'> };
   };
-  resume: Pick<LoopGroupRun['resume'], 'resumeIteration'>;
+  resume: Pick<LoopRun['resume'], 'resumeIteration'>;
 };
 
 export async function restorePreviousIteration(
@@ -57,13 +57,13 @@ function restorationError(
 
 /**
  * The round a failed, interrupted or operator-paused run stopped in: the highest iteration
- * of THIS group invocation that has any body row, and whether every body node finished in it
+ * of THIS loop invocation that has any body row, and whether every body node finished in it
  * (its latest row there is completed or skipped). Undefined when no body row was written.
  * `rounds` holds the records of every round up to it, which the owner sessions are restored
  * from.
  *
- * Only rows after the group execution `invocationId` first started count. A retry of that
- * execution reuses its id, so its earlier rounds stay; an earlier execution of the group
+ * Only rows after the loop execution `invocationId` first started count. A retry of that
+ * execution reuses its id, so its earlier rounds stay; an earlier execution of the loop
  * (one that completed before an `always_run` re-execution) has another id and is ignored.
  */
 export async function findInterruptedIteration(
@@ -73,10 +73,10 @@ export async function findInterruptedIteration(
   const runId = run.ctx.workflowRun.id;
   const events = await run.ctx.deps.store.listEventsForRuns([runId], NODE_STATE_EVENT_TYPES);
   const rows = events.get(runId) ?? [];
-  const groupPath = run.bodyStepNamePrefix.slice(0, -1);
+  const loopStep = run.bodyStepNamePrefix.slice(0, -1);
   const executionStart = rows.findIndex(
     row =>
-      row.step_name === groupPath &&
+      row.step_name === loopStep &&
       row.event_type === 'node_started' &&
       readNodeRecordEvent(row)?.metadata?.invocation.id === invocationId
   );
@@ -128,9 +128,9 @@ function selectPreviousIterationRows(
 }
 
 /**
- * This group's body rows in `rows` order, each with the iteration of THIS group invocation
- * it ran in. The iteration is undefined for a row from another invocation of the group, such
- * as one under another iteration of an enclosing group. Rows that carry no execution of
+ * This loop's body rows in `rows` order, each with the iteration of THIS loop invocation
+ * it ran in. The iteration is undefined for a row from another invocation of the loop, such
+ * as one under another iteration of an enclosing loop. Rows that carry no execution of
  * their own (replay markers, a scheduled retry) are skipped; a row without readable lineage
  * fails rather than being guessed.
  */
@@ -178,12 +178,12 @@ function readLineage(
   return { ...record, metadata: record.metadata };
 }
 
-/** The iteration of THIS group invocation a body row's loop path ran in, if it is one. */
+/** The iteration of THIS loop invocation a body row's loop path ran in, if it is one. */
 function ownIteration(
   run: Omit<PreviousIterationRun, 'resume'>,
   loopPath: NodeInvocation['loopPath']
 ): number | undefined {
-  const enclosing = run.ctx.loopGroupPath;
+  const enclosing = run.ctx.loopPath;
   const frame = loopPath[enclosing.length];
   if (loopPath.length !== enclosing.length + 1 || frame?.groupId !== run.node.id) return undefined;
   return nodeInvocationKey('', loopPath.slice(0, -1)) === nodeInvocationKey('', enclosing)
