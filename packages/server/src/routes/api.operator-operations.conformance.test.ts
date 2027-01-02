@@ -83,6 +83,8 @@ const REFUSAL_STATUS = {
   nothing_stalled: 409,
   unreadable_attention: 409,
   stalls_changed: 409,
+  step_not_running: 409,
+  step_takes_no_messages: 409,
   starting: 409,
   no_owner_answered: 409,
   sub_run: 409,

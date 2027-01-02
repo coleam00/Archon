@@ -44,8 +44,9 @@ import type { PlainExit } from '../utils/exit-codes';
  * wherever they live, is listed under `bindings` (`checkFireBindings`), and so is each installed
  * timer whose file has no `schedule`, which fails the check. `events` is what
  * `archon event list` reads, with the wake job that observes under `wakeJob`: a source or
- * binding file that does not load, an old sources file still named, and a running watcher that
- * runs another set than the files hold each fail the check. `stops`
+ * binding file that does not load, a binding whose run-as user this install does not know, an old
+ * sources file still named, and a running watcher that runs another set than the files hold each
+ * fail the check. `stops`
  * lists the outcomes after which an item would stop (`runEndedStops`), and fails nothing.
  * `unknownKeys` lists each file in the triggers directory with top-level keys this binary ignores,
  * as a warning that fails nothing.
@@ -114,6 +115,7 @@ export async function checkTriggers(
           bundled: bundledSourcePlugins,
           codebases: host.records.codebases,
           store: host.deps.store,
+          users: host.records.users,
         },
         await observation.wakeJobSourcesUses(schedules)
       ),
@@ -133,7 +135,7 @@ export async function checkTriggers(
       "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now by the binding's run-as user, with the launch checkout's uncommitted changes on top. A start on an item reads the definitions of its own launch, so a binding with a problem here refuses its own starts.",
     // So a clean check is not read as a promise that a start is accepted.
     notChecked:
-      'The check does not look at what needs a live credential or a forge: the forge access a pack requires, and the pull request that a start with checkout: pr-head reads. Nor does it look up the run-as user of a rule under events. A start can still be refused for each.',
+      'The check does not look at what needs a live credential or a forge: the forge access a pack requires, and the pull request that a start with checkout: pr-head reads. A start can still be refused for each.',
     // Each starts nothing, and fails nothing else.
     unread,
     ...checked,

@@ -3805,6 +3805,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -3957,6 +3960,9 @@ declare module 'archon:script' {
           readonly kind: 'checkout';
         } | {
           readonly kind: 'unnamed';
+        } | {
+          readonly kind: 'run_as';
+          readonly userId: string;
         };
         readonly problem?: string;
         readonly inputs?: ReadonlyArray<string>;
@@ -5703,6 +5709,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;
@@ -5855,6 +5864,9 @@ declare module 'archon:script' {
             readonly kind: 'checkout';
           } | {
             readonly kind: 'unnamed';
+          } | {
+            readonly kind: 'run_as';
+            readonly userId: string;
           };
           readonly problem?: string;
           readonly inputs?: ReadonlyArray<string>;

@@ -349,6 +349,22 @@ describe('toRunEvent — provider slot wait (#2817)', () => {
     // A state this console does not know stays visible as it was written.
     expect(read('released').kind).toBe('system');
   });
+
+  test('an operator message is visible text: what the engine says of it, then its text', () => {
+    const event = toRunEvent({
+      ...raw({
+        event_type: 'operator_message',
+        step_name: 'review',
+        data: { state: 'delivered', text: 'Skip the slow suite.' },
+      }),
+      operator_message: '[review] message from alice, handed to the agent',
+    });
+    expect(event).toMatchObject({
+      kind: 'text',
+      nodeId: 'review',
+      content: '[review] message from alice, handed to the agent:\nSkip the slow suite.',
+    });
+  });
 });
 
 describe('toRunEvent — workflow lifecycle', () => {

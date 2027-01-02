@@ -3,10 +3,10 @@
  * the engine emitted them, with every turn's tool calls and hooks under it.
  *
  * Order inside a node comes from the node's provider events, one `(attemptId, seq)`
- * sequence per step. Workflow events and unmarked conversation messages carry no node, so
- * they stay cards between the sections, placed by time; only a run recorded before the
- * engine marked its relays shows its agent messages in a node's section, side by side with
- * its calls (see `sectionsAndMessages`). Node status comes only from the engine's node
+ * sequence per step. Workflow events and unmarked conversation messages are cards between
+ * the sections, placed by time; only a run recorded before the engine marked its relays
+ * shows its agent messages in a node's section, side by side with its calls (see
+ * `sectionsAndMessages`). Node status comes only from the engine's node
  * states, through `foldNodeRuns`.
  */
 import type { InlineToolCall, Message } from '../primitives/message';
@@ -331,7 +331,7 @@ export interface RunLogInput {
   subRuns: readonly SubRun[] | null;
   providerEvents: RunProviderEvents;
   knownPaths: readonly KnownPath[];
-  /** null shows every node; otherwise one node's section and what falls in its window. */
+  /** null shows every node; otherwise one node's section, its events, and what names no node in its window. */
   selectedNodeId: string | null;
   filter: LogFilter;
   showSystem: boolean;
@@ -725,16 +725,17 @@ export function buildRunLog(run: RunLogInput): RunLog {
     messages.filter(e => e.kind === 'message').length;
 
   // The selected node's slice `[startedAt, nextNode.startedAt)`, for the entries that
-  // carry no node.
+  // name no node.
   const selected = nodeRuns.findIndex(r => r.nodeId === input.selectedNodeId);
   const window = selected !== -1 ? nodeWindow(nodeRuns, selected) : null;
 
   const visible = all.flatMap((e): LogEntry[] => {
     if ((e.kind === 'system' || e.kind === 'system_row') && !input.showSystem) return [];
     if (input.selectedNodeId !== null) {
+      const step = stepOf(e);
       const inNode =
-        e.kind === 'section'
-          ? e.stepName === input.selectedNodeId
+        step !== null
+          ? step === input.selectedNodeId
           : window !== null && entryAt(e) >= window.start && entryAt(e) < window.end;
       if (!inNode) return [];
     }
@@ -754,6 +755,12 @@ export function buildRunLog(run: RunLogInput): RunLog {
       : pairProviderToolCalls(input.providerEvents).length,
     otherSubRuns: otherSubRuns(input, sections),
   };
+}
+
+/** The step an entry names; null for one that names none, which the node filter places by time. */
+function stepOf(e: LogEntry): string | null {
+  if (e.kind === 'section') return e.stepName;
+  return 'event' in e ? e.event.nodeId : null;
 }
 
 function entryAt(e: LogEntry): number {

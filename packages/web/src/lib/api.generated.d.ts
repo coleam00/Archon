@@ -4766,6 +4766,123 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/steer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and runGet then says under operatorMessages whether it was handed to the agent */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunSteerInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is not running, or it stopped before the message was recorded, so no agent can take it.
+         *     - `step_not_running`: No step of this name is running: the name is unknown, the step has not started or has ended, or it waits between two attempts. steps lists the steps that can take a message now.
+         *     - `step_takes_no_messages`: The step is running, but nothing in it can take a message: its provider cannot, it runs no agent, or an older Archon runs it. steps lists the steps that can take a message now.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/release-container': {
     parameters: {
       query?: never;
@@ -4991,7 +5108,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is */
+    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, the messages operators sent its steps, and where its checkout is */
     post: {
       parameters: {
         query?: never;
@@ -11816,6 +11933,7 @@ export interface components {
           sessionPreview?: string;
           /** @enum {string} */
           sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
+          takesMessages?: boolean;
         };
         timing: {
           /** Format: date-time */
@@ -12220,6 +12338,7 @@ export interface components {
       | 'workflow_deprecation_notice'
       | 'workflow_notice'
       | 'stall_message'
+      | 'operator_message'
       | 'fan_out_instances';
     WebPushPayload:
       | {
@@ -14251,6 +14370,11 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'unnamed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'run_as';
+            userId: string;
           };
       problem?: string;
       inputs?: string[];
@@ -15161,6 +15285,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -15409,6 +15538,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16184,6 +16318,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -16350,6 +16489,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -16542,6 +16686,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16862,6 +17011,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -18592,6 +18746,11 @@ export interface components {
                 | {
                     /** @enum {string} */
                     kind: 'unnamed';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'run_as';
+                    userId: string;
                   };
               problem?: string;
               inputs?: string[];
@@ -18879,6 +19038,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19031,6 +19195,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19229,6 +19398,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19414,6 +19588,114 @@ export interface components {
             /** Format: date-time */
             raisedAt: string;
           }[];
+        };
+    RunSteerResult: {
+      runId: string;
+      workflowName: string;
+      node: string;
+      messageId: string;
+    };
+    RunSteerRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunSteerRefusal'];
+    };
+    RunSteerRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'step_not_running';
+          message: string;
+          steps: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'step_takes_no_messages';
+          message: string;
+          steps: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunSteerInput:
+      | {
+          run: string;
+          /** @description The running step, by its path in the run: 'build', or 'outer.inner' inside a loop */
+          node: string;
+          /** @description What to tell the agent */
+          message: string;
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description Instead of run: the item whose run to act on */
+          item: string;
+          /** @description The running step, by its path in the run: 'build', or 'outer.inner' inside a loop */
+          node: string;
+          /** @description What to tell the agent */
+          message: string;
         };
     RunReleaseContainerResult: {
       runId: string;
@@ -20195,6 +20477,7 @@ export interface components {
             sessionPreview?: string;
             /** @enum {string} */
             sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
+            takesMessages?: boolean;
           };
           timing: {
             /** Format: date-time */
@@ -20828,6 +21111,40 @@ export interface components {
         };
         node: string | null;
         at: string;
+      }[];
+      operatorMessages: {
+        messageId: string;
+        text: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        node: string;
+        sentAt: string;
+        /**
+         * @description `requested` until the run's owner has handled it; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`
+         * @enum {string}
+         */
+        state: 'requested' | 'delivered' | 'not_delivered';
+        settledAt: string | null;
+        reason: string | null;
+        error: string | null;
       }[];
       ignoredKeys: string[];
       /** @description Every Archon that ran the run, in order, each with its version and commit. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
@@ -22527,6 +22844,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -22738,6 +23060,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -24053,6 +24380,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -25323,6 +25655,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -25849,6 +26186,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -26284,6 +26626,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -30736,6 +31083,8 @@ export interface components {
        * @enum {string}
        */
       cost_scope?: 'own' | 'total';
+      /** @description An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row. */
+      operator_message?: string;
     };
     ProviderEventsResponse: {
       events: components['schemas']['ProviderEventRecord'][];

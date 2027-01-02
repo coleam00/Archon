@@ -35,7 +35,6 @@ import {
 } from '@archon/workflows/schemas/start-acceptance';
 import { startOriginWithText } from '@archon/workflows/schemas/start-origin-text';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
-import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import {
   buildLoopRounds,
@@ -55,6 +54,7 @@ import {
 } from './api-route-kit';
 import {
   toApiDashboardWorkflowRunSummary,
+  toApiWorkflowEvent,
   toApiWorkflowRun,
   toApiWorkflowRunSummary,
 } from './api-serializers';
@@ -457,12 +457,7 @@ export function registerWorkflowRunReadRoutes(
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },
-        // The console renders each cost's scope from here and keeps no copy of the rule.
-        events: events.map(event =>
-          typeof event.data.cost_usd === 'number'
-            ? { ...event, cost_scope: nodeCostScope(event.data) }
-            : event
-        ),
+        events: events.map(toApiWorkflowEvent),
       });
     } catch (error) {
       getLog().error({ err: error }, 'get_workflow_run_failed');
