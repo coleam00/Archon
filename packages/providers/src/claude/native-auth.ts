@@ -24,6 +24,17 @@ const nativeHelperSettingsSchema = z.object({
   }),
 });
 
+/**
+ * A claude.ai login, or a token Claude Code was given. It reports an expired or revoked one as
+ * it reports a working one: only a model request asks Anthropic.
+ */
+const UNVERIFIED_LOGIN: CredentialStatus = {
+  state: 'not_checked',
+  source: 'native',
+  evidence:
+    'A login is present, but only a model request shows whether Anthropic still accepts it.',
+};
+
 async function checkNativeKeyHelper(
   session: ReturnType<typeof query>,
   request: Parameters<IAgentProvider['checkCredential']>[0],
@@ -38,8 +49,10 @@ async function checkNativeKeyHelper(
     await session.request({ subtype: 'get_settings' })
   ).response.effective;
   const env = { ...subprocessEnv, ...settings.env };
-  if (env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY || env.ANTHROPIC_AUTH_TOKEN)
-    return { state: 'usable', source: 'native' };
+  // Either wins over the helper. Claude Code may name the token itself as its source instead of
+  // the helper; a token gets the same answer both ways.
+  if (env.ANTHROPIC_AUTH_TOKEN) return UNVERIFIED_LOGIN;
+  if (env.ANTHROPIC_API_KEY || env.CLAUDE_API_KEY) return { state: 'usable', source: 'native' };
   return await new Promise<CredentialStatus>((resolve, reject) => {
     const onResult = (error: ExecFileException | null, stdout: string): void => {
       if (request.signal.aborted) {
@@ -207,14 +220,7 @@ export async function checkClaudeNativeAuth(
         case 'apiKey':
           return { state: 'usable', source: 'native' };
         case 'login':
-          // Claude Code reports an expired or revoked login, and any token it was given, as it
-          // reports a working one: only a model request asks Anthropic.
-          return {
-            state: 'not_checked',
-            source: 'native',
-            evidence:
-              'A login is present, but only a model request shows whether Anthropic still accepts it.',
-          };
+          return UNVERIFIED_LOGIN;
         case 'none':
           return { state: 'not_connected', source: 'native' };
       }
