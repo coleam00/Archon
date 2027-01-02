@@ -2,7 +2,7 @@
  * How the attention operations (`workflow attention --ref`, `workflow attention --wait`,
  * `workflow answer --ref`, `workflow withdraw --ref`, `workflow label --ref`, `workflow claim
  * --ref`, `workflow release --ref`) read as CLI text: each result, a refusal
- * of an item that takes no answer, and what a settling close started. The command itself is
+ * with the item it carries, and what a settling close started. The command itself is
  * the operator table's (`./operator-operations`).
  */
 import type {
@@ -43,9 +43,9 @@ export function settlementText(
   return ` That was the last open ask of its set; the set is settled.${result.nothingStarted === true ? ` ${NOTHING_STARTED}` : ''}${starts}`;
 }
 
-/** An item that takes no answer says what does move it. */
+/** A refusal that carries its item shows it: what moves one that takes no answer, or how to answer a hidden question. */
 function refusalText(refusal: AttentionRefusal): string {
-  return refusal.code === 'takes_no_answer'
+  return refusal.code === 'takes_no_answer' || refusal.code === 'hidden_by_item_end'
     ? [`Error: ${refusal.message}`, ...attentionItemLines(refusal.item, 'full')].join('\n')
     : `Error: ${refusal.message}`;
 }
@@ -57,7 +57,16 @@ export const ATTENTION_OPERATION_TEXT: {
   [Name in keyof AttentionEntries]: OperationText<AttentionEntries[Name], Name>;
 } = {
   attentionGet: {
-    text: async result => attentionItemLines(result.item, 'full').join('\n'),
+    text: async result =>
+      [
+        ...attentionItemLines(result.item, 'full'),
+        ...(result.degraded === undefined
+          ? []
+          : [
+              '    An end is recorded on this item but could not be read, so Archon cannot say whether it holds.',
+            ]),
+      ].join('\n'),
+    refusal: refusalText,
   },
   attentionAnswer: {
     text: async (result, store) => {

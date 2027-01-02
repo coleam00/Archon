@@ -30,6 +30,7 @@ const REFUSAL_STATUS = {
   not_permitted: 403,
   run_deleted: 409,
   item_closed: 409,
+  hidden_by_item_end: 409,
   item_moved: 409,
   takes_no_answer: 409,
   not_withdrawable: 409,

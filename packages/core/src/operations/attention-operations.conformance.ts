@@ -199,6 +199,69 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
+    /**
+     * Start a step on the item of the ask `ref` names. Another workflow than the asking run's,
+     * whose next run would replace the ask.
+     */
+    async function startStep(ref: string) {
+      const ask = await host.store.getItemAsk(askIdOfRef(ref) ?? '');
+      const run = await host.store.createWorkflowRun({
+        workflow_name: 'deliver',
+        user_message: '',
+        codebase_id: host.codebaseId,
+        item_key: (await host.store.getItem(ask?.itemId ?? ''))?.key,
+      });
+      await host.store.claimPendingWorkflowRun(run.id);
+      return run;
+    }
+
+    /** Complete a step with an outcome that ends its item. */
+    const endItem = (step: { id: string }) =>
+      host.store.completeWorkflowRun(step.id, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'close' },
+        end: { reason: 'Nothing left to do', node: 'decide' },
+      });
+
+    test('an open ask whose item has an unreadable end reads as open and says the end did not read', async () => {
+      const ref = await openAsk();
+      const step = await startStep(ref);
+      await endItem(step);
+      const { getDatabase } = await import('../db/connection');
+      const blank = "UPDATE remote_agent_item_ends SET reason = '' WHERE item_id = $1";
+      await getDatabase().query(blank, [step.item_id]);
+      const end = { type: 'degraded', reason: 'end_unreadable', endId: expect.any(String) };
+      expect(await call('attentionGet', { ref })).toEqual({
+        ok: true,
+        result: { item: asked(ref), degraded: [end] },
+      });
+    });
+
+    test('an open ask its item end hides reads as hidden, reads again once the item is opened, and takes an answer while hidden', async () => {
+      const ref = await openAsk();
+      const ending = await startStep(ref);
+      await endItem(ending);
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('hidden_by_item_end', {
+          end: expect.objectContaining({
+            reason: 'Nothing left to do',
+            via: 'engine',
+            fromRun: { runId: ending.id, nodePath: 'decide' },
+          }),
+          item: asked(ref),
+        })
+      );
+
+      const reopening = await startStep(ref);
+      const result = { item: asked(ref) };
+      expect(await call('attentionGet', { ref })).toEqual({ ok: true, result });
+
+      await endItem(reopening);
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toMatchObject({ ok: true });
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('item_closed', { closedAs: 'answered' })
+      );
+    });
+
     test('an answer that does not fit the ask is refused and records nothing', async () => {
       const ref = await openAsk();
       expect(await call('attentionAnswer', { ref, choose: ['nope'] })).toEqual(

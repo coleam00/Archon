@@ -10,7 +10,15 @@
 import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
+  type AskQueueItem,
 } from '@archon/workflows/attention-queue';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import {
+  itemEndDegradedSchema,
+  itemEndSchema,
+  type ItemEnd,
+} from '@archon/workflows/schemas/item-end';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -26,6 +34,7 @@ import {
 import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal';
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import {
+  actorText,
   attentionClaimSchema,
   claimText,
   type AttentionClaim,
@@ -88,6 +97,12 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     closedAs: attentionClosedAsSchema.optional(),
   }),
+  z.object({
+    code: z.literal('hidden_by_item_end'),
+    message: z.string(),
+    end: itemEndSchema,
+    item: attentionQueueItemVariants.ask,
+  }),
   z.object({ code: z.literal('item_moved'), message: z.string(), movedTo: refSchema }),
   z.object({
     code: z.literal('takes_no_answer'),
@@ -120,6 +135,11 @@ export const attentionRefusals = refusalSet({
     item_closed: {
       kind: 'conflict',
       meaning: 'The item is no longer open. closedAs says how it closed, when that is known.',
+    },
+    hidden_by_item_end: {
+      kind: 'conflict',
+      meaning:
+        'The question is open and can be answered, but the end of its item keeps it out of the attention list. end says what ended the item and why; item is the question.',
     },
     item_moved: {
       kind: 'conflict',
@@ -214,6 +234,20 @@ export function itemClosed(
   });
 }
 
+function hiddenByItemEnd(ref: string, item: AskQueueItem, end: ItemEnd) {
+  const ended = item.item === undefined ? 'its item' : `its item '${item.item.key}'`;
+  const ender =
+    end.via === ENGINE_RECORD_SURFACE && end.fromRun !== null
+      ? `Run ${end.fromRun.runId}`
+      : `An operator (${actorText(end)})`;
+  return refuse({
+    code: 'hidden_by_item_end',
+    message: `Question '${ref}' is open, but the end of ${ended} hides it from the attention list. ${ender} ended the item at ${end.at}, with the reason: ${end.reason}\nYou can still answer the question with ${operatorDeclarations.attentionAnswer.name} (on the CLI: \`${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `answer --ref ${ref} --choose <option>`)}\`).`,
+    end,
+    item,
+  });
+}
+
 export function claimHeld(ref: string, claim: AttentionClaim) {
   return refuse({ code: 'claim_held', message: `Item '${ref}' is ${claimText(claim)}.`, claim });
 }
@@ -244,25 +278,41 @@ export function itemMoved(ref: string, movedTo: string) {
 export const getAttentionItemInputSchema = z.strictObject({
   ref: refSchema.describe('The open attention item to read, by the ref the attention queue lists'),
 });
-export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemSchema });
+export const getAttentionItemResultSchema = z.object({
+  item: attentionQueueItemSchema,
+  degraded: z
+    .array(itemEndDegradedSchema)
+    .optional()
+    .describe(
+      "Present when an end is recorded on the question's item but could not be read, so Archon cannot say whether it holds"
+    ),
+});
 
 /** Read the open item a ref names. */
 const attentionGet = operation(operatorDeclarations.attentionGet, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
-  refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
+  refusals: {
+    set: attentionRefusals,
+    codes: ['unknown_ref', 'item_closed', 'hidden_by_item_end', 'item_moved'],
+  },
   run: async (deps, { ref }) => {
     const read = await readAttentionItem(deps, ref);
     switch (read.kind) {
       case 'found':
         return {
           ok: true,
-          result: { item: read.item },
+          result: {
+            item: read.item,
+            ...(read.unreadEnd === undefined ? {} : { degraded: [read.unreadEnd] }),
+          },
         };
       case 'unknown':
         return unknownRef(ref);
       case 'none':
         return itemClosed(ref, read.closedAs);
+      case 'hidden':
+        return hiddenByItemEnd(ref, read.item, read.end);
       case 'moved':
         return itemMoved(ref, read.item.ref);
     }

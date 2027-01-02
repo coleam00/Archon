@@ -20,8 +20,13 @@ import {
   type AttentionQueueSource,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { waitQueueItem, askQueueItem } from '@archon/workflows/queue-items-without-run';
+import {
+  askQueueItem,
+  endHidesLeftWork,
+  waitQueueItem,
+} from '@archon/workflows/queue-items-without-run';
 import type { ItemAskClosure, StoredItemAsk } from '@archon/workflows/schemas/item-ask';
+import type { ItemEnd, ItemEndDegraded } from '@archon/workflows/schemas/item-end';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import type { RecordSurface } from '@archon/workflows/schemas/record-surface';
 import type { AttentionLabels } from '@archon/workflows/schemas/wait-node';
@@ -64,6 +69,7 @@ export interface AttentionItemDeps {
         IWorkflowStore,
         | 'canBeShared'
         | 'getItemAsk'
+        | 'getHoldingItemEnd'
         | 'getProjectByKey'
         | 'answerItemAsk'
         | 'withdrawItemAsk'
@@ -342,10 +348,13 @@ async function answerHeldItem(
 
 /** What reading the item a ref names found. */
 export type AttentionItemReadResult = (
-  | { kind: 'found'; item: AttentionQueueItem }
   | { kind: 'unknown' }
+  /** `unreadEnd`: an end is recorded on the ask's item but does not read, so it hides nothing. */
+  | { kind: 'found'; item: AttentionQueueItem; unreadEnd?: ItemEndDegraded }
   /** The item is no longer open; `closedAs` says how, for an ask. */
   | { kind: 'none'; closedAs?: ItemAskClosure }
+  /** An open ask that the end of its item keeps out of the list; it can still be answered. */
+  | { kind: 'hidden'; item: AskQueueItem; end: ItemEnd }
   /** The pause the ref named is over; its run now holds `item`. */
   | { kind: 'moved'; item: AttentionQueueItem }
 ) &
@@ -353,19 +362,30 @@ export type AttentionItemReadResult = (
 
 /**
  * Read the item `ref` names, as the list shows it: anyone who can reach the install reads
- * every item. A closed ask, no longer listed, is read by id and says how it closed.
+ * every item. An ask a completed run left is read by its id, so one the list leaves out says
+ * why: how it closed, or the end of its item that hides it.
  */
 export async function readAttentionItem(
   deps: Pick<AttentionItemDeps, 'queue'>,
   ref: string
 ): Promise<AttentionItemReadResult> {
-  const read = await readAttentionQueueItemByRef(deps.queue, ref);
-  if (read.kind !== 'none') return read;
   const askId = askIdOfRef(ref);
-  if (askId === undefined) return read;
+  if (askId === undefined) return readAttentionQueueItemByRef(deps.queue, ref);
   const ask = await deps.queue.store.getItemAsk(askId);
   if (ask === null) return { kind: 'unknown' };
-  return ask.closed === null ? read : { kind: 'none', closedAs: ask.closed.as };
+  if (ask.closed !== null) return { kind: 'none', closedAs: ask.closed.as };
+  const item = await claimedAskItem(deps, ask);
+  const end = await deps.queue.store.getHoldingItemEnd(ask.itemId);
+  if (endHidesLeftWork(end)) return { kind: 'hidden', item, end };
+  return { kind: 'found', item, ...(end === null ? {} : { unreadEnd: end }) };
+}
+
+/** The queue item `ask` is, with the claim on it. */
+async function claimedAskItem(
+  deps: Pick<AttentionItemDeps, 'queue'>,
+  ask: StoredItemAsk
+): Promise<AskQueueItem> {
+  return withAttentionClaim(deps.queue, await askQueueItem(deps.queue.store, ask));
 }
 
 /**
@@ -385,7 +405,7 @@ async function askToAct(
 > {
   const ask = await deps.queue.store.getItemAsk(askId);
   if (ask === null) return { kind: 'unknown' };
-  const item = await withAttentionClaim(deps.queue, await askQueueItem(deps.queue.store, ask));
+  const item = await claimedAskItem(deps, ask);
   const verdict = await mayAnswer(deps, item, actor);
   if (verdict.kind === 'allowed') return { kind: 'found', ask, item };
   if (verdict.kind === 'takes_no_answer')
@@ -516,12 +536,12 @@ export async function withdrawAttentionItem(
   }
 }
 
-/** What withdrawing a ref that names neither an ask nor waits meets: it is read as `attentionGet` reads it. */
+/** What withdrawing a ref that names neither an ask nor waits a completed run left meets. */
 async function withdrawOther(
   deps: AttentionItemDeps,
   ref: string
 ): Promise<AttentionItemWithdrawResult> {
-  const read = await readAttentionItem(deps, ref);
+  const read = await readAttentionQueueItemByRef(deps.queue, ref);
   if (read.kind === 'unknown' || read.kind === 'moved') return read;
   if (read.kind === 'none') return { kind: 'none' };
   return takesNoAnswer(read.item)
