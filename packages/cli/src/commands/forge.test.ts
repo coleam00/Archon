@@ -1193,7 +1193,8 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
       op,
       { data: JSON.stringify(data) },
       {
-        env: { HOME: home, ARCHON_HOME: home, PATH: '', GITHUB_URL: origin, ...marker },
+        // No `gh`: an empty PATH would fall back to the system directories, which can hold one.
+        env: { HOME: home, ARCHON_HOME: home, PATH: home, GITHUB_URL: origin, ...marker },
         readConfig: async () => ({ scanPath: false, hosts: { [host]: 'github' } }),
         write: async value => {
           output.push(value);
