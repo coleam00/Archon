@@ -5,6 +5,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { rebuildAsksSettledStart } from './asks-settled';
+import { rebuildLimitUsedUpStart } from './limit-used-up';
 import { rebuildRunFailedStart } from './run-failed';
 import {
   rebuildRunEndedStart,
@@ -203,6 +204,6 @@ export function rebuildStart(
     case 'asksSettled':
       return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
     case 'limitUsedUp':
-      return Promise.resolve({ intent: start.intent });
+      return rebuildLimitUsedUpStart(file, start.receipt, start.intent, reads);
   }
 }

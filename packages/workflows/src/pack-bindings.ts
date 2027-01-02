@@ -104,24 +104,30 @@ function checkLimitUsedUp(
     fail(`binding '${id}' watches its own limit '${targetId}', which would restart without end`);
     return;
   }
-  const visited = new Set<string>();
-  const queue = [binding.workflow];
+  const visited = new Set<string>([id]);
+  const queue = [id];
   while (queue.length > 0) {
-    const workflow = queue.shift();
-    if (!workflow || visited.has(workflow)) continue;
-    visited.add(workflow);
+    const curId = queue.shift();
+    if (!curId) continue;
+    const cur = bindings[curId];
+    if (!cur) continue;
     for (const [otherId, other] of Object.entries(bindings)) {
-      const matches =
-        ('run_ended' in other && other.run_ended.workflow === workflow) ||
-        ('asks_settled' in other && other.asks_settled.workflow === workflow);
-      if (!matches) continue;
+      const viaWorkflow =
+        ('run_ended' in other && other.run_ended.workflow === cur.workflow) ||
+        ('asks_settled' in other && other.asks_settled.workflow === cur.workflow);
+      const viaLimit =
+        cur.limit !== undefined && 'limit_used_up' in other && other.limit_used_up.limit === curId;
+      if (!viaWorkflow && !viaLimit) continue;
       if (otherId === targetId) {
         fail(
-          `binding '${id}' on limit '${targetId}' can reach '${targetId}' through '${workflow}', which would restart without end`
+          `binding '${id}' on limit '${targetId}' can reach '${targetId}' through '${cur.workflow}', which would restart without end`
         );
         return;
       }
-      queue.push(other.workflow);
+      if (!visited.has(otherId)) {
+        visited.add(otherId);
+        queue.push(otherId);
+      }
     }
   }
 }

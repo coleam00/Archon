@@ -188,7 +188,7 @@ export function startCause(receipt: {
     return {
       kind: 'limit_used_up',
       limit: actor.display ?? '',
-      runId: actor.id === '' ? null : actor.id,
+      runId: actor.id === '' || actor.id === 'no-run' ? null : actor.id,
       sourceInstanceId: receipt.sourceInstanceId,
     };
   if (actor?.source === RUN_SOURCE_ACTOR)
@@ -772,7 +772,8 @@ export const limitUsedUpTriggerSchema = z
     inputs: z.record(z.string().min(1), runEndedInputSourceSchema).optional(),
     checkout: z.literal('ended-run').optional(),
   })
-  .strict();
+  .strict()
+  .refine(entryReadsNeedLinkedItems.check, entryReadsNeedLinkedItems.message);
 export type LimitUsedUpTrigger = z.infer<typeof limitUsedUpTriggerSchema>;
 
 /** The kinds of `on` rule, each under the key a file spells it with: the one list of them. */

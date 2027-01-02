@@ -32,8 +32,14 @@ export interface Generated {
 export function registeredAs({
   kind,
   order,
-}: Generated): 'clock' | 'run_ended' | 'asks_settled' | 'order' | 'fire' | null {
-  if (kind === 'clock' || kind === 'run_ended' || kind === 'asks_settled') return kind;
+}: Generated): 'clock' | 'run_ended' | 'asks_settled' | 'limit_used_up' | 'order' | 'fire' | null {
+  if (
+    kind === 'clock' ||
+    kind === 'run_ended' ||
+    kind === 'asks_settled' ||
+    kind === 'limit_used_up'
+  )
+    return kind;
   return order === true ? 'order' : kind === 'fire' ? 'fire' : null;
 }
 
@@ -134,6 +140,11 @@ export function nextSteps(
           generated.filter(g => registeredAs(g) === 'asks_settled'),
           'Asks-settled bindings',
           'when the asks a run left on an item are settled'
+        ),
+        ...triggerAddSteps(
+          generated.filter(g => registeredAs(g) === 'limit_used_up'),
+          'Limit-used-up bindings',
+          'when a start limit on an item is used up'
         ),
         ...triggerAddSteps(orders, 'Order bindings', `when an operator runs \`${ORDER_COMMAND}\``),
       ];

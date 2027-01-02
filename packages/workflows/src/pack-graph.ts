@@ -491,7 +491,6 @@ function declaredFrom(binding: PackBinding): string | undefined {
   const kinded = kindedPackBinding(binding);
   if (kinded.kind === 'run_ended') return kinded.binding.run_ended.workflow;
   if (kinded.kind === 'asks_settled') return kinded.binding.asks_settled.workflow;
-  if (kinded.kind === 'limit_used_up') return kinded.binding.limit_used_up.limit;
   return undefined;
 }
 

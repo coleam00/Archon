@@ -223,14 +223,13 @@ The fourth return on one item starts nothing, and the item stops with the reason
 To start another stage when the limit is used up instead of stopping the item, add a rule with `limit_used_up` naming that binding's limit:
 
 ```yaml
-  ask-after-build-limit:
-    workflow: sdlc-ask
-    resource: sdlc-ask
+  replan-after-build-limit:
+    workflow: sdlc-plan
+    resource: sdlc-plan
     overlap: queue
     limit_used_up: { limit: build-after-review, checkout: ended-run }
     inputs:
       issue: { input: issue }
-      returned: { result: "" }
 ```
 
 The refused start stays recorded on the item, and `archon start retry --grant` still allows one more start. A `limit_used_up` rule cannot lead back to a rule under the same limit.

@@ -606,7 +606,8 @@ export async function claimStartBindingPreparation(input: {
 
 export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string },
-  limitUsedUpReceipts?: readonly SourceReceiptAcceptance[]
+  limitUsedUpReceipts?: readonly SourceReceiptAcceptance[],
+  limitUsedUpError?: unknown
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
@@ -658,16 +659,19 @@ export async function completeStartBindingPreparation(
         ]
       );
       await recordRefusalFacts(query, input);
-      if (counted.limit !== undefined && item !== null && limitUsedUpReceipts !== undefined) {
-        const project =
-          input.launch.run.codebase_id === null
-            ? undefined
-            : { id: input.launch.run.codebase_id, key: item.key };
-        for (const acceptance of limitUsedUpReceipts) {
-          const projects = project
-            ? new Map(acceptance.bindings.map(b => [b.launch.cwd, project]))
-            : undefined;
-          await insertStartReceipt(query, acceptance, undefined, undefined, projects);
+      if (counted.limit !== undefined && item !== null) {
+        if (limitUsedUpError !== undefined) throw limitUsedUpError;
+        if (limitUsedUpReceipts !== undefined) {
+          const project =
+            input.launch.run.codebase_id === null
+              ? undefined
+              : { id: input.launch.run.codebase_id, key: item.key };
+          for (const acceptance of limitUsedUpReceipts) {
+            const projects = project
+              ? new Map(acceptance.bindings.map(b => [b.launch.cwd, project]))
+              : undefined;
+            await insertStartReceipt(query, acceptance, undefined, undefined, projects);
+          }
         }
       }
       return { status: 'refused', reason: counted.refused };

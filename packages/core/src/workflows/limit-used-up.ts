@@ -18,13 +18,19 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import type { RunInputs } from './declared-inputs';
+import { recordedRunInputs, type RebuildReads } from './rebuild-reads';
 import {
   bindingProjectKey,
   bindingReceipt,
   mappedInputs,
+  rebuiltStart,
+  type RebuiltStart,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import type { RunInputs } from './declared-inputs';
+import { readItemAnswers } from './item-answers';
+import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import type { LimitUsedUpBinding } from './trigger-files';
 
 export interface LimitUsedUpStartsDependencies extends RunEndedStartsDependencies {
   getStartReceipt: (id: string) => Promise<StartReceiptInspection | null>;
@@ -91,7 +97,7 @@ export function createLimitUsedUpStarts(
     const deliveryId = `limit-used-up:${limitName}:${receiptId}:${bindingId}`;
     const sourceActor = {
       source: LIMIT_USED_UP_SOURCE_ACTOR,
-      id: causingRunId ?? '',
+      id: causingRunId ?? 'no-run',
       display: limitName,
     };
     const now = dependencies.now?.() ?? new Date();
@@ -101,7 +107,7 @@ export function createLimitUsedUpStarts(
       const targetProject = await bindingProjectKey(candidate, dependencies);
       if (refusedBinding?.intent) {
         const refusedProject = await dependencies.projectKeyOf(refusedBinding.intent.launch.cwd);
-        if (refusedProject !== null && targetProject !== null && refusedProject !== targetProject) {
+        if (refusedProject === null || targetProject === null || refusedProject !== targetProject) {
           continue;
         }
       }
@@ -123,4 +129,61 @@ export function createLimitUsedUpStarts(
     }
     return receipts;
   };
+}
+
+/** Rebuild a waiting `limitUsedUp` start from the current trigger file. */
+export async function rebuildLimitUsedUpStart(
+  file: LimitUsedUpBinding,
+  receipt: Pick<StartReceiptInspection, 'sourceActor' | 'itemKey'>,
+  stored: ResourceStartBindingIntent,
+  reads: RebuildReads
+): Promise<RebuiltStart> {
+  const limitName = receipt.sourceActor?.display ?? '';
+  if (file.trigger.limit !== limitName) {
+    return {
+      refused: {
+        reason: 'launch_preparation_failed',
+        detail: `${file.file} no longer watches limit '${limitName}'`,
+      },
+    };
+  }
+  const actorId = receipt.sourceActor?.id;
+  const runId = actorId !== undefined && actorId !== '' && actorId !== 'no-run' ? actorId : null;
+  const targetProject = await bindingProjectKey(file, reads);
+  let run: WorkflowRun | null = null;
+  let item: Awaited<ReturnType<RebuildReads['store']['getItem']>> = null;
+  if (runId !== null) {
+    run = await reads.store.getWorkflowRun(runId);
+    item = run?.item_id ? await reads.store.getItem(run.item_id) : null;
+    if (!run || !item || item.key !== receipt.itemKey || targetProject !== item.projectKey) {
+      return {
+        refused: {
+          reason: 'launch_preparation_failed',
+          detail: `${file.file} no longer binds limit '${limitName}' for run '${runId}' on item '${receipt.itemKey}'`,
+        },
+      };
+    }
+  }
+  const { inputs } = file.trigger;
+  const sources = Object.values(inputs ?? {});
+  const runInputs: RunInputs | undefined = sources.some(readsRunInput)
+    ? run
+      ? await recordedRunInputs(run, reads)
+      : { unreadable: 'no ended run to read inputs from' }
+    : undefined;
+  const resultRead = run
+    ? readCompletedRunResult(run, await reads.store.listWorkflowEvents(run.id))
+    : undefined;
+  const result = resultRead?.kind === 'result' ? resultRead.value : undefined;
+  const itemAnswers =
+    sources.some(readsItemAnswers) && item
+      ? await readItemAnswers(reads.store, item.id)
+      : undefined;
+  const mapped = mappedInputs(inputs, {
+    ...(runInputs === undefined ? {} : { runInputs }),
+    result,
+    itemKey: receipt.itemKey ?? undefined,
+    ...(itemAnswers === undefined ? {} : { itemAnswers }),
+  });
+  return rebuiltStart(file, receipt, mapped, stored, reads.now);
 }

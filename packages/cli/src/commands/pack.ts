@@ -203,7 +203,7 @@ function onFiles(
   if (kinded.kind === 'limit_used_up') {
     const { limit, checkout } = kinded.binding.limit_used_up;
     const limitUsedUp = {
-      limit,
+      limit: bindingName(target, limit),
       ...(checkout === undefined ? {} : { checkout }),
       ...mapped,
     };

@@ -12564,6 +12564,13 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'limit_used_up';
+          limit: string;
+          runId: string | null;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'run_fired';
           runId: string;
           node: string | null;
@@ -19997,6 +20004,13 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'limit_used_up';
+              limit: string;
+              runId: string | null;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'run_fired';
               runId: string;
               node: string | null;
@@ -22082,6 +22096,13 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'limit_used_up';
+              limit: string;
+              runId: string | null;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'run_fired';
               runId: string;
               node: string | null;
@@ -23704,6 +23725,13 @@ export interface components {
               /** @enum {string} */
               kind: 'asks_settled';
               runId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'limit_used_up';
+              limit: string;
+              runId: string | null;
+              sourceInstanceId: string;
             }
           | {
               /** @enum {string} */
@@ -28741,6 +28769,13 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'limit_used_up';
+              limit: string;
+              runId: string | null;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'run_fired';
               runId: string;
               node: string | null;
@@ -32258,6 +32293,10 @@ export interface components {
                   /** @enum {string} */
                   settled: 'answered' | 'withdrawn' | 'any';
                   option?: string;
+                }
+              | {
+                  stage: string;
+                  limit: string;
                 };
             to: string;
             linked: {
@@ -32293,6 +32332,10 @@ export interface components {
                   /** @enum {string} */
                   settled: 'answered' | 'withdrawn' | 'any';
                   option?: string;
+                }
+              | {
+                  stage: string;
+                  limit: string;
                 };
             to: string;
             linked: {

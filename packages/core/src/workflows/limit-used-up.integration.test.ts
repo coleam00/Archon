@@ -9,15 +9,16 @@ import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { toBranchName } from '@archon/git';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { startCause } from '@archon/workflows/schemas/resource-start';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import type { JsonValue } from '@archon/workflows/output-ref';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import * as codebaseDb from '../db/codebases';
+import * as isolationEnvironmentsDb from '../db/isolation-environments';
 import { ensureItem } from '../db/items';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
-import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { drainResourceStartHost } from './resource-start-host';
 import { createSqlWorkflowHost } from './sql-host';
@@ -84,8 +85,19 @@ beforeEach(async () => {
       ].join('\n')
     );
   }
-  const registered = await registerFolder(codebaseDb, projectDir);
-  codebaseId = registered.codebaseId;
+  const registered = await codebaseDb.createCodebase({
+    name: 'repo',
+    repository_url: 'https://github.com/acme/repo.git',
+    default_cwd: projectDir,
+  });
+  codebaseId = registered.id;
+  await isolationEnvironmentsDb.create({
+    codebase_id: codebaseId,
+    workflow_type: 'task',
+    workflow_id: 'test',
+    working_path: projectDir,
+    branch_name: toBranchName('dev'),
+  });
   const user = await findOrCreateUserByPlatformIdentity('cli', 'operator');
   runAsUserId = user.id;
   triggersDir = getTriggersPath();
@@ -243,6 +255,7 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
   await writeTrigger('on-limit-c', 'stage-c', {
     limitUsedUp: {
       limit: 'a-to-b',
+      checkout: 'ended-run',
       inputs: { returned: { result: '' } },
     },
   });
@@ -282,6 +295,10 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
   expect(cReceipt).not.toBeNull();
   expect(cReceipt?.bindings[0]?.intent?.eventInputs).toEqual({
     returned: 'third-exhausted',
+  });
+  expect(cReceipt?.bindings[0]?.intent?.checkoutFrom).toMatchObject({
+    runId: thirdRun.id,
+    commit: expect.any(String),
   });
   const cause = startCause(cReceipt!);
   expect(cause).toEqual({

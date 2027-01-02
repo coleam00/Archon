@@ -34,6 +34,7 @@ export interface MapArrow {
 /** What an arrow of the graph says: its outcome, or what settles the ask it follows. */
 export function wordsOf(from: PackGraph['arrows'][number]['from']): string {
   if ('outcome' in from) return from.outcome;
+  if ('limit' in from) return `limit ${from.limit}`;
   if (from.option !== undefined) return from.option;
   return from.settled === 'any' ? 'asked' : from.settled;
 }
@@ -85,6 +86,7 @@ export function arrowWords(
   from: PackGraph['arrows'][number]['from']
 ): string {
   if ('outcome' in from) return outcomeWords(labels, workflow, from.outcome);
+  if ('limit' in from) return wordsOf(from);
   return (
     (from.option === undefined ? undefined : labels.answerLabels[`${workflow}:${from.option}`]) ??
     wordsOf(from)

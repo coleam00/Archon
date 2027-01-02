@@ -2866,6 +2866,11 @@ declare module 'archon:script' {
         readonly kind: 'asks_settled';
         readonly runId: string;
       } | {
+        readonly kind: 'limit_used_up';
+        readonly limit: string;
+        readonly runId: string | null;
+        readonly sourceInstanceId: string;
+      } | {
         readonly kind: 'run_fired';
         readonly runId: string;
         readonly node: string | null;
@@ -4815,6 +4820,11 @@ declare module 'archon:script' {
         } | {
           readonly kind: 'asks_settled';
           readonly runId: string;
+        } | {
+          readonly kind: 'limit_used_up';
+          readonly limit: string;
+          readonly runId: string | null;
+          readonly sourceInstanceId: string;
         } | {
           readonly kind: 'run_fired';
           readonly runId: string;

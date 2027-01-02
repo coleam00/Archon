@@ -500,11 +500,17 @@ export function createWorkflowStore(): IWorkflowStore {
     listFailedHostDrains: resourceStarts.listFailedHostDrains,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
     completeStartBindingPreparation: async input => {
-      const receipts = await limitUsedUpStarts({
-        receiptId: input.receiptId,
-        bindingId: input.bindingId,
-      });
-      return resourceStarts.completeStartBindingPreparation(input, receipts);
+      let receipts: Awaited<ReturnType<typeof limitUsedUpStarts>> | undefined;
+      let limitUsedUpError: unknown;
+      try {
+        receipts = await limitUsedUpStarts({
+          receiptId: input.receiptId,
+          bindingId: input.bindingId,
+        });
+      } catch (error) {
+        limitUsedUpError = error;
+      }
+      return resourceStarts.completeStartBindingPreparation(input, receipts, limitUsedUpError);
     },
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,
     resetStartBindingPreparation: resourceStarts.resetStartBindingPreparation,
