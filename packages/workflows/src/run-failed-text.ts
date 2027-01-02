@@ -118,12 +118,13 @@ const supersedeRunCommand = (run: RunRecord): string =>
   );
 
 /**
- * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
- * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
- * names operations and labels their CLI forms.
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs, and the
+ * files sent with the message only with the input that message filled (`takenOver` in core). So a
+ * message given again would lose them. A chat or MCP caller reads it in a refusal, so it names
+ * operations and labels their CLI forms.
  */
 const supersedeLeavesMessage = (runId: string): string =>
-  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
+  `the new run takes over the inputs of run ${runId}; if its message filled one (an input with \`from: message\`), give no message, and the new run has that input and the files sent with it; if not, its message is not taken over: if it came with files, send it with them again in the chat, else read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
