@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
 import {
@@ -73,5 +74,8 @@ async function record(
     });
   } catch (error) {
     log.error({ err: error as Error, requestId }, 'resource_start.executor_record_failed');
+    tellOperator(
+      `The process that executes start ${requestId} could not be recorded: ${(error as Error).message}`
+    );
   }
 }

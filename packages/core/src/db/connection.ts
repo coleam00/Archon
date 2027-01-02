@@ -9,6 +9,7 @@
  *   check reads the home only, so a scratch ARCHON_HOME clears it and a
  *   DATABASE_URL is then opened as given.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { existsSync } from 'node:fs';
 import { join } from 'path';
 import { getArchonHome } from '@archon/paths';
@@ -106,6 +107,9 @@ export function getDatabase({ readOnly = false }: { readOnly?: boolean } = {}): 
         },
         'db.docker_using_sqlite'
       );
+      tellOperator(
+        `Archon runs in Docker without DATABASE_URL, so it uses the SQLite file ${dbPath} and not PostgreSQL.`
+      );
     }
   }
 
@@ -123,8 +127,7 @@ export function getDialect(): SqlDialect {
 
   if (!dialect) {
     throw new Error(
-      'Database dialect not initialized. This indicates the database connection failed during initialization. ' +
-        'Check logs for database connection errors.'
+      'Database dialect not initialized. This indicates the database connection failed during initialization.'
     );
   }
 

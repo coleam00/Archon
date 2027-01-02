@@ -25,7 +25,6 @@ import { assertWorkflowSourceIntegrity, type WorkflowSourceRoots } from '../work
 import {
   isAgentNode,
   isExecNode,
-  isLoopNode,
   type DagNode,
   type SessionCursor,
   type NodeOutput,
@@ -202,7 +201,6 @@ export function resolveText(
   ctx: DryRunContext,
   outputs: Map<string, NodeOutput>,
   surface: TextSurface = 'prompt',
-  loopPrevOutput = '',
   // The `$INPUTS` bag for this text — run-level inputs unless the node carries
   // node-local `with:` bindings, which merge OVER them (#2637; nearest wins,
   // matching the executor's command-prompt path).
@@ -222,7 +220,6 @@ export function resolveText(
     ctx.artifactsDir,
     'dry-run-base',
     docsDir,
-    loopPrevOutput,
     {
       shellSafe: surface !== 'prompt',
       stateDir: ctx.stateDir,
@@ -272,7 +269,7 @@ export function bindingShellContext(
  */
 function resolutionFor(node: DagNode, ctx: DryRunContext): DryRunResolution | undefined {
   const type = nodeTypeName(node);
-  if (type !== 'command' && type !== 'prompt' && type !== 'loop' && type !== 'loop_group') {
+  if (type !== 'command' && type !== 'prompt' && type !== 'loop_group') {
     return undefined;
   }
   const resolved = resolveNodeModelScope(node, ctx.scope, ctx.assistantModels, ctx.aiProfile);
@@ -365,8 +362,6 @@ export function firstOperationalFailure(
 
 /**
  * Trace reason for a missing stub that `trigger_rule: all_done` tolerated (#2869).
- * Shared by the single-node gate and by `simulateLoop`, which resolves its own stub
- * and so never reaches that gate (#2966).
  */
 export const TOLERATED_STUB_REASON =
   'Missing stub tolerated by trigger_rule: all_done — using a generated placeholder';
@@ -412,13 +407,11 @@ export function hasAuthoredStub(node: DagNode, ctx: DryRunContext): boolean {
 
 /**
  * Whether a run records a structured value for this node whenever it has one. The engine makes
- * the value of a wait, a child run or a group; an agent, a loop, a `bash` or a `script` node
+ * the value of a wait, a child run or a group; an agent, a `bash` or a `script` node
  * has one only by its `output_format`, also where an object stub gave the simulation one.
  */
 export function recordsStructuredOutput(node: DagNode): boolean {
-  return (
-    node.output_format !== undefined || !(isAgentNode(node) || isLoopNode(node) || isExecNode(node))
-  );
+  return node.output_format !== undefined || !(isAgentNode(node) || isExecNode(node));
 }
 
 /** Whether the dry run runs this node's own code, rather than reading a stub for it. */

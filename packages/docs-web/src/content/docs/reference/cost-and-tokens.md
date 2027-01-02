@@ -1,6 +1,6 @@
 ---
 title: Cost and tokens
-description: Read this when you read what a run cost, or how many tokens it used.
+description: Read this when you read what a run cost, how many tokens it used, or how long work waited for a provider's limit.
 category: reference
 area: workflows
 audience: [user, operator]
@@ -36,7 +36,7 @@ This is the total, with the runs that `workflow:` nodes started. Cost and tokens
 
 ### While the run is going
 
-A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded, and a plain `loop:` records its rounds when it ends. A run that is cancelled, abandoned or stopped by a signal keeps what it had recorded, child runs included. When that could not be read, its number is `unknown`.
+A run that has not ended shows what it has recorded so far, child runs included. The state is `partial`, or `unknown` while nothing is recorded, and never `complete`. A node that is still working counts only with what it has recorded. A run that is cancelled, abandoned or stopped by a signal keeps what it had recorded, child runs included. When that could not be read, its number is `unknown`.
 
 So a node can report the cost of its own run. Put it after the last agent:
 
@@ -68,6 +68,21 @@ archon workflow runs --all --limit 500 --json | jq '[.runs[] | select(.parentRun
 A run without a cost counts as 0 here, so read the result as a floor. [`archon metrics`](/guides/metrics/) does not answer this: it covers only runs whose nodes return metric records.
 
 **No cap covers a day, a project or the install.** You can [cap one run](/guides/failure-and-resume/#cap-what-a-run-may-use), limit [how many go at once](/reference/capacity/), or stop new work with a [hold](/guides/starts/#hold-new-work).
+
+## How long work waited for a limit
+
+A run that hits a used-up quota or a lasting rate limit [waits and then goes on](/guides/failure-and-resume/#a-usage-limit-pauses-the-run). This lists those waits, also when they are over:
+
+```bash
+archon workflow limit-waits --since 7d
+```
+
+The first line has the count and the total time. Then each wait has its run and item, when it began and ended or that it still lasts, the provider, and whether it was a used-up quota or a rate limit. `--all` reads every project, and `--json` gives the same as data.
+
+- A wait is listed when any part of it is in the window. Only that part counts as time.
+- Runs that waited side by side add up, so the total can be longer than the window.
+- Waits from before Archon recorded the provider and the kind of limit say that they are not recorded.
+- Starts that a limit held back are not in the list, nor are the waits of deleted runs.
 
 ## What each provider reports
 

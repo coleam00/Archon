@@ -305,7 +305,7 @@ test.each([
   ['intact', 'engine'],
   ['directory missing', 'checkout_missing'],
   ['link broken', 'git worktree repair'],
-  ['project folder moved', 'git worktree repair'],
+  ['project folder moved', 'archon project move'],
   ['project on another clone', 'archon project move'],
 ] as const)(
   'a host resume checks the run worktree and leaves its record: %s',

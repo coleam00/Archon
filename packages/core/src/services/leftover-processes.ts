@@ -15,6 +15,7 @@
  * Not covered: Windows, container runs, a program whose environment macOS hides, and a run
  * whose record was deleted.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -198,7 +199,10 @@ async function search(store: LeftoverStore, readProcesses?: () => ProcessEntry[]
       leftovers => ({ processes: leftovers.map(listed) }),
       (error: unknown) => ({ reason: (error as Error).message })
     );
-    if ('reason' in found) log.warn({ reason: found.reason }, 'leftover_processes.search_failed');
+    if ('reason' in found) {
+      log.warn({ reason: found.reason }, 'leftover_processes.search_failed');
+      tellOperator(`Leftover processes could not be looked up: ${found.reason}`);
+    }
     // A listing that does not read is replaced: this search knows more than it says.
     const earlier = await readListing().catch(() => undefined);
     // Another process searched after this one began.
@@ -217,6 +221,7 @@ async function search(store: LeftoverStore, readProcesses?: () => ProcessEntry[]
     });
   } catch (err) {
     log.warn({ err }, 'leftover_processes.listing_not_written');
+    tellOperator(`The list of leftover processes could not be saved: ${(err as Error).message}`);
   }
 }
 

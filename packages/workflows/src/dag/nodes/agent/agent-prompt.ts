@@ -64,7 +64,6 @@ export function loadAgentPrompt(
       ctx.artifactsDir,
       ctx.baseBranch,
       ctx.docsDir,
-      undefined,
       {
         stateDir: ctx.stateDir,
         inputs: withBoundInputs(ctx.inputs, nodeBindings),

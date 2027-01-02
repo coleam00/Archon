@@ -322,6 +322,26 @@ describe('the lane a binding start is prepared with', () => {
   });
 });
 
+describe('the start point of a worktree lane', () => {
+  test.each([
+    ['a generated branch', {}],
+    ['a named branch', { branch: 'fix' }],
+  ])('that names no commit is refused before admission on %s', async (_label, named) => {
+    const repo = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-start-point-'))));
+    git(repo, 'init', '-q', '--initial-branch=main');
+    git(
+      repo,
+      ...['-c', 'user.name=Test', '-c', 'user.email=test@example.com'],
+      ...['commit', '-q', '--allow-empty', '-m', 'a']
+    );
+    const codebase = { ...REPO, default_cwd: repo } as Codebase;
+    const lane = { kind: 'worktree' as const, ...named, fromBranch: 'missing' };
+    await expect(assertLaneStartable(lane, codebase, undefined)).rejects.toMatchObject({
+      kind: 'start_commit_missing',
+    });
+  });
+});
+
 describe("a conversation's checkout", () => {
   /** A repository with a worktree on `branch`, registered as a thread's environment. */
   function threadCheckout(branch: string) {
@@ -368,27 +388,22 @@ describe("a conversation's checkout", () => {
       deps: { loadConfig: async () => ({}) },
       records: { conversations, isolation: { getById: async () => env } },
     } as unknown as WorkflowHost;
-    const startable = spyOn(isolation, 'checkWorktreeStartable').mockResolvedValue(undefined);
-    try {
-      expect(
-        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), codebase)
-      ).toEqual({ kind: 'worktree', branch: 'thread-c1' });
-      // On another project, or with a checkout the start names itself, the binding is not read.
-      const elsewhere = { ...codebase, id: 'other' } as Codebase;
-      expect(
-        await bindingIsolation(host, conversationStart('conv-1'), workflow({}), elsewhere)
-      ).toEqual({ kind: 'worktree' });
-      expect(
-        await bindingIsolation(
-          host,
-          conversationStart('conv-1', { kind: 'worktree', branch: 'fix' } as never),
-          workflow({}),
-          codebase
-        )
-      ).toEqual({ kind: 'worktree', branch: 'fix' });
-    } finally {
-      startable.mockRestore();
-    }
+    expect(
+      await bindingIsolation(host, conversationStart('conv-1'), workflow({}), codebase)
+    ).toEqual({ kind: 'worktree', branch: 'thread-c1' });
+    // On another project, or with a checkout the start names itself, the binding is not read.
+    const elsewhere = { ...codebase, id: 'other' } as Codebase;
+    expect(
+      await bindingIsolation(host, conversationStart('conv-1'), workflow({}), elsewhere)
+    ).toEqual({ kind: 'worktree' });
+    expect(
+      await bindingIsolation(
+        host,
+        conversationStart('conv-1', { kind: 'worktree', branch: 'fix' } as never),
+        workflow({}),
+        codebase
+      )
+    ).toEqual({ kind: 'worktree', branch: 'fix' });
   });
 
   test('a named branch reuses the worktree on it whichever start created it', async () => {

@@ -217,10 +217,14 @@ export function runNeedLines(
     ...itemsLines(surface, run, items),
     ...(isStopping || needs.items.length > 0 ? [] : unlistedLines(surface, run, needs, subRuns)),
     ...(needs.unread?.what === 'attention'
-      ? ['Attention could not be read in full — see logs']
+      ? [`Attention could not be read in full${seeLogs(surface)}`]
       : []),
   ];
 }
+
+/** Where the cause is: a command prints it beside its answer, any other surface has it in the log. */
+const seeLogs = (surface: WorkflowCommandSurface): string =>
+  surface === CLI_WORKFLOW_SURFACE ? '' : ' — see logs';
 
 function itemsLines(
   surface: WorkflowCommandSurface,
@@ -252,7 +256,7 @@ function unlistedLines(
   if (block !== undefined) {
     // Without them nobody knows that the run continues by itself.
     if (unread !== undefined)
-      return unread.what === 'sub_runs' ? ['Sub-run facts unavailable — see logs'] : [];
+      return unread.what === 'sub_runs' ? [`Sub-run facts unavailable${seeLogs(surface)}`] : [];
     return blockedParentLines(block, subRuns, list);
   }
   // A running run whose record of stalled calls does not read: nothing proves it stalled.

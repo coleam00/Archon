@@ -3,6 +3,7 @@
  * the work of every local tip. `merge-verdict.ts` adds the pull requests. Callers that ask no
  * forge (`/status`, a completion without a remote) read it directly.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   commitOf,
   fetchBranch,
@@ -132,6 +133,7 @@ async function advertisedCommit(
   } catch (error) {
     const reason = redactCredentialText(error instanceof Error ? error.message : String(error));
     getLog().warn({ repoPath, remote, branch, reason }, 'cleanup.base_fetch_failed');
+    tellOperator(`Git could not fetch '${branch}' from remote '${remote}': ${reason}`);
   }
   return (await commitOf(repoPath, commit)) !== undefined
     ? { commit }

@@ -143,7 +143,7 @@ describe('dry-run waits', () => {
         nodes: [
           {
             id: 'poll',
-            loop_group: {
+            loop: {
               max_iterations: 3,
               until_bash: '[ $hold.output.status = satisfied ]',
               nodes: [{ id: 'hold', wait: { event: 'checks.done', deadline_ms: 5 } }],
@@ -592,7 +592,7 @@ describe('dry-run waits', () => {
             id: 'group',
             depends_on: ['pause'],
             trigger_rule: 'all_done',
-            loop_group: {
+            loop: {
               until_bash: 'exit 1',
               max_iterations: 1,
               nodes: [{ id: 'pause', wait: { attention: 'Please decide' } }],
@@ -617,7 +617,7 @@ for (const failed of [true, false]) {
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 1',
             max_iterations: 2,
             nodes: [

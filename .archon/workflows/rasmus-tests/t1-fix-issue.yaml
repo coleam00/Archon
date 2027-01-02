@@ -4,7 +4,7 @@ description: |
   the point is to exercise the engine, not to produce good output.
 
   Proves: bash node (stdout as output) · structured output + strict `.field` access ·
-  `when:` on a structured field · `cancel:` as a first-class outcome · `loop_group`
+  `when:` on a structured field · `cancel:` as a first-class outcome · `loop`
   self-heal, where BOTH the validation failure and the review findings feed the next
   implement iteration via `$LOOP_PREV` · `until_bash` on a structured field ·
   `max_iterations` bound.
@@ -47,7 +47,7 @@ nodes:
   - id: build
     depends_on: [assess]
     when: "$assess.output.verdict == 'fix'"
-    loop_group:
+    loop:
       until_bash: 'clean=$review.output.clean; [ "$clean" = true ]'
       max_iterations: 3
       nodes:
@@ -66,7 +66,7 @@ nodes:
           depends_on: [implement]
           bash: |
             # This node must ALWAYS exit 0. A failing body node fails the whole
-            # loop_group immediately — which would kill the very loop that exists to
+            # loop immediately — which would kill the very loop that exists to
             # fix the failure. So the gate REPORTS a verdict and `review` acts on it.
             # (Fail-fast is right for a linear DAG and wrong inside a self-heal loop.)
             set -o pipefail

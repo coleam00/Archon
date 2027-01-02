@@ -305,7 +305,7 @@ export async function resolveStep(
   const inputs = inputEnvVars({ ...node, with: nodeWith }, bindingShellContext(ctx, outputs));
   const surface = node.runtime === 'sh' ? 'shell' : 'script';
   const executed = listings && { listings };
-  const text = resolveText(node.script, ctx, outputs, surface, '', ctx.inputs, executed);
+  const text = resolveText(node.script, ctx, outputs, surface, ctx.inputs, executed);
   return { text, inputs };
 }
 

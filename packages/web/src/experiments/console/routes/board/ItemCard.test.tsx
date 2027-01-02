@@ -472,7 +472,7 @@ test("a card words its run's outcome by its display label in its meta, Done chip
       'stopped'
     );
     expect(card('issue-12')?.querySelector('[data-item-reason]')?.textContent).toBe(
-      'Checks ended (asked you) and nothing followed: It asked and nobody answered'
+      'Checks ended (asked you) and nothing followed. It asked and nobody answered'
     );
   } finally {
     await view.unmount();
@@ -502,7 +502,7 @@ test("an outcome the view does not word, and an unplaced run's workflow, read as
       expect(card(key)?.textContent).not.toContain('send-back');
     }
     expect(card('issue-22')?.querySelector('[data-item-reason]')?.textContent).toBe(
-      'Checks ended (Send back) and nothing followed: It asked and nobody answered'
+      'Checks ended (Send back) and nothing followed. It asked and nobody answered'
     );
     expect(card('issue-21')?.querySelector('[data-item-reason]')?.textContent).toBe(
       'Archon assist failed'

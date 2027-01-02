@@ -893,57 +893,6 @@ describe('executeDagWorkflow -- script nodes', () => {
     );
   });
 
-  it('refuses a changed captured loop command before the first iteration', async () => {
-    const mockDeps = createMockDeps();
-    const commandsDir = join(testDir, '.archon', 'commands');
-    const captureRoot = join(testDir, 'capture');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'iterate.md'), 'original loop prompt');
-    const capture = await captureWorkflowSource({ sourceRoot: testDir, captureRoot });
-    const capturedCommand = join(captureRoot, 'project', '.archon', 'commands', 'iterate.md');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        cwd: testDir,
-        workflow: {
-          name: 'changed-loop-command',
-          nodes: [
-            {
-              id: 'change-capture',
-              kind: 'exec',
-              runtime: 'bun',
-              script: `Bun.write(${JSON.stringify(capturedCommand)}, "changed loop prompt")`,
-            },
-            {
-              id: 'iterate',
-              kind: 'loop',
-              depends_on: ['change-capture'],
-              loop: {
-                command: 'iterate',
-                until_bash: 'false',
-                max_iterations: 1,
-                fresh_context: false,
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('changed-loop-command-run'),
-        workflowSourceRoots: capturedSourceRoots(capture.anchor),
-      })
-    );
-
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    const failed = (mockDeps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.find(
-      (call: unknown[]) =>
-        (call[0] as { event_type: string; step_name?: string }).event_type === 'node_failed' &&
-        (call[0] as { step_name?: string }).step_name === 'iterate'
-    );
-    expect((failed?.[0] as { data: { error: string } }).data.error).toContain(
-      'captured source has changed'
-    );
-  });
-
   it('does not dispatch a named script to a container after the host capture changes', async () => {
     const dockerSpy = stubMissingContainer();
     const scriptsDir = join(testDir, '.archon', 'scripts');

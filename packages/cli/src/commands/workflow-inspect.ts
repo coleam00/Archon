@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { formatAge, formatDuration } from '@archon/paths/duration';
 import { runThroughputLines } from './workflow-throughput';
@@ -124,7 +125,7 @@ export async function printStatusRun(
 
   if (verbose) {
     const events = await fetchVerboseEvents(host, run.id);
-    if (events === undefined) console.log('  (node events unavailable — see logs)');
+    if (events === undefined) console.log('  (node events unavailable)');
     else printLines(verboseNodeLines(events));
   }
 
@@ -155,7 +156,10 @@ async function stallMessageStatusLines(
     rows = (await host.deps.store.listEventsForRuns([runId], ['stall_message'])).get(runId) ?? [];
   } catch (error) {
     getLog().warn({ err: error as Error, runId }, 'cli.stall_messages_fetch_failed');
-    return ['  Engine: messages to stalled sessions unavailable — see logs'];
+    tellOperator(
+      `Could not read the engine's messages to run ${runId}'s stalled sessions: ${(error as Error).message}`
+    );
+    return ['  Engine: messages to stalled sessions unavailable'];
   }
   const latest = new Map<string, WorkflowEventRow>();
   for (const row of rows)

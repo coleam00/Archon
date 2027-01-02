@@ -11,7 +11,7 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'rounds',
-          loop_group: {
+          loop: {
             until_bash: 'out=$finish.output; test "$out" = DONE',
             max_iterations: 2,
             nodes: [
@@ -52,55 +52,13 @@ describe('dry-run loops', () => {
     });
     expect(invalid.outcome).toBe('failed');
   });
-  test('selects single-node sequence entries by its own iteration and certifies reached entries', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'sequence-loop',
-      nodes: [
-        {
-          id: 'review',
-          loop: { prompt: 'review $LOOP_PREV_OUTPUT', max_iterations: 4, until_field: 'done' },
-          output_format: {
-            type: 'object',
-            properties: { done: { type: 'boolean' }, note: { type: 'string' } },
-            required: ['done', 'note'],
-          },
-        },
-      ],
-    });
-    const result = await dryRunWorkflow({
-      workflow,
-      iterationStubs: {
-        review: [
-          { done: false, note: 'first' },
-          { done: false, note: 'second' },
-          { done: true, note: 'accepted' },
-          'unreachable-invalid',
-        ],
-      },
-    });
-    expect(result.outcome).toBe('completed');
-    expect(result.trace[0]?.resolvedText).toBe('review {"done":false,"note":"second"}');
-    expect(result.trace[0]?.output).toBe('{"done":true,"note":"accepted"}');
-    expect(result.unusedStubs).toEqual([]);
-    const failed = await dryRunWorkflow({
-      workflow,
-      iterationStubs: {
-        review: [
-          { done: false, note: 'first' },
-          { done: true, note: 7 },
-        ],
-      },
-    });
-    expect(failed.outcome).toBe('failed');
-  });
-
   test('a skipped body node selects by iteration, not its number of visits', async () => {
     const workflow = makeTestWorkflow({
       name: 'sequence-skips',
       nodes: [
         {
           id: 'rounds',
-          loop_group: {
+          loop: {
             until_bash: 'out=$finish.output; test "$out" = DONE',
             max_iterations: 3,
             nodes: [
@@ -146,13 +104,13 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'outer',
-          loop_group: {
+          loop: {
             until_bash: 'out=$finish.output; test "$out" = OUTER_DONE',
             max_iterations: 2,
             nodes: [
               {
                 id: 'inner',
-                loop_group: {
+                loop: {
                   until_bash: 'out=$work.output; test "$out" = INNER_DONE',
                   max_iterations: 3,
                   nodes: [{ id: 'work', prompt: 'work' }],
@@ -176,45 +134,6 @@ describe('dry-run loops', () => {
     ).toEqual(['first', 'INNER_DONE', 'first', 'INNER_DONE']);
   });
 
-  test('a single-node loop restarts its own sequence within every outer round', async () => {
-    const result = await dryRunWorkflow({
-      workflow: makeTestWorkflow({
-        name: 'nested-single-loop',
-        nodes: [
-          {
-            id: 'outer',
-            loop_group: {
-              until_bash: 'out=$finish.output; test "$out" = OUTER_DONE',
-              max_iterations: 2,
-              nodes: [
-                {
-                  id: 'inner',
-                  loop: { prompt: 'review', until_field: 'done', max_iterations: 2 },
-                  output_format: {
-                    type: 'object',
-                    properties: { done: { type: 'boolean' } },
-                    required: ['done'],
-                  },
-                },
-                { id: 'finish', prompt: 'finish', depends_on: ['inner'] },
-              ],
-            },
-          },
-        ],
-      }),
-      cwd: temporaryDirectory(),
-      execCode: true,
-      iterationStubs: {
-        inner: [{ done: false }, { done: true }],
-        finish: ['continue', 'OUTER_DONE'],
-      },
-    });
-    expect(result.outcome).toBe('completed');
-    expect(
-      result.trace.filter(entry => entry.nodeId === 'inner').map(entry => entry.output)
-    ).toEqual(['{"done":true}', '{"done":true}']);
-  });
-
   test('programmatic declarations reject overlap and empty sequences', async () => {
     const workflow = makeTestWorkflow({
       name: 'ambiguous-stubs',
@@ -234,81 +153,33 @@ describe('dry-run loops', () => {
       workflow: makeTestWorkflow({
         name: 'loop-deterministic',
         nodes: [
-          { id: 'fix', loop: { prompt: 'work', max_iterations: 3, until_bash: 'bun run test' } },
-        ],
-      }),
-      stubs: { fix: 'still working, no sentinel here' },
-    });
-
-    expect(result.outcome).not.toBe('failed');
-    expect(result.trace[0]).toMatchObject({ state: 'stubbed' });
-    expect(result.trace[0]?.reason).toContain('assumed complete after 1 iteration(s)');
-    expect(result.trace[0]?.reason).toContain('until_bash');
-  });
-
-  test('evaluates until_field exactly rather than guessing (#2563)', async () => {
-    const workflow = makeTestWorkflow({
-      name: 'judgment-loop',
-      nodes: [
-        {
-          id: 'triage',
-          output_format: {
-            type: 'object',
-            properties: { done: { type: 'boolean' } },
-            required: ['done'],
-          },
-          loop: { prompt: 'work', max_iterations: 3, until_field: 'done' },
-        },
-      ],
-    });
-
-    const done = await dryRunWorkflow({
-      workflow,
-      stubs: { triage: { done: true } },
-    });
-    expect(done.outcome).not.toBe('failed');
-    expect(done.trace[0]?.reason).toBe("'done' is true after 1 iteration(s)");
-
-    const notDone = await dryRunWorkflow({
-      workflow,
-      stubs: { triage: { done: false } },
-    });
-    expect(notDone.outcome).toBe('failed');
-    expect(notDone.trace[0]?.reason).toContain('exceeded max iterations (3)');
-    expect(notDone.trace[0]?.reason).toContain("'done' ever being true");
-  });
-
-  test('completes an exhausted loop and loop_group under on_exhausted: complete', async () => {
-    const loop = await dryRunWorkflow({
-      workflow: makeTestWorkflow({
-        name: 'loop-exhausted',
-        nodes: [
           {
-            id: 'review',
+            id: 'fix',
             loop: {
-              prompt: 'work',
-              until_bash: 'false',
-              max_iterations: 2,
-              on_exhausted: 'complete',
+              max_iterations: 3,
+              until_bash: 'bun run test',
+              nodes: [{ id: 'step', prompt: 'work' }],
             },
           },
         ],
       }),
-      cwd: temporaryDirectory(),
-      execCode: true,
-      stubs: { review: 'keep going' },
+      stubs: { step: 'still working' },
     });
-    expect(loop.outcome).toBe('completed');
-    expect(loop.trace[0]).toMatchObject({ state: 'stubbed', output: 'keep going' });
-    expect(loop.trace[0]?.reason).toContain('reached max iterations (2)');
 
+    expect(result.outcome).not.toBe('failed');
+    expect(result.trace.at(-1)).toMatchObject({ nodeId: 'fix', state: 'completed' });
+    expect(result.trace.at(-1)?.reason).toContain('assumed complete after 1 iteration(s)');
+    expect(result.trace.at(-1)?.reason).toContain('until_bash');
+  });
+
+  test('completes an exhausted loop under on_exhausted: complete', async () => {
     const group = await dryRunWorkflow({
       workflow: makeTestWorkflow({
         name: 'group-exhausted',
         nodes: [
           {
             id: 'group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 2,
               on_exhausted: 'complete',
@@ -334,7 +205,7 @@ describe('dry-run loops', () => {
     async until_bash => {
       const group = (id: string, value: string, output_format: object) => ({
         id,
-        loop_group: {
+        loop: {
           until_bash,
           max_iterations: 1,
           on_exhausted: 'complete' as const,
@@ -381,7 +252,7 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 2,
             nodes: [
@@ -411,7 +282,7 @@ describe('dry-run loops', () => {
           nodes: [
             {
               id: 'group',
-              loop_group: {
+              loop: {
                 until_bash: 'true',
                 max_iterations: 2,
                 nodes: [
@@ -463,7 +334,7 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 2,
             nodes: [
@@ -516,7 +387,7 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 2,
             nodes: [
@@ -560,7 +431,11 @@ describe('dry-run loops', () => {
         {
           id: 'retry',
           depends_on: ['pr'],
-          loop: { command: 'retry-ci', until_bash: 'true', max_iterations: 1 },
+          loop: {
+            until_bash: 'true',
+            max_iterations: 1,
+            nodes: [{ id: 'step', command: 'retry-ci' }],
+          },
         },
       ],
     });
@@ -568,13 +443,13 @@ describe('dry-run loops', () => {
     const result = await dryRunWorkflow({
       workflow,
       cwd,
-      stubs: { pr__open: 'PR-42', check: 'ok', retry: 'DONE' },
+      stubs: { pr__open: 'PR-42', check: 'ok', step: 'DONE' },
     });
 
     const resolved = (nodeId: string) =>
       result.trace.find(entry => entry.nodeId === nodeId)?.resolvedText;
     expect(resolved('check')).toBe('Check CI for [PR-42]');
-    expect(resolved('retry')).toBe('Retry CI for [PR-42]');
+    expect(resolved('step')).toBe('Retry CI for [PR-42]');
   });
 
   test('runs a nested body command file through every enclosing loop scope (#3954)', async () => {
@@ -586,7 +461,7 @@ describe('dry-run loops', () => {
       nodes: [
         {
           id: 'outer',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 2,
             nodes: [
@@ -594,7 +469,7 @@ describe('dry-run loops', () => {
               {
                 id: 'inner',
                 depends_on: ['a'],
-                loop_group: {
+                loop: {
                   until_bash: 'true',
                   max_iterations: 1,
                   nodes: [{ id: 'polish', command: 'polish' }],

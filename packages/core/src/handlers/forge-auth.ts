@@ -1,6 +1,7 @@
 /**
  * Clone credentials for a forge URL: a GitHub App installation token, or an environment token.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   GITHUB_COM_HOST,
   githubTokenCredentials,
@@ -150,6 +151,9 @@ function logWithheldToken(parsed: URL, token: string | undefined, expected: stri
   getLog().warn(
     { host: parsed.host.toLowerCase(), scheme: parsed.protocol, expectedScheme: expected },
     'clone.forge_token_withheld_insecure_scheme'
+  );
+  tellOperator(
+    `The token for ${parsed.host.toLowerCase()} is not sent over ${parsed.protocol}//, so Git may be refused. Use ${expected}//.`
   );
 }
 

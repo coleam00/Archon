@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { SQLiteError } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 
@@ -42,6 +43,7 @@ export async function retryWhileBusy<T>(
       const waitedMs = Date.now() - startedAt;
       if (waitedMs >= nextWarnAtMs) {
         getLog().warn({ operation, code: error.code, waitedMs }, 'db.sqlite_busy_waiting');
+        tellOperator('The database is busy. Waiting for another process to finish with it.');
         nextWarnAtMs = waitedMs + BUSY_WARN_INTERVAL_MS;
       }
       await Bun.sleep(delayMs);
@@ -69,6 +71,7 @@ export function retryWhileBusySync(attempt: () => void): void {
       const waitedMs = Date.now() - startedAt;
       if (waitedMs >= nextWarnAtMs) {
         getLog().warn({ operation: 'open', code: error.code, waitedMs }, 'db.sqlite_busy_waiting');
+        tellOperator('The database is busy. Waiting for another process to finish with it.');
         nextWarnAtMs = waitedMs + BUSY_WARN_INTERVAL_MS;
       }
       Bun.sleepSync(delayMs);

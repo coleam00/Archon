@@ -1,3 +1,4 @@
+import { tellOperator } from './operator-warning';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
@@ -6,7 +7,13 @@ import { envPath } from './env-path';
 import { createLogger } from './logger';
 import { stopOwnedGroup, terminateTree } from './plugin-process';
 import { WindowsJob } from './windows-job';
-import { readWindowsProcesses, toFileTime, WindowsProcessTree } from './windows-process-tree';
+import {
+  readWindowsProcesses,
+  toFileTime,
+  toTreeProcess,
+  type TreeProcess,
+  WindowsProcessTree,
+} from './windows-process-tree';
 
 /**
  * A spawned command and every process it starts, held so that a stop can always reach them.
@@ -34,13 +41,14 @@ export interface OwnedTree {
    */
   stop(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
   /**
-   * The pids of the tree's processes, the keeper's own left out, without signalling any.
+   * The tree's processes, the keeper's own left out, without signalling any. Names and start
+   * times come from the Windows process table; a job and the keeper list only pids.
    * Rejects when the tree cannot be listed: the process table cannot be read, the keeper is
    * gone, or the tree is no longer owned. On Windows without `windowsJob`, ask once as soon as
    * the command exited: that listing pins what it left, and later ones follow it. A process
    * whose own parent exited before that listing is not found there.
    */
-  members(): Promise<number[]>;
+  members(): Promise<TreeProcess[]>;
   /** End ownership after a normal end. Processes still in the tree keep running. */
   release(): void;
 }
@@ -161,6 +169,7 @@ function leaderShell(env: NodeJS.ProcessEnv): readonly [string, ...string[]] {
   if (bash !== null) return [bash, '--posix'];
   // Without bash the command still runs, as it does for every other variable.
   createLogger('paths.owned-tree').warn({ names }, 'owned_tree.env_names_may_be_dropped');
+  tellOperator(`Without bash, the shell may drop these environment variables: ${names.join(', ')}`);
   return ['/bin/sh'];
 }
 
@@ -195,14 +204,14 @@ export function spawnOwnedTree(
       members: async () => {
         if (child.pid === undefined) return [];
         if (job instanceof Error) throw job;
-        if (job !== undefined) return job.pids();
+        if (job !== undefined) return job.pids().map(pid => ({ pid }));
         const listing = readWindowsProcesses();
         const spawned = toFileTime(spawnedAt);
         const exited = child.exitCode !== null || child.signalCode !== null;
         const tree = exited
           ? (left ??= WindowsProcessTree.fromExitedRoot(child.pid, listing, spawned))
           : WindowsProcessTree.fromRoot(child.pid, listing, spawned);
-        return tree?.observe(listing).map(({ pid }) => pid) ?? [];
+        return tree?.observe(listing).map(toTreeProcess) ?? [];
       },
       release: () => {
         if (job instanceof WindowsJob) job.close();
@@ -295,7 +304,7 @@ export function spawnOwnedTree(
         .slice('members'.length)
         .split(' ')
         .filter(pid => pid !== '')
-        .map(Number);
+        .map(pid => ({ pid: Number(pid) }));
     },
     release: () => {
       if (ended) return;

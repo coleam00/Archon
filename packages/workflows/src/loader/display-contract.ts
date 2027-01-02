@@ -8,7 +8,12 @@
  */
 import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import type { WorkflowDisplay } from '../schemas/display';
-import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
+import {
+  isComposeFanOutNode,
+  isIncludeDirective,
+  isLoopGroupNode,
+  outputContractNode,
+} from '../schemas';
 import { declaredOutcome, outcomeValues } from '../completed-outcome';
 import { loopBodyStepNamePrefix } from '../graph-plan';
 
@@ -51,8 +56,9 @@ function outcomesProblem(workflow: DisplayWorkflow): string | null {
   if (workflow.result?.outcome === undefined)
     return 'display.outcomes names outcomes, but the workflow declares no returns.outcome';
   const selected = workflow.nodes.find(node => node.id === workflow.returns);
-  // Deferred, like the result contract, while the returns node is an include alias.
-  if (selected === undefined || isIncludeDirective(selected)) return null;
+  // Deferred, like the result contract, while the returns node is an include alias, or a loop that ends in one.
+  const producer = selected && outputContractNode(selected);
+  if (producer === undefined || isIncludeDirective(producer)) return null;
   const outcome = declaredOutcome(workflow);
   if (outcome === undefined) return null;
   const values = outcomeValues(outcome.form);

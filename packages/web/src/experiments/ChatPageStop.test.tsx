@@ -57,6 +57,8 @@ const requests: string[] = [];
 const cancelBodies: unknown[] = [];
 /** What a read of the conversation's messages returns. */
 let storedMessages: object[] = [];
+/** The message and file parts of each send the page made. */
+const sends: { message: unknown; files: unknown[] }[] = [];
 /** How the server answers a send. */
 let answerSend: () => Promise<Response>;
 
@@ -65,6 +67,7 @@ beforeEach(() => {
   answerSend = async () => Response.json({ accepted: true, status: 'started', turnId: 'turn-2' });
   requests.length = 0;
   cancelBodies.length = 0;
+  sends.length = 0;
   set(K.project('project-1'), {
     id: 'project-1',
     name: 'demo',
@@ -98,7 +101,15 @@ beforeEach(() => {
         cancelBodies.push(JSON.parse(String(init?.body)));
         return Response.json({ cancelled: true });
       }
-      if (url.endsWith(`/api/conversations/${CONV}/message`)) return answerSend();
+      if (url.endsWith(`/api/conversations/${CONV}/message`)) {
+        const body = init?.body;
+        sends.push(
+          body instanceof FormData
+            ? { message: body.get('message'), files: body.getAll('files') }
+            : { message: JSON.parse(String(body)).message, files: [] }
+        );
+        return answerSend();
+      }
       if (url.includes(`/api/conversations/${CONV}/messages`)) return Response.json(storedMessages);
       return Response.json([]);
     },
@@ -136,16 +147,48 @@ function stopButton(): HTMLButtonElement | undefined {
 // happy-dom's Event is the runtime class here; the DOM lib types name the browser's.
 const event = (type: string): Event => new dom.Event(type, { bubbles: true }) as unknown as Event;
 
-async function send(text: string): Promise<void> {
+function composer(): HTMLTextAreaElement {
   const textarea = container.querySelector('textarea');
   if (textarea === null) throw new Error('Missing composer');
+  return textarea;
+}
+
+const chips = (): (string | null)[] =>
+  [...container.querySelectorAll('[aria-label^="Remove "]')].map(b => b.getAttribute('aria-label'));
+
+async function type(text: string): Promise<void> {
+  const textarea = composer();
   const setValue = Object.getOwnPropertyDescriptor(dom.HTMLTextAreaElement.prototype, 'value')?.set;
   await act(async () => {
     setValue?.call(textarea, text);
     textarea.dispatchEvent(event('input'));
   });
+}
+
+async function attach(files: File[]): Promise<void> {
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+  if (fileInput === null) throw new Error('Missing composer');
+  Object.defineProperty(fileInput, 'files', { value: files });
+  await act(async () => fileInput.dispatchEvent(event('change')));
+}
+
+async function clickSend(): Promise<void> {
   const button = [...container.querySelectorAll('button')].find(b => b.title === 'Send · Enter');
   await act(async () => button?.click());
+}
+
+async function send(text: string): Promise<void> {
+  await type(text);
+  await clickSend();
+}
+
+async function pickChat(id: string): Promise<void> {
+  const select = container.querySelector('select');
+  if (select === null) throw new Error('Missing picker');
+  await act(async () => {
+    select.value = id;
+    select.dispatchEvent(event('change'));
+  });
 }
 
 async function openChat(): Promise<void> {
@@ -189,32 +232,91 @@ test('a stream that closes for good no longer holds the composer busy', async ()
   expect(stopButton()).toBeUndefined();
 });
 
-test('a refused send with an attachment shows the server message and its whole detail', async () => {
-  const detail = `brief.txt is ${'x'.repeat(300)} DETAIL-TAIL`;
-  globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input);
-      // Refuse only the multipart send, so the banner proves the attachment went out.
-      if (url.endsWith(`/api/conversations/${CONV}/message`) && init?.body instanceof FormData)
-        return Response.json({ error: 'Attachment refused', detail }, { status: 400 });
-      return Response.json([]);
-    },
-    { preconnect: originalFetch.preconnect }
+const brief = new File(['the brief'], 'brief.txt', { type: 'text/plain' });
+const notes = new File(['the notes'], 'notes.md', { type: 'text/markdown' });
+
+/** What each send carried: a file part as its name and contents, anything else as it is. */
+const carried = (): Promise<unknown[]> =>
+  Promise.all(
+    sends.map(async ({ message, files }) => ({
+      message,
+      files: await Promise.all(
+        files.map(async f => (f instanceof File ? { name: f.name, contents: await f.text() } : f))
+      ),
+    }))
   );
+
+test.each([
+  ['with files', [brief, notes], ['the brief', 'the notes']],
+  ['without a file', [], []],
+])(
+  'a refused send %s stays in the composer, to be sent again as it is',
+  async (_, files, contents) => {
+    const detail = `refused: ${'x'.repeat(300)} DETAIL-TAIL`;
+    answerSend = async () => Response.json({ error: 'Send refused', detail }, { status: 400 });
+    await openChat();
+    if (files.length > 0) await attach(files);
+    const attached = files.map(file => `Remove ${file.name}`);
+    const typed = '  Read the brief\nand answer  ';
+    await send(typed);
+
+    expect(composer().value).toBe(typed);
+    expect(chips()).toEqual(attached);
+    const shown = container.textContent ?? '';
+    expect(shown).toContain('Send refused');
+    expect(shown).toContain('DETAIL-TAIL');
+    expect(shown).not.toContain('{"error"');
+    const request = {
+      message: typed.trim(),
+      files: files.map((file, i) => ({ name: file.name, contents: contents[i] })),
+    };
+    expect(await carried()).toEqual([request]);
+
+    answerSend = async () => Response.json({ accepted: true, status: 'started', turnId: 'turn-2' });
+    await clickSend();
+    expect(await carried()).toEqual([request, request]);
+    expect(composer().value).toBe('');
+    expect(chips()).toEqual([]);
+    expect(container.textContent).not.toContain('Send refused');
+  }
+);
+
+test('the reason a send failed replaces the error of a Stop pressed during it', async () => {
   await openChat();
+  const answer = Promise.withResolvers<Response>();
+  answerSend = () => answer.promise;
+  await send('The long brief');
+  await act(async () => stopButton()?.click());
+  expect(container.textContent).toContain('Stop failed');
+  await act(async () => answer.resolve(Response.json({ error: 'Send refused' }, { status: 400 })));
+  expect(container.textContent).toContain('Send refused');
+});
 
-  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
-  if (fileInput === null) throw new Error('Missing composer');
-  Object.defineProperty(fileInput, 'files', {
-    value: [new File(['brief'], 'brief.txt', { type: 'text/plain' })],
-  });
-  await act(async () => fileInput.dispatchEvent(event('change')));
-  await send('Read the brief');
+test('a failed message comes back above what was typed during the send', async () => {
+  await openChat();
+  const answer = Promise.withResolvers<Response>();
+  answerSend = () => answer.promise;
+  await send('The long brief');
+  await type('One more thing');
+  await act(async () => answer.reject(new Error('Connection lost')));
+  expect(composer().value).toBe('The long brief\n\nOne more thing');
+});
 
-  const shown = container.textContent ?? '';
-  expect(shown).toContain('Attachment refused');
-  expect(shown).toContain('DETAIL-TAIL');
-  expect(shown).not.toContain('{"error"');
+test('a send that fails after a switch comes back in its own chat only', async () => {
+  const chats = [CONV, 'web-2-def'].map(id => ({ id, title: id, lastActivityAt: null }));
+  set(K.conversations('project-1'), chats);
+  await openChat();
+  const answer = Promise.withResolvers<Response>();
+  answerSend = () => answer.promise;
+  await send('For the first chat');
+  await pickChat('web-2-def');
+  await act(async () => answer.reject(new Error('Connection lost')));
+  expect(composer().value).toBe('');
+  expect(container.textContent).not.toContain('Connection lost');
+
+  await pickChat(CONV);
+  expect(composer().value).toBe('For the first chat');
+  expect(container.textContent).toContain('Connection lost');
 });
 
 const WARNING = 'Assistant response could not be saved to history';
@@ -333,12 +435,7 @@ test('the chat of no project is there again after a reload, and not in a project
   await load();
   expect(picker()?.value).toBe('web-other-tab');
 
-  await act(async () => {
-    const select = picker();
-    if (select === null) throw new Error('Missing picker');
-    select.value = '';
-    select.dispatchEvent(event('change'));
-  });
+  await pickChat('');
   await send('What is running?');
   expect(created).toEqual([{ message: 'What is running?' }]);
 

@@ -44,6 +44,7 @@ import {
   unknownProjectErrorSchema,
 } from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
+import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
   attentionQueueCountsResponseSchema,
@@ -335,7 +336,9 @@ export function registerRunAttentionRoutes(
         else if (!isHeldByRun(item)) lines[item.ref] = attentionItemWithoutRunLines(item);
       // A row is a paused run, and only a running run has an owner to observe.
       return c.json({
-        runs: runs.map(run => toApiDashboardWorkflowRun(run, null, null)),
+        runs: (await Promise.all(runs.map(withLoadRefusal))).map(run =>
+          toApiDashboardWorkflowRun(run, null, null)
+        ),
         items: selected,
         answerRefusals,
         lines,

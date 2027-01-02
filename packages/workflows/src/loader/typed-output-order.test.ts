@@ -15,7 +15,7 @@ function loop(id: string, nodes: unknown[], dependsOn: string[] = []): Record<st
   return {
     id,
     depends_on: dependsOn,
-    loop_group: { until_bash: 'true', max_iterations: 2, nodes },
+    loop: { until_bash: 'true', max_iterations: 2, nodes },
   };
 }
 

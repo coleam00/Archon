@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { PROVIDER_EVENT_ROW_TYPES } from './store';
 import { createLogger } from '@archon/paths';
 import { providerEventSchema, type ProviderEvent } from '@archon/provider-contract';
@@ -166,6 +167,7 @@ export function readProviderEventRows(
         { eventId: row.id, runId: runId, eventType: row.event_type },
         'provider_event_row_unreadable'
       );
+      tellOperator(`Some agent events of run ${runId} cannot be read and are left out.`);
       continue;
     }
     const stepRecords = byStep.get(record.stepName) ?? [];

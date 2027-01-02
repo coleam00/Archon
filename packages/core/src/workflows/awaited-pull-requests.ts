@@ -1,9 +1,10 @@
 /**
- * The pass that asks the forge about each pull request a condition waits for (`duePullRequests`)
- * and records what it said. The server makes one on its tick and `workflow wake` beside its
- * observation, so it needs no event source and no run. It runs outside the drain, so a slow forge
- * delays no start, and asks between two store calls, so never under the admission lock. The next
- * host pass then judges the holds from what it recorded.
+ * The pass that asks the forge about each pull request a condition waits for, and much less often
+ * about that of an item with no merge and no active run (`duePullRequests`), and records what
+ * it said. The server makes one on its tick and `workflow wake` beside its observation, so it
+ * needs no event source and no run. It runs outside the drain, so a slow forge delays no start,
+ * and asks between two store calls, so never under the admission lock. The next host pass then
+ * judges the holds from what it recorded.
  *
  * It logs when the reads of a pull request start to fail, when they need a person and when they
  * work again, and nothing in between: how the reads go is in the store, so every host agrees.
@@ -76,12 +77,12 @@ async function readOne(
       ? {
           failure: {
             kind: 'unknown_project',
-            message: `no registered project has the key ${projectKey} the waiting item belongs to`,
+            message: `no registered project has the key ${projectKey} the item belongs to`,
           },
         }
       : await read(pullRequest, project.id);
   // Before the merge goes on an item: a process that stops between the two leaves the item
-  // awaited, so the pull request is read again.
+  // without a merge, so the pull request is read again.
   const { items, change } = await store.recordPullRequestRead(pullRequest, answer, now());
   if (change !== null) logChange(due, change);
   if (!('merge' in answer)) return;
