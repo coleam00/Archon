@@ -1,4 +1,4 @@
-import { afterAll, expect, jest, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -184,34 +184,58 @@ test('a message wait can be answered only while its text has a non-blank charact
   }
 });
 
-test('a wait another operator claimed shows why and no controls, until the claim is gone', async () => {
+test('a claim made while a question is shown replaces the controls until it ends, and keeps the draft', async () => {
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const reason = 'Held by night-agent until 12:00.';
+  let answerRefusals: RunsAttention['answerRefusals'] = {};
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
-    async () => Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} }),
+    async () => Response.json({ runs: [], items: [], answerRefusals, lines: {} }),
     { preconnect: originalFetch.preconnect }
   );
-  const reason = 'Held by night-agent until 12:00.';
-  set(K.attention, attentionList({ [attention.ref]: reason }));
-  jest.useFakeTimers();
+  // The panel's reread is kept, so the test beats it instead of waiting 30 s.
+  const beats = new Map<unknown, () => void>();
+  const { setInterval: originalSet, clearInterval: originalClear } = globalThis;
+  globalThis.setInterval = Object.assign((handler: () => void, ms?: number) => {
+    const id = originalSet(() => undefined, 2 ** 30);
+    if (ms === 30000) beats.set(id, handler);
+    return id;
+  }, originalSet) as typeof setInterval;
+  globalThis.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => {
+    beats.delete(id);
+    originalClear(id);
+  }) as typeof clearInterval;
+  const reread = (): Promise<void> =>
+    act(async () => {
+      for (const beat of beats.values()) beat();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  set(K.attention, attentionList({}));
   try {
     await act(async () => root.render(<AttentionAnswerPanel run={run} attention={attention} />));
+    const box = container.querySelector('textarea');
+    await act(async () => {
+      setTextAreaValue?.call(box, 'My reason');
+      box?.dispatchEvent(new window.Event('input', { bubbles: true }));
+    });
+
+    answerRefusals = { [attention.ref]: reason };
+    await reread();
     expect(container.textContent).toContain(reason);
     expect(container.querySelector('button, textarea')).toBeNull();
 
-    await act(async () => {
-      jest.advanceTimersByTime(30_000);
-      jest.useRealTimers();
-      await new Promise(resolve => setTimeout(resolve, 0));
-    });
+    answerRefusals = {};
+    await reread();
     expect(container.textContent).not.toContain(reason);
     expect(container.querySelectorAll('button')).toHaveLength(2);
+    expect(container.querySelector('textarea')?.value).toBe('My reason');
   } finally {
-    jest.useRealTimers();
-    globalThis.fetch = originalFetch;
     await act(async () => root.unmount());
+    globalThis.setInterval = originalSet;
+    globalThis.clearInterval = originalClear;
+    globalThis.fetch = originalFetch;
     container.remove();
     invalidate(K.attention);
   }

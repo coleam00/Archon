@@ -79,18 +79,16 @@ export function AttentionAnswerForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // A claim's release or lease end sends no event, so a shown refusal is read again until it
-  // is gone; otherwise the form would keep refusing after the claim ended.
-  const refused = refusal !== undefined;
+  // A claim, its release and its lease end send no event. Rereading the list while a question
+  // is shown lets a claim appear before an answer is pressed, and go once it has ended.
   useEffect(() => {
-    if (!refused) return;
     const id = setInterval(() => {
       invalidate(K.attention);
     }, 30000);
     return (): void => {
       clearInterval(id);
     };
-  }, [refused]);
+  }, []);
 
   const answer = async (choose: string[]): Promise<void> => {
     setBusy(true);
