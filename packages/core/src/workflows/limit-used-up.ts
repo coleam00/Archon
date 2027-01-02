@@ -5,7 +5,7 @@
  * start (`completeStartBindingPreparation`), so a refusal creates the next stage's start
  * atomically and at most once.
  */
-import type { ItemAnswers } from '@archon/workflows/item-answers';
+import type { ItemAnswers } from './item-answers';
 import { readsItemAnswers, readsRunInput } from '@archon/workflows/schemas/binding-input-source';
 import {
   LIMIT_USED_UP_SOURCE_ACTOR,
@@ -17,7 +17,7 @@ import { readLimitUsedUpBindings } from './trigger-files';
 import type { StartReceiptInspection } from '@archon/workflows/resource-start-store';
 import { readCompletedRunResult } from '@archon/workflows/run-result';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowEventRow } from '@archon/workflows/store';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { RunInputs } from './declared-inputs';
 import {
   bindingProjectKey,
@@ -25,7 +25,6 @@ import {
   mappedInputs,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import { readLimitUsedUpBindings } from './trigger-files';
 
 export interface LimitUsedUpStartsDependencies extends RunEndedStartsDependencies {
   getStartReceipt: (id: string) => Promise<StartReceiptInspection | null>;

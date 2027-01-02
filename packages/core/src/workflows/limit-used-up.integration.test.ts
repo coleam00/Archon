@@ -12,7 +12,8 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { startCause } from '@archon/workflows/schemas/resource-start';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
-import { closeDatabase, getDatabase, pool, resetDatabase } from '../db/connection';
+import type { JsonValue } from '@archon/workflows/output-ref';
+import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import * as codebaseDb from '../db/codebases';
 import { ensureItem } from '../db/items';
 import { findOrCreateUserByPlatformIdentity } from '../db/users';
@@ -30,7 +31,6 @@ import {
   runEndedFacts,
 } from '@archon/workflows/completed-outcome';
 import { loadConfig } from '../config/config-loader';
-import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
 
 const trackTempRoot = trackTempRoots();
 
@@ -157,16 +157,14 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
     targetItem: { id: string; key: string },
     workflowName: string,
     outcome: string,
-    result: unknown
+    result: JsonValue
   ) => {
     const run = await host.deps.store.createWorkflowRun({
       workflow_name: workflowName,
       codebase_id: codebaseId,
-      conversation_id: `conv-${Date.now()}-${Math.random()}`,
       user_message: '',
       working_path: projectDir,
       item_key: targetItem.key,
-      status: 'running',
     });
     await host.deps.store.updateWorkflowRun(run.id, { status: 'running' });
     const discovered = await discoverWorkflowsWithConfig(projectDir, loadConfig);
@@ -175,7 +173,7 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
     const endedOutcome = recordedOutcome(declaredOutcome(wf)!.form, outcome)!;
     const ended = runEndedFacts(wf, run, endedOutcome, result);
     expect(run.item_id).toBe(targetItem.id);
-    const receipts = await host.deps.runEndedStarts(ended);
+    const receipts = await host.deps.runEndedStarts!(ended);
     expect(receipts.receipts).toHaveLength(1);
     await host.deps.store.completeWorkflowRun(
       run.id,
@@ -217,7 +215,7 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
     });
     return run;
   };
-  const runEnd = (workflowName: string, outcome: string, result: unknown) =>
+  const runEnd = (workflowName: string, outcome: string, result: JsonValue) =>
     runEndOn(item, workflowName, outcome, result);
 
   // 1st and 2nd returns start stage-b.
@@ -249,7 +247,7 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
     },
   });
 
-  const runEndItem2 = (outcome: string, result: unknown) =>
+  const runEndItem2 = (outcome: string, result: JsonValue) =>
     runEndOn(item2, 'stage-a', outcome, result);
 
   await runEndItem2('retry', 'first');
@@ -262,7 +260,7 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
   );
   expect(refusedWithRule).toHaveLength(1);
   const starts = await host.deps.store.listItemStarts(item2.id);
-  expect(starts.some(s => s.bindingId === 'on-limit-c')).toBe(true);
+  expect(starts.some(s => 'bindingId' in s && s.bindingId === 'on-limit-c')).toBe(true);
   expect(await host.deps.store.listStoppedItemRuns({ runs: [], items: [item2.id] })).toEqual([]);
 
   await drainResourceStartHost({
@@ -270,12 +268,15 @@ test('when a limit is used up, on.limitUsedUp starts the next stage on the same 
     hostId: 'test-host',
     startAdmitted: async () => null,
   });
-  const { runs } = await host.deps.store.listWorkflowRuns({ itemId: item2.id });
-  const stageC = runs.find(r => r.workflow_name === 'stage-c');
+  const { runs } = await host.deps.store.listWorkflowRuns({ codebaseId });
+  const stageC = runs.find(r => r.item_id === item2.id && r.workflow_name === 'stage-c');
   expect(stageC).toBeDefined();
 
   // Receipt shows why stage-c started (limit_used_up).
-  const cStart = starts.find(s => s.bindingId === 'on-limit-c');
+  const cStart = starts.find(
+    (s): s is Extract<typeof s, { receiptId: string }> =>
+      'bindingId' in s && s.bindingId === 'on-limit-c' && 'receiptId' in s
+  );
   expect(cStart).toBeDefined();
   const cReceipt = await host.deps.store.getStartReceipt(cStart!.receiptId);
   expect(cReceipt).not.toBeNull();

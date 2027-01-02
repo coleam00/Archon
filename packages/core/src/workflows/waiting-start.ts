@@ -203,6 +203,6 @@ export function rebuildStart(
     case 'asksSettled':
       return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
     case 'limitUsedUp':
-      return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
+      return Promise.resolve({ intent: start.intent });
   }
 }

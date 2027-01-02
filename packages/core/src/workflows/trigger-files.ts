@@ -334,8 +334,11 @@ export async function readOnBindings(directory: string): Promise<OnBindings> {
   });
   return {
     exists: true,
-    ...withOwnSources('on', read, ({ kind, trigger }) => ({
-      on: { kind, workflowName: trigger.workflowName },
+    ...withOwnSources('on', read, file => ({
+      on: {
+        kind: file.kind,
+        workflowName: file.kind === 'limitUsedUp' ? file.trigger.limit : file.trigger.workflowName,
+      },
     })),
   };
 }
@@ -485,6 +488,7 @@ export function followsWorkflow(
   file: OnBinding,
   ran: { workflowName: string; pack: string | null | undefined }
 ): boolean {
+  if (file.kind === 'limitUsedUp') return false;
   return file.trigger.workflowName === ran.workflowName && followsPack(file, ran.pack);
 }
 

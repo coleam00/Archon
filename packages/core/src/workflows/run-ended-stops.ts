@@ -102,7 +102,13 @@ export async function runEndedStops(
   const started = ({ binding }: OnBindingFile): string => binding.launch.workflowName;
   const { read, bound } = await placeBindings(
     [
-      ...on.map(file => ({ candidate: file, named: [started(file), file.trigger.workflowName] })),
+      ...on.map(file => ({
+        candidate: file,
+        named:
+          file.kind === 'limitUsedUp'
+            ? [started(file)]
+            : [started(file), file.trigger.workflowName],
+      })),
       ...others.map(file => ({ candidate: file, named: [started(file)] })),
     ],
     deps

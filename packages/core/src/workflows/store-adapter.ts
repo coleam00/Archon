@@ -401,7 +401,9 @@ export function createWorkflowStore(): IWorkflowStore {
   let storeRef: IWorkflowStore;
   const limitUsedUpStarts = createLimitUsedUpStarts({
     ...onBindingDeps(itemsDb.getItem),
-    endedCheckout: createEndedCheckout(codebaseDb),
+    endedCheckout: createEndedCheckout({
+      findEnvironmentByPath: isolationEnvironmentsDb.findLatestByCodebaseAndWorkingPath,
+    }),
     readItemAnswers: id => readItemAnswers(storeRef, id),
     getStartReceipt: resourceStarts.getStartReceipt,
     getWorkflowRun: workflowDb.getWorkflowRun,
@@ -409,7 +411,7 @@ export function createWorkflowStore(): IWorkflowStore {
     getItemByKey: itemsDb.findItem,
     runInputsOf: async runId => {
       const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) return { inputs: {}, problem: `run '${runId}' no longer exists` };
+      if (!run) return { unreadable: `run '${runId}' no longer exists` };
       return recordedRunInputs(run, {
         endedWorkflow: ended =>
           workflowOfRun(

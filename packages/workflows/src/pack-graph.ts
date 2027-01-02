@@ -808,7 +808,7 @@ export function buildPackGraph(
     pack: input.packKey,
     entries: Object.entries(input.declared ?? {}).flatMap(([binding, declared]) => {
       const { kind } = kindedPackBinding(declared);
-      if (kind === 'run_ended' || kind === 'asks_settled') return [];
+      if (kind === 'run_ended' || kind === 'asks_settled' || kind === 'limit_used_up') return [];
       const names = input.stages.map(stage => stage.name);
       return [
         { binding, kind, stage: packWorkflowName(names, declared.workflow) ?? declared.workflow },
