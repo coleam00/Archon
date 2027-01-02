@@ -112,11 +112,8 @@ type ScheduledStart = ScheduledExecutable & Pick<NativeScheduleStatus, 'register
 
 /**
  * What the scheduler alone decides of the last run: that the job cannot run or is not loaded, or
- * that its last start failed. Undefined when its own result must say. `cleanExits` are the exit
- * codes that are no failure. `result` is the job's own: a job that exited with a code may have
- * recorded why, so its reason leads; the scheduler's word stays beside it, since the record can
- * be from an earlier run. A start that looks as if it never ran, or whose end nobody recorded,
- * did run when the job recorded a result after it, and that result then says how.
+ * how its last start went (`startVerdict`). Undefined when the job's own `result` must say.
+ * `cleanExits` are the exit codes that are no failure.
  */
 export function schedulerVerdict(
   status: ScheduledStart,
@@ -127,28 +124,39 @@ export function schedulerVerdict(
     return { outcome: 'failed', reason: `${status.executable} no longer exists` };
   if (!status.registered)
     return { outcome: 'unknown', reason: 'the scheduler has not loaded the job' };
-  const start = status.lastStart;
-  if (start === undefined || start.state === 'running') return undefined;
-  const at = start.at === undefined ? {} : { at: start.at };
-  if (start.state === 'refused' || start.state === 'unrecorded') {
-    const ran =
-      result.recorded && start.at !== undefined && Date.parse(result.at) >= Date.parse(start.at);
-    if (ran) return undefined;
-    if (start.state === 'unrecorded') return { outcome: 'unknown', reason: start.reason };
-    return {
-      outcome: 'failed',
-      reason: `the scheduler could not start it: ${start.reason}`,
-      ...at,
-    };
-  }
-  if (start.code === null)
-    return { outcome: 'failed', reason: start.reason ?? 'it was stopped', ...at };
-  if (cleanExits.includes(start.code)) return undefined;
-  const exited = `exit code ${String(start.code)}`;
-  return result.recorded && !result.ok
-    ? { outcome: 'failed', reason: `${result.text} (${exited})`, at: start.at ?? result.at }
-    : { outcome: 'failed', reason: exited, ...at };
+  return status.lastStart && startVerdict(status.lastStart, result, cleanExits);
 }
+
+/**
+ * What a job's last start decides of its last run. A start that looks as if it never ran, or
+ * whose end nobody recorded, did run when the job recorded a result after it, and that result
+ * then says how. A job that exited with a code may have recorded why, so its reason leads; the
+ * scheduler's word stays beside it, since the record can be from an earlier run.
+ */
+function startVerdict(
+  start: LastStart,
+  result: JobResult,
+  cleanExits: readonly number[]
+): LastRun | undefined {
+  if (start.state === 'running') return undefined;
+  const at = start.at === undefined ? {} : { at: start.at };
+  if (start.state === 'exited') {
+    if (start.code === null)
+      return { outcome: 'failed', reason: start.reason ?? 'it was stopped', ...at };
+    if (cleanExits.includes(start.code)) return undefined;
+    const exited = `exit code ${String(start.code)}`;
+    return result.recorded && !result.ok
+      ? { outcome: 'failed', reason: `${result.text} (${exited})`, at: start.at ?? result.at }
+      : { outcome: 'failed', reason: exited, ...at };
+  }
+  if (recordedSince(result, start.at)) return undefined;
+  return start.state === 'unrecorded'
+    ? { outcome: 'unknown', reason: start.reason }
+    : { outcome: 'failed', reason: `the scheduler could not start it: ${start.reason}`, ...at };
+}
+
+const recordedSince = (result: JobResult, at: string | undefined): boolean =>
+  result.recorded && at !== undefined && Date.parse(result.at) >= Date.parse(at);
 
 /**
  * How the last run ended of a job that runs and ends. A success needs the job's own record: a
