@@ -275,10 +275,12 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 |---|---|
 | Say that nothing more will happen on an item | `archon item end` |
 | Record a decision nobody asked for, which later stages read with the answers | `archon ruling record` |
-| Record a merge that happened after the item's last run | `archon item merge-record` |
+| Record a merge now, or one that Archon cannot read | `archon item merge-record` |
 | Name the item's pull request, so the lists show it and Archon sees how it merged | `archon item change-record`, with `--number` |
 | Change the models or config for the item's next runs | `archon workflow config` with `--item`. Without it, every open item of the project changes |
 | Start an issue by its address | `archon item order --url <issue-url>` |
+
+While a [waker](/guides/starts/#who-starts-the-work) runs, Archon reads the recorded pull request of an item with no active run about once an hour, and records its merge, whoever made it. It does not read an item that has ended, or one that already has a merge: the merge of a later pull request needs a run's end or `archon item merge-record`.
 
 `item end` is refused while something on the item is active, and a later stage opens the item again. A ruling does not reach starts that are already waiting; the reply lists them.
 

@@ -30,7 +30,7 @@ export interface WakeObservation {
   dispatch: (requestId: string, hostId: string) => Promise<StartedExecutor | null>;
   /** Starts the clock and attention rules. */
   rules: WatchedRules;
-  /** Asks the forge about the pull requests held items wait for (`readAwaitedPullRequests`). */
+  /** Asks the forge about the pull requests due a read (`readAwaitedPullRequests`). */
   readPullRequests(): Promise<AwaitedPullRequestPass>;
 }
 
