@@ -5,8 +5,8 @@ const problemSchema = z.enum(['missing', 'unusable']);
 /**
  * Which part of a rule (an event binding) an event did not fit, as the source plugin that
  * mapped it names it on its rejection: an input, the item or the wait to wake, each with the
- * `field` it reads (a JSON Pointer or an event field, as the rule writes it); the pull request
- * its checkout needs; or `unnamed`, when the plugin rejected the event and named no part.
+ * `field` it reads (a JSON Pointer, an event field or an input's name, as the rule writes it);
+ * the pull request its checkout needs; or `unnamed`, when the plugin rejected the event and named no part.
  *
  * It holds the rule's own words only, never a value from the event: attention prints it, and
  * the events one rule refused for the same fault are one entry there

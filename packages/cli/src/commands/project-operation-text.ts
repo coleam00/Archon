@@ -43,13 +43,20 @@ function renameText(result: ResultOf<ProjectEntries['projectRename']>): string {
   return `${named}\nIt follows the repository ${repository}. ${changed}`;
 }
 
-/** A move to the path a project already has still reconnects its worktrees. */
+/**
+ * A move to the path a project already has still reconnects its worktrees, and records a Git
+ * remote that lost its SSH port.
+ */
 function moveText(result: ResultOf<ProjectEntries['projectMove']>): string {
-  const { project, previousPath, moved, reconnectedWorktrees, unlinkedWorktrees } = result;
+  const { project, previousPath, moved, remote, reconnectedWorktrees, unlinkedWorktrees } = result;
+  const unchanged = remote === undefined && reconnectedWorktrees === undefined;
   return [
     moved
       ? `Moved project ${project.name} from ${previousPath} to ${project.path}.`
-      : `Project ${project.name} is already at ${project.path}${reconnectedWorktrees === undefined ? '; nothing changed' : ''}.`,
+      : `Project ${project.name} is already at ${project.path}${unchanged ? '; nothing changed' : ''}.`,
+    ...(remote === undefined
+      ? []
+      : [`Its recorded Git remote was ${remote.from} and is now ${remote.to}.`]),
     ...(reconnectedWorktrees === undefined
       ? []
       : ['Worktrees reconnected to it:', ...reconnectedWorktrees.map(path => `  ${path}`)]),

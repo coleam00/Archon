@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -58,6 +58,26 @@ async function check(dir: string) {
   return { roots, workflows, names: workflows.map(entry => entry.workflow.name), errors };
 }
 
+/** A prompt node offering its model the named script as a tool. */
+const toolNode = (script: string) =>
+  `prompt: hi\n    tools:\n      look:\n        description: d\n        script: ${script}\n        input_schema: { type: object }\n        output_schema: { type: object }`;
+
+/** The tool script errors of the one workflow that loaded. */
+async function toolIssues(
+  dir: string,
+  roots: Awaited<ReturnType<typeof check>>['roots'],
+  workflows: Awaited<ReturnType<typeof check>>['workflows']
+): Promise<string[]> {
+  const [entry] = workflows;
+  if (entry === undefined) throw new Error('expected the tool workflow to load');
+  const issues = await validateWorkflowResources(entry.workflow, dir, providerRegistry, {
+    sourceRoots: roots,
+  });
+  return issues
+    .filter(issue => issue.field === 'tools.look.script')
+    .map(issue => [issue.message, issue.hint].filter(Boolean).join('\n'));
+}
+
 describe('an explicit source pack folder', () => {
   test('an ignored workflow is one load error, and still loads from a folder read live', async () => {
     const dir = await packFolder(
@@ -96,6 +116,86 @@ describe('an explicit source pack folder', () => {
     const { names, errors } = await check(dir);
     expect(names).toEqual(['built']);
     expect(errors.map(error => error.workflowName)).toContain('broken');
+  });
+
+  test('an ignored script is reported with its file and remedy, the same for a tool', async () => {
+    registerBuiltinProviders();
+    const dir = await packFolder(
+      {
+        '.gitignore': 'look.ts\n',
+        'node/node.yaml': workflow('node', 'script: look\n    runtime: bun'),
+        'node/scripts/look.ts': 'console.log(1)\n',
+        'tool/tool.yaml': workflow('tool', toolNode('look')),
+        'tool/scripts/look.ts': 'console.log(1)\n',
+      },
+      { node: 'node/node.yaml', tool: 'tool/tool.yaml' }
+    );
+
+    const { roots, workflows, errors } = await check(dir);
+    const ignored = (folder: string) =>
+      `Git ignores ${join(dir, folder, 'scripts', 'look.ts').replaceAll('\\', '/')}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`;
+    expect(errors.map(error => error.error)).toEqual([ignored('node')]);
+    expect(await toolIssues(dir, roots, workflows)).toEqual([ignored('tool')]);
+  });
+
+  test('two ignored files of one script name are reported as missing, not as a crash', async () => {
+    const dir = await packFolder(
+      {
+        '.gitignore': 'look.*\n',
+        'node/node.yaml': workflow('node', 'script: look\n    runtime: bun'),
+        'node/scripts/look.ts': 'console.log(1)\n',
+        'node/scripts/look.js': 'console.log(1)\n',
+      },
+      { node: 'node/node.yaml' }
+    );
+
+    const { errors } = await check(dir);
+    expect(errors.map(error => error.error)).toEqual([
+      "Named script 'look' was not found in demo/node/scripts/ or demo/.shared/scripts/. A script Git ignores counts as missing: a run leaves it out.",
+    ]);
+  });
+
+  // A link to itself: the run copy leaves it out, and reading it fails with ELOOP.
+  test.skipIf(process.platform === 'win32')(
+    'another failure to read an ignored script is reported as it is, not as missing',
+    async () => {
+      registerBuiltinProviders();
+      const dir = await packFolder(
+        {
+          '.gitignore': 'look.ts\n',
+          'node/node.yaml': workflow('node', 'script: look\n    runtime: bun'),
+          'tool/tool.yaml': workflow('tool', toolNode('look')),
+        },
+        { node: 'node/node.yaml', tool: 'tool/tool.yaml' }
+      );
+      for (const folder of ['node', 'tool']) {
+        await mkdir(join(dir, folder, 'scripts'), { recursive: true });
+        await symlink('look.ts', join(dir, folder, 'scripts', 'look.ts'));
+      }
+
+      const { roots, workflows, errors } = await check(dir);
+      expect(errors.map(error => [error.errorType, error.error])).toEqual([
+        ['read_error', expect.stringMatching(/^Script discovery failed: ELOOP/)],
+      ]);
+      await expect(toolIssues(dir, roots, workflows)).rejects.toThrow('ELOOP');
+    }
+  );
+
+  test('a script that is not in the pack is reported alike for a node and a tool', async () => {
+    registerBuiltinProviders();
+    const dir = await packFolder(
+      {
+        'node/node.yaml': workflow('node', 'script: gone\n    runtime: bun'),
+        'tool/tool.yaml': workflow('tool', toolNode('gone')),
+      },
+      { node: 'node/node.yaml', tool: 'tool/tool.yaml' }
+    );
+
+    const { roots, workflows, errors } = await check(dir);
+    const missing = (folder: string) =>
+      `Named script 'gone' was not found in demo/${folder}/scripts/ or demo/.shared/scripts/. A script Git ignores counts as missing: a run leaves it out.`;
+    expect(errors.map(error => error.error)).toEqual([missing('node')]);
+    expect(await toolIssues(dir, roots, workflows)).toEqual([missing('tool')]);
   });
 
   test('an ignored pack declaration loads no workflow of the pack', async () => {

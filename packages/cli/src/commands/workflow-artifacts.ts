@@ -43,7 +43,7 @@ export async function workflowArtifactsCommand(
   opts: ArtifactsOptions
 ): Promise<PlainExit> {
   const [runId, path] = args;
-  if (!runId || args.length > 2) throw new WrongUse();
+  if (!runId) throw new WrongUse();
   const resolved = await resolveArtifactsRun(host, runId, opts);
   if (typeof resolved === 'number') return resolved;
   return path === undefined

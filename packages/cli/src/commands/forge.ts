@@ -269,7 +269,7 @@ async function readForgeInput(
   options: ForgeCommandOptions,
   context: ForgeCommandContext
 ): Promise<ForgeInput> {
-  if (subcommand === undefined || !OWN_DOCUMENT_SUBCOMMANDS.forge.includes(subcommand))
+  if (subcommand === undefined || !Object.hasOwn(OWN_DOCUMENT_SUBCOMMANDS.forge, subcommand))
     throw new UnknownForgeSubcommandError(wordRefusal(['forge'], subcommand));
   const op = subcommand === 'checks' ? 'checks.state' : subcommand;
   if (options.data !== undefined && options.dataFile !== undefined) {

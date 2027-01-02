@@ -43,16 +43,6 @@ async function change(
   return (await changePlugin(action, target, env)).report;
 }
 
-/**
- * Exact arity: an ignored extra argument would install something the operator did not ask for,
- * or silently drop a second plugin.
- */
-function takesArguments(verb: string, args: readonly string[]): boolean {
-  if (verb === 'search') return true;
-  if (verb === 'list') return args.length === 0;
-  return args.length === 1 && args[0] !== '';
-}
-
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
@@ -61,8 +51,8 @@ export async function pluginCommand(
 ): Promise<PlainExit> {
   if (!isAttachmentVerb('plugin', subcommand))
     return unservedCommand({ positionals: ['plugin', subcommand ?? ''] });
-  if (!takesArguments(subcommand, args)) throw new WrongUse();
   const [target = ''] = args;
+  if (target === '' && subcommand !== 'list' && subcommand !== 'search') throw new WrongUse();
   try {
     if (subcommand === 'list') {
       await listPlugins(env, options);

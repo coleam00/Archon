@@ -5,8 +5,9 @@ import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
 /**
  * How a binding names the item its start is on: the value of one field of the start's
  * event, after an optional fixed `prefix`. Data only, no expression; the engine gives the
- * key no meaning. For a source plugin's binding the field is one of the plugin's event
- * fields; for a fire-only trigger file it is a key of the fire's `--inputs`.
+ * key no meaning. What `field` names depends on the rule: an event field for a GitHub binding,
+ * an input its `inputMapping` fills for a signed-webhook binding, and a key of the fire's
+ * `--inputs` for a fire-only trigger file.
  */
 export const itemMappingSchema = z
   .object({ field: z.string().min(1), prefix: z.string().min(1).optional() })

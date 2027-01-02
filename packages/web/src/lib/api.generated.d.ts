@@ -2942,7 +2942,7 @@ export interface paths {
         };
         /**
          * @description - `name_taken`: Another project already has this name.
-         *     - `remote_held`: Another project already holds the repository given, so nothing was changed.
+         *     - `remote_held`: Another project already holds the repository given, or the one the checkout's remote names, so nothing was changed.
          */
         409: {
           headers: {
@@ -2996,7 +2996,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect */
+    /** Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect. Also records the remote of the checkout when it is the recorded one without its SSH port */
     post: {
       parameters: {
         query?: never;
@@ -3054,6 +3054,7 @@ export interface paths {
         };
         /**
          * @description - `path_held`: Another project already holds the checkout at this path, so the project was not moved.
+         *     - `remote_held`: Another project already holds the repository given, or the one the checkout's remote names, so nothing was changed.
          *     - `storage_would_move`: The new path would change where the project's worktrees or storage are, so the project was not moved.
          */
         409: {
@@ -16011,6 +16012,10 @@ export interface components {
       };
       previousPath: string;
       moved: boolean;
+      remote?: {
+        from: string;
+        to: string;
+      };
       reconnectedWorktrees?: string[];
       unlinkedWorktrees?: {
         path: string;

@@ -25,6 +25,22 @@ test('an add tells a new project from one already registered, where nothing chan
   expect(repeated).toContain('nothing changed');
 });
 
+test('a move that recorded another remote names the old and the new address', async () => {
+  const remote = { from: 'ssh://git@git.test:2222/a/b', to: 'ssh://git@git.test/a/b' };
+  const text = await PROJECT_OPERATION_TEXT.projectMove.text(
+    {
+      project: { id: 'p-1', name: 'app', path: '/work/app' },
+      previousPath: '/work/app',
+      moved: false,
+      remote,
+    },
+    store
+  );
+  expect(text).toContain(remote.from);
+  expect(text).toContain(remote.to);
+  expect(text).not.toContain('nothing changed');
+});
+
 test('a move names the worktrees it reconnected and why others are not, also at the same path', async () => {
   const move = (worktrees: object) =>
     PROJECT_OPERATION_TEXT.projectMove.text(
