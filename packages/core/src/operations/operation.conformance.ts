@@ -26,6 +26,7 @@ import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
+import { installHealthConformance } from './install-health-operation.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
@@ -160,6 +161,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   databaseConformance,
+  installHealthConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
@@ -437,6 +439,15 @@ export function runOperatorConformance(
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
           freeBytes: async () => Number.MAX_SAFE_INTEGER,
+        },
+        installHealth: {
+          readHolds: () => store.listHolds(),
+          openRecords: async () => ({
+            codebases: records.codebases,
+            users: records.users,
+            getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          }),
+          forgeAccess: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,

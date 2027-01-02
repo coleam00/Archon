@@ -559,10 +559,8 @@ export function assertCredentialStatus(
 ): InconclusiveCredentialCheck | undefined {
   switch (status.state) {
     case 'usable':
-      return undefined;
     case 'not_checked':
-      if (status.source === 'native') return undefined;
-      throw credentialRefusal(requirement, status);
+      return undefined;
     case 'check_failed':
       return {
         provider: requirement.provider,

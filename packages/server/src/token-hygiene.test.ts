@@ -58,7 +58,7 @@ rootLogger.level = 'trace';
 
 const { startPlatformAdapters } = await import('./platform-adapters');
 const { createProjectForgeReader } = await import('./services/project-forge');
-const { projectCredentialEnv } = await import('@archon/adapters/project-forge-access');
+const { projectCredentialEnv } = await import('@archon/core/services/project-forge-access');
 const { createGitCredentialHandler } = await import(
   '@archon/core/github-auth/git-credential-source'
 );

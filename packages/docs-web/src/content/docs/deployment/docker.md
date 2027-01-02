@@ -137,6 +137,8 @@ docker compose logs -f app
 
 There is no `archon` command. Always pass `-u appuser`, or files end up owned by root.
 
+An agent outside the container needs none of this for the health checks: `installHealth` [over MCP](/guides/mcp-connector/) or `GET /api/install/health` gives them as data.
+
 The image has Git, Bun, `gh`, `ripgrep`, `jq` and Chromium. It has no `uv`, Python or `docker`. To add tools, copy `deploy/Dockerfile.user.example` to `Dockerfile.user` (in a clone, the one in the root) and add this under `app:` in `docker-compose.override.yml`. Add it; do not replace the file, or you lose the closed port:
 
 ```yaml
