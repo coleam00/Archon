@@ -15,6 +15,7 @@ import {
   loadBindings,
   readDecides,
   readServing,
+  sourceBells,
 } from './binding-reads';
 import { wakeOf } from './event-wake';
 import { normalizeGitHubWebhook } from './normalize-event';
@@ -809,12 +810,10 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
     throw new Error(
       `webhookSecretEnv names ${webhookSecretEnv}, which this process's environment does not set`
     );
-  const rings =
-    webhookSecretEnv !== undefined &&
-    descriptions.some(entry => 'reads' in entry && entry.reads.length > 0);
+  const ringing = sourceBells(sourceInstanceId, config, descriptions);
   return {
     bindings: descriptions,
-    ...(rings && { bells: { remoteAliases: Object.fromEntries(githubRemoteAliases) } }),
+    ...ringing,
     async observe(input) {
       const waits = await observeWaits(sourceInstanceId, config, input);
       const labelled = await observeLabels(sourceInstanceId, config, input);
@@ -893,7 +892,7 @@ const createGitHubWebhookSource: WebhookSourcePluginFactory = ({
       const [first, ...rest] = bindings;
       return {
         status: 'received',
-        ...(rings && { changes: changesOf(config, event, normalized.branches) }),
+        ...(ringing.bells && { changes: changesOf(config, event, normalized.branches) }),
         acceptance: {
           receipt,
           evaluatedBindings,

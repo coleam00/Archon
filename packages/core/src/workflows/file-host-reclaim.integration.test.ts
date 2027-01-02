@@ -81,7 +81,6 @@ async function fileHostWithWorktree() {
     canonicalRepoPath: toRepoPath(repo),
     codebaseId: codebase.id,
     project: { name: 'repo', storage_key: null, repository_url: null },
-    workflowType: 'task',
     identifier: 'release',
   });
   if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');

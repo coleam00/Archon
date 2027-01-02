@@ -1,8 +1,8 @@
 /**
- * The landing branch a fresh run on an item starts from, checked against the remote the
- * worktree would be cut from. Both start paths (a trigger-file stage, a hand start with
- * `--item`) call this before any node runs, so a missing branch refuses the run instead of
- * cutting it from the base. A start never creates the branch: only `createLandingBranch`,
+ * The landing branch of the item a fresh run is on, checked against the remote a worktree
+ * would be cut from. Both start paths (a trigger-file stage, a hand start with `--item`)
+ * call this before any node runs, so a missing branch refuses the run instead of leaving it
+ * on the base. A start never creates the branch: only `createLandingBranch`,
  * behind `archon landing record --from`, does, from a start point its caller names.
  */
 import {
@@ -28,7 +28,10 @@ import { loadRepoConfig } from '../config/config-loader';
 import type { Codebase } from '../schemas/codebase';
 import { type RemoteReadIdentity, unreadableRemoteText } from './remote-read';
 
-/** The item's landing branch cannot be used: not on the remote, unreadable, or the run works in place. */
+/**
+ * The item's landing branch cannot be used: not on the remote, unreadable, or the run works in
+ * place and may commit there.
+ */
 export class LandingBranchRefusedError extends RunPreflightRefusedError {
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
@@ -43,13 +46,12 @@ function describe(item: WorkflowItem, landing: ResolvedItemLanding): string {
 }
 
 /**
- * Refuse a run on `item` that would work in place: it cannot be cut from the landing
- * branch, and reporting the branch as `$BASE_BRANCH` over another checkout is the mismatch
- * the landing branch exists to remove. `--base` is refused there for the same reason.
+ * Refuse a run on `item` that would work in place and may commit there: its checkout is not
+ * cut from the landing branch, so its commits would not be either. `landingLane` decides when.
  */
 export function refuseInPlaceLanding(item: WorkflowItem, landing: ResolvedItemLanding): never {
   throw new LandingBranchRefusedError(
-    `${describe(item, landing)}, but this run would work in place, not in a worktree cut from it. Run it with worktree isolation; the run is refused.`
+    `${describe(item, landing)}, but this run would work in place, not in a worktree cut from it, and its workflow does not declare mutates_checkout: false. The run is refused. Run it with worktree isolation, or declare mutates_checkout: false on a workflow that makes no commits in that checkout.`
   );
 }
 

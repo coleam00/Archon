@@ -14,6 +14,7 @@ import {
   OWED_START_BINDING_STATUSES,
   resourceStartBindingIntentSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { retryOverdueAt } from '@archon/workflows/schemas/preparation-retry';
 import type { RunLimitState } from '@archon/workflows/schemas/run-limit';
 import type { StartPlace } from '../workflows/start-project';
 import { getDatabase } from './connection';
@@ -30,6 +31,7 @@ import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
 import { startBindingsFrom } from './start-bindings-sql';
+import { storedRetry } from './start-receipt-reads';
 import { storedStartCause } from './item-step';
 import { parseProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
 import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
@@ -261,7 +263,8 @@ export function heldStartsQuery({
   itemKey?: string;
 } = {}): { sql: string; params: string[] } {
   const params: string[] = [];
-  const sql = `SELECT b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.item_key, b.preparation_error,
+  const sql = `SELECT b.receipt_id, b.binding_id, b.start_id, b.codebase_id, b.host_id, b.intent, b.item_key, b.preparation_status, b.preparation_error,
+            b.preparation_attempts, b.preparation_retry_at,
             r.item_key AS receipt_item_key, r.received_at
        ${startBindingsFrom(params, itemKey)} b.preparation_status IN (${sqlInList(params, CLAIMABLE_START_BINDING_STATUSES)})${stopped ? ' AND b.preparation_error IS NOT NULL' : ''}
       ORDER BY b.created_at, b.binding_id`;
@@ -269,10 +272,7 @@ export function heldStartsQuery({
 }
 
 /** A start waiting to be prepared, as stored, before its project or the holds on it are read. */
-export type WaitingBinding = Omit<Extract<HeldStart, { kind: 'trigger' }>, 'holds'> & {
-  /** Why its last preparation was put back, or null. */
-  reason: string | null;
-};
+export type WaitingBinding = Omit<Extract<HeldStart, { kind: 'trigger' }>, 'holds'>;
 
 /** The bindings `heldStartsQuery` selects. */
 export async function listWaitingBindings(
@@ -287,7 +287,10 @@ export async function listWaitingBindings(
     host_id: string | null;
     intent: unknown;
     item_key: string | null;
+    preparation_status: string;
     preparation_error: string | null;
+    preparation_attempts: number | null;
+    preparation_retry_at: string | Date | null;
     receipt_item_key: string | null;
     received_at: string | Date;
   }>(sql, params);
@@ -304,7 +307,8 @@ export async function listWaitingBindings(
       cwd: intent?.cwd ?? null,
       itemKey: row.item_key ?? row.receipt_item_key,
       receivedAt: toIsoTimestamp(row.received_at),
-      reason: row.preparation_error,
+      problem: row.preparation_error,
+      retry: storedRetry(row),
     };
   });
 }
@@ -318,9 +322,8 @@ async function placedWaitingBindings(
   projectKeyOf: (place: StartPlace) => Promise<string | null>
 ) {
   return Promise.all(
-    (await listWaitingBindings(options)).map(async ({ reason, ...start }) => ({
+    (await listWaitingBindings(options)).map(async start => ({
       start,
-      reason,
       projectKey: await projectKeyOf(start),
     }))
   );
@@ -335,9 +338,11 @@ export async function listStartsNotPrepared(
   return readHoldsNow(async query => {
     const cover = await readHoldCover(query);
     const starts: StartNotPrepared[] = [];
-    for (const { start, reason, projectKey } of waiting) {
+    for (const { start, projectKey } of waiting) {
       const { startId, receiptId, bindingId, hostId, workflow, receivedAt, itemKey } = start;
+      const { problem: reason, retry } = start;
       if (hostId === null || reason === null) continue;
+      if (retry !== null && retryOverdueAt(retry) > Date.now()) continue;
       if ((await cover.keeping({ projectKey, itemKey })).length > 0) continue;
       starts.push({ startId, receiptId, bindingId, hostId, workflow, reason, receivedAt });
     }

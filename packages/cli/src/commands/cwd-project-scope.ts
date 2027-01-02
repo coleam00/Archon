@@ -46,21 +46,21 @@ export async function scopedToCwdProject<I extends ProjectScope>(
 
 /**
  * `scopedToCwdProject`, for a read that refuses a directory in no registered project rather than
- * read the whole install unasked: `flag` is the one that selected the read, and `without` says
- * what the command does there.
+ * read the whole install unasked: `read` is the command, or the flag that selected the read, and
+ * `without` says what else the caller can do.
  */
 export async function scopedToCwd<I extends ProjectScope>(
   host: ScopeHost,
   cwd: string,
   input: I,
   projectOf: CwdProject,
-  flag: string,
+  read: string,
   without: string
 ): Promise<I> {
   const scoped = await scopedToCwdProject(host, cwd, input, projectOf);
   if (scoped.project === undefined && scoped.all !== true)
     throw new Error(
-      `This directory is not a registered project, so \`${flag}\` has no project to scope to. ` +
+      `This directory is not a registered project, so \`${read}\` has no project to scope to. ` +
         `Pass --all, or register it with \`archon project add --path <dir>\`; ${without}`
     );
   return scoped;

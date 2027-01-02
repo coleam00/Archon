@@ -1504,6 +1504,7 @@ test('watch says what it observes, and starts what an observed wait admitted on 
       drain: 'build-host',
       startedRuns: [{ runId: 'request-1', hostId: 'build-host' }],
       refusedStarts: [],
+      retryingStarts: [],
     },
   ]);
 });
@@ -1640,6 +1641,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       drain: 'build-host',
       startedRuns: [],
       refusedStarts: [],
+      retryingStarts: [],
       error: "host 'build-host' drain failed: database unavailable",
       hint: 'The next wake pass on this install drains it again; archon trigger drain --host build-host does it now.',
     });
@@ -1766,6 +1768,7 @@ test('a start an observed host refused is reported with its retry, and its host 
       action: 'observe',
       drain: 'build-host',
       startedRuns: [],
+      retryingStarts: [],
       refusedStarts: [
         expect.objectContaining({
           receiptId: 'woken',
@@ -1784,6 +1787,7 @@ test('an observed drain that refused a start and failed reports both and is drai
   await watchObservedStart();
   expect(drainLines()).toEqual([
     expect.objectContaining({
+      retryingStarts: [],
       refusedStarts: [expect.objectContaining({ receiptId: 'woken' })],
       error: "host 'build-host' drain failed: database unavailable",
       hint: expect.stringContaining('archon trigger drain --host build-host'),

@@ -51,11 +51,7 @@ import {
   type OnBinding,
 } from '@archon/core/workflows/run-ended';
 import { onBindingOf } from '@archon/core/workflows/trigger-files';
-import {
-  findWorkflowLoadError,
-  type ResolvedWorkflow,
-  type WorkflowLoadError,
-} from '@archon/workflows/schemas/workflow';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   asksSettledOptions,
   type KindedPackBinding,
@@ -72,10 +68,14 @@ import {
   type PackGraph,
   PackNotFoundError,
   bindingWorkflowNames,
-  packWorkflowName,
+  qualifiedPackWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
+import {
+  bindingNameProblems,
+  packBindingScope,
+  type BindableWorkflows,
+} from '@archon/workflows/pack-binding-rule';
 import {
   DEFAULT_WORKFLOW_SOURCE_CONFIG,
   explicitSourceRoots,
@@ -430,14 +430,12 @@ interface DeclaredPack {
   key: string;
   copies: Awaited<ReturnType<typeof packCopies>>;
   bindings: Readonly<Record<string, PackBinding>>;
-  /** The workflow names a binding may name (`packBindingScope`), as it must spell them. */
-  workflowNames: readonly string[];
+  /** The workflows a binding may name (`packBindingScope`), as it must spell them. */
+  bindable: BindableWorkflows;
   /** The pack's workflows as loaded, for what a binding reads of them. */
   workflows: readonly ResolvedWorkflow[];
   /** Why a workflow file in the pack's folder is not one of its workflows (`looseFilesOfPack`). */
   looseFiles: readonly string[];
-  /** What discovery could not load: why a workflow a binding names is not there. */
-  loadErrors: readonly WorkflowLoadError[];
   /** The installed copy's commit; undefined for a pack read or installed from a folder. */
   version?: string;
 }
@@ -473,16 +471,15 @@ async function findPack(
   const copies = await packCopies(discovered, roots, packKey);
   if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   // A pack that declares no bindings has an empty set: what an apply brings the files to.
-  const scope = await packBindingScope(roots, workflows);
+  const scope = await packBindingScope(roots, workflows, discovered.errors);
   const version = await installedVersion(cwd, copies.loaded);
   return {
     key: packKey,
     copies,
     bindings: scope?.bindings ?? {},
-    workflowNames: scope?.names ?? [],
+    bindable: scope ?? { names: [], unloaded: [], loadErrors: [] },
     workflows: workflows.map(entry => entry.workflow),
     looseFiles,
-    loadErrors: discovered.errors,
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -500,21 +497,16 @@ function selectIds(pack: DeclaredPack, only: string | undefined): string[] {
   return [...new Set(ids)];
 }
 
-/**
- * An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name.
- * The refusal of a name the pack lacks carries the load error of the workflow, if it has one.
- */
+/** Refuses a binding that names a workflow it cannot, with every such name in one error. */
+function assertBindable(pack: DeclaredPack, id: string, declared: readonly string[]): void {
+  const problems = bindingNameProblems(pack.key, id, declared, pack.bindable);
+  if (problems.length > 0) throw new Error([...problems, ...pack.looseFiles].join('\n'));
+}
+
+/** An installed pack's workflow is named `owner/plugin:<name>`; a binding must use that name. */
 function workflowNameFor(pack: DeclaredPack, id: string, declared: string): string {
-  const name = packWorkflowName(pack.workflowNames, declared);
-  if (name !== undefined) return name;
-  const loadError = findWorkflowLoadError(pack.loadErrors, declared);
-  throw new Error(
-    [
-      packBindingWorkflowMissing(pack.key, id, declared),
-      ...(loadError === undefined ? [] : [loadError.error]),
-      ...pack.looseFiles,
-    ].join('\n')
-  );
+  assertBindable(pack, id, [declared]);
+  return qualifiedPackWorkflowName(pack.bindable.names, declared);
 }
 
 /**
@@ -577,7 +569,7 @@ async function generateChecked(
     if (binding === undefined) continue;
     await assertSiblingFiles(id, binding, ids, target);
     // An unprovided workflow is refused before its inputs are read, as validate refuses it.
-    for (const name of bindingWorkflowNames(binding)) workflowNameFor(pack, id, name);
+    assertBindable(pack, id, bindingWorkflowNames(binding));
     assertWakeInputs(id, binding, pack.workflows);
     for (const item of generate(id, binding, pack, target)) {
       const check = assertLoadable(item, target);

@@ -1,12 +1,12 @@
 /**
- * What a start that has not begun waits for, and why a start was refused, in words: from what
- * the start recorded on its run (`start_wait`), else from the typed facts the item read
- * carries. One mapping for the run label's reason, the run page and the board card. A pending
- * run that recorded nothing and whose item read says nothing reads only "Waiting to start".
+ * What a start that has not begun waits for, in words: from what the start recorded on its run
+ * (`start_wait`), else from the typed facts the item read carries. One mapping for the run
+ * label's reason, the run page and the board card. A pending run that recorded nothing and whose
+ * item read says nothing reads only "Waiting to start".
  */
 import type { components } from '@/lib/api.generated';
 import type { ItemRead } from '../skills/items';
-import { shortRunId } from './format';
+import { formatClock, shortRunId } from './format';
 
 /** Why a start waits, and the run that holds it when one does. */
 export interface StartWait {
@@ -111,6 +111,15 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
   return { text: `${queued.ahead} ${starts} ahead on resource '${queued.resource}'` };
 }
 
+/** What a start no hold keeps waits for: its host's next pass, or the next try of a failed one. */
+function heldStartWait({ retry, problem }: ItemRead['held'][number]): StartWait {
+  if (retry === null) return { text: "Waits for its host's next pass to prepare it" };
+  const why = problem === null ? '' : ` Why it failed: ${problem}`;
+  return {
+    text: `Its preparation failed. Archon tries it again from ${formatClock(retry.at)}.${why}`,
+  };
+}
+
 /**
  * What the item's next start waits for: its queued start that moves it, its held or preparing
  * start, else its pending step run (`pendingStep`).
@@ -118,40 +127,9 @@ function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
 export function itemStartWait(read: ItemRead): StartWait | null {
   const queued = read.queued.find(start => start.movesItem);
   if (queued !== undefined) return queuedStartWait(read, queued);
-  if (read.held.length > 0)
-    return read.holds.length === 0
-      ? { text: "Waits for its host's next pass to prepare it" }
-      : heldBy(read.holds);
+  const [held] = read.held;
+  if (held !== undefined) return read.holds.length === 0 ? heldStartWait(held) : heldBy(read.holds);
   if (read.preparing.length > 0) return { text: 'Being prepared' };
   const pending = pendingStep(read);
   return pending === undefined ? null : runStartWait(read, pending.id);
-}
-
-type RefusedStart = Extract<ItemRead['questions'][number], { kind: 'refused_start' }>['start'];
-
-/**
- * Why a start was refused, from what the refusal names: the limit, or the run that held its
- * checkout and how to release it; else the engine's words for it (`reasonText`), which name
- * the binding or file setting it could not use.
- */
-export function refusedStartWords(start: RefusedStart): StartWait {
-  const { limit, checkoutHeld } = start;
-  if (limit !== undefined)
-    return {
-      text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
-    };
-  return checkoutHeld === undefined ? { text: start.reasonText } : checkoutHeldWords(checkoutHeld);
-}
-
-function checkoutHeldWords(held: NonNullable<RefusedStart['checkoutHeld']>): StartWait {
-  const run = `run ${shortRunId(held.runId)}`;
-  const item = held.itemKey ?? '<key>';
-  const why: Record<NonNullable<typeof held.waitingFor> | 'held', string> = {
-    held: `${run} held its checkout`,
-    preparation: `${run} had promised its checkout to a start being prepared`,
-    capacity: `${run} had promised its checkout to queued start ${held.requestId ?? ''}; archon start withdraw --start ${held.requestId ?? '<start-id>'} releases it`,
-    asks: `${run} left open asks that promise its checkout to another start; answer or withdraw them on item ${item}`,
-    waits: `${run} left open waits that promise its checkout to another start (item ${item})`,
-  };
-  return { text: why[held.waitingFor ?? 'held'], holderRunId: held.runId };
 }

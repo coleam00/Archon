@@ -339,6 +339,7 @@ describe('server resource-start host', () => {
     expect(await createServerResourceStartHost([HOST_ID], sqlHost, new Map()).drain()).toEqual({
       hostIds: [HOST_ID],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [],
     });
     const broken = createServerResourceStartHost(
@@ -363,6 +364,7 @@ describe('server resource-start host', () => {
     expect(await broken.drain()).toEqual({
       hostIds: ['adopted-host'],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [{ hostId: HOST_ID, error: 'receipt receipt-1 does not parse' }],
     });
   });
@@ -379,6 +381,7 @@ describe('server resource-start host', () => {
     const [first] = await Promise.all([host.drain(), host.requestDrain()]);
     expect(first).toMatchObject({
       hostIds: [HOST_ID],
+      retryingStarts: [],
       refusedStarts: [{ receiptId: await receiptIdOf('refused'), bindingId: 'hosted' }],
       failures: [],
     });

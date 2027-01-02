@@ -142,7 +142,6 @@ function expectAdoptionWarning(branchName: string, worktreePath: string, identif
       branchName,
       worktreePath,
       codebaseId,
-      workflowType: 'task',
       identifier,
     }),
   ]);
@@ -179,7 +178,6 @@ function runIn(workingPath: string, status: WorkflowRun['status']): WorkflowRun 
 test('non-child reuse warns once and persists adoption over caller metadata', async () => {
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'reuse',
       codebaseId,
       project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -284,7 +282,6 @@ test.each(['checkout', 'local branch', 'remote branch'])(
 test('adoption refuses a checkout from a foreign clone without recording adoption', async () => {
   const first = await createRegisteredWorktree(isolation, {
     request: {
-      workflowType: 'task',
       identifier: 'foreign',
       codebaseId,
       project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -315,7 +312,6 @@ test.each([
   async (state, expected) => {
     const { env, envId } = await createRegisteredWorktree(isolation, {
       request: {
-        workflowType: 'task',
         identifier: 'resumed',
         codebaseId,
         project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -503,7 +499,6 @@ test('a worktree whose record cannot be written is removed and the insert error 
   };
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'unrecorded',
       codebaseId,
       project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -573,7 +568,6 @@ for (const persistence of ['sql', 'file'] as const) {
           },
           {
             request: {
-              workflowType: 'task',
               identifier: 'restart-new',
               codebaseId,
               project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -617,7 +611,6 @@ for (const persistence of ['sql', 'file'] as const) {
             listActive: store.listActive,
             create: async pending => {
               const reused = await getIsolationProvider().create({
-                workflowType: 'task',
                 identifier: 'concurrent',
                 codebaseId,
                 project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -643,7 +636,6 @@ for (const persistence of ['sql', 'file'] as const) {
           },
           {
             request: {
-              workflowType: 'task',
               identifier: 'concurrent',
               codebaseId,
               project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -697,7 +689,6 @@ for (const persistence of ['sql', 'file'] as const) {
         },
         {
           request: {
-            workflowType: 'task',
             identifier: 'adoption-race',
             codebaseId,
             project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -734,7 +725,6 @@ for (const persistence of ['sql', 'file'] as const) {
         },
         {
           request: {
-            workflowType: 'task',
             identifier: 'recovered-adoption',
             codebaseId,
             project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -755,7 +745,6 @@ for (const persistence of ['sql', 'file'] as const) {
 test('a reused worktree stays when its re-registration cannot be written', async () => {
   const input = {
     request: {
-      workflowType: 'task' as const,
       identifier: 'kept',
       codebaseId,
       project: { name: 'test/repo', storage_key: null, repository_url: null },
@@ -830,7 +819,6 @@ test('initial registration read failure leaves Git unchanged', async () => {
   await expect(
     createRegisteredWorktree(store, {
       request: {
-        workflowType: 'task',
         identifier: 'initial-read',
         codebaseId,
         project: { name: 'test/repo', storage_key: null, repository_url: null },
