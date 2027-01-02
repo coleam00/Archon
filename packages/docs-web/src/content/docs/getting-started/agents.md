@@ -23,7 +23,7 @@ Install it with `curl -fsSL https://claude.ai/install.sh | bash`, or `irm https:
 3. `~/.local/bin/claude`, where the installer puts it.
 4. `claude` on `PATH`.
 
-The first two are pins: if the path is wrong, Archon fails and does not look further. A path may be the native binary, an npm `cli.js`, or an npm platform package folder such as `@anthropic-ai/claude-code-win32-x64`. A source install uses the binary that comes with the Claude Agent SDK unless you pin one. If that binary fails to start on Linux, pin your own.
+The first two are pins: if the path is wrong, Archon fails and does not look further. A path may be the native binary or an npm platform package folder such as `@anthropic-ai/claude-code-win32-x64`. On Windows, use Anthropic's installer: npm's `claude` runs through a batch file, and a node with `output_format` cannot start through one. A source install uses the binary that comes with the Claude Agent SDK unless you pin one. If that binary fails to start on Linux, pin your own.
 
 ### Log in
 
