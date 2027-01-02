@@ -112,7 +112,7 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
     });
   });
 
-  test('reports a loop body node against the group own resolved model', async () => {
+  test('reports a loop body node against the model of its loop', async () => {
     const byId = await trace([
       {
         id: 'group',
@@ -125,13 +125,13 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
       },
     ]);
 
-    const group = byId.get('group');
+    const loop = byId.get('group');
     const body = byId.get('body');
     expect(body).toBeDefined();
-    expect(body?.model).toBe(group?.model);
-    expect(body?.provider).toBe(group?.provider);
-    // The body inherits the group's preset, so its effort and the provider's origin are
-    // the group's model ref, not the workflow's default assistant.
+    expect(body?.model).toBe(loop?.model);
+    expect(body?.provider).toBe(loop?.provider);
+    // The body inherits the loop's preset, so its effort and the provider's origin are
+    // the loop's model ref, not the workflow's default assistant.
     expect(body).toMatchObject({ effort: 'xhigh', providerFrom: 'model ref' });
   });
 

@@ -487,7 +487,7 @@ ${ending}`,
   });
 
   test.each(['fail', 'complete'] as const)(
-    'single-node probes honor the cap and on_exhausted: %s',
+    'probes honor the cap and on_exhausted: %s',
     async onExhausted => {
       const cwd = temporaryDirectory();
       const result = await dryRunWorkflow({

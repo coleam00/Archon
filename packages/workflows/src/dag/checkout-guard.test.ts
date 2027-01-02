@@ -677,7 +677,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         id: 'looper',
         kind: 'loop_group',
         mutates_checkout: false,
-        loop_group: {
+        loop: {
           fresh_context: false,
           until_bash: 'touch loop.txt',
           max_iterations: 1,
@@ -967,7 +967,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(await readFile(await scratchCopy('verdict', 'prev.json'), 'utf8')).toBe('{}');
     });
 
-    it('a loop body node still fails on a new file: the group may run beside writers', async () => {
+    it('a loop body node still fails on a new file: the loop may run beside writers', async () => {
       await initRepo(testDir);
       const deps = await run([
         dagNodeSchema.parse({

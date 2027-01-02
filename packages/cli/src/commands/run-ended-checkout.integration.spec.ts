@@ -13,6 +13,7 @@ import { itemReadSchema } from '@archon/workflows/item-read';
 import {
   makeFixture,
   metadata,
+  PROJECT,
   settledRuns,
   startBuild,
 } from '../test-support/checkout-handoff-fixture';
@@ -77,7 +78,15 @@ printf '{"outcome": "return"}'`
 
     // Every run measures from where the build's branch was cut: the check on its own copy
     // shows the size of the build it took.
-    const read = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']);
+    const read = await fixture.cli(route.item, [
+      'item',
+      'get',
+      '--project',
+      PROJECT,
+      '--item',
+      'issue-1',
+      '--json',
+    ]);
     const sizes = itemReadSchema.parse(JSON.parse(read.stdout)).runs.map(run => run.changeSize);
     const base = fixture.git('merge-base', 'main', branch);
     const first = { base, commit: built, files: 1, added: 1, removed: 0 };

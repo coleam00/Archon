@@ -24,7 +24,7 @@ const slugSchema = z.string().regex(/^[a-z][a-z0-9-]*$/, 'a lowercase slug');
 const nameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]*$/, 'a name');
 /**
  * A step id as the engine records it: an included workflow's node is `<include>__<node>`, a
- * loop group's body node `<group>.<node>`.
+ * loop's body node `<loop>.<node>`.
  */
 const stepIdSchema = z.string().regex(/^[A-Za-z0-9_.-]+$/, 'a step id');
 /** A JSON pointer (RFC 6901) into a run's returned result. */
@@ -90,7 +90,7 @@ const resultsSchema = z.record(nameSchema, pointerSchema);
 
 /**
  * A workflow the pack no longer has whose stored runs a reader still counts as this
- * workflow's: its own marks and result pointers, and `loops`, the loop groups of its runs a
+ * workflow's: its own marks and result pointers, and `loops`, the loops of its runs a
  * reader counts by name. Its node ids cannot be checked: the pack has no YAML for it.
  */
 export const displayReplacedSchema = z.strictObject({

@@ -120,10 +120,12 @@ export interface LeftoverProcess {
 /**
  * The processes of `entries` that an ended run left: each carries the id of a run in `runs`
  * that has ended and ran in no container, and is neither a process Archon has a record of
- * (`recorded`, by PID) nor one that got the id from such a process. A detached run started from
- * an agent's shell carries the id of the run that launched it, and so does all it starts before
- * a node of its own sets another. The way up stops at a parent with another id, since what a
- * server started for an ended run is not the server's own.
+ * (`recorded`, by PID) nor one that got the id from such a process. Archon hands no id to a
+ * process it starts detached (`detachedChildEnv` in the CLI). A server, a wake pass or a
+ * `start execute` that an agent runs in its own shell does carry the id of the agent's run, and
+ * so does all it starts before a node sets another. So does an executor that an older Archon
+ * started before an update. The way up stops at a parent with another id, since what a server
+ * started for an ended run is not the server's own.
  */
 export function findLeftovers(
   entries: readonly ProcessEntry[],

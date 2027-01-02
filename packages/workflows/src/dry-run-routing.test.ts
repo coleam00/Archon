@@ -322,7 +322,7 @@ describe('dry-run reachability and missing stubs', () => {
 
   test('tolerates a missing stub on an all_done node nested in a loop body (#2869)', async () => {
     const workflow = makeTestWorkflow({
-      name: 'loop-group-join-tolerance',
+      name: 'loop-join-tolerance',
       nodes: [
         {
           id: 'group',

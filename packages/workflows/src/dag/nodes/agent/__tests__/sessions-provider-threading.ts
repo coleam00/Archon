@@ -138,7 +138,7 @@ export function registerProviderThreadingTests() {
             {
               id: 'work',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 fresh_context: false,
                 until_bash: 'true',
                 max_iterations: 3,
@@ -192,7 +192,7 @@ export function registerProviderThreadingTests() {
             {
               id: 'fixer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,
@@ -251,7 +251,7 @@ export function registerProviderThreadingTests() {
             {
               id: 'fixer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'echo $y.output | grep -q DONE',
                 max_iterations: 3,
                 fresh_context: false,

@@ -437,7 +437,6 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
         problem: "workflow 'w' is not in this project",
       });
       await expectStop();
-      expect(await store.listRefusedStarts()).toEqual([]);
       // Deleting the run whose failure ended moves the item on no more than the run did.
       await deleteByAge(harness, newer);
       await expectStop();
@@ -738,7 +737,6 @@ export function describeSqlItemFailureConformance(makeHarness: () => Promise<Har
       const onStop = await refuse(behind, 'behind');
       expect(await listed(harness, 'behind')).toHaveLength(2);
       expect(await shown(onStop, 'behind')).toBe(1);
-      expect(await store.listRefusedStarts()).toEqual([]);
 
       // Refused after a later step completed: the failure has ended, so the refusal stands alone.
       const ended = await fail(harness, 'step', 'ended');

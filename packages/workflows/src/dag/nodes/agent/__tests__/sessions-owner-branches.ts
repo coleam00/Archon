@@ -79,7 +79,7 @@ export function setupAddressableTests() {
         kind: 'loop_group',
         provider,
         depends_on: ['source'],
-        loop_group: {
+        loop: {
           max_iterations: 3,
           fresh_context,
           until_bash: 'test $review.output.done = true',
@@ -116,7 +116,7 @@ export function setupAddressableTests() {
         id: 'group',
         kind: 'loop_group',
         provider: 'claude',
-        loop_group: {
+        loop: {
           max_iterations: 2,
           fresh_context: true,
           until_bash: 'test $b.output = B2',
@@ -230,8 +230,8 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
   for (const boundary of ['time', 'event', 'attention'] as const) {
     it(`snapshots and restores the owner at a terminal ${boundary}, including repeated suspension`, async () => {
       const nodes = fixture.ownerWorkflow('claude', true);
-      const group = nodes[1];
-      if (group?.kind !== 'loop_group') throw new Error('missing group');
+      const loop = nodes[1];
+      if (loop?.kind !== 'loop_group') throw new Error('missing loop');
       const pause = makeTestResolvedNode({
         id: 'pause',
         depends_on: ['review'],
@@ -243,11 +243,11 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
               : { attention: 'Fix checks' },
       });
       nodes[1] = {
-        ...group,
-        loop_group: {
-          ...group.loop_group,
+        ...loop,
+        loop: {
+          ...loop.loop,
           until_bash: 'exit 1',
-          nodes: [...group.loop_group.nodes, pause],
+          nodes: [...loop.loop.nodes, pause],
         },
       };
       let owners = 0;
@@ -333,9 +333,9 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
   for (const missingSource of ['skipped', 'completed without a session'] as const) {
     it(`rejects a stale same-body session when iteration 2's source is ${missingSource}`, async () => {
       const nodes = fixture.sameBodyWorkflow();
-      const group = nodes[0];
-      if (group?.kind !== 'loop_group') throw new Error('missing group');
-      const [source, consumer] = group.loop_group.nodes;
+      const loop = nodes[0];
+      if (loop?.kind !== 'loop_group') throw new Error('missing loop');
+      const [source, consumer] = loop.loop.nodes;
       if (!source || consumer?.kind !== 'agent') throw new Error('missing body agents');
       if (missingSource === 'skipped') source.when = '$LOOP_PREV.b.output.skip != true';
       consumer.trigger_rule = 'all_done';
@@ -344,7 +344,7 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
         properties: { skip: { type: 'boolean' } },
         required: ['skip'],
       };
-      group.loop_group.until_bash = 'test $b.output.skip = false';
+      loop.loop.until_bash = 'test $b.output.skip = false';
 
       let aRuns = 0;
       let bRuns = 0;

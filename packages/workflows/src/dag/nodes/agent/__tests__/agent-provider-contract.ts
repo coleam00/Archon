@@ -444,7 +444,7 @@ export function registerSessionRecordTests() {
                   kind: 'loop_group',
                   depends_on: ['plan'],
                   output_type: 'work',
-                  loop_group: {
+                  loop: {
                     // The cwd counts iterations; the third completes the loop.
                     until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
                     max_iterations: 5,

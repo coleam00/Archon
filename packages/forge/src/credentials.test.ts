@@ -1,5 +1,10 @@
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
-import { beforeAll, afterAll, expect, test as bunTest } from 'bun:test';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
+  GITHUB_APP_REPO_ENV,
+  GITHUB_APP_URL_ENV,
+} from '@archon/paths/github-token-env';
+import { beforeAll, afterAll, afterEach, expect, test as bunTest } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -179,83 +184,86 @@ test('redacts a CLI token echoed by the plugin from responses and audit', async 
   expect(JSON.stringify(result)).not.toContain('cli-secret');
 });
 
-test('App-owned installation credentials refresh through the run gh shim on every operation', async () => {
+/**
+ * A stand-in for Archon's git credential source, the env a run that acts as the App has for it,
+ * and what it was asked. Its run has the reach of `acme/factory`.
+ */
+function appSource(url: string, answer: () => Response) {
+  const asked: unknown[] = [];
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: async request => {
+      asked.push(await request.json());
+      return answer();
+    },
+  });
+  sources.push(server);
   const env = {
     GH_TOKEN: 'ghs_expired',
     GITHUB_TOKEN: 'ghs_expired',
-    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
-    ARCHON_GITHUB_APP_URL: 'https://github.com',
-    [GIT_CREDENTIAL_PORT_ENV]: '3090',
+    [GITHUB_APP_REPO_ENV]: 'acme/factory',
+    [GITHUB_APP_URL_ENV]: url,
+    [GIT_CREDENTIAL_PORT_ENV]: String(server.port),
+    [GIT_CREDENTIAL_ENV_KEY]: 'run.secret',
   };
-  for (let operation = 0; operation < 2; operation++) {
-    const result = await read(env, 'cli-secret', 'app');
-    expect(result.response.ok).toBe(true);
-    expect(result.credentialSource).toBe('gh auth token');
-    expect(readFileSync(join(root, 'calls'), 'utf8')).toContain('auth');
+  return { env, asked };
+}
+const sources: ReturnType<typeof Bun.serve>[] = [];
+afterEach(() => {
+  for (const server of sources.splice(0)) void server.stop(true);
+});
+
+/** A read in an App run where no `gh` is on PATH, as on Windows and in a Codex agent's shell. */
+const readInAppRun = (env: NodeJS.ProcessEnv, expected: string, host?: string) =>
+  read(env, expected, 'ok', undefined, join(root, 'missing-bin'), undefined, host, undefined, true);
+
+test.each([
+  ['github.com', 'https://github.com', 'github.com'],
+  ['github.example.com', 'https://github.example.com:8443', 'github.example.com:8443'],
+])(
+  'an App run with an expired token and no gh gets a fresh one for the repository of the call on %s',
+  async (host, url, asks) => {
+    const { env, asked } = appSource(url, () => Response.json({ token: 'ghs_fresh' }));
+    const result = await readInAppRun(env, 'ghs_fresh', host);
+    expect(result.response).toMatchObject({ ok: true });
+    expect(asked).toEqual([
+      {
+        protocol: 'https',
+        host: asks,
+        path: 'coleam00/Archon',
+        project: 'acme/factory',
+        credential: 'run.secret',
+      },
+    ]);
   }
+);
+
+test('a repository outside the reach is refused, and the plugin never gets the token from the start', async () => {
+  const { env } = appSource('https://github.com', () =>
+    Response.json(
+      { error: 'credential refused', refused: 'outside_reach', project: 'acme/factory' },
+      { status: 403 }
+    )
+  );
+  // The plugin would accept the start's token, so only a call that never reaches it fails.
+  const result = await readInAppRun(env, 'ghs_expired');
+  expect(result.response).toMatchObject({
+    ok: false,
+    error: { kind: 'process_failed', message: expect.stringContaining('tokenRepositories') },
+  });
 });
 
-test("an Enterprise Server run's installation credential refreshes through the shim for that host", async () => {
-  const env = {
-    GH_TOKEN: 'ghs_expired',
-    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
-    ARCHON_GITHUB_APP_URL: 'https://github.example.com',
-    [GIT_CREDENTIAL_PORT_ENV]: '3090',
-  };
-  const result = await read(
-    env,
-    'cli-secret',
-    'app',
-    undefined,
-    root,
-    undefined,
-    'github.example.com'
+test('personal tokens and credential scrubs never ask for an App token or the host login', async () => {
+  const { env, asked } = appSource('https://github.com', () =>
+    Response.json({ token: 'ghs_fresh' })
   );
-  expect(result.response.ok).toBe(true);
-  expect(result.credentialSource).toBe('gh auth token');
-  expect(readFileSync(join(root, 'calls'), 'utf8')).toContain(
-    '["auth","token","--hostname","github.example.com"]'
-  );
-});
-
-test('a caller whose credential environment is a resolved run environment refreshes through its shim', async () => {
-  const env = {
-    GH_TOKEN: 'ghs_expired',
-    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
-    ARCHON_GITHUB_APP_URL: 'https://github.com',
-    [GIT_CREDENTIAL_PORT_ENV]: '3090',
-    PATH: root,
-    HOME: root,
-    GH_CONFIG_DIR: root,
-  };
-  // The host's PATH has no gh: the shim is found only through the credential environment.
-  const result = await read(
-    env,
-    'cli-secret',
-    'app',
-    undefined,
-    join(root, 'missing-bin'),
-    undefined,
-    undefined,
-    undefined,
-    true
-  );
-  expect(result.response.ok).toBe(true);
-  expect(result.credentialSource).toBe('gh auth token');
-});
-
-test('personal tokens and credential scrubs never use App refresh or the host login', async () => {
-  const app = {
-    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
-    ARCHON_GITHUB_APP_URL: 'https://github.com',
-    [GIT_CREDENTIAL_PORT_ENV]: '3090',
-  };
-  const personal = await read({ ...app, GH_TOKEN: 'ghp_personal' }, 'ghp_personal', 'app');
+  const personal = await readInAppRun({ ...env, GH_TOKEN: 'ghp_personal' }, 'ghp_personal');
   expect(personal.response.ok).toBe(true);
   expect(personal.credentialSource).toBe('GH_TOKEN');
-  expect(readFileSync(join(root, 'calls'), 'utf8')).toBe('');
-  const scrubbed = await read({ ...app, GH_TOKEN: '', GITHUB_TOKEN: '' }, 'unused', 'app');
+  const scrubbed = await readInAppRun({ ...env, GH_TOKEN: '', GITHUB_TOKEN: '' }, 'unused');
   expect(scrubbed.response).toMatchObject({ ok: false, error: { kind: 'no_credential' } });
+  expect(asked).toEqual([]);
   expect(readFileSync(join(root, 'calls'), 'utf8')).toBe('');
 });
 

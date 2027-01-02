@@ -63,6 +63,7 @@ jobs:
           push: true
           build-args: |
             SLACK_PLUGIN_TAG=${{ github.ref_type == 'tag' && github.ref_name || '' }}
+            ARCHON_RELEASE=${{ github.ref_type == 'tag' && github.ref_name || '' }}
           # Build arguments are published in the attestation; secrets must use secrets:, whose values are excluded.
           provenance: mode=max
           sbom: true

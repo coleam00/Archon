@@ -20,6 +20,7 @@ import {
   OWED_START_BINDING_STATUSES,
   readAsksCheckout,
 } from '@archon/workflows/schemas/resource-start';
+import { getItemCommand } from '@archon/workflows/item-get-command';
 import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import {
   inspectStartCommand,
@@ -216,7 +217,7 @@ async function describeStarts(
   return [
     ...(prepared.length > 0
       ? [
-          ` It prepared ${String(prepared.length)} bound stage start(s) on the item; archon workflow runs --item ${itemKey} shows them.`,
+          ` It prepared ${String(prepared.length)} bound stage start(s) on the item; ${getItemCommand(result.item)} shows them.`,
         ]
       : []),
     ...withdrawn.map(
@@ -233,7 +234,7 @@ async function describeStarts(
     ),
     ...notStarted.map(
       ({ reason, retryable, refusal, ...start }) =>
-        `\n\u26a0\ufe0f The next stage was not started: ${reason}. ${inspectStartCommand(start)} shows it${retryable ? `; ${retryLine(start, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as archon workflow runs --item ${itemKey} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
+        `\n\u26a0\ufe0f The next stage was not started: ${reason}. ${inspectStartCommand(start)} shows it${retryable ? `; ${retryLine(start, refusal)}` : ''}. To start it by hand, as after a fix to the trigger file, pass the inputs the binding should have passed: the answers as ${getItemCommand(result.item)} --json lists them, and the asking run's inputs and result. For a binding without checkout, put them in a file and run archon trigger fire --binding <trigger file> --item ${itemKey} --inputs <file>. For one that takes the asking run's checkout (on.asksSettled.checkout), which a fire refuses: ${recovery}`
     ),
     ...stopped.map(
       ({ error, retry, ...start }) =>

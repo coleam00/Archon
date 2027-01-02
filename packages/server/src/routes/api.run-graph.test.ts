@@ -13,7 +13,7 @@ import { workflowRunGraphResponseSchema } from './schemas/workflow.schemas';
 
 const track = trackTempRoots();
 
-/** `build` with a step, a loop group whose body has one node, and a last step. */
+/** `build` with a step, a loop whose body has one node, and a last step. */
 const EXECUTED = `name: build
 description: d
 nodes:

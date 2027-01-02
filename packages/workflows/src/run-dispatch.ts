@@ -22,7 +22,7 @@ import type { DagNode, ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource
 import {
   CONTINUATION_MODES,
   continuationInheritsEstate,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   readContinuationMode,
   readRunDispatchMetadata,
@@ -261,7 +261,7 @@ function refuseInvalidDispatch(
   const containsWait = (nodes: readonly DagNode[]): boolean =>
     nodes.some(node => {
       if (isWaitNode(node)) return true;
-      return isLoopGroupNode(node) && containsWait(node.loop_group.nodes);
+      return isLoopNode(node) && containsWait(node.loop.nodes);
     });
   // Fresh dispatch only — a resume of a run that already committed to this shape has
   // nothing left to refuse. `isContinuation`, not `preCreatedRun === undefined`: a row

@@ -438,9 +438,9 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
   const ungated = ungatedWorkflowRoute(ctx);
   if (ungated !== undefined) return await ungated();
 
-  const effectiveCwd = await resolveEffectiveCwd(ctx, operations);
-  if (typeof effectiveCwd === 'number') return effectiveCwd;
-  return await dispatchGatedCommand(operations, { ...ctx, effectiveCwd });
+  const gate = await passProjectGate(ctx, operations);
+  if (typeof gate === 'number') return gate;
+  return await dispatchGatedCommand(operations, { ...ctx, ...gate });
 }
 
 /**
@@ -499,9 +499,6 @@ const NO_GIT_COMMANDS = [
   'isolation',
 ];
 
-/** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs'];
-
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
  * `--chat-project-id` names the project, so either needs no directory and skips the gate.
@@ -524,31 +521,33 @@ function requiresGitRepo(
   // refused it on a command that does not read it. `workflow attention` resolves its own
   // scope: `--all`, `--project`, or the working directory's project, which need not be
   // registered or a git repository. `workflow notice` acts on the run its environment
-  // names, wherever the node runs, and so does an `--item-of` read or write or a `result
-  // --project-of` read, which `archon:script` makes from any directory.
+  // names, wherever the node runs, and so does a `result --project-of` read, which
+  // `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
   if (modeOf(positionals, values, operations.declarations)?.kind === 'operation') return false;
   if (command !== 'workflow') return true;
   if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  if (subcommand === 'result' && values['project-of'] !== undefined) return false;
-  return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
+  return !(subcommand === 'result' && values['project-of'] !== undefined);
 }
 
-/** The project gate: the directory a command acts on, or the exit code of its refusal. */
-async function resolveEffectiveCwd(
+/** What the project gate settles: the directory a command acts on, and whether it is in no project. */
+type GatedCwd = Pick<CliRouteContext, 'effectiveCwd' | 'outsideProject'>;
+
+/** The project gate: where a command acts, or the exit code of its refusal. */
+async function passProjectGate(
   ctx: CliRouteContext,
   operations: CliOperations
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   const { command, subcommand, values, cwd, json } = ctx;
-  if (!requiresGitRepo(ctx, operations)) return cwd;
+  if (!requiresGitRepo(ctx, operations)) return { effectiveCwd: cwd };
   if (isByIdRead(ctx)) {
     const runId = ctx.positionals[2];
-    if (values['chat-project-id'] !== undefined) return cwd;
+    if (values['chat-project-id'] !== undefined) return { effectiveCwd: cwd };
     // Imported here: the CLI startup import boundary keeps `@archon/core` out of startup.
     const { isFullRunId } = await import('@archon/core/workflows/run-id');
-    if (runId !== undefined && isFullRunId(runId)) return cwd;
+    if (runId !== undefined && isFullRunId(runId)) return { effectiveCwd: cwd };
   }
   if (!existsSync(cwd)) {
     return await fail(json, `Error: Directory does not exist: ${cwd}`);
@@ -558,7 +557,7 @@ async function resolveEffectiveCwd(
   // A dry run reads the workflows where it runs, registered or not: it starts nothing.
   if (command === 'workflow' && subcommand === 'dry-run') {
     const { resolveDiscoveryCwd } = await import('./utils/project-cwd');
-    return await resolveDiscoveryCwd(realCwd);
+    return { effectiveCwd: await resolveDiscoveryCwd(realCwd) };
   }
   return await resolveRegisteredCwd(ctx, realCwd);
 }
@@ -566,7 +565,7 @@ async function resolveEffectiveCwd(
 async function resolveRegisteredCwd(
   ctx: CliRouteContext,
   realCwd: string
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   const databaseLookup = await usesDatabaseStore();
   try {
     if (databaseLookup) markDatabaseRouteLoaded();
@@ -579,14 +578,25 @@ async function resolveRegisteredCwd(
     if (!repoRoot && codebase?.kind !== 'folder') {
       if (isByIdRead(ctx)) return await refuseShortRunId(ctx);
       // Its document says what it listed (`project: null`); the text stays refused here.
-      if (ctx.command === 'workflow' && ctx.subcommand === 'status' && ctx.json) return realCwd;
+      if (ctx.command === 'workflow' && ctx.subcommand === 'status' && ctx.json)
+        return { effectiveCwd: realCwd };
+      // `--all` still has the home's, the bundled and the installed workflows to check, and
+      // `--workflow-source` names its own.
+      if (
+        ctx.command === 'validate' &&
+        ctx.subcommand === 'workflows' &&
+        (ctx.values.all === true || ctx.values['workflow-source'] !== undefined)
+      )
+        return { effectiveCwd: realCwd, outsideProject: true };
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +
           'Register this folder as a project: archon project add --path <dir> --folder.'
       );
     }
-    return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd);
+    return {
+      effectiveCwd: codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd),
+    };
   } catch (error) {
     return await fallBackToRepoRoot(ctx, realCwd, error as Error);
   }
@@ -603,11 +613,11 @@ async function fallBackToRepoRoot(
   { command, subcommand, json }: CliRouteContext,
   realCwd: string,
   error: Error
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   if (command === 'validate' || (command === 'workflow' && subcommand === 'list')) {
     const { findRepoRoot } = await import('@archon/git');
     const repoRoot = await findRepoRoot(realCwd);
-    if (repoRoot) return repoRoot;
+    if (repoRoot) return { effectiveCwd: repoRoot };
   }
   return await fail(json, `Error: Could not verify project registration: ${error.message}`);
 }
@@ -674,8 +684,6 @@ async function dispatchGatedCommand(
           return await workflowRoutes.runWorkflowLogs(route);
         case 'wait':
           return commandExit('workflow wait', await workflowRoutes.runWorkflowWait(route));
-        case 'runs':
-          return await workflowRoutes.runWorkflowRuns(route);
         case 'attention':
           return commandExit(
             'workflow attention',

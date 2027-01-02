@@ -17,6 +17,7 @@ import { describeItemLandingConformance } from './item-landings.conformance-harn
 import { describeItemRunConfigConformance } from './item-run-configs.conformance-harness';
 import { describeItemChangeConformance } from './item-changes.conformance-harness';
 import { describeItemPriorityConformance } from './item-priorities.conformance-harness';
+import { describeItemsInWorkConformance } from './items-in-work.conformance-harness';
 import { describeHoldConformance } from './holds.conformance-harness';
 import { describeAwaitedPullRequestConformance } from './awaited-pull-requests.conformance-harness';
 import { describeItemLinkConformance } from './item-links.conformance-harness';
@@ -117,6 +118,7 @@ describeItemLandingConformance(makeHarness);
 describeItemRunConfigConformance(makeHarness);
 describeItemChangeConformance(makeHarness);
 describeItemPriorityConformance(makeHarness);
+describeItemsInWorkConformance(makeHarness);
 describeHoldConformance(makeHarness);
 describeAwaitedPullRequestConformance(makeHarness);
 describeLinkedStartConformance(makeHarness);
@@ -303,7 +305,9 @@ test.each(['nested-workflow', null])(
         completed_at: old,
       });
       // The child ended just now, so the sweep keeps it.
-      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([parent.id]);
+      expect(
+        (await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([parent.id]);
       const surviving = await store.getWorkflowRun(child.id);
       expect(surviving?.parent_run_id).toBeNull();
       expect(surviving?.metadata).toHaveProperty('parent_node_id', marker);

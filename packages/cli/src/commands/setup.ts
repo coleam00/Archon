@@ -539,8 +539,8 @@ async function finishSetup(): Promise<void> {
 
   note(
     'To update Archon:\n' +
-      '  Source, quick installer, Homebrew:  archon update\n' +
-      '  Docker:  docker pull ghcr.io/coleam00/archon:latest',
+      '  archon update\n' +
+      '  In Docker, run it before and after you replace the image.',
     'Update Instructions'
   );
 

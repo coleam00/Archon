@@ -4,7 +4,7 @@ import { makeTestResolvedNode } from '../test-utils';
 import {
   exportedSessionKey,
   isOnlyConsumer,
-  resolveGroupExport,
+  resolveLoopExport,
   resolveResumeLineage,
   type ResumeLineage,
 } from './resume-lineage';
@@ -192,7 +192,7 @@ describe('resolveResumeLineage', () => {
     expect(resolve(nodes, 'b', 's').forkKey).toBe('s');
   });
 
-  function group(id: string, depends_on: string[], body: unknown[]): DagNode {
+  function loop(id: string, depends_on: string[], body: unknown[]): DagNode {
     return makeTestResolvedNode({
       id,
       depends_on,
@@ -200,11 +200,11 @@ describe('resolveResumeLineage', () => {
     });
   }
 
-  it("continues a completed group's export for the source, and passes through without one", () => {
+  it("continues a completed loop's export for the source, and passes through without one", () => {
     const nodes = [
       node('source'),
       node('fix', ['source'], 'source'),
-      group(
+      loop(
         'outer',
         ['fix'],
         [
@@ -221,7 +221,7 @@ describe('resolveResumeLineage', () => {
       node('report', ['outer'], 'source'),
     ];
     const exportKey = exportedSessionKey('outer', 'source');
-    // A nested owner reaches the nodes after its groups through the outer group's export.
+    // A nested owner reaches the nodes after its loops through the outer loop's export.
     expect(resolve(nodes, 'report', 'source')).toEqual({
       forkKey: exportKey,
       chain: ['fix', exportKey],
@@ -230,7 +230,7 @@ describe('resolveResumeLineage', () => {
     expect(resolve(nodes, 'report', 'source', [exportKey]).forkKey).toBe('fix');
   });
 
-  it('starts a body from the lineage its group was reached with', () => {
+  it('starts a body from the lineage its loop was reached with', () => {
     const body = [node('owner', [], 'source'), node('second', ['owner'], 'source')];
     const entry = {
       tips: [
@@ -249,7 +249,7 @@ describe('resolveResumeLineage', () => {
 });
 
 describe('isOnlyConsumer', () => {
-  const group = (id: string, depends_on: string[], resume: string): DagNode =>
+  const ownerLoop = (id: string, depends_on: string[], resume: string): DagNode =>
     makeTestResolvedNode({
       id,
       depends_on,
@@ -328,7 +328,7 @@ describe('isOnlyConsumer', () => {
     ],
     [
       'a loop resuming the source beside the node',
-      asFix([[implement], [fix, group('rounds', ['implement'], 'implement')]]),
+      asFix([[implement], [fix, ownerLoop('rounds', ['implement'], 'implement')]]),
     ],
     [
       'a default-context node in between',
@@ -344,7 +344,7 @@ describe('isOnlyConsumer', () => {
       "a loop's export",
       asFix([
         [implement],
-        [group('rounds', ['implement'], 'implement')],
+        [ownerLoop('rounds', ['implement'], 'implement')],
         [node('fix', ['rounds'], 'implement')],
       ]),
     ],
@@ -357,7 +357,7 @@ describe('isOnlyConsumer', () => {
   });
 });
 
-describe('resolveGroupExport', () => {
+describe('resolveLoopExport', () => {
   const cursor = (sessionId: string, lineage: string[] = [], resolves?: string[]) => ({
     sessionId,
     provider: 'claude',
@@ -369,7 +369,7 @@ describe('resolveGroupExport', () => {
   const entry = cursor('fix', ['s']);
 
   it('passes on a single owner', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [{ key: 'o', cursor: cursor('o2', ['s', 'fix', 'o1']) }],
       entry
     );
@@ -377,7 +377,7 @@ describe('resolveGroupExport', () => {
   });
 
   it('passes on the session two owners both forked, and drops both', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [
         { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
         { key: 'b', cursor: cursor('b1', ['s', 'fix', 'a1']) },
@@ -391,7 +391,7 @@ describe('resolveGroupExport', () => {
   });
 
   it('exports nothing when owners share only the entry', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [
         { key: 'a', cursor: cursor('a2', ['s', 'fix', 'a1']) },
         { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
@@ -402,7 +402,7 @@ describe('resolveGroupExport', () => {
   });
 
   it('absorbs an owner whose session another owner continued', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [
         { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
         { key: 'b', cursor: cursor('b1', ['s', 'fix', 'a1']) },
@@ -413,7 +413,7 @@ describe('resolveGroupExport', () => {
   });
 
   it('absorbs branches a joining owner gave up', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [
         { key: 'a', cursor: cursor('a1', ['s', 'fix']) },
         { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
@@ -426,7 +426,7 @@ describe('resolveGroupExport', () => {
   });
 
   it('treats a cursor without lineage (older metadata) as a chain of itself', () => {
-    const result = resolveGroupExport(
+    const result = resolveLoopExport(
       [
         { key: 'a', cursor: cursor('a1') },
         { key: 'b', cursor: cursor('b1', ['s', 'fix']) },
@@ -436,9 +436,9 @@ describe('resolveGroupExport', () => {
     expect(result).toEqual({ dropped: ['a', 'b'] });
   });
 
-  it("takes a nested group's export as a tip", () => {
+  it("takes a nested loop's export as a tip", () => {
     const nested = exportedSessionKey('inner', 's');
-    const result = resolveGroupExport([{ key: nested, cursor: cursor('i1', ['s', 'fix']) }], entry);
+    const result = resolveLoopExport([{ key: nested, cursor: cursor('i1', ['s', 'fix']) }], entry);
     expect(result.exported?.sessionId).toBe('i1');
   });
 });

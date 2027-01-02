@@ -40,7 +40,7 @@ export function createEscalationStore(
   };
 }
 
-export function seedPreviousLoopGroupPass(
+export function seedPreviousLoopPass(
   store: MockWorkflowStore,
   runId: string,
   groupId: string,

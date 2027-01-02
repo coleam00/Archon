@@ -403,6 +403,7 @@ test.each(['all', 'web'])(
       stuck: [{ runId: 'lost' }],
       asks: [],
       entries: [],
+      answerRefusals: {},
       degraded: [],
     };
     await act(async () => {

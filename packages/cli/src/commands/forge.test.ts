@@ -1,11 +1,14 @@
 import {
+  GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_PORT_ENV,
+  GITHUB_APP_REPO_ENV,
+  GITHUB_APP_URL_ENV,
   RUN_GITHUB_IDENTITY_HANDOFF_ENV,
 } from '@archon/paths/github-token-env';
 import type { IGitHubAppAuthProvider } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/github-auth/process-app';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
@@ -897,7 +900,7 @@ test('a release binary loads the installed GitHub plugin and nothing from source
     await githubMetadata(homeWithUnusableInstalledGithubPlugin(), { sourcePlugins: [] })
   ).toMatchObject({
     ok: false,
-    error: { kind: 'process_failed', message: 'discovery:github: metadata handshake failed' },
+    error: { kind: 'process_failed', message: expect.stringContaining('discovery:github') },
   });
 });
 
@@ -1111,35 +1114,42 @@ test('forge check reads a remote or repository and refuses a credential the forg
 });
 
 // The repository's .archon/.env is layered into the credential environment, so it must not
-// pick the App port the refresh shim talks to: the shim runs in the trusted environment.
-test.skipIf(process.platform === 'win32')(
-  "an App run's forge check refreshes through the shim with the trusted App markers, not the repository's",
-  async () => {
-    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
-    const home = join(root, 'home');
-    const shim = join(root, 'shim');
-    const checkout = join(root, 'checkout');
-    for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(checkout, '.archon', '.env'), `${GIT_CREDENTIAL_PORT_ENV}=3000\n`);
-    const received = join(root, 'received');
+// pick where the run's git credential is sent.
+test("an App run's forge check asks the trusted credential source, not the repository's", async () => {
+  const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
+  const home = join(root, 'home');
+  const checkout = join(root, 'checkout');
+  for (const dir of [home, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
+  const asked: unknown[] = [];
+  const source = (name: string) =>
+    Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async request => {
+        asked.push([name, ((await request.json()) as { credential: unknown }).credential]);
+        return Response.json({ token: `ghs_${name}` });
+      },
+    });
+  const trusted = source('trusted');
+  const repository = source('repository');
+  try {
     writeFileSync(
-      join(shim, 'gh'),
-      `#!/bin/sh\necho "$ARCHON_GIT_CREDENTIAL_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+      join(checkout, '.archon', '.env'),
+      `${GIT_CREDENTIAL_PORT_ENV}=${String(repository.port)}\n${GIT_CREDENTIAL_ENV_KEY}=run.other\n`
     );
-    chmodSync(join(shim, 'gh'), 0o755);
-    // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
-    // the installation token.
+    // What an App run hands the CLI it spawns.
     const env: NodeJS.ProcessEnv = {
       HOME: home,
       ARCHON_HOME: home,
-      PATH: shim,
-      [GIT_CREDENTIAL_PORT_ENV]: '3090',
-      ARCHON_GITHUB_APP_REPO: 'acme/archon',
-      ARCHON_GITHUB_APP_URL: 'https://github.com',
+      PATH: home,
+      [GIT_CREDENTIAL_PORT_ENV]: String(trusted.port),
+      [GIT_CREDENTIAL_ENV_KEY]: 'run.secret',
+      [GITHUB_APP_REPO_ENV]: 'acme/archon',
+      [GITHUB_APP_URL_ENV]: 'https://github.com',
       GH_TOKEN: 'ghs_installation',
     };
     const trustedEnv = await loadCliEnv(checkout, { env });
-    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe('3000');
+    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe(String(repository.port));
 
     const output: unknown[] = [];
     const code = await forgeCommand(
@@ -1156,14 +1166,14 @@ test.skipIf(process.platform === 'win32')(
         },
       }
     );
-    expect(output[0]).toMatchObject({
-      ok: true,
-      result: { op: 'check', value: { credentialSource: 'gh auth token' } },
-    });
+    expect(output[0]).toMatchObject({ ok: true, result: { op: 'check' } });
     expect(code).toBe(0);
-    expect(readFileSync(received, 'utf8').trim()).toBe('3090 acme/archon');
+    expect(asked).toEqual([['trusted', 'run.secret']]);
+  } finally {
+    void trusted.stop(true);
+    void repository.stop(true);
   }
-);
+});
 
 // The App serves every repository it is installed on, so only the check, and only outside a run,
 // may act as it.

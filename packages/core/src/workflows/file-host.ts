@@ -1,6 +1,9 @@
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { reusableCheckouts } from '@archon/workflows/checkout-keys';
-import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import {
+  ISOLATION_ENV_ID_METADATA_KEY,
+  isContainerRun,
+} from '@archon/workflows/schemas/run-metadata';
 import {
   CHECKOUT_HANDOFF_METADATA_KEY,
   checkoutHandoffRunMetadataSchema,
@@ -373,7 +376,18 @@ export async function createFileWorkflowHost(
       listReusableCheckouts: async () =>
         reusableCheckouts((await environments()).filter(row => row.status === 'active')),
       isCheckoutReleased: async (run, path) => {
-        const matching = (await environments()).filter(
+        const rows = await environments();
+        if (
+          isContainerRun(run) &&
+          rows.some(
+            row =>
+              row.provider === 'container' &&
+              row.id === run.metadata[ISOLATION_ENV_ID_METADATA_KEY] &&
+              row.status !== 'active'
+          )
+        )
+          return true;
+        const matching = rows.filter(
           row =>
             row.provider === 'worktree' &&
             row.codebase_id === run.codebase_id &&

@@ -488,7 +488,7 @@ describe('a run read from the server — durable wait', () => {
       label: 'Waiting on sub-runs',
     },
     {
-      name: 'loop-group attention',
+      name: 'loop attention',
       wait: {
         owner: 'loop_group',
         nodeId: 'recover-ci',

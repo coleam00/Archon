@@ -34,6 +34,7 @@ import { readCredentialChoices } from '../credentials/selection';
 import { runEventsSql } from './run-events-sql';
 import { queueOrderSql, queueRankCtes, queueRankSql } from './item-priorities';
 import { readHoldCover, type HoldCover } from './holds';
+import { readItemsInWork } from './items-in-work';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
  *
@@ -645,12 +646,12 @@ export async function readQueuedRows(
 }
 
 /**
- * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the
- * transaction's `facts`: live holders, capacity waiters, the checkouts live admitted runs
- * hold, and the queued start requests in queue order (`queueOrderSql`). The queued rows are
- * locked too, so a concurrent withdrawal cannot race their admission; `readOnly` locks none, for
- * a report read in a read-only transaction. The checkouts of `sharers` are left out: the start
- * works beside those runs.
+ * What a run-start slot holds, read under its lock (`lockResourceSlot`) beside the transaction's
+ * `facts`: live holders, capacity waiters, the checkouts live admitted runs hold, the items in work
+ * when the resource has an items limit, and the queued start requests in queue order
+ * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race their
+ * admission; `readOnly` locks none, for a report read in a read-only transaction. The checkouts of
+ * `sharers` are left out: the start works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -712,6 +713,7 @@ export async function resourceStartOccupancy(
         return run;
       }
     });
+  const inWork = await readItemsInWork(query, facts, resource);
   const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
   // A queued start a hold keeps is out of the queue while it does: it is neither admitted nor
   // ahead of a start no hold keeps, so a held project does not stall another on the resource.
@@ -748,6 +750,12 @@ export async function resourceStartOccupancy(
     unknownForeignCheckoutHolder,
     heldItems: facts.heldItems,
     usageLimits: facts.usageLimits,
+    ...(inWork && {
+      itemsInWork: {
+        limit: inWork.limit,
+        items: new Map(inWork.inWork.map(item => [item.id, item.runId])),
+      },
+    }),
   };
 }
 

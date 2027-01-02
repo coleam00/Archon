@@ -39,7 +39,7 @@ export interface AgentBindingRequest {
   namedResumeSourceNodeId: string | undefined;
   /** The point a named resume starts from. */
   fork: ResumeFork | undefined;
-  /** Only inside a loop_group body; tags lifecycle rows with the iteration. */
+  /** Only inside a loop body; tags lifecycle rows with the iteration. */
   iteration: number | undefined;
   nodeContext: SendMessageContext;
 }

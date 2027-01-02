@@ -2,13 +2,13 @@ import { z } from 'zod';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { type MappingFault, mappingFaultSchema } from './mapping-fault';
 import { type RecordedRoute, recordedRouteSchema } from './refusal-route';
-import { shellWord } from '@archon/paths/shell-word';
 import {
   type ReceiptStartName,
   retryLine,
   retryStartCommand,
   withdrawCommand,
 } from '../start-commands';
+import { getItemCommand } from '../item-get-command';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
@@ -26,7 +26,8 @@ import {
 
 /** How an operator releases a promised checkout; undefined when nothing but time does. */
 export function checkoutRelease(held: CheckoutHeld): string | undefined {
-  const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
+  // The run that left the asks or waits is on their item.
+  const list = `${getItemCommand({ run: held.runId })} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
       return `${withdrawCommand({ startId: held.requestId ?? '<start-id>' })} releases it`;
@@ -404,17 +405,16 @@ export function refusalClearsText(
       itemKey: string | null;
       restartOf?: string;
       limit?: unknown;
+      workflow: string | null;
       standsAlone?: boolean;
-      laterRun?: string;
+      withdrawable?: boolean;
     }
 ): string {
-  const { itemKey, bindingId, laterRun } = start;
+  const { itemKey, bindingId, workflow } = start;
   if (itemKey === null) return itemlessRefusalClearsText(start);
   if (start.standsAlone)
-    return laterRun === undefined
-      ? `this start stays until it is retried: an event made it, and no step on item ${itemKey} answers it`
-      : `this start stays until it is retried or withdrawn: an event made it, and run ${laterRun} on item ${itemKey} did not answer it`;
-  const clears = `this start clears when a step starts on item ${itemKey}`;
+    return `this start stays until it is retried${start.withdrawable ? ' or withdrawn' : ''}: an event made it, and no run on item ${itemKey} answers it`;
+  const clears = `this start clears when a run of ${workflow ?? 'its workflow'} starts on item ${itemKey}`;
   if (start.timer)
     return `${clears}, or when binding ${bindingId} next starts there, from a tick or a fire; a refusal of that start takes its place, so read its id here again before you retry it`;
   return start.restartOf !== undefined || start.limit !== undefined

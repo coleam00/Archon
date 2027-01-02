@@ -358,22 +358,22 @@ function resolveTier(
 }
 
 /**
- * The scope a loop_group's body runs in: the group's resolved provider, model, preset and
+ * The scope a loop's body runs in: the loop's resolved provider, model, preset and
  * tier, with everything else (the workflow-level effort) as the enclosing scope has it.
- * The executor builds a body's context from the same four values (`executeLoopGroupNode`).
+ * The executor builds a body's context from the same four values (`executeLoopNode`).
  */
-export function loopGroupBodyModelScope(
+export function loopBodyModelScope(
   scope: WorkflowModelScope,
-  group: ReturnType<typeof resolveNodeModelScope>
+  loop: ReturnType<typeof resolveNodeModelScope>
 ): WorkflowModelScope {
   return {
     ...scope,
-    provider: group.provider,
-    model: group.model,
-    preset: group.preset,
-    presetRef: group.presetRef,
-    tier: group.tier,
-    providerOrigin: group.providerOrigin,
+    provider: loop.provider,
+    model: loop.model,
+    preset: loop.preset,
+    presetRef: loop.presetRef,
+    tier: loop.tier,
+    providerOrigin: loop.providerOrigin,
   };
 }
 

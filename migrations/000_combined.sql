@@ -596,7 +596,7 @@ INSERT INTO remote_agent_workflow_event_sequence (id, value)
   ON CONFLICT (id) DO UPDATE
     SET value = GREATEST(remote_agent_workflow_event_sequence.value, EXCLUDED.value);
 
--- Retain removed payloads independently of current-state recovery and run cleanup.
+-- Retain removed payloads independently of current-state recovery; old-run cleanup and event retention purge expired archive copies.
 -- Derive the row shape from its owner; no foreign key may cascade into the feed.
 CREATE TABLE IF NOT EXISTS remote_agent_workflow_event_archive AS
   SELECT * FROM remote_agent_workflow_events WHERE false;
@@ -1200,14 +1200,19 @@ CREATE TABLE IF NOT EXISTS remote_agent_item_end_runs (
 );
 
 -- The runs a refused start saw on the items with its key when it was refused, and below their
--- steps, copied in the write that records the refusal, as an end's are: the refusal still
--- stops its item until work it did not see starts there (`laterWorkOn`). The marker
+-- steps, runs that observe the item included, copied in the write that records the refusal, as an
+-- end's are: a run of the refused workflow that it did not see stands in for it (`standInFor`).
+-- The marker
 -- runs_seen_recorded says a binary that copies them wrote the refusal, since an empty copy is
 -- valid; one on no item sees none and is marked too. NULL means an older binary recorded the
 -- refusal; it is read by that binary's rule: a step started on the item after the refusal row was
 -- written, or, on no item, any later start of its binding. run_id has no foreign key, so run
 -- cleanup keeps the row.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_seen_recorded BOOLEAN;
+-- The highest seq of remote_agent_item_ends on the items with a refused start's key when it was
+-- refused, 0 for none: only an end recorded after it takes the start off attention. NULL means an
+-- older binary recorded the refusal, and any later work on the item answers it, as that binary did.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS item_ends_seen BIGINT;
 -- The runs a refused start saw on its items, copied in the transaction that records the refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
   receipt_id UUID NOT NULL,

@@ -47,7 +47,7 @@ function readTokens(value: unknown): TokenUsage | null {
 
 /**
  * A value the engine writes flat on the row beside its measurement. Only the measurement says the
- * provider gave none: a `loop_group` leaves out its reported tokens, and an old row has no
+ * provider gave none: a loop leaves out its reported tokens, and an old row has no
  * measurement. A step's start records one too, before the provider could answer.
  */
 function readReported<T>(completed: boolean, value: T | null, measurement: unknown): Reported<T> {

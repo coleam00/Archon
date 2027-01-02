@@ -2967,6 +2967,16 @@ declare module 'archon:script' {
             readonly workflowName: string | null;
             readonly rank: 'priority' | 'underway' | 'new';
           }>;
+          readonly items: {
+            readonly limit: number;
+            readonly inWork: ReadonlyArray<{
+              readonly id: string;
+              readonly projectKey: string;
+              readonly key: string;
+              readonly title?: string | null;
+              readonly runId: string;
+            }>;
+          } | null;
         };
         readonly ahead: {
           readonly runId: string;
@@ -3153,6 +3163,10 @@ declare module 'archon:script' {
         };
       } | null;
       readonly waitsForRunLimit: boolean;
+      readonly waitsForItemsLimit: {
+        readonly limit: number;
+        readonly inWork: number;
+      } | null;
       readonly movesItem: boolean;
     }>;
     readonly skipped: ReadonlyArray<{
@@ -3823,7 +3837,7 @@ declare module 'archon:script' {
         readonly restartOf?: string;
         readonly timer?: boolean;
         readonly standsAlone?: boolean;
-        readonly laterRun?: string;
+        readonly withdrawable?: boolean;
         readonly retryable: boolean;
       }>;
       readonly cause?: string;
@@ -3978,7 +3992,7 @@ declare module 'archon:script' {
         readonly restartOf?: string;
         readonly timer?: boolean;
         readonly standsAlone?: boolean;
-        readonly laterRun?: string;
+        readonly withdrawable?: boolean;
         readonly retryable: boolean;
       };
       readonly messages?: {
@@ -4875,6 +4889,16 @@ declare module 'archon:script' {
               readonly workflowName: string | null;
               readonly rank: 'priority' | 'underway' | 'new';
             }>;
+            readonly items: {
+              readonly limit: number;
+              readonly inWork: ReadonlyArray<{
+                readonly id: string;
+                readonly projectKey: string;
+                readonly key: string;
+                readonly title?: string | null;
+                readonly runId: string;
+              }>;
+            } | null;
           };
           readonly ahead: {
             readonly runId: string;
@@ -5061,6 +5085,10 @@ declare module 'archon:script' {
           };
         } | null;
         readonly waitsForRunLimit: boolean;
+        readonly waitsForItemsLimit: {
+          readonly limit: number;
+          readonly inWork: number;
+        } | null;
         readonly movesItem: boolean;
       }>;
       readonly skipped: ReadonlyArray<{
@@ -5731,7 +5759,7 @@ declare module 'archon:script' {
           readonly restartOf?: string;
           readonly timer?: boolean;
           readonly standsAlone?: boolean;
-          readonly laterRun?: string;
+          readonly withdrawable?: boolean;
           readonly retryable: boolean;
         }>;
         readonly cause?: string;
@@ -5886,7 +5914,7 @@ declare module 'archon:script' {
           readonly restartOf?: string;
           readonly timer?: boolean;
           readonly standsAlone?: boolean;
-          readonly laterRun?: string;
+          readonly withdrawable?: boolean;
           readonly retryable: boolean;
         };
         readonly messages?: {
@@ -6937,7 +6965,7 @@ declare module 'archon:script' {
    */
   export function outcomes(): NodeOutcomesListing;
   /**
-   * The item this run belongs to (`archon workflow runs --item-of`): the item of the run's
+   * The item this run belongs to (`archon item get --run`): the item of the run's
    * root, since a `workflow:` child carries none of its own. It holds the item's runs, open
    * questions, and its answers and rulings in one list, oldest first; a withdrawn ruling
    * stays, with `withdrawn` set. `links` holds every link from or to the item, each with

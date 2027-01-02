@@ -8,7 +8,7 @@ import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
-import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
+import { isLoopNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import {
@@ -125,18 +125,25 @@ async function resolveRecommendedWorkflows(
 }
 
 /**
- * A node as the list serves it: its closed kind under `kind`, the same value the pack graph
- * serves, in place of the engine's discriminator (`exec`, `agent`, ...). A loop group's body
- * nodes are served the same way.
+ * A node as the list serves it, body nodes of a loop included: `kindOf` names it, and a loop's
+ * settings go out under the API's key for them, `loop_group`.
  */
-function listNode(node: DagNode): Record<string, unknown> {
-  const kind = nodeTypeName(node);
-  if (!isLoopGroupNode(node)) return { ...node, kind };
-  const nodes = node.loop_group.nodes.map(listNode);
-  return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
+function servedNode(node: DagNode, kindOf: (node: DagNode) => string): Record<string, unknown> {
+  const kind = kindOf(node);
+  if (!isLoopNode(node)) return { ...node, kind };
+  const { loop, ...rest } = node;
+  const nodes = loop.nodes.map(child => servedNode(child, kindOf));
+  return { ...rest, kind, loop_group: { ...loop, nodes } };
 }
 
+/** With its closed kind, the value the pack graph serves, not the engine's (`exec`, `agent`, ...). */
+const listNode = (node: DagNode): Record<string, unknown> => servedNode(node, nodeTypeName);
+
+/** As the resolved workflow's `plan` holds it, with the engine's own kind. */
+const planNode = (node: DagNode): Record<string, unknown> => servedNode(node, ({ kind }) => kind);
+
 function workflowListEntry(ws: WorkflowWithSource): Record<string, unknown> {
+  const { plan } = ws.workflow;
   return {
     // Display shows what the AUTHOR wrote. Composition collapses workflow-level
     // node config onto the nodes and removes it (#1764), so the declared values are
@@ -146,6 +153,11 @@ function workflowListEntry(ws: WorkflowWithSource): Record<string, unknown> {
       ...ws.workflow,
       ...ws.declared,
       nodes: ws.workflow.nodes.map(listNode),
+      plan: {
+        ...plan,
+        nodes: plan.nodes.map(planNode),
+        layers: plan.layers.map(layer => layer.map(planNode)),
+      },
     },
     source: ws.source,
     includeOnly: isIncludeOnly(ws.workflow.inputs),

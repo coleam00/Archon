@@ -1,5 +1,5 @@
 import type { DagNode, IncludeDirective, ResolvedWorkflow } from '../schemas';
-import { isComposeFanOutNode, isLoopGroupNode, startsSequentialSession } from '../schemas';
+import { isComposeFanOutNode, isLoopNode, startsSequentialSession } from '../schemas';
 import type { JsonValue } from '../output-ref';
 import { validateDagStructure } from '../loader/dag-structure';
 import { sessionInputNames } from '../workflow-inputs';
@@ -76,12 +76,12 @@ function markComposedNode(node: DagNode, patch: ComposedNodeMeta): void {
     existing.boundaries = [...cloneBoundaries(patch.boundaries), ...existing.boundaries];
   }
   narrowForwarded(node, existing, patch.forwarded);
-  // A loop_group body node was authored in the same file and reads the same inputs, so
+  // A loop body node was authored in the same file and reads the same inputs, so
   // it carries the same record — minus `blockSessionStart`, which is a position in the
   // OUTER graph and means nothing inside a body (a body's first iteration starts fresh). A body node is likewise never the entry of an
   // enclosing outer-graph include, though it still inherits that boundary.
-  if (isLoopGroupNode(node)) {
-    for (const body of node.loop_group.nodes) {
+  if (isLoopNode(node)) {
+    for (const body of node.loop.nodes) {
       markComposedNode(body, bodyComposedMeta(patch, body));
     }
   }
@@ -115,7 +115,7 @@ function cloneBoundaries(boundaries: ComposedBlockBoundary[]): ComposedBlockBoun
   return boundaries.map(boundary => structuredClone(boundary));
 }
 
-/** The record a loop_group body node inherits from its group's. A body id is never
+/** The record a loop body node inherits from its loop's. A body id is never
  * prefixed, so the body names itself. */
 function bodyComposedMeta(patch: ComposedNodeMeta, body: DagNode): ComposedNodeMeta {
   return {
@@ -486,16 +486,15 @@ function settleBoundarySettings(scope: InlineScope, node: DagNode): void {
       delete settings[name];
     }
   }
-  if (isLoopGroupNode(node))
-    for (const body of node.loop_group.nodes) settleBoundarySettings(scope, body);
+  if (isLoopNode(node)) for (const body of node.loop.nodes) settleBoundarySettings(scope, body);
 }
 
 function namespaceBoundaryOwners(node: DagNode, includeId: string): void {
   for (const boundary of readComposedMeta(node)?.boundaries ?? []) {
     boundary.boundary.includeId = `${includeId}__${boundary.boundary.includeId}`;
   }
-  if (isLoopGroupNode(node)) {
-    for (const body of node.loop_group.nodes) {
+  if (isLoopNode(node)) {
+    for (const body of node.loop.nodes) {
       namespaceBoundaryOwners(body, includeId);
     }
   }

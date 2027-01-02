@@ -1,26 +1,32 @@
 /**
- * How `item order`, `item title-set`, `item priority-set`, `item priority-withdraw` and
- * `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
+ * How `item order`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item get`
+ * and `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
  *
  * `item list` prints the states read, each listed item as its state, key and title over the run
  * it stands at, its pull request and what it waits on, then how many items of the project stand
  * in each state.
  */
+import type { itemGetOperationEntries } from '@archon/core/operations/item-get-operation';
 import type { itemListOperationEntries } from '@archon/core/operations/item-list-operations';
 import type { itemOperationEntries } from '@archon/core/operations/item-operations';
+import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemListEntry, ItemWaitsOn } from '@archon/workflows/item-list';
 import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { inspectStartCommand, startText } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
+import { attentionItemLines } from './workflow-attention-text';
 import {
+  itemReadLines,
   minute,
   openConditionText,
   prioritySourceText,
   pullRequestText,
 } from './workflow-item-text';
 
-type ItemEntries = typeof itemOperationEntries & typeof itemListOperationEntries;
+type ItemEntries = typeof itemOperationEntries &
+  typeof itemGetOperationEntries &
+  typeof itemListOperationEntries;
 
 const START_WAITS_FOR: Record<NonNullable<StartWait['waitsFor']>, string> = {
   checkout: 'its checkout',
@@ -29,14 +35,20 @@ const START_WAITS_FOR: Record<NonNullable<StartWait['waitsFor']>, string> = {
   install_hold: 'the install hold',
   hold: 'a hold',
   run_limit: 'the run limit',
+  items_limit: 'the items limit',
 };
 type StartWait = Extract<ItemWaitsOn, { on: 'start' }>;
 
 /** A start on the item that has not begun, and what it is known to wait for. */
-function waitingStartText({ state, id, workflow, ahead, waitsFor }: StartWait): string {
+function waitingStartText(start: StartWait): string {
+  const { state, id, workflow, ahead, waitsFor, itemsLimit } = start;
   const behind = ahead === undefined || ahead === 0 ? '' : `, ${String(ahead)} ahead`;
   const on = waitsFor === undefined ? '' : `, waits for ${START_WAITS_FOR[waitsFor]}`;
-  return `${state} start of ${workflow ?? '(workflow unreadable)'} ${id}${behind}${on}`;
+  const number =
+    itemsLimit === undefined
+      ? ''
+      : ` (${String(itemsLimit.inWork)} of ${String(itemsLimit.limit)} items in work)`;
+  return `${state} start of ${workflow ?? '(workflow unreadable)'} ${id}${behind}${on}${number}`;
 }
 
 /** One thing an item waits on, with the ref or id a next command takes. */
@@ -126,6 +138,16 @@ export const ITEM_OPERATION_TEXT: {
         ? `Item ${item.key} has no priority.`
         : // Its own flag is gone, but a work order it is part_of still gives it priority.
           `Item ${item.key} is still priority through ${priority.inheritedFrom.map(order => order.key).join(', ')}; withdraw it there.`,
+  },
+  itemGet: {
+    text: async (read, store) => itemReadLines(read, await drainedHosts(store)).join('\n'),
+    refusal: refusal =>
+      [
+        `Error: ${refusal.message}`,
+        ...(refusal.code === 'unknown_item'
+          ? refusal.refused.flatMap(start => attentionItemLines(start, 'brief'))
+          : []),
+      ].join('\n'),
   },
   itemList: {
     text: async ({ states, items, totals }) => {

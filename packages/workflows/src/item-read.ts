@@ -1,5 +1,5 @@
 /**
- * The read of one item (`workflow runs --item`): its runs, its starts that have no run yet,
+ * The read of one item (`itemGet`): its runs, its starts that have no run yet,
  * the questions open in its runs, the answers recorded in them with the rulings recorded
  * on the item, each oldest first, and the links from and to it. Its starts still waiting
  * are listed with the queue order recorded for them, and its refused starts beside them. A
@@ -71,7 +71,9 @@ import {
   startCause,
   startCauseSchema,
 } from './schemas/resource-start';
+import { itemsLimitSchema } from './schemas/items-limit';
 import { runLimitSchema } from './schemas/run-limit';
+import { itemsLimitOf } from './store/drain-reports';
 import type { IWorkflowStore } from './store';
 import {
   awaitingExecution,
@@ -157,7 +159,7 @@ export const windowItemRunSchema = runFieldsSchema.extend({
    * held at commits.
    */
   resultCommit: z.string().nullable(),
-  /** The change the run ended with, as `archon workflow runs --item` documents it; null when unknown, never zero. */
+  /** The change the run ended with, as `archon item get` prints it; null when unknown, never zero. */
   changeSize: changeSizeSchema.nullable(),
   /**
    * The pull request and head commit a `checkout: pr-head` start checked out, with the ref it
@@ -190,11 +192,13 @@ export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
  * A start on the item still waiting for admission, which has no run yet. `heldBehind` names the run
  * of its workflow that holds the item now, when one does; null when it waits for capacity or its
  * checkout only, or its workflow does not read. `waitsForRunLimit`: only the run limit holds it now
- * (`RunLimitState.waiting`). `movesItem`: it moves the item, as `startMovesItem` (not an observer).
+ * (`RunLimitState.waiting`). `waitsForItemsLimit`: the items limit of its resource, while that holds
+ * it, else null. `movesItem`: it moves the item, as `startMovesItem` (not an observer).
  */
 export const itemQueuedStartSchema = queuedItemStartSchema.extend({
   heldBehind: itemHeldBehindSchema.nullable(),
   waitsForRunLimit: z.boolean(),
+  waitsForItemsLimit: itemsLimitSchema.nullable(),
   movesItem: z.boolean(),
 });
 export type ItemQueuedStart = z.infer<typeof itemQueuedStartSchema>;
@@ -374,6 +378,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'listAllHeldItemStarts'
       | 'listPreparingStarts'
       | 'getRunLimit'
+      | 'listItemsLimitedStarts'
     >;
   /** Observes an awaiting start's executor; without it, the start reads `unknown`. */
   startExecutor?: StartExecutorObserver;
@@ -506,12 +511,13 @@ export async function readItem(
 
 /**
  * What placing items takes from the install, for any number of items: the holds and allows set,
- * the run limit and what is open, as `open` reads it.
+ * the run limit, the starts an items limit holds and what is open, as `open` reads it.
  */
 async function installFacts(source: ItemReadSource, open: () => OpenOn | Promise<OpenOn>) {
   return {
     holds: await source.store.listHolds(),
     runLimit: await source.store.getRunLimit(),
+    itemsLimited: await source.store.listItemsLimitedStarts(),
     openOn: await open(),
     // Shared by every placement of this read, so a part is placed once (`readParts`).
     partsDone: new Map<string, boolean>(),
@@ -783,6 +789,7 @@ export async function placeItem(
         ...start,
         heldBehind: (await holds.queuedHeldBehind(start)) ?? null,
         waitsForRunLimit: runLimit?.waiting.includes(start.requestId) ?? false,
+        waitsForItemsLimit: itemsLimitOf(install.itemsLimited, start.requestId),
         movesItem: startMovesItem(start),
       });
     const skipped: ItemSkippedStart[] = [];

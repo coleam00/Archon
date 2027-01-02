@@ -30,6 +30,7 @@ import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queu
 import type { RefusedStartQueueItem } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
 import { endItemCommand } from './item-end-command';
+import { getItemCommand } from './item-get-command';
 import { limitCredentialLines } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
@@ -436,18 +437,19 @@ function stoppedLines(item: StoppedItem): string[] {
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
-    `read the item: ${command(`runs --item-of ${runId}`)}`
+    `read the item: ${getItemCommand({ run: runId })}`
   );
   if (item.item === undefined) return lines;
   // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
-  // would have passed. Nor one no step answers (`standsAlone`): it stays to be retried.
+  // would have passed. Nor one no run answers (`standsAlone`): it stays to be retried.
+  const refusals = item.limit ?? item.refused ?? item.refusedStarts;
   const answerable = item.refusedStarts?.filter(refused => !refused.standsAlone);
   const next = item.limit?.workflow ?? answerable?.at(-1)?.workflow ?? undefined;
   const start = command(
     `run --workflow ${next === undefined ? '<workflow>' : shellWord(next)} ${projectFlag(item)} --item ${shellWord(item.item.key)}`
   );
   lines.push(
-    `run a step on it, which closes this stop (a workflow that observes the item does not): ${start}`,
+    `run a step on it, which closes this stop (a workflow that observes the item does not${refusals === undefined ? '' : ', and a step of another workflow than a refused start leaves that start open'}): ${start}`,
     `or end the item, which closes this stop: ${endItemCommand(item.item, item.project)}`
   );
   return lines;
@@ -471,8 +473,8 @@ function handOffIncompleteLines(runId: string, files: readonly TriggerFileReport
  * What run `runId` records about the starts its end caused, as `workflow get` and the item read
  * print it under the run: a header, then its details indented; empty for none. Each refusal reads
  * as attention's, with the way past it. An accepted retry or grant takes it off the stored stop; a
- * later step does not, so a caller that passes the stop as stored may show one that step answered,
- * which attention leaves out and a retry refuses. `refusedStarts` are open refusals the run caused
+ * run that replaced it does not, so a caller that passes the stop as stored may show one that run
+ * answered, which attention leaves out and a retry refuses. `refusedStarts` are open refusals the run caused
  * that its stop does not record.
  */
 export function runStopRecordLines(
@@ -520,7 +522,7 @@ function failedLines(item: StoppedItem, failure: NonNullable<StoppedItem['failed
     ...foldedStartLines(item),
   ];
   const show = `show the run: ${command(`get ${runId}`)}`;
-  const readItem = `read the item: ${command(`runs --item-of ${runId}`)}`;
+  const readItem = `read the item: ${getItemCommand({ run: runId })}`;
   if (outcomeUnknown !== undefined)
     return [
       ...failed,
@@ -632,10 +634,10 @@ function refusedStartItemLines(item: RefusedStartQueueItem): string[] {
   if (messages !== undefined) return refusedMessagesLines(start, messages);
   const { workflow, itemKey, causedBy } = start;
   const lines = [...refusedStartDetailLines(start), refusalClearsText(start)];
-  const stepClears = start.restartOf === undefined && !start.standsAlone && !start.timer;
-  if (itemKey !== null && stepClears && start.limit === undefined)
+  const runClears = start.restartOf === undefined && !start.standsAlone && !start.timer;
+  if (itemKey !== null && runClears && start.limit === undefined)
     lines.push(
-      `such a step, with the inputs its workflow requires: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} ${projectFlag(item)} --item ${shellWord(itemKey)}`)}` +
+      `such a run, with the inputs its workflow requires: ${command(`run --workflow ${shellWord(workflow ?? '<workflow>')} ${projectFlag(item)} --item ${shellWord(itemKey)}`)}` +
         (causedBy === undefined ? '' : `; closing run ${causedBy.runId}'s stop does not clear this`)
     );
   lines.push(leavesAttentionLine(item), inspectLine(start));
@@ -647,23 +649,25 @@ const foldedStartLines = ({ item, project, refusedStarts = [] }: StoppedItem): s
   refusedStarts.flatMap(start => [
     ...refusedStartDetailLines(start),
     refusalClearsText(start),
-    ...(start.standsAlone ? [leavesAttentionLine({ item, project, start })] : []),
+    ...(start.standsAlone || start.withdrawable
+      ? [leavesAttentionLine({ item, project, start })]
+      : []),
     inspectLine(start),
   ]);
 
 /**
  * How a refused start leaves attention without starting: `withdrawStart` takes one on no item
- * record, and one a later run on its item did not answer. Any other on an item leaves by the
- * item's end, which hides it while that end holds (`refusedStartItems`).
+ * record, and one whose item went on or is done beside it (`withdrawable`). Any other on an item
+ * leaves by the item's end, which hides it while that end holds.
  */
 function leavesAttentionLine({
   item,
   project,
   start,
 }: Pick<RefusedStartQueueItem, 'item' | 'project' | 'start'>): string {
-  return item === undefined || start.laterRun !== undefined
+  return item === undefined || start.withdrawable
     ? `or, when nobody wants this start any more, withdraw it, which starts nothing and takes it out of attention: ${withdrawCommand(start)}`
-    : `or, when nothing more will happen on item ${item.key}, end it, which takes this start out of attention until work opens the item${start.standsAlone ? ' (once a later step has run there, it can be withdrawn instead)' : ''}: ${endItemCommand(item, project)}`;
+    : `or, when nothing more will happen on item ${item.key}, end it, which takes this start out of attention until work opens the item (once a later step has started there, it can be withdrawn instead): ${endItemCommand(item, project)}`;
 }
 
 /**

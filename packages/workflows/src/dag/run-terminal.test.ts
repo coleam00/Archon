@@ -369,7 +369,7 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
       {
         id: 'my-loop',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           fresh_context: false,
           until_bash: 'false',
           max_iterations: 2,
@@ -545,7 +545,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
           {
             id: 'grp',
             kind: 'loop_group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 2,
               fresh_context: false,

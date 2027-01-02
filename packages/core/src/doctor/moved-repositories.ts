@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { remoteWithoutCredentials } from '@archon/forge';
 import { repoCredentialSource } from '@archon/forge/dispatch';
-import type { PluginDiscovery } from '@archon/forge/discovery';
+import { type PluginDiscovery, PluginDiscoveryError } from '@archon/forge/discovery';
+import { ForgeConfigError } from '@archon/forge/host-plugins';
 import type { ForgeError } from '@archon/forge/operations';
 import { mapWithLimit } from '@archon/workflows/utils/map-with-limit';
 import { shellWord } from '@archon/paths/shell-word';
@@ -59,10 +60,16 @@ export async function checkMovedRepositories(
     deps = await loadDeps();
     ({ located, remoteAliases } = await locateRepositories(deps));
   } catch (err) {
+    if (err instanceof PluginDiscoveryError || err instanceof ForgeConfigError)
+      return [
+        skip(
+          'could not check whether a repository was renamed or transferred: the forge plugins could not be read, and the Forge config check says why'
+        ),
+      ];
     doctorLog().debug({ err }, 'doctor.moved_repositories_unavailable');
     return [
       skip(
-        'could not check whether a repository was renamed or transferred: the projects or their forge plugins could not be read (archon --verbose doctor shows why)'
+        'could not check whether a repository was renamed or transferred: the projects or their forge could not be read (archon --verbose doctor shows why)'
       ),
     ];
   }

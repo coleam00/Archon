@@ -1,5 +1,5 @@
 /**
- * The text of an item read (`workflow runs --item`): its runs, its starts waiting to start
+ * The text of an item read (`item get`): its runs, its starts waiting to start
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
@@ -18,6 +18,7 @@ import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import type { ItemPullRequest } from '@archon/workflows/schemas/item-pull-request';
 import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
+import { describeItemsLimit } from '@archon/workflows/schemas/items-limit';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
   ItemAnswer,
@@ -248,9 +249,15 @@ function queuedLines(
   served: ReadonlySet<string>,
   held: boolean
 ): string[] {
+  const limit =
+    start.waitsForItemsLimit !== null
+      ? describeItemsLimit(start.waitsForItemsLimit, start.resource)
+      : start.waitsForRunLimit && runLimit
+        ? `the run limit (${describeRunLimit(runLimit)})`
+        : undefined;
   const waits =
-    start.waitsForRunLimit && runLimit
-      ? `waits for the run limit (${describeRunLimit(runLimit)}) on host ${start.hostId}`
+    limit !== undefined
+      ? `waits for ${limit} on host ${start.hostId}`
       : start.ahead === 0
         ? `next for a free slot on host ${start.hostId}`
         : `${String(start.ahead)} ahead on host ${start.hostId}`;

@@ -442,7 +442,7 @@ test('cleanup keeps a run that a live run adopted, and its files', async () => {
   });
   await store.claimPendingWorkflowRun(adopter.id);
 
-  expect(await store.deleteOldWorkflowRuns(0)).toEqual({ runs: [] });
+  expect((await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs).toEqual([]);
   expect(await store.getWorkflowRunStatus(source.id)).toBe('completed');
   for (const path of paths) expect(existsSync(path)).toBe(true);
 });

@@ -3,10 +3,11 @@ import { join } from 'node:path';
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import { FileStoreUnsupportedError, readReplacedFile } from '@archon/workflows/file-store';
+import { ITEMS_LIMIT_FEATURE } from '@archon/workflows/schemas/items-limit';
 import type { WorkflowStoreKind } from '@archon/workflows/store';
 import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
-import { loadRunLimit } from './concurrency-config';
+import { loadItemLimits, loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 
 function refuseDatabaseUrl(): void {
@@ -74,4 +75,5 @@ export async function assertFileStoreConfiguration(): Promise<void> {
     throw new FileStoreUnsupportedError('concurrency.providers (provider attempt slots)');
   if ((await loadRunLimit()) !== undefined)
     throw new FileStoreUnsupportedError('concurrency.runs (the install run limit)');
+  if ((await loadItemLimits()).size) throw new FileStoreUnsupportedError(ITEMS_LIMIT_FEATURE);
 }

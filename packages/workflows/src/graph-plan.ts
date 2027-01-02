@@ -1,4 +1,4 @@
-import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
+import { isIncludeDirective, isLoopNode } from './schemas/node-guards';
 import type { AuthoredNode, DagNode } from './schemas/dag-node';
 import type { GraphPlan, ResolvedWorkflow, WorkflowDefinition } from './schemas/workflow';
 import { withEngineResultSchemas } from './completed-asks';
@@ -12,7 +12,7 @@ function assertResolvedNodes(nodes: readonly AuthoredNode[]): asserts nodes is r
           'Include nodes must be resolved by expandWorkflowIncludes() during discovery.'
       );
     }
-    if (isLoopGroupNode(node)) assertResolvedNodes(node.loop_group.nodes);
+    if (isLoopNode(node)) assertResolvedNodes(node.loop.nodes);
   }
 }
 
@@ -84,9 +84,9 @@ export function resolveWorkflow(authored: WorkflowDefinition): ResolvedWorkflow 
 }
 
 /**
- * The step-name prefix of a loop group's body nodes: a body node runs and is recorded as
- * `<group step name>.<body id>`, which composes across nested groups (`outer.inner.node`).
+ * The step-name prefix of a loop's body nodes: a body node runs and is recorded as
+ * `<loop step name>.<body id>`, which composes across nested loops (`outer.inner.node`).
  */
-export function loopBodyStepNamePrefix(groupStepName: string): string {
-  return `${groupStepName}.`;
+export function loopBodyStepNamePrefix(loopStepName: string): string {
+  return `${loopStepName}.`;
 }

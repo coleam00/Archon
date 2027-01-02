@@ -41,7 +41,7 @@ export async function listItems(
 
 /** One item of a project, read whole, whether or not it has a run. */
 export async function getItem(projectId: string, key: string): Promise<ItemRead> {
-  return requestJson('/api/items', 'get', { query: { project: projectId, key } });
+  return requestJson('/api/item/get', 'post', { body: { project: projectId, item: key } });
 }
 
 /** A pack's stages, in the order work flows through them, as the project has it installed. */

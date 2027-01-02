@@ -4,6 +4,7 @@
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { capturedWorkflowLoadError } from './captured-workflow-load';
@@ -72,7 +73,7 @@ function usedUpLimit(
   if (readRunStopReason(run.metadata)?.reason === 'budget_refused') return 'budget_refused';
   const outOfRounds = nodeFailures(run, events).some(
     ({ data, metadata }) =>
-      metadata.node.kind === 'loop_group' && data.failure_kind === 'max_iterations'
+      metadata.node.kind === STORED_LOOP_KIND && data.failure_kind === 'max_iterations'
   );
   return outOfRounds ? 'max_iterations' : undefined;
 }
