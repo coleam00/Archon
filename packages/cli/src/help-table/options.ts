@@ -133,12 +133,12 @@ export const orderedFlags: FlagHelp[] = [
   },
   {
     spec: '--quiet, -q',
-    description: 'Log warnings and errors only (the default except for serve)',
+    description: 'With serve or LOG_LEVEL, log warnings and errors only',
     owners: [],
   },
   {
     spec: '--verbose, -v',
-    description: 'Show debug-level logs (on stderr; on stdout for serve)',
+    description: 'Show log records down to debug (on stderr; on stdout for serve)',
     owners: [],
   },
   {

@@ -131,6 +131,7 @@ export const COMMANDS: Readonly<Record<string, CommandRow>> = {
       'workflow-source',
       'only',
       'labellers',
+      'time-zone',
       'source',
       'force',
       'apply',
@@ -189,6 +190,7 @@ export const COMMANDS: Readonly<Record<string, CommandRow>> = {
   'trigger schedule install': { flags: ['binding', 'config', 'json'], words: 0 },
   'trigger schedule remove': { flags: ['binding', 'config', 'json'], words: 0 },
   'trigger schedule status': { flags: ['binding', 'config', 'json'], words: 0 },
+  'trigger set': { flags: ['at', 'days', 'time-zone', 'json'], words: 1 },
   'trigger whoami': { flags: ['json'], words: 0 },
   update: {
     flags: [

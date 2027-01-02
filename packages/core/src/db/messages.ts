@@ -1,6 +1,7 @@
 /**
  * Database operations for conversation messages (Web UI history and orchestrator prompt enrichment)
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { pool, getDialect } from './connection';
 import type { MessageRow } from '../schemas/message';
 import { toIsoTimestamp } from './timestamps';
@@ -103,6 +104,9 @@ export async function getRecentWorkflowResultMessages(
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, conversationId }, 'db.workflow_result_messages_query_failed');
+    tellOperator(
+      `The results of earlier runs could not be read, so the assistant does not see them: ${err.message}`
+    );
     return [];
   }
 }

@@ -1,6 +1,7 @@
 /**
  * Database operations for isolation environments
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
 import { pool, getDialect, getDatabaseType } from './connection';
 import {
@@ -389,6 +390,9 @@ export async function withCheckoutRemoval<T>(
   } catch (error) {
     await settleRemovalClaim(observed.id, false).catch((err: unknown) => {
       getLog().error({ envId: observed.id, err }, 'db.isolation_env_removal_claim_release_failed');
+      tellOperator(
+        `Environment ${observed.id} still reads as being removed, because its claim could not be released: ${(err as Error).message}`
+      );
     });
     throw error;
   }

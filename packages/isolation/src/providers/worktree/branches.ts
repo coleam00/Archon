@@ -3,6 +3,7 @@
  * request needs into a new locked worktree, and deleting branches on destroy.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { deleteBranchAt } from '@archon/git/delete-branch';
 import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
@@ -116,6 +117,7 @@ async function trackRemoteBranch(
     );
   } catch (err) {
     getLog().warn({ err, worktreePath, branch }, 'upstream_tracking_failed');
+    tellOperator(`Branch '${branch}' does not track its remote branch: ${(err as Error).message}`);
   }
 }
 
@@ -234,6 +236,24 @@ export async function createFromExistingBranch(
 /** The explicit start point (`--from`, a hand-off commit) a request cuts its branch from. */
 export function requestedStartPoint(request: IsolationRequest): string | undefined {
   return request.taskBranch?.kind === 'new' ? request.taskBranch.fromBranch : undefined;
+}
+
+/**
+ * Refuse a start whose explicit start point names no commit, before it is admitted. It is
+ * read in the registered checkout `repoPath`, where the cut reads it: in the linked worktree
+ * a start was launched from, `HEAD~1` can name another commit.
+ */
+export async function refuseMissingStartPoint(
+  repoPath: RepoPath,
+  startPoint: string
+): Promise<void> {
+  if (await commitOf(repoPath, startPoint)) return;
+  throw new IsolationFailure(
+    'start_commit_missing',
+    `Start point '${startPoint}' does not exist in ${repoPath}. Create or fetch it there ` +
+      '(a branch fetched from a remote is named `<remote>/<branch>`), or ' +
+      'start from an existing commit or branch (on the CLI: `--from <ref>`).'
+  );
 }
 
 /**

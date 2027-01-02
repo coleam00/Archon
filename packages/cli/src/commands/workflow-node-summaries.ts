@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { formatSkipCause } from '@archon/workflows/skip-cause';
 import { formatDuration } from '@archon/paths/duration';
 import type { CliReaders } from '../utils/command-host';
@@ -68,6 +69,7 @@ export async function fetchVerboseEvents(
     });
   } catch (error) {
     getLog().warn({ err: error as Error, runId }, 'cli.workflow_events_fetch_failed');
+    tellOperator(`Could not read the node events of run ${runId}: ${(error as Error).message}`);
     return undefined;
   }
 }

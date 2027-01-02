@@ -93,11 +93,11 @@ archon pack bindings <pack> --repo github.com/<owner>/<name> --run-as <user-id> 
 archon trigger check
 ```
 
-- **For `...`, pass the same flags as the first time.** A flag you leave out goes back to its default, and the files change with it. Leaving out `--config`, for example, puts new items on the install's config. Your `--labellers` choice stays.
+- **For `...`, pass the same flags as the first time.** A flag you leave out goes back to its default, and the files change with it. Leaving out `--config`, for example, puts new items on the install's config. Your `--labellers` and `--time-zone` choices stay, and so does a time you set with `archon trigger set`.
 - A rule you removed stays off, and the output prints the command that brings it back. A rule the pack gained is added and marked `(new in the pack)`.
 - `--run-as` is your id from `archon trigger whoami`.
 - A file you edited is kept, and the output prints the command that drops your edit. `--force` takes over files you wrote by hand. Read the file first.
-- New timers start only with `--schedule`.
+- New timers start only with `--schedule`. New rules with a time of day start without it.
 - A pack that you use as a folder (`--workflow-source`) is not updated for you. Update the folder yourself, and compare `compatibility.archon` in its `archon-plugin.json` with `archon version`.
 
 A paused run keeps the pack version it started with.

@@ -6,6 +6,7 @@
  * project's waits, or cannot be reached, never makes a healthy wait look stuck.
  */
 import { createLogger } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { ObservedItemWait, SourceObservation } from '@archon/workflows/webhook-source-plugin';
 import { bindingsWaking } from './binding-reads';
 import type { LoadedSource } from './event-set';
@@ -100,6 +101,9 @@ export function createWaitReasons(
           // The pass's receipts must still reach the caller, which starts their work. The next
           // read of the wait compares and writes again.
           log.error({ err: error as Error, waitId: id }, 'source_observe_wait_reason_failed');
+          tellOperator(
+            `Why the wait for '${wait.event}' on ${wait.itemKey} cannot end could not be recorded, and the next wake tries again: ${(error as Error).message}`
+          );
         }
       }
       fresh.clear();

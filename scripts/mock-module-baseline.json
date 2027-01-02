@@ -969,7 +969,6 @@
       "isPathInside",
       "isRunArtifactsEngineEntry",
       "isTelemetryDisabled",
-      "isVerboseBoot",
       "isWSL",
       "loadArchonEnv",
       "logArchonPaths",

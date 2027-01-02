@@ -28,6 +28,7 @@ import {
   runModelBindingsMetadataSchema,
   TIER_NAMES,
   type ModelAliasPreset,
+  type ModelBindingLayer,
   type WorkflowModelRef,
   type RawAliasEntry,
   type RawAliasesConfig,
@@ -236,37 +237,43 @@ function toModelAliasPreset(entry: RawAliasEntry): ModelAliasPreset {
   };
 }
 
-const TIER_LAYERS = [
+/** Each tier layer and the name a report gives it, lowest first. */
+const TIER_LAYERS = {
   /** Tier overrides from ~/.archon/config.yaml. */
-  'globalTiers',
+  globalTiers: 'install',
   /** Repository overrides from .archon/config.yaml, above global tiers. */
-  'repoTiers',
+  repoTiers: 'project',
   /** Per-user overrides from the database, above repository tiers. */
-  'userTiers',
+  userTiers: 'user',
   /** One invocation's sparse rebindings, above user tiers. */
-  'runTiers',
-] as const;
+  runTiers: 'run',
+} as const satisfies Record<string, ModelBindingLayer>;
 
-const ALIAS_LAYERS = [
+/** Each alias layer and the name a report gives it, lowest first. */
+const ALIAS_LAYERS = {
   /** Aliases from ~/.archon/config.yaml. */
-  'globalAliases',
+  globalAliases: 'install',
   /** Repository aliases from .archon/config.yaml, above global aliases. */
-  'repoAliases',
+  repoAliases: 'project',
   /** Per-user aliases from the database, above repository aliases. */
-  'userAliases',
+  userAliases: 'user',
   /** One invocation's sparse rebindings, above user aliases. */
-  'runAliases',
-] as const;
+  runAliases: 'run',
+} as const satisfies Record<string, ModelBindingLayer>;
 
 export type BuildAiProfileOptions = {
-  [Layer in (typeof TIER_LAYERS)[number]]?: RawTiersConfig;
+  [Layer in keyof typeof TIER_LAYERS]?: RawTiersConfig;
 } & {
-  [Layer in (typeof ALIAS_LAYERS)[number]]?: RawAliasesConfig;
+  [Layer in keyof typeof ALIAS_LAYERS]?: RawAliasesConfig;
 };
+
+const layerKeys = <Layers extends object>(layers: Layers): (keyof Layers)[] =>
+  Object.keys(layers) as (keyof Layers)[];
 
 /**
  * Build a ResolvedAiProfile by layering tier defaults → global tiers → repo tiers
- * → per-user tiers → run tiers → global aliases → repo aliases → per-user aliases → run aliases.
+ * → per-user tiers → run tiers → global aliases → repo aliases → per-user aliases → run aliases,
+ * recording in `setBy` the layer that bound each name last.
  * Throws if any alias name collides with a reserved tier name, or if an alias
  * entry has an empty provider or model string, or if an alias key lacks the `@` prefix.
  */
@@ -275,17 +282,27 @@ export function buildAiProfile(
   options: BuildAiProfileOptions = {}
 ): ResolvedAiProfile {
   const aliases = defaultTierAliases(defaultProvider);
-  applyTierLayers(
-    aliases,
-    TIER_LAYERS.map(key => options[key])
+  const setBy: Record<string, ModelBindingLayer> = Object.fromEntries(
+    Object.keys(aliases).map(tier => [tier, 'built-in'])
   );
-  applyAliasLayers(
-    aliases,
-    ALIAS_LAYERS.map(key => options[key])
-  );
+  const bind = (
+    layer: ModelBindingLayer,
+    bindings: RawTiersConfig | RawAliasesConfig | undefined,
+    assertName: (name: string) => void
+  ): void => {
+    for (const [name, entry] of Object.entries(bindings ?? {})) {
+      assertName(name);
+      assertValidEntry(name, entry);
+      aliases[name] = toModelAliasPreset(entry);
+      setBy[name] = layer;
+    }
+  };
+  for (const key of layerKeys(TIER_LAYERS))
+    bind(TIER_LAYERS[key], options[key], assertValidTierName);
+  for (const key of layerKeys(ALIAS_LAYERS)) bind(ALIAS_LAYERS[key], options[key], assertAliasName);
 
   // Profiles are persisted in JSON run metadata, where `undefined` is invalid.
-  return { ...(defaultProvider !== undefined ? { defaultProvider } : {}), aliases };
+  return { ...(defaultProvider !== undefined ? { defaultProvider } : {}), aliases, setBy };
 }
 
 function defaultTierAliases(defaultProvider: string | undefined): Record<string, ModelAliasPreset> {
@@ -305,34 +322,6 @@ function defaultTierAliases(defaultProvider: string | undefined): Record<string,
   }
 
   return aliases;
-}
-
-function applyTierLayers(
-  aliases: Record<string, ModelAliasPreset>,
-  layers: readonly (RawTiersConfig | undefined)[]
-): void {
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const [name, entry] of Object.entries(layer)) {
-      assertValidTierName(name);
-      assertValidEntry(name, entry);
-      aliases[name] = toModelAliasPreset(entry);
-    }
-  }
-}
-
-function applyAliasLayers(
-  aliases: Record<string, ModelAliasPreset>,
-  layers: readonly (RawAliasesConfig | undefined)[]
-): void {
-  for (const layer of layers) {
-    if (!layer) continue;
-    for (const [name, entry] of Object.entries(layer)) {
-      assertAliasName(name);
-      assertValidEntry(name, entry);
-      aliases[name] = toModelAliasPreset(entry);
-    }
-  }
 }
 
 function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): ModelAliasPreset {
@@ -469,6 +458,12 @@ export function applyResolvedRunModelOverrides(
     ...profile,
     ...unusableExcept(profile.unusableUserBindings, bound),
     aliases: { ...profile.aliases, ...bound },
+    ...(profile.setBy && {
+      setBy: {
+        ...profile.setBy,
+        ...Object.fromEntries(Object.keys(bound).map(name => [name, 'run' as const])),
+      },
+    }),
   };
 }
 

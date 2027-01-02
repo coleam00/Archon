@@ -118,12 +118,13 @@ const supersedeRunCommand = (run: RunRecord): string =>
   );
 
 /**
- * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs
- * (`takenOverInputs` in core), not the message. A chat or MCP caller reads it in a refusal, so it
- * names operations and labels their CLI forms.
+ * What `supersedeCommand` leaves to the reader: a superseding start takes over the inputs, and the
+ * files sent with the message only with the input that message filled (`takenOver` in core). So a
+ * message given again would lose them. A chat or MCP caller reads it in a refusal, so it names
+ * operations and labels their CLI forms.
  */
 const supersedeLeavesMessage = (runId: string): string =>
-  `the new run takes over the inputs of run ${runId}, but not its message: if it had one, read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
+  `the new run takes over the inputs of run ${runId}; if its message filled one (an input with \`from: message\`), give no message, and the new run has that input and the files sent with it; if not, its message is not taken over: if it came with files, send it with them again in the chat, else read it with runGet (on the CLI: \`${command(`get ${runId} --json`)}\`) and give it again as message (on the CLI: --message <text>)`;
 
 /** `START_AGAIN_WITH.superseding_run` for `run`, with the operation and its CLI form. */
 export const supersedingStart = (run: RunRecord): string =>
@@ -308,18 +309,25 @@ export interface FailedRunWayOn {
 export const FAILURE_CLOSED_TEXT =
   'nothing is left to do for this failure: later work took its place, someone closed it, or its item is done';
 
-/** What does the work of failed run `runId` again, or waits to. */
-function repairLine(runId: string, repair: RunRepair): string {
+/** What does the work of failed run `runId` again, or waits to, and the command that shows it. */
+export function describeRepair(
+  runId: string,
+  repair: RunRepair
+): { says: string; inspect: string } {
   switch (repair.by) {
     case 'run':
-      return `run ${repair.runId} is already doing its work again: ${command(`get ${repair.runId}`)}`;
+      return {
+        says: `run ${repair.runId} is already doing its work again`,
+        inspect: command(`get ${repair.runId}`),
+      };
     case 'start': {
       const { standing, inspect } = describeOpenStart(repair.start);
-      return `a superseding start will do its work again, and is ${standing}: ${inspect}`;
+      return { says: `a superseding start will do its work again, and is ${standing}`, inspect };
     }
     case 'restart': {
       const { standing, inspect } = describeOpenStart(repair.restart);
-      return `${repair.of === runId ? 'its restart' : 'a later restart'} does its work again, and is ${standing}: ${inspect}`;
+      const restart = repair.of === runId ? 'its restart' : 'a later restart';
+      return { says: `${restart} does its work again, and is ${standing}`, inspect };
     }
   }
 }
@@ -357,8 +365,10 @@ export function failedRunWayOnLines(
       return unknownOutcomeAdvice(runId, resume);
     case 'sub_run':
       return [...why, ...subRunLines(runId, resume, on.parentRunId)];
-    case 'repaired':
-      return page ? why : [...why, repairLine(runId, on.repair)];
+    case 'repaired': {
+      const { says, inspect } = describeRepair(runId, on.repair);
+      return page ? why : [...why, `${says}: ${inspect}`];
+    }
     case 'closed':
       return [...why, FAILURE_CLOSED_TEXT];
     case 'carried_on':

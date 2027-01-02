@@ -107,6 +107,7 @@
     "./skipped-fire-notice": "./src/skipped-fire-notice.ts",
     "./start-limit": "./src/start-limit.ts",
     "./pack-graph": "./src/pack-graph.ts",
+    "./stage-roles": "./src/stage-roles.ts",
     "./pack-graph-nodes": "./src/pack-graph-nodes.ts",
     "./pack-graph-words": "./src/pack-graph-words.ts",
     "./display-declarations": "./src/display-declarations.ts",

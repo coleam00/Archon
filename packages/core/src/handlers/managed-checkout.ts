@@ -2,6 +2,7 @@
  * The checkout Archon makes for a project it clones: cloned beside the project's `source/`,
  * moved there under the registration lock, and removed when it could not be placed.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { randomUUID } from 'node:crypto';
 import { rename, rm, rmdir } from 'fs/promises';
 import { basename, dirname, join } from 'path';
@@ -263,6 +264,9 @@ async function restoreManagedCheckout(
   await rm(clonePath, { recursive: true, force: true }).catch((err: unknown) => {
     // The project is ready; only this caller's spare clone is left.
     getLog().warn({ err, path: clonePath }, 'registration.spare_clone_left');
+    tellOperator(
+      `A clone that is not needed could not be removed. Delete ${clonePath}: ${(err as Error).message}`
+    );
   });
   const remoteUrl = current.repository_url ?? source.url;
   await assertSavedCheckoutRemote(
@@ -287,6 +291,9 @@ async function withTemporaryTrust(path: string, work: () => Promise<void>): Prom
       // An entry left behind names a path nothing uses again, so it must not fail the clone.
       await removeSafeDirectory(toRepoPath(path)).catch((err: unknown) => {
         getLog().warn({ err, path }, 'registration.temporary_trust_left');
+        tellOperator(
+          `Git still trusts ${path}, because the entry in its global config could not be removed: ${(err as Error).message}`
+        );
       });
     }
   }
