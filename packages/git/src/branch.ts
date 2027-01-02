@@ -56,6 +56,32 @@ export async function getDefaultBranch(
 }
 
 /**
+ * The remote's default branch as last learned here: git's own `refs/remotes/<remote>/HEAD`,
+ * which a clone writes and a fetch does not update. Undefined when git stored none. For a reader
+ * that must not ask the remote; `getDefaultBranch` is the answer a start uses.
+ */
+export async function cachedDefaultBranch(
+  repoPath: RepoPath,
+  remote: string
+): Promise<BranchName | undefined> {
+  const prefix = `refs/remotes/${remote}/`;
+  try {
+    const { stdout } = await execFileAsync('git', [
+      '-C',
+      repoPath,
+      'symbolic-ref',
+      '--quiet',
+      `${prefix}HEAD`,
+    ]);
+    const ref = stdout.trim();
+    return ref.startsWith(prefix) ? toBranchName(ref.slice(prefix.length)) : undefined;
+  } catch (error) {
+    if (exitedUnclassified(error, [1])) return undefined;
+    throw error;
+  }
+}
+
+/**
  * Count commits that would become unreachable if a local branch, its worktree and its
  * counterpart on `remote` were deleted. The worktree's own `HEAD` counts because a detached
  * one can hold commits the branch does not. Null means there is no worktree, or no remote.

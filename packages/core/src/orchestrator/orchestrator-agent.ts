@@ -31,7 +31,6 @@ import {
   withTurnGithubAccess,
 } from '../github-auth/turn-github-access';
 import { ensureArchonWorkspacesPath } from '@archon/paths';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
@@ -198,12 +197,17 @@ export async function handleMessage(
 
     const discovery = await discoverAllWorkflows(conversation);
     const {
-      workflows: workflowsWithSource,
       errors: workflowErrors,
+      notStartable,
+      problem,
       config: discoveredConfig,
       codebase: discoveredCodebase,
     } = discovery;
-    const workflows: readonly ResolvedWorkflow[] = workflowsWithSource.map(ws => ws.workflow);
+    const workflows = {
+      workflows: discovery.workflows.map(ws => ws.workflow),
+      notStartable,
+      problem,
+    };
     if (workflowErrors.length > 0) {
       getLog().warn(
         { errorCount: workflowErrors.length, errors: workflowErrors },

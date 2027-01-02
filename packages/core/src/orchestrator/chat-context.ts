@@ -7,18 +7,13 @@ import { getArchonWorkspacesPath } from '@archon/paths';
 import { getDefaultRemote, syncWorkspace, toBranchName, toRepoPath } from '@archon/git';
 import type { WorkspaceSyncResult } from '@archon/git';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import {
-  liveSourceRoots,
-  workflowSourceConfigFrom,
-  type LiveWorkflowSourceRoots,
-} from '@archon/workflows/workflow-source';
-import type { WorkflowWithSource, WorkflowLoadError } from '@archon/workflows/schemas/workflow';
-import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
+import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import { loadConfig, loadRepoConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import * as messageDb from '../db/messages';
 import { normalizeMetadata } from '../db/workflow-run-normalization';
 import * as workflowDb from '../db/workflows';
+import { readProjectWorkflows, type ProjectWorkflows } from '../workflows/project-workflows';
 import { readRunNeeds, type RunNeedsSource } from '@archon/workflows/run-needs';
 import { formatPausedGateSection, formatWorkflowContextSection } from './prompt-builder';
 import type { WorkflowResultContext } from './prompt-builder';
@@ -60,9 +55,9 @@ export async function inheritThreadContext(
   }
 }
 
-interface DiscoverResult {
-  workflows: WorkflowWithSource[];
-  errors: readonly WorkflowLoadError[];
+interface DiscoverResult extends Pick<ProjectWorkflows, 'workflows' | 'errors' | 'notStartable'> {
+  /** Why the project's workflows could not be read, for the assistant to tell. */
+  problem?: string;
   syncResult?: WorkspaceSyncResult;
   syncError?: string;
   config?: MergedConfig;
@@ -71,74 +66,72 @@ interface DiscoverResult {
   remote?: string;
 }
 
-/** Discover global + repo-specific workflows, merge by name (repo overrides global) */
+/**
+ * The workflows a start from this conversation can run: what a start of its project reads
+ * (`readProjectWorkflows`), or without a project those of the install.
+ */
 export async function discoverAllWorkflows(conversation: Conversation): Promise<DiscoverResult> {
-  let workflows: WorkflowWithSource[] = [];
-  const allErrors: WorkflowLoadError[] = [];
-  let syncResult: WorkspaceSyncResult | undefined;
-  let syncError: string | undefined;
-  let config: MergedConfig | undefined;
-  let codebase: Codebase | null | undefined;
-  let remote: string | undefined;
+  if (!conversation.codebase_id) return await installWorkflows();
+  let codebase: Codebase | null;
+  try {
+    codebase = await codebaseDb.getCodebase(conversation.codebase_id);
+  } catch (error) {
+    return unlistedProject(error as Error);
+  }
+  if (!codebase) return { ...(await installWorkflows()), codebase };
 
+  const sync = await syncCodebaseBeforeDiscovery(codebase);
+  const viewed = conversation.cwd ?? codebase.default_cwd;
+  // Outside the discovery catch: a config that fails to load fails the turn,
+  // as it does for a run start, instead of listing no repository workflows.
+  const config = await loadConfig(viewed);
+  const turn = { ...sync, config, codebase };
+  try {
+    const { workflows, errors, notStartable, definitions } = await readProjectWorkflows(
+      codebase,
+      loadConfig,
+      viewed
+    );
+    return { ...turn, workflows, errors, notStartable, problem: definitions?.problem };
+  } catch (error) {
+    return { ...turn, ...unlistedProject(error as Error) };
+  }
+}
+
+/** Bundled, home and installed workflows, for a conversation without a project. */
+async function installWorkflows(): Promise<DiscoverResult> {
   try {
     // Home-scoped workflows at ~/.archon/workflows/ are discovered automatically
     // by discoverWorkflowsWithConfig — no option needed.
-    const result = await discoverWorkflowsWithConfig(getArchonWorkspacesPath(), loadConfig);
-    workflows = [...result.workflows];
-    allErrors.push(...result.errors);
+    const { workflows, errors } = await discoverWorkflowsWithConfig(
+      getArchonWorkspacesPath(),
+      loadConfig
+    );
+    return { workflows, errors, notStartable: [] };
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, errorType: err.constructor.name }, 'global_workflow_discovery_failed');
     tellOperator(
       `The install's workflows could not be listed, so chat cannot start them: ${err.message}`
     );
+    return { workflows: [], errors: [], notStartable: [], problem: err.message };
   }
+}
 
-  if (conversation.codebase_id) {
-    try {
-      codebase = await codebaseDb.getCodebase(conversation.codebase_id);
-    } catch (error) {
-      getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
-      tellOperator(
-        `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
-      );
-    }
-  }
-  if (codebase) {
-    ({ syncResult, syncError, remote } = await syncCodebaseBeforeDiscovery(codebase));
-    const workflowCwd = conversation.cwd ?? codebase.default_cwd;
-    // Outside the discovery catch: a config that fails to load fails the turn,
-    // as it does for a run start, instead of listing no repository workflows.
-    const loadedConfig = await loadConfig(workflowCwd);
-    config = loadedConfig;
-    const sourceRoots = await repositorySourceRoots(workflowCwd, loadedConfig);
-    if (sourceRoots !== undefined) {
-      try {
-        const repoResult = await discoverWorkflowsWithConfig(workflowCwd, loadConfig, sourceRoots);
-        const workflowMap = new Map(workflows.map(w => [w.workflow.name, w]));
-        for (const rw of repoResult.workflows) {
-          workflowMap.set(rw.workflow.name, rw);
-        }
-        workflows = Array.from(workflowMap.values());
-        allErrors.push(...repoResult.errors);
-      } catch (error) {
-        getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
-        tellOperator(
-          `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
-        );
-      }
-    }
-  }
-
-  return { workflows, errors: allErrors, syncResult, syncError, config, codebase, remote };
+/** A project whose workflows could not be listed: none is offered, and the assistant is told why. */
+function unlistedProject(err: Error): DiscoverResult {
+  getLog().warn({ err }, 'repo_workflow_discovery_failed');
+  tellOperator(
+    `The project's workflows could not be listed, so chat cannot start them: ${err.message}`
+  );
+  return { workflows: [], errors: [], notStartable: [], problem: err.message };
 }
 
 /**
- * The workflow `name` as project `codebaseId` has it now, for the notices of a start: the turn's
- * own list is of the conversation's current project, which a start may leave. Undefined when
- * there is none or it cannot be read; the start then goes on without notices and gives its own
- * refusal.
+ * The workflow `name` as a start of project `codebaseId` reads it, for the notices of a start:
+ * the turn's own list is of the conversation's current project, which a start may leave.
+ * Undefined when there is none or it cannot be read; the start then goes on without notices and
+ * gives its own refusal.
  */
 export async function projectWorkflow(
   codebaseId: string,
@@ -147,38 +140,12 @@ export async function projectWorkflow(
   try {
     const codebase = await codebaseDb.getCodebase(codebaseId);
     if (codebase === null) return undefined;
-    const { workflows } = await discoverWorkflowsWithConfig(codebase.default_cwd, loadConfig);
+    const { workflows } = await readProjectWorkflows(codebase, loadConfig);
     return workflows.find(({ workflow }) => workflow.name === name);
   } catch (error) {
     getLog().warn({ err: error as Error, codebaseId }, 'start_notice_discovery_failed');
     return undefined;
   }
-}
-
-/**
- * Where the repository's workflows are read: the authoring repo, rather than a copy of its
- * `.archon` in this worktree, under that repo's own source settings, as a started run reads
- * them. `config` is `cwd`'s, which governs everything else. Undefined, with a warning, when
- * the authoring repo cannot be told. Its config failing to load is thrown: it fails the turn,
- * as `cwd`'s does.
- */
-async function repositorySourceRoots(
-  cwd: string,
-  config: MergedConfig
-): Promise<LiveWorkflowSourceRoots | undefined> {
-  let sourceRoot: string | undefined;
-  try {
-    sourceRoot = await resolveWorkflowSourceRoot(cwd);
-  } catch (error) {
-    getLog().warn({ err: error as Error }, 'repo_workflow_discovery_failed');
-    tellOperator(
-      `The project's workflows could not be listed, so chat cannot start them: ${(error as Error).message}`
-    );
-    return undefined;
-  }
-  return sourceRoot === undefined
-    ? liveSourceRoots(cwd, workflowSourceConfigFrom(config))
-    : liveSourceRoots(sourceRoot, workflowSourceConfigFrom(await loadConfig(sourceRoot)));
 }
 
 async function syncCodebaseBeforeDiscovery(

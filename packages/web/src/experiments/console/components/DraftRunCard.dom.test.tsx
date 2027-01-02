@@ -39,6 +39,7 @@ async function startOver(read: () => Response): Promise<HTMLElement> {
   set(K.workflows(CWD), {
     workflows: [toWorkflow({ workflow: { name: 'build' }, source: 'project' })],
     recommended: [],
+    notStartable: [],
   });
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL): Promise<Response> =>
@@ -90,4 +91,32 @@ test('a start that ended without a run says how', async () => {
   );
   expect(root.textContent).toContain(error);
   expect(root.querySelector('a')).toBeNull();
+});
+
+test('a workflow only on the branch is named with why, beside the base branch and its last fetch', async () => {
+  const why = 'Served reason.';
+  set(K.workflows(CWD), {
+    workflows: [toWorkflow({ workflow: { name: 'build' }, source: 'project' })],
+    recommended: [],
+    notStartable: [{ name: 'mine', reason: 'branch_only', message: why }],
+    definitions: {
+      checkout: CWD,
+      base: 'origin/served-base',
+      remote: 'origin',
+      commit: 'c0ffee',
+      uncommitted: [],
+      fetchedAt: '2026-01-02T03:04:05.000Z',
+    },
+  });
+  const mounted = await mount(
+    <MemoryRouter>
+      <DraftRunCard projectId="p1" projectCwd={CWD} />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const root = mounted.container;
+  await act(async () => root.querySelector('button')?.click());
+  expect(root.textContent).toContain(`mine: ${why}`);
+  expect(root.textContent).toContain('origin/served-base');
+  expect(root.querySelector('time')?.dateTime).toBe('2026-01-02T03:04:05.000Z');
 });

@@ -595,9 +595,8 @@ async function resolveStart(
  * inputs by their typed reasons, anything else as `refused` with its cause. A start from a
  * workflow source (`discoveryCwd`) misses the workflow in that source, which the problem
  * names, so it is not sent to the project's workflow list. A project's start reads its
- * definitions from the base branch with the checkout's uncommitted files on top, which the
- * workflow list does not, so the refusal says so: a workflow committed only on the checkout's
- * branch is listed there and still not started.
+ * definitions from the base branch with the checkout's uncommitted files on top, so the refusal
+ * says so, and sends the reader to that list, which names the workflows a start does not see.
  */
 function refusalOfStart(
   workflow: string,
@@ -610,7 +609,7 @@ function refusalOfStart(
       code: 'unknown_workflow',
       message:
         discoveryCwd === undefined
-          ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. A start reads workflows from the project's base branch as fetched, with the checkout's uncommitted files on top, so a workflow committed only on another branch is not seen: land it on the base branch, or leave it uncommitted while you try it. The project's workflow list (on the CLI: \`archon workflow list\`) reads the checkout as it is.`
+          ? `Project ${projectName} cannot start it: ${refusal.problem ?? reason}. A start reads workflows from the project's base branch as fetched, with the checkout's uncommitted files on top, so a workflow committed only on another branch is not seen: land it on the base branch, or leave it uncommitted while you try it. The project's workflow list (on the CLI: \`archon workflow list\`) shows what a start can run, with the base branch as last fetched, and names what it cannot.`
           : `The workflow source cannot start it: ${refusal.problem ?? reason}`,
       ...recorded,
     };

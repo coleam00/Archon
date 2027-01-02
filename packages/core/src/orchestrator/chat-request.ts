@@ -6,7 +6,6 @@ import {
   isRegisteredProvider,
   providerRegistry,
 } from '@archon/providers';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   buildBaseAiProfile,
   UserAiPrefsError,
@@ -37,7 +36,7 @@ import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
 import { generateTitle } from '../services/title-credential';
-import { buildOrchestratorSystemAppend } from './prompt-builder';
+import { buildOrchestratorSystemAppend, type PromptWorkflows } from './prompt-builder';
 import { getLog } from './agent-log';
 import { chatWriters } from './chat-writers';
 import { agentArchonHomeEnv } from '@archon/paths/archon-paths';
@@ -355,7 +354,7 @@ interface ChatTurnRequestInput {
   /** The message sender; undefined when the message names no user. */
   senderUserId: string | undefined;
   codebases: readonly Codebase[];
-  workflows: readonly ResolvedWorkflow[];
+  workflows: PromptWorkflows;
   config: MergedConfig;
   cwd: string;
   /**

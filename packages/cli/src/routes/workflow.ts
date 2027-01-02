@@ -2,12 +2,14 @@
  * Routes for `archon workflow <subcommand>`: one function per subcommand, each
  * mapping parsed argv onto the workflow command module.
  */
+import type { Codebase } from '@archon/core/schemas/codebase';
 import { wholeNumber } from '../utils/command-flags';
 import type { CliCommandHost } from '../utils/command-host';
 import { type CliRouteContext, fail } from './context';
 import { operatorCliOperations, runOperation } from './operator-operations';
 import { loadRoute, usesDatabaseStore } from './route-loader';
 import type { CliExit, CommandExit, PlainExit } from '../utils/exit-codes';
+import { writeStderr } from '../utils/stdout';
 import { WrongUse } from '../utils/wrong-use';
 
 export type WorkflowCommands = typeof import('../commands/workflow');
@@ -64,13 +66,35 @@ export async function prepareWorkflowRoute(ctx: CliRouteContext): Promise<Workfl
   return { ...route, host: await createCliCommandHost() };
 }
 
+/**
+ * The registered project `cwd` is in, whose list is what a start can run. Undefined outside one,
+ * and, said on stderr, when the registrations cannot be read: the checkout is then listed as it is.
+ */
+async function projectToList(cwd: string): Promise<Codebase | undefined> {
+  try {
+    const { createCliCommandHost } = await import('../utils/command-host');
+    const { registeredProjectForPath } = await import(
+      '@archon/core/services/codebase-checkout-resolver'
+    );
+    const { records } = await createCliCommandHost();
+    return (await registeredProjectForPath(cwd, records.codebases)) ?? undefined;
+  } catch (error) {
+    await writeStderr(
+      `The registered projects could not be read, so this lists the workflows in ${cwd} as they are, not what a start can run: ${(error as Error).message}\n`
+    );
+    return undefined;
+  }
+}
+
 export async function runWorkflowList(ctx: CliRouteContext): Promise<PlainExit> {
   const { positionals, values, json, effectiveCwd } = ctx;
   const list = await loadRoute(() => import('../commands/workflow-list'));
+  const project = await projectToList(effectiveCwd);
   await list.workflowListCommand(effectiveCwd, {
     json,
     name: positionals[2],
     full: values.full as boolean | undefined,
+    project,
   });
   return 0;
 }

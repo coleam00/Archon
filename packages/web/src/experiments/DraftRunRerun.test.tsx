@@ -151,6 +151,7 @@ function offer(
       toWorkflow({ workflow, source: 'project', includeOnly })
     ),
     recommended: [],
+    notStartable: [],
   });
 }
 
@@ -389,6 +390,7 @@ test('after the workflows fail to load, Retry loads them and the re-run starts w
     Response.json({
       workflows: [{ workflow: { name: 'build', inputs: { issue: {} } }, source: 'project' }],
       recommended: [],
+      notStartable: [],
     });
   await click(retry());
   await act(async () => {});

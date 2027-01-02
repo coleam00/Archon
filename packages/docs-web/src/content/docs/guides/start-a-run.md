@@ -40,6 +40,8 @@ archon workflow list                 # run this in the project's folder
 archon workflow list review --full   # one workflow's full description
 ```
 
+The list shows what a start can run, with the base branch as last fetched, and says when that was. It names apart what a start cannot run, such as a workflow committed only on your branch.
+
 The name must match exactly, upper and lower case included. `--project` takes an id, a name or a key. It decides where the run works, not the folder you are in.
 
 `--message` is the free text the workflow reads as `$ARGUMENTS`. A workflow can also declare named inputs:
