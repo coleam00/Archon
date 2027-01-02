@@ -715,6 +715,28 @@ export function registerRuntimeBoundariesTests() {
       expect(resumedSessions()).toEqual(['caller <- new', 'ask <- session-1']);
     });
 
+    it('a nested include starts fresh, and its outer block continues from it', async () => {
+      const inner = buildWf('nest-inner', [{ id: 'x', prompt: 'x' }]);
+      const outer = buildWf('nest-outer', [
+        { id: 'a', prompt: 'a' },
+        { id: 'in', include: 'nest-inner', depends_on: ['a'] },
+        { id: 'b', prompt: 'b', depends_on: ['in'] },
+      ]);
+      const parent = buildWf('nest-caller', [
+        { id: 'caller', prompt: 'caller' },
+        { id: 'out', include: 'nest-outer', depends_on: ['caller'] },
+      ]);
+
+      await runExpanded([inner, outer, parent], 'nest-caller');
+
+      expect(resumedSessions()).toEqual([
+        'caller <- new',
+        'a <- new',
+        'x <- new',
+        'b <- session-3',
+      ]);
+    });
+
     it('a block included in a loop body starts fresh each round; a loop inside a block continues', async () => {
       const steps = [
         { id: 'a', prompt: 'a' },
