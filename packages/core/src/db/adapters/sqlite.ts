@@ -714,8 +714,7 @@ export class SqliteAdapter implements IDatabase {
       );
       -- An item's own priority and its place in the list; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_item_priorities (
-        item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id),
-        place INTEGER
+        item_id TEXT PRIMARY KEY REFERENCES remote_agent_items(id), place INTEGER
       );
       -- An item tracker destination's activation and pass holder; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_item_tracker_destinations (

@@ -21,3 +21,11 @@ export interface ItemPriorityTarget {
   projectKey: string;
   key: string;
 }
+
+/**
+ * An item and where it goes in the list. With `before`, in front of that item, moved there when it
+ * has a place; without it, at the end, or where it stands when it has a place.
+ */
+export interface ItemPriorityPlacement extends ItemPriorityTarget {
+  before?: ItemPriorityTarget;
+}

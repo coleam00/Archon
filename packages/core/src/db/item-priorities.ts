@@ -11,7 +11,11 @@
  * what is ahead agree. `queue_position` on the requests is never rewritten, so an older binary
  * sharing the database still admits in its own order.
  */
-import type { ItemPriority, ItemPriorityTarget } from '@archon/workflows/schemas/item-priority';
+import type {
+  ItemPriority,
+  ItemPriorityPlacement,
+  ItemPriorityTarget,
+} from '@archon/workflows/schemas/item-priority';
 import { queueRankNumber } from '@archon/workflows/schemas/resource-slot';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import { ItemPriorityRefusedError } from '@archon/workflows/store';
@@ -287,9 +291,7 @@ async function placeItemBefore(
  * A work order is given priority before its members have runs, so the item is written on first use.
  * A refusal is thrown, so that it rolls that write back too.
  */
-export async function setItemPriority(
-  input: ItemPriorityTarget & { before?: ItemPriorityTarget }
-): Promise<ItemPriority> {
+export async function setItemPriority(input: ItemPriorityPlacement): Promise<ItemPriority> {
   return getDatabase().withTransaction(async query => {
     const itemId = await ensureItemInProject(query, input.projectKey, input.key);
     if (input.before === undefined) await giveItemPriority(query, itemId);
