@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { WorkflowNodeType } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { parsePackBindings } from './pack-bindings';
 import { expandWorkflowIncludes } from './include-expander';
 import { mapOf, wf } from './include-expander.fixtures';
 import {
@@ -1053,5 +1054,96 @@ describe('selfStartRefusal', () => {
       selfStartRefusal('land', 'land', { kind: 'run_ended', outcome: 'moved', linked: true })
     ).toBeUndefined();
     expect(selfStartRefusal('land', 'plan', { kind: 'run_failed' })).toBeUndefined();
+  });
+});
+
+describe('limit_used_up bindings', () => {
+  test('buildPackGraph shows limit_used_up arrow and parsePackBindings rejects cyclic limit_used_up', () => {
+    const valid = parsePackBindings(
+      {
+        'build-after-review': {
+          workflow: 'build',
+          resource: 'build',
+          overlap: 'queue',
+          limit: { starts: 2, reset_on: 'plan' },
+          run_ended: { workflow: 'review', outcome: 'return' },
+        },
+        'escalate-on-limit': {
+          workflow: 'escalate',
+          resource: 'escalate',
+          overlap: 'queue',
+          limit_used_up: { limit: 'build-after-review' },
+        },
+      },
+      msg => {
+        throw new Error(msg);
+      }
+    );
+    const graph = buildPackGraph({
+      packKey: 'kit',
+      stages: [
+        {
+          name: 'build',
+          returns: undefined,
+          result: undefined,
+          nodes: [],
+          pack: { key: 'kit' },
+          observes: undefined,
+          display: undefined,
+        },
+        {
+          name: 'review',
+          returns: undefined,
+          result: undefined,
+          nodes: [],
+          pack: { key: 'kit' },
+          observes: undefined,
+          display: undefined,
+        },
+        {
+          name: 'escalate',
+          returns: undefined,
+          result: undefined,
+          nodes: [],
+          pack: { key: 'kit' },
+          observes: undefined,
+          display: undefined,
+        },
+      ],
+      declared: valid,
+      installed: [],
+      workflows: [],
+      discoveryErrors: [],
+    });
+    expect(graph.arrows).toContainEqual(
+      expect.objectContaining({
+        from: { stage: 'build', limit: 'build-after-review' },
+        to: 'escalate',
+        active: false,
+      })
+    );
+
+    expect(() =>
+      parsePackBindings(
+        {
+          'build-after-review': {
+            workflow: 'build',
+            resource: 'build',
+            overlap: 'queue',
+            limit: { starts: 2, reset_on: 'plan' },
+            run_ended: { workflow: 'review', outcome: 'return' },
+          },
+          'loop-on-limit': {
+            workflow: 'review',
+            resource: 'review',
+            overlap: 'queue',
+            limit_used_up: { limit: 'build-after-review' },
+          },
+        },
+        msg => {
+          throw new Error(msg);
+        }
+      )
+    ).toThrow(/restart without end/);
   });
 });

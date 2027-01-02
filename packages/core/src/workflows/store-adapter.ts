@@ -2,6 +2,7 @@ import { tellOperator } from '@archon/paths/operator-warning';
 import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
+import { createLimitUsedUpStarts } from './limit-used-up';
 import { createRunEndRelease } from '../services/cleanup/run-end-release';
 /**
  * WorkflowStore adapter — bridges @archon/core DB modules to the
@@ -397,6 +398,30 @@ const subscribeAttention: AttentionSignal = createAttentionSequenceWatcher(
 );
 
 export function createWorkflowStore(): IWorkflowStore {
+  let storeRef: IWorkflowStore;
+  const limitUsedUpStarts = createLimitUsedUpStarts({
+    ...onBindingDeps(itemsDb.getItem),
+    endedCheckout: createEndedCheckout(codebaseDb),
+    readItemAnswers: id => readItemAnswers(storeRef, id),
+    getStartReceipt: resourceStarts.getStartReceipt,
+    getWorkflowRun: workflowDb.getWorkflowRun,
+    listWorkflowEvents: workflowEventDb.listWorkflowEvents,
+    getItemByKey: itemsDb.findItem,
+    runInputsOf: async runId => {
+      const run = await workflowDb.getWorkflowRun(runId);
+      if (!run) return { inputs: {}, problem: `run '${runId}' no longer exists` };
+      return recordedRunInputs(run, {
+        endedWorkflow: ended =>
+          workflowOfRun(
+            {
+              deps: { loadConfig: loadMergedConfig, providers: providerRegistry },
+              records: { codebases: codebaseDb },
+            },
+            ended
+          ),
+      });
+    },
+  });
   // A wake binding's carried inputs are checked against the waiting run's own definitions.
   const wakes = createWakeMapping({ loadConfig: loadMergedConfig });
   // The close that settles a set writes the starts its asks-settled bindings cause.
@@ -418,7 +443,7 @@ export function createWorkflowStore(): IWorkflowStore {
       });
     },
   });
-  return {
+  storeRef = {
     ...createSqlStateDocumentStore(() => connection.getDatabase()),
     subscribeAttention,
     setToolCallAttention: workflowDb.setToolCallAttention,
@@ -472,7 +497,13 @@ export function createWorkflowStore(): IWorkflowStore {
     recordHostDrain: resourceStarts.recordHostDrain,
     listFailedHostDrains: resourceStarts.listFailedHostDrains,
     claimStartBindingPreparation: resourceStarts.claimStartBindingPreparation,
-    completeStartBindingPreparation: resourceStarts.completeStartBindingPreparation,
+    completeStartBindingPreparation: async input => {
+      const receipts = await limitUsedUpStarts({
+        receiptId: input.receiptId,
+        bindingId: input.bindingId,
+      });
+      return resourceStarts.completeStartBindingPreparation(input, receipts);
+    },
     failStartBindingPreparation: resourceStarts.failStartBindingPreparation,
     resetStartBindingPreparation: resourceStarts.resetStartBindingPreparation,
     replaceStartBindingIntent: input =>
@@ -637,6 +668,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowRunNodeSessions,
     upsertWorkflowRunNodeSession,
   };
+  return storeRef;
 }
 
 export interface CompletedRunWorktreeTools {

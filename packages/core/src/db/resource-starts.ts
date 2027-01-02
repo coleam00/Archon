@@ -92,7 +92,9 @@ import { recordRefusalFacts } from './refused-starts';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { readableLaunch, unreadableQueued } from './unreadable-queue';
 import { heldIntent } from './install-hold';
-import { storableIntent } from './start-receipt-writes';
+import type { StoppedLimit } from '@archon/workflows/schemas/run-metadata';
+import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
+import { insertStartReceipt, storableIntent } from './start-receipt-writes';
 import { parseStoredJson, storedWorkflowName } from './stored-intent';
 import { disposition, readStoredIntent, type RequestRow } from './start-receipt-reads';
 export {
@@ -604,7 +606,8 @@ export async function claimStartBindingPreparation(input: {
 }
 
 export async function completeStartBindingPreparation(
-  input: PreparedBindingInput & { ownerId: string }
+  input: PreparedBindingInput & { ownerId: string },
+  limitUsedUpReceipts?: readonly SourceReceiptAcceptance[]
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   const config = await loadAdmissionConfig();
   return getDatabase().withTransaction(async query => {
@@ -656,6 +659,18 @@ export async function completeStartBindingPreparation(
         ]
       );
       await recordRefusalFacts(query, input);
+      if (counted.limit !== undefined && item !== null && limitUsedUpReceipts !== undefined) {
+        const project =
+          input.launch.run.codebase_id === null
+            ? undefined
+            : { id: input.launch.run.codebase_id, key: item.key };
+        for (const acceptance of limitUsedUpReceipts) {
+          const projects = project
+            ? new Map(acceptance.bindings.map(b => [b.launch.cwd, project]))
+            : undefined;
+          await insertStartReceipt(query, acceptance, undefined, undefined, projects);
+        }
+      }
       return { status: 'refused', reason: counted.refused };
     }
     // Prepared again after a drain sent it back: its earlier request, withdrawn and detached, has

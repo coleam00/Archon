@@ -166,7 +166,7 @@ type RunInputSource = RunEndedInputSource | AsksSettledInputSource;
  */
 function onFiles(
   id: string,
-  kinded: Extract<KindedPackBinding, { kind: 'asks_settled' | 'run_ended' }>,
+  kinded: Extract<KindedPackBinding, { kind: 'asks_settled' | 'run_ended' | 'limit_used_up' }>,
   pack: DeclaredPack,
   target: Target,
   intent: Record<string, unknown>,
@@ -199,6 +199,22 @@ function onFiles(
         document: file(bindingName(target, id, value), { asksSettled }),
       };
     });
+  }
+  if (kinded.kind === 'limit_used_up') {
+    const { limit, checkout } = kinded.binding.limit_used_up;
+    const limitUsedUp = {
+      limit,
+      ...(checkout === undefined ? {} : { checkout }),
+      ...mapped,
+    };
+    return [
+      {
+        id,
+        kind: kinded.kind,
+        path: bindingPath(target, id),
+        document: file(bindingName(target, id), { limitUsedUp }),
+      },
+    ];
   }
   const { workflow, checkout, linked } = kinded.binding.run_ended;
   const workflowName = workflowNameFor(pack, id, workflow);
@@ -271,7 +287,11 @@ function generate(
     ...limitFields(id, binding, pack, target),
   };
   const kinded = kindedPackBinding(binding);
-  if (kinded.kind === 'asks_settled' || kinded.kind === 'run_ended')
+  if (
+    kinded.kind === 'asks_settled' ||
+    kinded.kind === 'run_ended' ||
+    kinded.kind === 'limit_used_up'
+  )
     return onFiles(id, kinded, pack, target, intent, fromRun);
   const path = bindingPath(target, id);
   // A timer, a clock and a fire-only binding are the same `trigger fire --binding` file; only

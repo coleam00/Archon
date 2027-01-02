@@ -91,7 +91,8 @@ function packCapacity(installed: readonly InstalledArrow[]): PackGraph['capacity
  * draws none; `trigger check` lists it.
  */
 function arrowOf(
-  file: OnBinding
+  file: OnBinding,
+  all: readonly OnBinding[]
 ): (Pick<InstalledArrow, 'from' | 'linked'> & { readsRole: boolean }) | undefined {
   switch (file.kind) {
     case 'runEnded': {
@@ -108,6 +109,15 @@ function arrowOf(
         from: { stage: workflowName, settled, ...(option === undefined ? {} : { option }) },
         linked: null,
         readsRole: false,
+      };
+    }
+    case 'limitUsedUp': {
+      const limit = file.trigger.limit;
+      const limited = all.find(other => other.binding.limit?.name === limit);
+      return {
+        from: { stage: limited?.binding.launch.workflowName ?? limit, limit },
+        linked: null,
+        readsRole: true,
       };
     }
     case 'runFailed':
@@ -137,7 +147,7 @@ async function installedArrows(
     .map(({ file, reason, fix }) => ({ file, reason, fix }));
   const drawn = read.bindings.flatMap(file => {
     if (!followsPack(file, packKey)) return [];
-    const arrow = arrowOf(file);
+    const arrow = arrowOf(file, read.bindings);
     return arrow === undefined ? [] : [{ file, ...arrow }];
   });
   if (drawn.length === 0) return { arrows: [], unread };

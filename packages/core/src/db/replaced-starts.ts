@@ -313,6 +313,7 @@ function sameThing(params: unknown[], row: RefusedStartRow): string | null {
     case 'run_ended':
     case 'run_failed':
     case 'asks_settled':
+    case 'limit_used_up':
       return row.item_key === null ? null : onSameItem();
     default:
       return null;

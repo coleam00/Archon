@@ -14,6 +14,8 @@ export function startCauseText(cause: StartCause): string {
       return `after run ${cause.runId.slice(0, 8)} failed`;
     case 'asks_settled':
       return `after the asks of run ${cause.runId.slice(0, 8)} settled`;
+    case 'limit_used_up':
+      return `when limit '${cause.limit}' was used up`;
     case 'run_fired':
       return `fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
     case 'restart':

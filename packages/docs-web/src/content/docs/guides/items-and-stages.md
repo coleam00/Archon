@@ -220,6 +220,21 @@ Review can return a change to build, and build starts review again. A limit ends
 
 The fourth return on one item starts nothing, and the item stops with the reason. A completed run of `sdlc-plan` starts the count again. To allow one more round, an admin runs the `archon start retry` command with `--grant` that attention prints. A pack can also let an answer allow it: an `asks_settled` binding with `grants: build-after-review`.
 
+To start another stage when the limit is used up instead of stopping the item, add a rule with `limit_used_up` naming that binding's limit:
+
+```yaml
+  ask-after-build-limit:
+    workflow: sdlc-ask
+    resource: sdlc-ask
+    overlap: queue
+    limit_used_up: { limit: build-after-review, checkout: ended-run }
+    inputs:
+      issue: { input: issue }
+      returned: { result: "" }
+```
+
+The refused start stays recorded on the item, and `archon start retry --grant` still allows one more start. A `limit_used_up` rule cannot lead back to a rule under the same limit.
+
 ## Ask without waiting
 
 When a stage needs a decision that is not its own, it finishes, puts the question in its `asks` and ends. When every question of the run is answered or withdrawn, the `asks_settled` rules start the next stage with the answers. [Ask at the end of a stage](/guides/asks/) shows the question's shape, options with a rule each, names for questions, and what the next stage receives.

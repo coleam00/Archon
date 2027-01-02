@@ -71,6 +71,7 @@ function bindingProblem(id: string, file: OnBinding, problem: string): string {
       return `Binding '${id}'${option === undefined ? '' : ` (option '${option}')`}: ${problem}`;
     }
     case 'runFailed':
+    case 'limitUsedUp':
       return `Binding '${id}': ${problem}`;
   }
 }

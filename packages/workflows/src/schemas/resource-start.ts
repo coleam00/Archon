@@ -101,6 +101,12 @@ export const RUN_FAILED_SOURCE_ACTOR = 'archon-run-failed';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * `sourceActor.source` of a receipt a used-up start limit caused (a limit-used-up binding):
+ * `id` is the causing run's id (or empty when none) and `display` is the limit's name.
+ */
+export const LIMIT_USED_UP_SOURCE_ACTOR = 'archon-limit-used-up';
+
+/**
  * `sourceInstanceId` and `sourceActor.source` of a receipt `archon workflow restart` wrote:
  * `id` is the run it starts again. Its one binding is `RESTART_BINDING_ID`, and what the
  * start takes from that run's record rides in `startOverrides`.
@@ -118,6 +124,7 @@ const ON_SOURCE_ACTORS: Record<OnKind, string> = {
   runEnded: RUN_ENDED_SOURCE_ACTOR,
   runFailed: RUN_FAILED_SOURCE_ACTOR,
   asksSettled: ASKS_SETTLED_SOURCE_ACTOR,
+  limitUsedUp: LIMIT_USED_UP_SOURCE_ACTOR,
 };
 
 /**
@@ -138,6 +145,12 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_ended'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('run_failed'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
+  z.object({
+    kind: z.literal('limit_used_up'),
+    limit: z.string(),
+    runId: z.string().nullable(),
+    sourceInstanceId: z.string(),
+  }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
   /** `archon workflow restart` started run `runId` again from its record. */
   z.object({ kind: z.literal('restart'), runId: z.string() }),
@@ -171,6 +184,13 @@ export function startCause(receipt: {
   if (actor?.source === RUN_FAILED_SOURCE_ACTOR)
     return { kind: 'run_failed', runId: actor.id, sourceInstanceId: receipt.sourceInstanceId };
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
+  if (actor?.source === LIMIT_USED_UP_SOURCE_ACTOR)
+    return {
+      kind: 'limit_used_up',
+      limit: actor.display ?? '',
+      runId: actor.id === '' ? null : actor.id,
+      sourceInstanceId: receipt.sourceInstanceId,
+    };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
   if (actor?.source === RESTART_SOURCE_ACTOR) return { kind: 'restart', runId: actor.id };
@@ -742,12 +762,26 @@ export const asksSettledTriggerSchema = z
   });
 export type AsksSettledTrigger = z.infer<typeof asksSettledTriggerSchema>;
 
+/**
+ * `on.limitUsedUp` of a trigger file: the binding starts when a start of a rule under `limit`
+ * is refused because the limit is used up (`left === 0`), on the same item.
+ */
+export const limitUsedUpTriggerSchema = z
+  .object({
+    limit: startLimitSchema.shape.name,
+    inputs: z.record(z.string().min(1), runEndedInputSourceSchema).optional(),
+    checkout: z.literal('ended-run').optional(),
+  })
+  .strict();
+export type LimitUsedUpTrigger = z.infer<typeof limitUsedUpTriggerSchema>;
+
 /** The kinds of `on` rule, each under the key a file spells it with: the one list of them. */
 const onSchema = z
   .object({
     runEnded: runEndedTriggerSchema.optional(),
     runFailed: runFailedTriggerSchema.optional(),
     asksSettled: asksSettledTriggerSchema.optional(),
+    limitUsedUp: limitUsedUpTriggerSchema.optional(),
   })
   .strict();
 export const ON_KINDS = onSchema.keyof().options;
@@ -774,7 +808,7 @@ const triggerConfigShape = {
   ...watchedTriggerShape,
   on: onSchema
     .refine(on => ON_KINDS.filter(kind => on[kind] !== undefined).length === 1, {
-      message: 'on has exactly one of runEnded, runFailed or asksSettled',
+      message: 'on has exactly one of runEnded, runFailed, asksSettled or limitUsedUp',
     })
     .optional(),
   pack: triggerProvenanceSchema.optional(),

@@ -202,5 +202,7 @@ export function rebuildStart(
       return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
     case 'asksSettled':
       return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
+    case 'limitUsedUp':
+      return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
   }
 }

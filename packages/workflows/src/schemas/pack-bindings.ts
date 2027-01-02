@@ -125,11 +125,13 @@ const checkoutTakesDefaultIsolation = {
     checkout?: string;
     run_ended?: { checkout?: string };
     asks_settled?: { checkout?: string };
+    limit_used_up?: { checkout?: string };
     wake?: { checkout?: string };
   }): boolean =>
     (binding.checkout ??
       binding.run_ended?.checkout ??
       binding.asks_settled?.checkout ??
+      binding.limit_used_up?.checkout ??
       binding.wake?.checkout) === undefined || binding.isolation.kind === 'default',
   message: {
     message: "with checkout, isolation must be left out: the engine picks the start's lane",
@@ -246,6 +248,23 @@ export const packAsksSettledBindingSchema = z
   .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);
 
 /**
+ * Starts when a rule's start `limit` on an item is used up and its start is refused.
+ * `checkout: ended-run` starts it in the checkout the causing run left, as `run_ended` does.
+ */
+export const packLimitUsedUpBindingSchema = z
+  .object({
+    ...bindingShape,
+    limit_used_up: z
+      .object({
+        limit: startLimitSchema.shape.name,
+        checkout: runEndedTriggerSchema.shape.checkout,
+      })
+      .strict(),
+  })
+  .strict()
+  .refine(checkoutTakesDefaultIsolation.check, checkoutTakesDefaultIsolation.message);
+
+/**
  * A binding nothing starts by itself: only a fire does (`archon trigger fire`, or `archon item
  * order` with `order`), from a run or an operator. It is its own strict shape, so a key of another
  * kind, such as `schedule:` or `event:`, that is present but invalid
@@ -268,17 +287,19 @@ export type PackEventBinding = z.infer<typeof packEventBindingSchema>;
 export type PackFireBinding = z.infer<typeof packFireBindingSchema>;
 export type PackRunEndedBinding = z.infer<typeof packRunEndedBindingSchema>;
 export type PackAsksSettledBinding = z.infer<typeof packAsksSettledBindingSchema>;
+export type PackLimitUsedUpBinding = z.infer<typeof packLimitUsedUpBindingSchema>;
 export type PackBinding =
   | PackTimerBinding
   | PackClockBinding
   | PackEventBinding
   | PackRunEndedBinding
   | PackAsksSettledBinding
+  | PackLimitUsedUpBinding
   | PackFireBinding;
 
 /**
- * A binding with what starts it: a `timer`, a `clock`, an `event`, an ended run, settled asks, or
- * only a `fire`.
+ * A binding with what starts it: a `timer`, a `clock`, an `event`, an ended run, settled asks,
+ * a used-up limit, or only a `fire`.
  */
 export type KindedPackBinding =
   | { kind: 'timer'; binding: PackTimerBinding }
@@ -286,6 +307,7 @@ export type KindedPackBinding =
   | { kind: 'event'; binding: PackEventBinding }
   | { kind: 'run_ended'; binding: PackRunEndedBinding }
   | { kind: 'asks_settled'; binding: PackAsksSettledBinding }
+  | { kind: 'limit_used_up'; binding: PackLimitUsedUpBinding }
   | { kind: 'fire'; binding: PackFireBinding };
 export type PackBindingKind = KindedPackBinding['kind'];
 
@@ -326,6 +348,7 @@ export function kindedPackBinding(binding: PackBinding): KindedPackBinding {
   if ('event' in binding) return { kind: 'event', binding };
   if ('run_ended' in binding) return { kind: 'run_ended', binding };
   if ('asks_settled' in binding) return { kind: 'asks_settled', binding };
+  if ('limit_used_up' in binding) return { kind: 'limit_used_up', binding };
   return { kind: 'fire', binding };
 }
 

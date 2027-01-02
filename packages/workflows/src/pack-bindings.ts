@@ -22,6 +22,7 @@ import {
   packClockBindingSchema,
   packEventBindingSchema,
   packFireBindingSchema,
+  packLimitUsedUpBindingSchema,
   packRunEndedBindingSchema,
   packTimerBindingSchema,
   type PackBinding,
@@ -35,6 +36,7 @@ const START_SCHEMAS = [
   ['event', packEventBindingSchema],
   ['run_ended', packRunEndedBindingSchema],
   ['asks_settled', packAsksSettledBindingSchema],
+  ['limit_used_up', packLimitUsedUpBindingSchema],
 ] as const;
 
 function parseBinding(id: string, raw: unknown, fail: Fail): PackBinding {
@@ -75,8 +77,53 @@ export function parsePackBindings(
   for (const [id, binding] of Object.entries(bindings)) {
     checkInputs(id, binding, bindings, fail);
     checkGrants(id, binding, bindings, fail);
+    checkLimitUsedUp(id, binding, bindings, fail);
   }
   return bindings;
+}
+
+/** A limit_used_up binding must name a limited binding and cannot reach that limit in a cycle. */
+function checkLimitUsedUp(
+  id: string,
+  binding: PackBinding,
+  bindings: Readonly<Record<string, PackBinding>>,
+  fail: Fail
+): void {
+  if (!('limit_used_up' in binding)) return;
+  const targetId = binding.limit_used_up.limit;
+  const target = Object.hasOwn(bindings, targetId) ? bindings[targetId] : undefined;
+  if (target === undefined) {
+    fail(`binding '${id}' watches unknown binding '${targetId}'`);
+    return;
+  }
+  if (target.limit === undefined) {
+    fail(`binding '${id}' watches binding '${targetId}', which declares no limit`);
+    return;
+  }
+  if (id === targetId) {
+    fail(`binding '${id}' watches its own limit '${targetId}', which would restart without end`);
+    return;
+  }
+  const visited = new Set<string>();
+  const queue = [binding.workflow];
+  while (queue.length > 0) {
+    const workflow = queue.shift();
+    if (!workflow || visited.has(workflow)) continue;
+    visited.add(workflow);
+    for (const [otherId, other] of Object.entries(bindings)) {
+      const matches =
+        ('run_ended' in other && other.run_ended.workflow === workflow) ||
+        ('asks_settled' in other && other.asks_settled.workflow === workflow);
+      if (!matches) continue;
+      if (otherId === targetId) {
+        fail(
+          `binding '${id}' on limit '${targetId}' can reach '${targetId}' through '${workflow}', which would restart without end`
+        );
+        return;
+      }
+      queue.push(other.workflow);
+    }
+  }
 }
 
 /** A grant raises a declared limit, so it must name a binding that has one. */
@@ -165,15 +212,15 @@ function runSourceProblem(
     return kind === 'run_ended'
       ? undefined
       : "reads the ended run's item key, but only a run-ended binding has one";
-  return kind === 'run_ended' || kind === 'asks_settled'
+  return kind === 'run_ended' || kind === 'asks_settled' || kind === 'limit_used_up'
     ? undefined
-    : 'reads the ended run, but only a run-ended or asks-settled binding has a run to read';
+    : 'reads the ended run, but only a run-ended, asks-settled or limit-used-up binding has a run to read';
 }
 
 /** The item's answers belong to the item a run-ended, asks-settled or wake start is on. */
 function itemAnswersProblem(binding: PackBinding, kind: PackBindingKind): string | undefined {
-  if (kind !== 'run_ended' && kind !== 'asks_settled')
-    return "reads the item's answers, but only a run-ended, asks-settled or wake binding starts on an item that has them";
+  if (kind !== 'run_ended' && kind !== 'asks_settled' && kind !== 'limit_used_up')
+    return "reads the item's answers, but only a run-ended, asks-settled, limit-used-up or wake binding starts on an item that has them";
   return 'run_ended' in binding && binding.run_ended.linked !== undefined
     ? "reads the item's answers, but a linked start is on a holder item; read them in the started stage"
     : undefined;
@@ -188,6 +235,11 @@ function siblingProblem(
   if (sibling === undefined) return `names unknown binding '${id}'`;
   const kind = packBindingKind(sibling);
   if (kind === 'timer' || kind === 'clock' || kind === 'fire') return undefined;
-  const named = { event: 'event', run_ended: 'run-ended', asks_settled: 'asks-settled' }[kind];
+  const named = {
+    event: 'event',
+    run_ended: 'run-ended',
+    asks_settled: 'asks-settled',
+    limit_used_up: 'limit-used-up',
+  }[kind];
   return `names ${named} binding '${id}'; only a timer, clock or fire-only binding is a file a run can fire`;
 }
