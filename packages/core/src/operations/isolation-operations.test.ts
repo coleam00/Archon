@@ -245,6 +245,44 @@ describe('listEnvironments', () => {
     expect(listed[1]).not.toHaveProperty('problem');
     expect(mockLstat).not.toHaveBeenCalled();
   });
+
+  // Containers have their own inventory; listing them here too counted them as worktrees.
+  test('leaves containers out, and a project that has nothing else', async () => {
+    mockListAllActiveWithCodebase.mockResolvedValueOnce([
+      makeActiveEnv({ codebase_id: 'mixed' }),
+      makeActiveEnv({ codebase_id: 'folder', provider: 'container' }),
+    ]);
+    mockListByCodebaseWithAge.mockImplementation(async id => [
+      makeEnvWithAge({ id: `container-${id}`, provider: 'container', branch_name: '' }),
+      ...(id === 'mixed' ? [makeEnvWithAge({ id: 'worktree-mixed' })] : []),
+    ]);
+
+    const listed = await listEnvironments();
+
+    expect(
+      listed.map(({ codebaseId, environments }) => [codebaseId, environments.map(e => e.id)])
+    ).toEqual([['mixed', ['worktree-mixed']]]);
+  });
+
+  test.each(RELATIVE_PATHS)(
+    'keeps the repair of a project stored at %j that has only containers',
+    async stored => {
+      mockListAllActiveWithCodebase.mockResolvedValueOnce([
+        makeActiveEnv({
+          codebase_id: 'broken',
+          codebase_name: 'broken',
+          codebase_default_cwd: stored,
+          provider: 'container',
+        }),
+      ]);
+      mockListByCodebaseWithAge.mockResolvedValueOnce([makeEnvWithAge({ provider: 'container' })]);
+
+      const [codebase] = await listEnvironments();
+
+      expect(codebase?.environments).toEqual([]);
+      expect(codebase?.problem?.message).toContain(REPAIR);
+    }
+  );
 });
 
 describe('listWorktreeCodebases', () => {

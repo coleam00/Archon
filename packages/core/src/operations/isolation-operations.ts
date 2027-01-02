@@ -112,11 +112,13 @@ export async function listWorktreeCodebases(): Promise<EnvironmentCodebase[]> {
 }
 
 /**
- * Every project's active environments, read only: a record whose worktree directory is gone
+ * Every project's active environments but its containers, which `listContainerEnvironments`
+ * lists with the run that owns each. Read only: a record whose worktree directory is gone
  * is listed as it is. Retiring it is a cleanup's to do (the stale sweep, or the merged sweep,
  * which releases a gone repository's records only on `releaseGone`); a listing that retired
  * it could erase a record of an unmounted disk from the report that would release it.
- * A project whose stored path is relative is listed with its `problem`. Checkouts are not
+ * A project whose stored path is relative is listed with its `problem`, also when containers
+ * are all it has, since cleanup leaves those alone for that reason too. Checkouts are not
  * read, so one that cannot be read never stops the listing.
  */
 export async function listEnvironments(): Promise<CodebaseEnvironments[]> {
@@ -125,9 +127,11 @@ export async function listEnvironments(): Promise<CodebaseEnvironments[]> {
   const listed: CodebaseEnvironments[] = [];
   // One read per codebase: listAllActiveWithCodebase() has no days_since_activity.
   for (const codebase of codebases) {
-    const envs = await isolationDb.listByCodebaseWithAge(codebase.codebaseId);
-    if (envs.length === 0) continue;
+    const envs = (await isolationDb.listByCodebaseWithAge(codebase.codebaseId)).filter(
+      env => env.provider !== 'container'
+    );
     const problem = relativePathProblem(codebase.defaultCwd, codebase.name);
+    if (envs.length === 0 && !problem) continue;
     listed.push({
       ...codebase,
       ...(problem ? { problem } : {}),
@@ -235,7 +239,10 @@ const NO_REFUSALS = { set: isolationRefusals, codes: [] } as const;
 // ---------------------------------------------------------------------------
 
 export const listIsolationEnvironmentsResultSchema = z.object({
-  /** Each project with active environments, and its environments. */
+  /**
+   * Each project with active environments other than containers, and those environments; also
+   * each project with a `problem` whose only environments are containers, with none.
+   */
   projects: z.array(
     projectSchema.extend({
       /** Why every cleanup leaves this project alone until it is repaired. */
