@@ -65,13 +65,16 @@ export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
 export const GIT_CREDENTIAL_PORT_ENV = 'ARCHON_GIT_CREDENTIAL_PORT';
 
 /**
- * The environment key the git credential helper and the `gh` shim read: the `<holder>.<secret>`
- * credential they present to the source on {@link GIT_CREDENTIAL_PORT_ENV}, formatted by
- * `formatGitCredential` in `@archon/workflows/run-git-credential-binding`.
+ * The environment key the git credential helper, the `gh` shim and `archon forge` read: the
+ * `<holder>.<secret>` credential they present to the source on {@link GIT_CREDENTIAL_PORT_ENV},
+ * formatted by `formatGitCredential` in `@archon/workflows/run-git-credential-binding`.
  */
 export const GIT_CREDENTIAL_ENV_KEY = 'ARCHON_GIT_CREDENTIAL';
 
-/** What the `gh` shim asks the source about: its project's `owner/repo`, and the host's web root. */
+/**
+ * The App project of a run or a chat turn: its `owner/repo`, and the web root of its GitHub host.
+ * `archon forge` and the `gh` shim ask the source with them.
+ */
 export const GITHUB_APP_REPO_ENV = 'ARCHON_GITHUB_APP_REPO';
 export const GITHUB_APP_URL_ENV = 'ARCHON_GITHUB_APP_URL';
 

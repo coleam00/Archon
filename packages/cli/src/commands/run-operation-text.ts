@@ -1,6 +1,6 @@
 /**
  * How the run operations (`workflow run --workflow`, `workflow cancel`, `workflow abandon`,
- * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`) read as CLI text: each run they acted on, and a refusal that lists the runs
+ * `workflow pause`, `workflow resume`, `workflow restart`, `workflow end-turn`, `workflow steer`) read as CLI text: each run they acted on, and a refusal that lists the runs
  * to choose from. The command itself is the operator table's (`./operator-operations`).
  */
 import type { runEndProcessesOperationEntries } from '@archon/core/operations/run-end-processes-operation';
@@ -12,11 +12,12 @@ import type {
   RunCancelRefusal,
   RunPauseRefusal,
   RunPauseRequested,
-  RunResumed,
   RunResumeRefusal,
   runOperationEntries,
 } from '@archon/core/operations/run-operations';
+import type { RunResumed } from '@archon/core/operations/run-resume-contract';
 import type { RunEndTurnRefusal, RunEndTurnRequested } from '@archon/core/operations/end-turn';
+import type { RunSteered, RunSteerRefusal } from '@archon/core/operations/run-steer-operation';
 import type {
   RunRestarted,
   RunRestartRefusal,
@@ -144,7 +145,8 @@ function refusalText(
     | RunPauseRefusal
     | RunResumeRefusal
     | RunRestartRefusal
-    | RunEndTurnRefusal,
+    | RunEndTurnRefusal
+    | RunSteerRefusal,
   acted: string[][],
   after: string[] = []
 ): string {
@@ -266,6 +268,15 @@ function endTurnRequestedLines(run: RunEndTurnRequested): string[] {
   ];
 }
 
+/** A recorded message is handed over by the run's owner, not here; it says where the outcome shows. */
+function steeredText({ runId, workflowName, node, messageId }: RunSteered): string {
+  return [
+    `Recorded message ${messageId} for ${node} on run ${runId}. The run's owner hands it to the agent at its next check, within about ten seconds.`,
+    `Workflow: ${workflowName}`,
+    `See whether it was handed over: archon workflow logs ${runId} --follow --format text`,
+  ].join('\n');
+}
+
 type RunEntries = typeof runOperationEntries & typeof runEndProcessesOperationEntries;
 
 /** What each run operation prints. */
@@ -330,6 +341,10 @@ export const RUN_OPERATION_TEXT: {
   runEndTurn: {
     text: async result =>
       result.runs.map(run => endTurnRequestedLines(run).join('\n')).join('\n\n'),
+    refusal: refusal => refusalText(refusal, []),
+  },
+  runSteer: {
+    text: async result => steeredText(result),
     refusal: refusal => refusalText(refusal, []),
   },
   runEndProcesses: {

@@ -25,6 +25,25 @@ export const itemActFields = {
   fromRun: attentionAnsweringRunSchema.nullable(),
 };
 
+/**
+ * An act as it is read back from a run's record. SQLite's JSON merge drops null values, so an
+ * absent field reads as null. A record from before `byProof` has none, and a proof a newer
+ * binary names reads as not said.
+ */
+export const storedActSchema = z
+  .object({
+    ...itemActFields,
+    by: itemActFields.by.optional(),
+    byProof: itemActFields.byProof.optional().catch(null),
+    fromRun: itemActFields.fromRun.optional(),
+  })
+  .transform(act => ({
+    ...act,
+    by: act.by ?? null,
+    byProof: act.byProof ?? null,
+    fromRun: act.fromRun ?? null,
+  }));
+
 /** Who an act is recorded as coming from, and how that name was established (`answererOf`). */
 export interface ItemActor {
   by: AttentionAnswerer | null;

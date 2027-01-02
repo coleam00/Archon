@@ -3,6 +3,7 @@ import type { DagNode } from '../schemas';
 import { makeTestResolvedNode } from '../test-utils';
 import {
   exportedSessionKey,
+  isOnlyConsumer,
   resolveGroupExport,
   resolveResumeLineage,
   type ResumeLineage,
@@ -244,6 +245,115 @@ describe('resolveResumeLineage', () => {
       dropped: ['a', 'b'],
     });
     expect(resolve(body, 'second', 'source', [], entry).forkKey).toBe('owner');
+  });
+});
+
+describe('isOnlyConsumer', () => {
+  const group = (id: string, depends_on: string[], resume: string): DagNode =>
+    makeTestResolvedNode({
+      id,
+      depends_on,
+      loop: {
+        max_iterations: 2,
+        until_bash: 'true',
+        nodes: [{ id: `${id}-owner`, prompt: 'owner', context: { resume } }],
+      },
+    });
+  const loop = makeTestResolvedNode({
+    id: 'implement',
+    loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'work', prompt: 'work' }] },
+  });
+  const agent = (id: string, depends_on: string[], fields: object): DagNode =>
+    makeTestResolvedNode({ id, prompt: id, depends_on, ...fields });
+
+  /** One layer per entry; the lineage is resolved with every node having left a session. */
+  const ask = (
+    layers: DagNode[][],
+    nodeId: string,
+    sourceId: string,
+    persistSessions = false
+  ): boolean =>
+    isOnlyConsumer(
+      layers,
+      nodeId,
+      sourceId,
+      resolve(layers.flat(), nodeId, sourceId),
+      persistSessions
+    );
+
+  const implement = node('implement');
+  const fix = node('fix', ['implement'], 'implement');
+  const report = node('report', ['fix'], 'implement');
+
+  it('holds for nodes that take turns on one session', () => {
+    expect(ask([[implement], [fix], [report]], 'fix', 'implement')).toBe(true);
+    expect(ask([[implement], [fix], [report]], 'report', 'implement')).toBe(true);
+    const named = [[implement], [fix], [node('report', ['fix'], 'fix')]];
+    expect(ask(named, 'fix', 'implement')).toBe(true);
+    expect(ask(named, 'report', 'fix')).toBe(true);
+    const reviewed = [
+      [implement],
+      [agent('review', ['implement'], { context: 'fresh' })],
+      [node('fix', ['review'], 'implement')],
+    ];
+    expect(ask(reviewed, 'fix', 'implement')).toBe(true);
+  });
+
+  const other = node('other', ['implement'], 'implement');
+  const asFix = (layers: DagNode[][]) => ({ layers, nodeId: 'fix' });
+  it.each([
+    ['a parallel resumer', asFix([[implement], [fix, other]])],
+    [
+      'a join of parallel branches',
+      {
+        layers: [[implement], [fix, other], [node('join', ['fix', 'other'], 'implement')]],
+        nodeId: 'join',
+      },
+    ],
+    [
+      'another node naming the same starting point',
+      { layers: [[implement], [fix], [report, node('other', ['fix'], 'fix')]], nodeId: 'report' },
+    ],
+    [
+      'an earlier node naming the starting point itself',
+      {
+        layers: [
+          [implement],
+          [fix],
+          [node('check', ['fix'], 'fix')],
+          [node('report', ['check'], 'implement')],
+        ],
+        nodeId: 'report',
+      },
+    ],
+    [
+      'a loop resuming the source beside the node',
+      asFix([[implement], [fix, group('rounds', ['implement'], 'implement')]]),
+    ],
+    [
+      'a default-context node in between',
+      asFix([[implement], [node('lint', ['implement'])], [node('fix', ['lint'], 'implement')]]),
+    ],
+    ['a source with context: same', asFix([[agent('implement', [], { context: 'same' })], [fix]])],
+    [
+      'a source with persist_session',
+      asFix([[agent('implement', [], { persist_session: true })], [fix]]),
+    ],
+    ['a loop source', asFix([[loop], [fix]])],
+    [
+      "a loop's export",
+      asFix([
+        [implement],
+        [group('rounds', ['implement'], 'implement')],
+        [node('fix', ['rounds'], 'implement')],
+      ]),
+    ],
+  ])('fails for %s', (_case, { layers, nodeId }) => {
+    expect(ask(layers, nodeId, 'implement')).toBe(false);
+  });
+
+  it('fails in a workflow that persists sessions', () => {
+    expect(ask([[implement], [fix]], 'fix', 'implement', true)).toBe(false);
   });
 });
 

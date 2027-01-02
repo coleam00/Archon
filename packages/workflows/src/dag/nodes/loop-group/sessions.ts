@@ -177,7 +177,7 @@ export async function publishLoopSession(
         )
     );
     if (cursor === undefined) continue;
-    await sessionCheckpoint(ctx, node, cursor.provider)?.(cursor.sessionId);
+    await sessionCheckpoint(ctx, node, cursor.provider)?.(cursor);
     ctx.nodeSessionHandles?.set(node.id, cursor);
     return;
   }

@@ -189,7 +189,7 @@ describe('how a failed run goes on', () => {
     restart,
   });
   const resume =
-    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop round that did not finish: archon workflow resume --run run-9';
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, one you name with --rerun <step> because what it recorded is out of date, or the steps of a loop round that did not finish: archon workflow resume --run run-9';
   const fromRecord =
     'start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9';
   const fromBinding =
@@ -254,7 +254,7 @@ describe('how a failed run goes on', () => {
     ],
     [
       'max_iterations',
-      'a loop in it used all its max_iterations, and a resume starts no other round',
+      'a loop in it used all its max_iterations, and a resume starts no other round, unless it does a step before the loop again (--rerun <step>), which starts the loop from round one, where that step can be done again',
       'raise max_iterations in the workflow, then ',
     ],
     [
@@ -648,7 +648,7 @@ describe('messages a rule refused for the same fault', () => {
 });
 
 describe('what clears a refused start on its item', () => {
-  type Made = { timer?: true; standsAlone?: true; laterRun?: string; workflow?: string };
+  type Made = { timer?: true; standsAlone?: true; withdrawable?: true; workflow?: string };
   const base = {
     project: null,
     priority: false,
@@ -696,7 +696,7 @@ describe('what clears a refused start on its item', () => {
     expect(lines).toContain('this start stays until it is retried');
     expect(lines).not.toContain('this start clears when');
     expect(lines).not.toContain('archon start withdraw');
-    expect(linesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+    expect(linesFor({ standsAlone: true, withdrawable: true })).toContain(
       'archon start withdraw --start s-1'
     );
   });
@@ -706,7 +706,7 @@ describe('what clears a refused start on its item', () => {
     expect(lines).toContain('this start stays until it is retried');
     expect(lines).toContain('which closes this stop');
     expect(lines).toContain('archon workflow run --workflow <workflow>');
-    expect(stopLinesFor({ standsAlone: true, laterRun: 'run-2' })).toContain(
+    expect(stopLinesFor({ standsAlone: true, withdrawable: true })).toContain(
       'archon start withdraw --start s-1'
     );
     // Another refused start a step does clear is still offered.

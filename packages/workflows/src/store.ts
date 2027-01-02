@@ -162,12 +162,10 @@ export interface IMetricRecordStore {
 
 export interface IWorkflowRunNodeSessionStore {
   listWorkflowRunNodeSessions(workflowRunId: string): Promise<readonly WorkflowRunNodeSession[]>;
-  upsertWorkflowRunNodeSession(params: {
-    workflow_run_id: string;
-    node_id: string;
-    provider: string;
-    provider_session_id: string;
-  }): Promise<void>;
+  /** Replaces the node's row whole: an omitted turn clears the one recorded before. */
+  upsertWorkflowRunNodeSession(
+    params: Omit<WorkflowRunNodeSession, 'created_at' | 'updated_at'>
+  ): Promise<void>;
 }
 
 /**
@@ -836,19 +834,19 @@ export interface IWorkflowStore
   createWorkflowEvent(data: ObservabilityEventInput): Promise<void>;
 
   /**
-   * Persist a correctness-critical workflow event and propagate any storage failure.
-   * Use only when execution must not proceed without the row; ordinary observability
-   * belongs on `createWorkflowEvent`.
+   * Persist a correctness-critical workflow event and propagate any storage failure. Only for a row
+   * execution must not proceed without; ordinary observability belongs on `createWorkflowEvent`.
    */
   persistWorkflowEvent(data: WorkflowEventInput): Promise<void>;
 
   /**
-   * Atomically persist a correctness-critical event while the run is running. Claimed
-   * deterministic work may explicitly extend that claim through a parent pause.
+   * Atomically persist a correctness-critical event while the run is running. Claimed deterministic
+   * work may extend that claim through a parent pause. `liveAttemptEventId`: only while that row is
+   * also the newest of `NODE_STATE_EVENT_TYPES` for `data.step_name`, its attempt still live.
    */
   persistWorkflowEventIfRunning(
     data: WorkflowEventInput,
-    options?: { allowPaused?: boolean }
+    options?: { allowPaused?: boolean; liveAttemptEventId?: string }
   ): Promise<{ persisted: boolean }>;
 
   /**

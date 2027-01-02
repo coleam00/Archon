@@ -150,7 +150,7 @@ describe('registry', () => {
       entry.capabilities.sessionFork = true;
       const before = providerRegistry.list();
       expect(() => registerProvider(entry)).toThrow(
-        "Provider 'invalid-fork' cannot advertise sessionFork without sessionResume"
+        "Provider 'invalid-fork': sessionFork requires sessionResume"
       );
       expect(providerRegistry.get('invalid-fork')).toBeUndefined();
       expect(providerRegistry.list()).toEqual(before);

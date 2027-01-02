@@ -56,7 +56,7 @@ export function observesItemRecorded(metadata: unknown): boolean {
  * it: a later step on the item completed, another run of the same failure (a restart of the run, a
  * run that supersedes it, or one of theirs) completed or failed (a failed one carries the failure
  * on), a later run of the same timer (`RUN_TIMER_METADATA_KEY`) completed, or a person abandoned
- * the run, closed its timer's entry or ended its item.
+ * the run, closed its timer's entry or ended its item, or the item merged.
  *
  * Absent: a step's failure that has not ended, or a run that is not failed: a resume removes the
  * key. A run that observes its item or is on none and failed before this key existed has none

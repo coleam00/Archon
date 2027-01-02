@@ -90,7 +90,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `overdue_clock` | A [time of day](/guides/triggers/#at-a-time-of-day) passed more than five minutes ago and its work has not started | Start a waker: the last time of each rule then starts, late. If one runs, `archon trigger check` says what is wrong |
 | `event_sources` | An event source or binding does not load | Fix or remove the file |
 | `container_leaked` | A container was left behind | Remove it with the command shown |
-| `processes_left` | A run has ended, and [processes its agents started](#processes-a-run-left-running) still run. Or Archon could not look for them | Read the list, then end them with the command shown. If the search failed, fix the cause it names |
+| `processes_left` | A run has ended, and [processes its agents started](#processes-a-run-left-running) still run five minutes later. Or Archon could not look for them | Read the list, then end them with the command shown. If the search failed, fix the cause it names |
 
 [Stop, resume or restart](/guides/stop-and-resume/) helps you choose between the commands for a run. [Starts](/guides/starts/) explains the entries about starts.
 
@@ -117,8 +117,10 @@ While a restart, a resume or a run that `--supersedes` the failed one waits or r
 
 An agent can start a server or a watcher in its shell and leave it running. On Windows everything an agent leaves running ends with its turn, except a run it started. On macOS and Linux it can stay. When a run ends there, and about once a minute while a [waker](/guides/starts/#who-starts-the-work) runs, Archon looks for such processes. It never ends one by itself. Attention shows each with its process id, start time, command line and folder.
 
+Attention names a process only if it still runs five minutes after its run ended, since short-lived ones, such as git's housekeeping, end by themselves. `end-processes` can end it before that.
+
 ```bash
-archon workflow end-processes --run <run-id>                  # all that attention lists for the run
+archon workflow end-processes --run <run-id>                  # all that Archon found for the run
 archon workflow end-processes --run <run-id> --process <pid>  # only this one; repeatable
 ```
 

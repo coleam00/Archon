@@ -154,15 +154,14 @@ interface DispatchOptions {
   env?: NodeJS.ProcessEnv;
   credentialEnv?: NodeJS.ProcessEnv;
   /**
-   * `credentialEnv` is a run environment Archon resolved, so a GitHub App refresh runs the
-   * `gh` shim on its PATH with its App markers. By default the refresh runs in `env`: a
-   * caller such as `archon forge` layers the repository's `.archon/.env` into
-   * `credentialEnv`, and that layer must not pick the executable or the App's port.
+   * `credentialEnv` is a run environment Archon resolved: the GitHub App project, and the port
+   * and credential its token is asked with, are read from it, else from `env`. `archon forge`
+   * layers the repository's `.archon/.env` into `credentialEnv`, which must not pick them.
    */
   appRefreshInCredentialEnv?: boolean;
   /**
-   * The install's GitHub App, used when the machine has no `gh` login for the host. It reaches
-   * every repository the App serves, so a caller that can be a run never gives it.
+   * The install's GitHub App, used without a `gh` login. It reaches all the App serves: a caller that
+   * can be a run gives it only to `archon forge check`, which returns no content, and outside a run.
    */
   githubApp?: GitHubAppForHost;
   discovery?: PluginDiscovery;
@@ -266,7 +265,7 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
   const credential: OperationCredential =
     request.op === 'resolve'
       ? { kind: 'none' }
-      : await pluginCredential(plugin, discovery, hosts, options);
+      : await pluginCredential(plugin, discovery, hosts, requestRepo(request).path, options);
   if (credential.kind === 'failed' || credential.kind === 'missing') {
     const response = errorResponse(request, credentialFailure(credential));
     return {
@@ -369,20 +368,20 @@ function pluginCredential(
   plugin: DiscoveredPlugin,
   discovery: PluginDiscovery,
   hosts: Pick<DispatchHosts, 'repository' | 'selected'>,
+  repository: string | undefined,
   options: DispatchOptions
 ): Promise<OperationCredential> {
-  const env = options.env ?? process.env;
-  const { names, github } = credentialEnvNames(plugin, discovery, hosts.selected);
-  return selectCredential(
-    names,
-    github,
-    hosts.selected,
-    options.credentialEnv ?? env,
-    env,
-    options.appRefreshInCredentialEnv,
+  const { env = process.env, credentialEnv = env } = options;
+  return selectCredential({
+    ...credentialEnvNames(plugin, discovery, hosts.selected),
+    host: hosts.selected,
+    repository,
+    credentialEnv,
+    hostEnv: env,
+    appEnv: options.appRefreshInCredentialEnv ? credentialEnv : env,
     // By the repository's own host: where a credential is sent depends on it, not on the claim.
-    () => options.githubApp?.(hosts.repository)
-  );
+    appForHost: () => options.githubApp?.(hosts.repository),
+  });
 }
 
 /**
@@ -516,6 +515,7 @@ export async function checkForgeAccess(
     plugin,
     discovery,
     { repository: own, selected: host },
+    request.repo?.path,
     options
   );
   if (credential.kind === 'failed') return { ok: false, error: credentialFailure(credential) };

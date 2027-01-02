@@ -247,6 +247,15 @@ describe('where an item stands', () => {
     expect(standing(split, { stopped: true }).state).toBe('stopped');
   });
 
+  test('a refused start, which is a missing step, leaves an item that is finished where it was', () => {
+    const runs = [run('r1', 'completed')];
+    expect(standing(runs, { refused: true, merged: true }).state).toBe('done');
+    expect(standing(runs, { refused: true, parts: [{ done: true }] }).state).toBe('done');
+    expect(standing(runs, { refused: true, ended: 'outcome' }).state).toBe('done');
+    expect(standing(runs, { refused: true, ended: 'operator' }).state).toBe('resting');
+    expect(standing(runs, { refused: true, stopped: true, merged: true }).state).toBe('stopped');
+  });
+
   test('an item that split into parts rests unless attention lists a stop for it', () => {
     const parts = [{ done: true }, { done: false }];
     // Live 199: its split ended 'split' and nothing followed; its work goes on in its parts.
@@ -259,7 +268,6 @@ describe('where an item stands', () => {
     expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('failed');
     expect(standing(split, { parts, refused: true }).state).toBe('stopped');
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
-    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('stopped');
     // Parts all done do not finish an item whose own failure attention lists.
     expect(standing([run('r1', 'failed')], { parts: [{ done: true }], failed: true }).state).toBe(
       'failed'

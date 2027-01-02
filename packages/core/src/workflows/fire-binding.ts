@@ -413,7 +413,10 @@ export async function fireBinding(
   const { store } = host.deps;
   assertOwnCheckout(file, config);
   const sourceActor = firedBy(caller, config);
-  const { recorded, refusal } = await judgeDelivery(
+  const {
+    recorded,
+    refused: [refused],
+  } = await judgeDelivery(
     { sourceInstanceId: config.sourceInstanceId, deliveryId },
     [config.binding],
     {
@@ -421,7 +424,7 @@ export async function fireBinding(
       hasDeliveryReceipt: (source, id) => store.hasStartReceiptForDelivery(source, id),
     }
   );
-  if (refusal !== null) throw refusedFire(refusal);
+  if (refused !== undefined) throw refusedFire(refused.refusal);
   const startOverrides = await fire.startOverrides?.(recorded);
   const { cwd } = config.binding.launch;
   const itemKey = await fireItemKey({

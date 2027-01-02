@@ -225,12 +225,13 @@ export function attentionQueueSource<Store extends QueueStore>(
 }
 
 /**
- * The listed stops and refused starts with each refused start moved onto its item's listed
- * stop (`refusedStarts`), whatever its reason or cause: the item is one decision. A
- * step or the item's end closes the stop; what clears the start is said on it (`refusalClearsText`). Both lists are final, every hold applied,
- * so a folded refusal is shown once and one on an item with no listed stop stays its own entry.
- * A refusal its causing run's stop records is not listed (`stopShowsRefusal`), so none is repeated. When an item lists several stops (a failure stays listed until a
- * later step completes), a refusal none of them records goes on the newest. Joins on ids.
+ * Where each refused start shows, so that one refusal is one entry: the one decision, over the two
+ * finished lists, every hold applied. One that a listed stop on its item records is shown there
+ * already, so it leaves the list. Any other moves onto its item's listed stop (`refusedStarts`),
+ * whatever its reason or cause, since the item is one decision, or stays its own entry while no stop
+ * of its item is listed. What closes the stop does not clear the start: its lines say what does
+ * (`refusalClearsText`). When an item lists several stops (a failure stays listed until a later step
+ * completes), a refusal none of them records goes on the newest. Joins on ids.
  */
 function foldRefusedStartsOntoStops(
   stops: readonly AttentionRead<StoppedQueueItem>[],
@@ -244,6 +245,15 @@ function foldRefusedStartsOntoStops(
   });
   const kept: RefusedStartQueueItem[] = [];
   for (const entry of refused) {
+    if (
+      stops.some(
+        stop =>
+          !isAttentionDegraded(stop) &&
+          stop.item?.key === entry.start.itemKey &&
+          recordsRefusal(stop, entry.start)
+      )
+    )
+      continue;
     const at = entry.item === undefined ? undefined : stopAt.get(entry.item.id);
     const stop = at === undefined ? undefined : folded[at];
     if (at === undefined || stop === undefined || isAttentionDegraded(stop)) {
@@ -259,6 +269,21 @@ function foldRefusedStartsOntoStops(
     folded[at] = { ...withStart, cause: stopCause(withStart) };
   }
   return { stops: folded, refused: kept };
+}
+
+/**
+ * Whether stop `stop` records refused start `start` of its own item: as a refused start, or as its
+ * limit. A limit an older binary recorded names no receipt, only its binding.
+ */
+export function recordsRefusal(
+  { limit, refused = [] }: Pick<StoppedQueueItem, 'limit' | 'refused'>,
+  { receiptId, bindingId }: RefusedStartQueueItem['start']
+): boolean {
+  return (
+    refused.some(entry => entry.receiptId === receiptId && entry.bindingId === bindingId) ||
+    (limit?.bindingId === bindingId &&
+      (limit.receiptId === undefined || limit.receiptId === receiptId))
+  );
 }
 
 const laterTime = (a: string | null, b: string | null): string | null =>

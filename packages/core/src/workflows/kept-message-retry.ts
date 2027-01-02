@@ -58,7 +58,7 @@ export function keptMessageRetry(
       const mapped = await mapKept(await events(), kept, bindingId);
       const [retry] = await redeliverMappingRefusals(
         id => store.getStartReceipt(id),
-        acceptance => admitSourceAcceptance(admission, kept.sourceInstanceId, acceptance),
+        acceptance => admitSourceAcceptance(admission, kept.sourceInstanceId, acceptance, 'throw'),
         kept.receiptId,
         mapped,
         bindingId

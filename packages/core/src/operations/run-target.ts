@@ -1,9 +1,9 @@
 /**
  * The target of a run operation: one run by id, or an item with an explicit choice of its one
  * matching run or each of them. Every run entry on the operator table (cancel, abandon, pause,
- * resume, restart and end-turn) takes this input and resolves it here, so the
+ * resume, restart, end-turn and steer) takes this input and resolves it here, so the
  * target, its refusals, and which of an item's runs a verb applies to have one owner.
- * Restart and end-turn take the same target without `all` (`runTargetByRunSchema`,
+ * Restart, end-turn and steer take the same target without `all` (`runTargetByRunSchema`,
  * `runTargetByItemSchema`).
  *
  * It also owns how an operation names one item, `itemTargetSchema`: every item operation takes
@@ -70,9 +70,12 @@ export const runTargetByItemSchema = itemTargetSchema.extend({
     .describe("With item: act on each of the item's matching runs, not only one"),
 });
 
+/** Why an input that is no run target is refused, for each operation that takes one. */
+export const RUN_TARGET_NEEDED =
+  'Name one run with run, or one item with project and item, and all: true for each of its runs.';
+
 export const runTargetSchema = z.union([runTargetByRunSchema, runTargetByItemSchema], {
-  error:
-    'Name one run with run, or one item with project and item, and all: true for each of its runs.',
+  error: RUN_TARGET_NEEDED,
 });
 export type RunTarget = z.infer<typeof runTargetSchema>;
 

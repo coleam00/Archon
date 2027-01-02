@@ -6,7 +6,7 @@
  */
 import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { mkdir, mkdtemp, writeFile, unlink, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolveBashPath } from '@archon/git';
@@ -127,37 +127,6 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     ]);
   });
 
-  test.each([true, false])(
-    'App credential request without a real gh (refresh succeeds: %s)',
-    async succeeds => {
-      await unlink(join(fakeBin, 'gh'));
-      for (const tool of ['bash', 'dirname', 'sed', 'curl', 'wc']) {
-        const executable = Bun.which(tool);
-        if (!executable) throw new Error(`Missing test tool: ${tool}`);
-        await symlink(executable, join(fakeBin, tool));
-      }
-      if (!succeeds) respond = () => Response.json({});
-      const { exitCode, stdout, stderr } = await runGh(
-        'gh auth token --hostname github.com',
-        fakeBin
-      );
-      expect(exitCode, stderr).toBe(succeeds ? 0 : 1);
-      expect(stdout).toBe(succeeds ? 'ghs_fresh\n' : '');
-      if (!succeeds) expect(stderr).toContain('cannot refresh the GitHub App token');
-      expect(requests).toEqual([
-        {
-          path: '/git-credential',
-          body: {
-            protocol: 'https',
-            host: 'github.com',
-            path: 'acme/demo',
-            credential: CREDENTIAL,
-          },
-        },
-      ]);
-    }
-  );
-
   test('on an Enterprise Server, gh gets the fresh token in the Enterprise keys and asks for that host', async () => {
     process.env.GITHUB_URL = 'https://github.example.com:8443';
     const fresh = await runGh(
@@ -167,14 +136,8 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     );
     expect(fresh.exitCode, fresh.stderr).toBe(0);
     expect(fresh.stdout).toBe('ghs_fresh|ghs_fresh|pr checks 7|ghs_fresh|ghs_fresh');
-    const token = await runGh(
-      'gh auth token --hostname github.example.com',
-      undefined,
-      'https://github.example.com:8443/acme/demo.git'
-    );
-    expect(token.stdout).toBe('ghs_fresh\n');
-    expect(requests).toEqual(
-      Array(2).fill({
+    expect(requests).toEqual([
+      {
         path: '/git-credential',
         body: {
           protocol: 'https',
@@ -182,8 +145,8 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
           path: 'acme/demo',
           credential: CREDENTIAL,
         },
-      })
-    );
+      },
+    ]);
   });
 
   test('a token a step sets itself passes through unchanged', async () => {

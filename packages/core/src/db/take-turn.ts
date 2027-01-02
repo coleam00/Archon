@@ -15,6 +15,18 @@ export async function takeTurn(
 }
 
 /**
+ * The turn a retry and a withdrawal of one refused start take, each before it looks for the
+ * other: a retry writes only its own receipt, never the refused row, so that row alone would let
+ * both through.
+ */
+export async function takeRefusedStartTurn(
+  query: TransactionQuery,
+  refused: { receiptId: string; bindingId: string }
+): Promise<void> {
+  await takeTurn(query, ['refused-start', `${refused.receiptId}:${refused.bindingId}`]);
+}
+
+/**
  * Take the turn of item `itemId`. A write that ends a run on an item, or the item's failures, can
  * lock several of the item's run rows. A resume locks one, then the admission lock and the item's
  * refused starts, which those writes lock in another order. So each takes this first: before any

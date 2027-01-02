@@ -650,6 +650,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
+    ...(output.turnId !== undefined ? { turnId: output.turnId } : {}),
     ...sessionRecord,
   };
 }
@@ -662,6 +663,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
+  if (session.turnId !== undefined) ctx.latestTurns?.set(session.sessionId, session.turnId);
   if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }

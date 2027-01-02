@@ -11,6 +11,7 @@ import {
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { capturedWorkflowLoadError } from '@archon/workflows/captured-workflow-load';
 import { startAgainOf } from '@archon/workflows/schemas/restart-from';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import { runStatusText, runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import {
   capturedSourceFailureMessage,
@@ -38,11 +39,15 @@ import { probeRunExecutor } from './run-executor-probe';
  * A failed or paused run resumes. A `running` run, or a paused one asked to stop, resumes only
  * when no owner answers for it ({@link assertNoLiveOwner}). The store's resume then pins the
  * execution claim read here, so of two resumers only one wins.
+ *
+ * With `rerun` a run that waits for an answer resumes too: there is work to do. A wait outside
+ * the steps done again then asks the same question again.
  */
 export async function resumeWorkflow(
   ctx: OperationContext,
   runId: string,
-  actor: RunActor
+  actor: RunActor,
+  rerun?: RerunRequest
 ): Promise<WorkflowRun> {
   const run = await ctx.getRunOrThrow(runId, 'operations.workflow_resume_lookup_failed');
   await ctx.assertMayAct(run, actor, 'resume');
@@ -81,7 +86,7 @@ export async function resumeWorkflow(
   if (removed !== undefined) throw notResumableError(removed);
   // A bare resume continues a message-form wait with empty text. Any other form has no
   // answer to continue with.
-  const wait = pausedAttentionWait(run);
+  const wait = rerun === undefined ? pausedAttentionWait(run) : undefined;
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
     // An answer is refused for the same reason (`withLoadRefusal`), so do not send anyone to it.
     const unloadable = await capturedWorkflowLoadError(run);

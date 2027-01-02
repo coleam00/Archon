@@ -15,7 +15,10 @@
 import { createLogger } from '@archon/paths';
 import { recordForgeMerge, type ForgeMergeFacts, type ForgeMergeRecord } from './item-merge-record';
 import { readArchonCliCommand } from '@archon/paths/cli-command';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+} from '@archon/paths/github-token-env';
 import {
   mergeFactsOf,
   pullRequestAt,
@@ -79,7 +82,8 @@ interface Unobserved {
  * script nodes do: `archon forge` through `ARCHON_CLI_COMMAND`, with `runEnv`, the env
  * those nodes run with, the identity handoff, which keeps the CLI's env files from
  * replacing the run's GitHub credential, and `WORKFLOW_ID`, so each read is audited on the
- * run. It runs in the run's checkout. `runEnv` is read only when the forge is.
+ * run. The git credential is this process's own, because the run's is refused once the run
+ * has ended. It runs in the run's checkout. `runEnv` is read only when the forge is.
  */
 export function observeRunItemMerge(
   store: ItemMergeStore & Pick<IWorkflowStore, 'getCodebase'>,
@@ -97,6 +101,7 @@ export function observeRunItemMerge(
         return { unavailable: 'this host publishes no ARCHON_CLI_COMMAND for the forge' };
       const env = {
         ...(await runEnv()),
+        [GIT_CREDENTIAL_ENV_KEY]: process.env[GIT_CREDENTIAL_ENV_KEY],
         [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1',
         WORKFLOW_ID: run.id,
       };

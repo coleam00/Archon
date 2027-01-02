@@ -3477,7 +3477,7 @@ export interface paths {
          *     - `refused_again`: The retry was recorded and refused again. reason gives the current cause; fix it, then retry the start startId names.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          *     - `start_not_prepared`: The start is recorded, but a fault stopped its preparation, so it did not begin. It waits and can be tried again; do not start it again. reason gives the fault, and retry says who tries it again, the command that does, and with notBefore the time before which nobody does.
-         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.
+         *     - `not_grantable`: grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stands on its item can be, once. Nothing was written; the message says why.
          */
         409: {
           headers: {
@@ -3531,7 +3531,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that stops no item or that a later run on its item did not answer, which leaves attention */
+    /** Withdraw a start that has not run: one not yet prepared, such as one a hold keeps, one waiting in its queue, whose captured source is removed, or a refused one that is not the newest thing on a quiet item, which leaves attention */
     post: {
       parameters: {
         query?: never;
@@ -3587,7 +3587,7 @@ export interface paths {
         };
         /**
          * @description - `not_queued`: Nothing is left to withdraw under this id. The message says where the start stands.
-         *     - `stops_item`: The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
+         *     - `stops_item`: The start was refused and is the newest thing on its item, with no later step and nothing open there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.
          *     - `preparing`: A process is preparing the start, or took it during the withdrawal, so nothing was withdrawn. The message says what to do.
          *     - `start_unreadable`: The start is recorded, but it cannot be read, so nothing runs it until it is repaired. startId names it; do not start it again.
          */
@@ -4279,7 +4279,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues */
+    /** Resume a failed, paused or ownerless running run, by run id or by item, and do the finished steps named in rerun again; answers once it continues */
     post: {
       parameters: {
         query?: never;
@@ -4304,6 +4304,7 @@ export interface paths {
         };
         /**
          * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `rerun_refused`: rerun names a step, which step gives, that cannot be done again; message says why. The run is unchanged and can still be resumed without that step.
          *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
          */
         400: {
@@ -4766,6 +4767,123 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/run/steer': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and runGet then says under operatorMessages whether it was handed to the agent */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': components['schemas']['RunSteerInput'];
+        };
+      };
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerResult'];
+          };
+        };
+        /**
+         * @description - `project_ambiguous`: Several projects match the one named. candidates lists them; name one by its id.
+         *     - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong.
+         */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /**
+         * @description - `unknown_run`: No run has this id. It may be the id of a start that still waits; the message then says how to withdraw it.
+         *     - `unknown_project`: No registered project matches the one named.
+         *     - `unknown_item`: The project has no item with this key.
+         */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /**
+         * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
+         *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
+         *     - `not_running`: The run is not running, or it stopped before the message was recorded, so no agent can take it.
+         *     - `step_not_running`: No step of this name is running: the name is unknown, the step has not started or has ended, or it waits between two attempts. steps lists the steps that can take a message now.
+         *     - `step_takes_no_messages`: The step is running, but nothing in it can take a message: its provider cannot, it runs no agent, or an older Archon runs it. steps lists the steps that can take a message now.
+         */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['RunSteerRefusalError'];
+          };
+        };
+        /** @description The body is not a JSON document */
+        415: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/run/release-container': {
     parameters: {
       query?: never;
@@ -4883,7 +5001,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End the processes an ended run left running, all that attention lists for it or some of them */
+    /** End the processes an ended run left running, all that Archon found or some of them */
     post: {
       parameters: {
         query?: never;
@@ -4991,7 +5109,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is */
+    /** Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, the messages operators sent its steps, and where its checkout is */
     post: {
       parameters: {
         query?: never;
@@ -8295,6 +8413,78 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/install/health': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Whether this install is healthy, and its version: checks of provider logins, stored credentials, the database, holds and adapters. Each check has a status and a message that says what to do. A check that needs a folder or shell of the caller answers not_checked, which is not a pass, and no project is checked. It starts no run, and like a run it refreshes a stored login that has expired. It can take up to a minute */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Done, or nothing changed because it already was */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthResult'];
+          };
+        };
+        /** @description - `input_invalid`: The input does not fit the operation. The message says what is missing or wrong. */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description - `not_permitted`: The caller may not do this, and nothing was done. The message says who may, or what to ask for instead. */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['InstallHealthRefusalError'];
+          };
+        };
+        /** @description Server error */
+        500: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+        /** @description The caller could not be looked up */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['UserLookupFailure'];
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -11816,6 +12006,7 @@ export interface components {
           sessionPreview?: string;
           /** @enum {string} */
           sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
+          takesMessages?: boolean;
         };
         timing: {
           /** Format: date-time */
@@ -12155,6 +12346,7 @@ export interface components {
       | 'workflow_cancelled'
       | 'workflow_resumed'
       | 'workflow_unpaused'
+      | 'workflow_rerun_requested'
       | 'workflow.run_adopted'
       | 'workflow.checkout_shared'
       | 'node_started'
@@ -12220,6 +12412,7 @@ export interface components {
       | 'workflow_deprecation_notice'
       | 'workflow_notice'
       | 'stall_message'
+      | 'operator_message'
       | 'fan_out_instances';
     WebPushPayload:
       | {
@@ -13251,6 +13444,8 @@ export interface components {
             [key: string]: string;
           };
           reaskedFrom?: string;
+          /** @enum {boolean} */
+          staysOpen?: true;
         }
       | {
           /** @enum {string} */
@@ -13289,6 +13484,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13304,6 +13500,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -13335,6 +13532,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13350,6 +13548,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -13385,6 +13584,7 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              turnId?: string;
               lineage?: {
                 key: string;
                 sessionId: string;
@@ -13400,6 +13600,7 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                turnId?: string;
                 lineage?: {
                   key: string;
                   sessionId: string;
@@ -13479,6 +13680,8 @@ export interface components {
             [key: string]: string;
           };
           reaskedFrom?: string;
+          /** @enum {boolean} */
+          staysOpen?: true;
         };
     RunStopReason: {
       /** @enum {string} */
@@ -14251,6 +14454,11 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'unnamed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'run_as';
+            userId: string;
           };
       problem?: string;
       inputs?: string[];
@@ -14262,7 +14470,7 @@ export interface components {
       restartOf?: string;
       timer?: boolean;
       standsAlone?: boolean;
-      laterRun?: string;
+      withdrawable?: boolean;
       retryable: boolean;
     };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
@@ -14328,7 +14536,7 @@ export interface components {
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
     };
-    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
+    /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run of its workflow on the item closes it, unless an event made it (`standsAlone`), and so does the next start of its rule on the item when a run or a timer (`timer`) made it; other work on the item does not. An end of the item that an operator recorded after it hides it until work opens the item. `startWithdraw` closes it when it is `withdrawable`. `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
       /** @enum {string} */
       kind: 'refused_start';
@@ -15161,6 +15369,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -15409,6 +15622,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16184,6 +16402,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -16350,6 +16573,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -16542,6 +16770,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16594,7 +16827,7 @@ export interface components {
           start: string;
           /** @description The refused binding; needed only when start is a receipt that refused several */
           binding?: string;
-          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal */
+          /** @description Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stands on its item, once per refusal */
           grant?: boolean;
         }
       | {
@@ -16862,6 +17095,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -18117,6 +18355,17 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          code: 'rerun_refused';
+          message: string;
+          /**
+           * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+           * @enum {boolean}
+           */
+          final: true;
+          step: string;
+        }
+      | {
+          /** @enum {string} */
           code: 'not_continuable_here';
           message: string;
           /**
@@ -18451,6 +18700,17 @@ export interface components {
                 }
               | {
                   /** @enum {string} */
+                  code: 'rerun_refused';
+                  message: string;
+                  /**
+                   * @description True when resuming again cannot work until something else changes the run: it must be answered, restarted or abandoned instead, or resumed on another host
+                   * @enum {boolean}
+                   */
+                  final: true;
+                  step: string;
+                }
+              | {
+                  /** @enum {string} */
                   code: 'not_continuable_here';
                   message: string;
                   /**
@@ -18470,6 +18730,10 @@ export interface components {
     RunResumeInput:
       | {
           run: string;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         }
       | {
           /** @description With item: the project the item is in, by id, name or key */
@@ -18481,6 +18745,10 @@ export interface components {
            * @enum {boolean}
            */
           all?: true;
+          /** @description Finished steps to do again, with everything that depends on them; every other result is kept. Only an agent, bash or script step outside a loop */
+          rerun?: string[];
+          /** @description With rerun: why the steps are done again, recorded with who asked */
+          reason?: string;
         };
     RunRestartResult: {
       runs: {
@@ -18592,6 +18860,11 @@ export interface components {
                 | {
                     /** @enum {string} */
                     kind: 'unnamed';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'run_as';
+                    userId: string;
                   };
               problem?: string;
               inputs?: string[];
@@ -18879,6 +19152,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19031,6 +19309,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19229,6 +19512,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19415,6 +19703,114 @@ export interface components {
             raisedAt: string;
           }[];
         };
+    RunSteerResult: {
+      runId: string;
+      workflowName: string;
+      node: string;
+      messageId: string;
+    };
+    RunSteerRefusalError: {
+      error: string;
+      refusal: components['schemas']['RunSteerRefusal'];
+    };
+    RunSteerRefusal:
+      | {
+          /** @enum {string} */
+          code: 'unknown_run';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_project';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'project_ambiguous';
+          message: string;
+          candidates: {
+            id: string;
+            name: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'unknown_item';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'item_unreadable';
+          message: string;
+          runIds: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'no_run';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'several_runs';
+          message: string;
+          runs: {
+            id: string;
+            workflow: string;
+            status: string;
+            startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_running';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'step_not_running';
+          message: string;
+          steps: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'step_takes_no_messages';
+          message: string;
+          steps: string[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        };
+    RunSteerInput:
+      | {
+          run: string;
+          /** @description The running step, by its path in the run: 'build', or 'outer.inner' inside a loop */
+          node: string;
+          /** @description What to tell the agent */
+          message: string;
+        }
+      | {
+          /** @description With item: the project the item is in, by id, name or key */
+          project: string;
+          /** @description Instead of run: the item whose run to act on */
+          item: string;
+          /** @description The running step, by its path in the run: 'build', or 'outer.inner' inside a loop */
+          node: string;
+          /** @description What to tell the agent */
+          message: string;
+        };
     RunReleaseContainerResult: {
       runId: string;
       envId: string;
@@ -19513,7 +19909,7 @@ export interface components {
         };
     RunEndProcessesInput: {
       run: string;
-      /** @description Only these processes, by the ids attention lists; all of them when left out */
+      /** @description Only these processes, by the ids attention lists. When left out, all that Archon found for the run, also those attention does not show yet because the run ended a short time ago */
       processes?: string[];
     };
     RunGetResult: components['schemas']['RunDocument'] | components['schemas']['WaitingStart'];
@@ -20195,6 +20591,7 @@ export interface components {
             sessionPreview?: string;
             /** @enum {string} */
             sessionOrigin?: 'fresh' | 'resumed' | 'resume-failed-cold';
+            takesMessages?: boolean;
           };
           timing: {
             /** Format: date-time */
@@ -20828,6 +21225,69 @@ export interface components {
         };
         node: string | null;
         at: string;
+      }[];
+      /** @description Each request to do finished steps again with everything that depends on them, oldest first: the steps the operator named, why, and who asked */
+      reruns: {
+        steps: string[];
+        reason: string | null;
+        requested: {
+          /** Format: date-time */
+          at: string;
+          via: string;
+          by:
+            | {
+                /** @description The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+                declared: string;
+              }
+            | {
+                /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+                userId: string;
+              }
+            | null;
+          /**
+           * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+           * @enum {string|null}
+           */
+          byProof: 'token' | 'declared' | null;
+          fromRun: {
+            runId: string;
+            nodePath: string;
+          } | null;
+        };
+      }[];
+      operatorMessages: {
+        messageId: string;
+        text: string;
+        via: string;
+        by:
+          | {
+              /** @description The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it. */
+              declared: string;
+            }
+          | {
+              /** @description The Archon user Archon itself resolved the caller to: a signed-in web user or a chat platform sender. */
+              userId: string;
+            }
+          | null;
+        /**
+         * @description `token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it.
+         * @enum {string|null}
+         */
+        byProof: 'token' | 'declared' | null;
+        fromRun: {
+          runId: string;
+          nodePath: string;
+        } | null;
+        node: string;
+        sentAt: string;
+        /**
+         * @description `requested` until the run's owner has handled it or the run has ended; `delivered` when the agent's session was handed the text, which does not say that the agent read or followed it; `not_delivered` comes with `reason`, which is `run_ended` when the run ended and no handover was recorded
+         * @enum {string}
+         */
+        state: 'requested' | 'delivered' | 'not_delivered';
+        settledAt: string | null;
+        reason: string | null;
+        error: string | null;
       }[];
       ignoredKeys: string[];
       /** @description Every Archon that ran the run, in order, each with its version and commit. A run that failed before it began has the Archon that failed it, with `on: start`. Empty when none is recorded: the run is still pending, was cancelled before it began, or is older than this record. A first entry with `on: resume` means that the Archon that started the run is not recorded */
@@ -22527,6 +22987,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -22738,6 +23203,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -24053,6 +24523,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -24060,7 +24535,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -24740,6 +25215,39 @@ export interface components {
           message: string;
         };
     DatabaseRecreateTablesInput: Record<string, never>;
+    InstallHealthResult: {
+      /** @description False exactly when a row has status fail */
+      healthy: boolean;
+      /** @description The version of the Archon that answered */
+      version: string;
+      checks: {
+        label: string;
+        /**
+         * @description warn: the install works, but something is wrong or worth knowing. skip: there is nothing to check, or the check could not find out. not_checked: the check needs the folder or shell of the caller and this call has none
+         * @enum {string}
+         */
+        status: 'pass' | 'warn' | 'fail' | 'skip' | 'not_checked';
+        /** @description What was found, and what to do when the check knows */
+        message: string;
+        /** @description The id of the check; one check can have several rows */
+        check: string;
+      }[];
+    };
+    InstallHealthRefusalError: {
+      error: string;
+      refusal: components['schemas']['InstallHealthRefusal'];
+    };
+    InstallHealthRefusal:
+      | {
+          /** @enum {string} */
+          code: 'input_invalid';
+          message: string;
+        }
+      | {
+          /** @enum {string} */
+          code: 'not_permitted';
+          message: string;
+        };
     HoldSetResult: {
       hold: {
         id: string;
@@ -25323,6 +25831,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -25330,7 +25843,7 @@ export interface components {
         restartOf?: string;
         timer?: boolean;
         standsAlone?: boolean;
-        laterRun?: string;
+        withdrawable?: boolean;
         retryable: boolean;
         lines: string[];
       }[];
@@ -25849,6 +26362,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -25856,7 +26374,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -26284,6 +26802,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -26291,7 +26814,7 @@ export interface components {
             restartOf?: string;
             timer?: boolean;
             standsAlone?: boolean;
-            laterRun?: string;
+            withdrawable?: boolean;
             retryable: boolean;
             lines: string[];
           }[];
@@ -30736,6 +31259,10 @@ export interface components {
        * @enum {string}
        */
       cost_scope?: 'own' | 'total';
+      /** @description An operator request to do finished steps again, in one line: the steps, who asked, through which surface, when and why. For display: `data` holds the fields. Present only on `workflow_rerun_requested` rows. */
+      rerun_text?: string;
+      /** @description An `operator_message` row in the engine's words, without the message's text: the step, who sent it and what became of it. Absent on every other row. */
+      operator_message?: string;
     };
     ProviderEventsResponse: {
       events: components['schemas']['ProviderEventRecord'][];
@@ -31854,6 +32381,7 @@ export interface components {
       backgroundWork: 'reported' | 'none' | 'unobserved';
       sessionResume: boolean;
       sessionFork?: boolean;
+      forkLosesPromptCache?: boolean;
       turnMessages?: boolean;
       mcp: boolean;
       hooks: boolean;
@@ -31951,6 +32479,7 @@ export interface components {
           state: 'not_checked';
           /** @enum {string} */
           source: 'archon' | 'native';
+          evidence?: string;
         };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];

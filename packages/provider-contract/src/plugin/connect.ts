@@ -11,6 +11,7 @@ import type { IAgentProvider, SendQueryOptions } from '../agent-provider';
 import { credentialStatusSchema, type CredentialStatus } from '../credential-status';
 import type { ProviderChunk } from '../events';
 import type { ProviderSettled } from '../settled';
+import type { TurnMessage } from '../turn-messages';
 import { PluginProtocolError, PluginRpc, type PluginIO } from './rpc';
 import {
   PROVIDER_PLUGIN_PROTOCOL,
@@ -28,6 +29,7 @@ import {
   promptResponseSchema,
   providerSessionRequestSchema,
   resolveCredentialModelResponseSchema,
+  turnMessageOutcomeNotificationSchema,
   type ProviderPluginDescriptor,
 } from './wire';
 
@@ -47,6 +49,8 @@ interface Turn {
   settled: ProviderSettled | undefined;
   ended: boolean;
   cancelled: boolean;
+  /** The turn messages sent to the plugin that it has reported no outcome for, by message id. */
+  turnMessages: Map<string, TurnMessage>;
 }
 function finish(turn: Turn, error?: unknown): void {
   if (turn.ended) return;
@@ -127,6 +131,16 @@ export async function connectProvider(
     }
     if (turn.ended) return;
     turn.controller.enqueue(chunk);
+  });
+  // A plugin built before outcomes existed sends none, so its messages end unconfirmed. An
+  // outcome for a turn that ended has nowhere to go.
+  rpc.on('_archon/turn_message_outcome', raw => {
+    const report = rpc.parse(turnMessageOutcomeNotificationSchema, raw);
+    const open = turns.get(report.sessionId)?.turnMessages;
+    const message = open?.get(report.messageId);
+    if (report.outcome === 'delivered') message?.delivered();
+    else message?.refused(report.error);
+    open?.delete(report.messageId);
   });
   let descriptor: ProviderPluginDescriptor;
   try {
@@ -261,6 +275,7 @@ export async function connectProvider(
             settled: undefined,
             ended: false,
             cancelled: false,
+            turnMessages: new Map(),
           };
           turns.set(sessionId, turn);
         },
@@ -275,11 +290,14 @@ export async function connectProvider(
       };
       options.abortSignal?.addEventListener('abort', cancel, { once: true });
       // Sent after session/prompt on the same ordered stream, for as long as the turn runs.
-      const forwardTurnMessages = async (texts: AsyncIterable<string>): Promise<void> => {
+      const forwardTurnMessages = async (messages: AsyncIterable<TurnMessage>): Promise<void> => {
+        let sent = 0;
         try {
-          for await (const text of texts) {
+          for await (const message of messages) {
             if (turn.ended || turn.cancelled || turn.settled) return;
-            await rpc.notify('_archon/turn_message', { sessionId, text });
+            const messageId = String(sent++);
+            turn.turnMessages.set(messageId, message);
+            await rpc.notify('_archon/turn_message', { sessionId, text: message.text, messageId });
           }
         } catch (error) {
           finish(turn, error);

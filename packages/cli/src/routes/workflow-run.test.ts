@@ -34,7 +34,7 @@ function route(positionals: string[], values: Record<string, unknown>) {
 test('the resume owner continues the run its flag names', async () => {
   const { context, commands } = route(['run'], { 'internal-resume-run': 'run-1' });
   expect(await runResumeOwner(context)).toBe(0);
-  expect(commands.cliContinueResumedRun).toHaveBeenCalledWith('run-1', { TRUSTED: '1' });
+  expect(commands.cliContinueResumedRun).toHaveBeenCalledWith('run-1', { TRUSTED: '1' }, undefined);
 });
 
 describe('workflow try', () => {

@@ -531,7 +531,7 @@ const sourceReceiptAcceptanceBaseSchema = z
     /**
      * How the source brings this event back (`SourceRefusalRoute`), recorded on each binding
      * rejected before its start was recorded: by the source while mapping the event, or by the
-     * engine while resolving its wake.
+     * engine for its run-as user or while resolving its wake.
      */
     route: sourceRefusalRouteSchema.optional(),
     /**
@@ -550,7 +550,7 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
-            /** The part of the rule a rejected event did not fit, as its source names it. */
+            /** Why the rule could not take a rejected event, as its source or admission names it. */
             fault: mappingFaultSchema.optional(),
             /** The start it would have made, without its event inputs, to name and place it. */
             intent: resourceStartBindingIntentSchema.optional(),
