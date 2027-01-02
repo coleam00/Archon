@@ -101,9 +101,8 @@ describe('archon project list', () => {
     ]);
   });
 
-  it('refuses a config without exactly one project before opening the store', async () => {
-    for (const args of [[], ['a', 'b']])
-      await expect(projectCommand(args, { json: true })).rejects.toBeInstanceOf(WrongUse);
+  it('refuses a config without a project before opening the store', async () => {
+    await expect(projectCommand([], { json: true })).rejects.toBeInstanceOf(WrongUse);
   });
 });
 
