@@ -4352,7 +4352,7 @@ export interface paths {
          *     - `run_limit_full`: The install's run limit is full. Resume again once another run ends.
          *     - `held`: Holds keep the failed run from starting its work again. holds lists each one; withdraw them, or allow the project or item through.
          *     - `run_files_retired`: Retention removed the run's workflow source, artifacts and log, so it cannot be resumed. A restart needs only its record.
-         *     - `checkout_released`: The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
+         *     - `checkout_released`: The run's worktree or container was removed (gone is true), or its worktree is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_missing`: The run's working path, which path names, does not exist on this host. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.
          *     - `checkout_unlinked`: Git does not link the run's worktree to the project's repository: the project's folder moved, the link broke, or the project points at another clone. The run is unchanged. message says how to repair it; then resume again.
          *     - `checkout_unverified`: Whether the run's worktree belongs to the project's repository could not be checked, as when git timed out. The run is unchanged. message gives the cause; resume again.

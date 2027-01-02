@@ -118,7 +118,7 @@ export interface WriteBackApplySummary {
  * importing that package — mirroring the `ExecutionContext` contract split.
  */
 export interface ContainerWriteBackBackend {
-  /** `docker stop` on pause; the upper volume persists for resume. */
+  /** `docker stop` on pause or failure; the upper volume persists for resume. */
   suspend(envId: string): Promise<void>;
   /**
    * Verify the environment owns the execution container, then prepare a repeatable

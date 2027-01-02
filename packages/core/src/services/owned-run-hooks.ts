@@ -21,6 +21,11 @@ export interface OwnedRunHooks {
      * container, finishes first. A resume the engine had not admitted yet can still be refused.
      */
     interruptPreparation?: (reason: Error) => void;
+    /**
+     * Settle the run's container, if it has one. Call it once the run's end is recorded, before
+     * an exit that skips the execution's own release of it.
+     */
+    teardown: () => Promise<void>;
   }) => () => void;
   /**
    * The PID of a detached process that leads its own process group. Registering it lets

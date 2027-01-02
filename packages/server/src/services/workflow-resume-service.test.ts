@@ -940,7 +940,7 @@ describe('workflow continuation scanner', () => {
         },
       })
     ).resolves.toEqual({ kind: 'resumed' });
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('web-worker-conv');
     expect(resultCards(platform.sendMessage.mock.calls as unknown[][])).toEqual([
