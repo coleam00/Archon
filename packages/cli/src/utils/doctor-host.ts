@@ -1,5 +1,7 @@
+import { loadStoreSelection } from '@archon/core/config/store-selection';
 import type { DoctorHost } from '@archon/core/doctor/run';
 import { hostForgeAccess } from '@archon/core/services/project-forge-access';
+import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import {
   createCliCommandHost,
   createCliStoreReader,
@@ -19,3 +21,11 @@ export const cliDoctorHost: DoctorHost = {
     credentialEnv: await createProjectCredentialEnv(),
   }),
 };
+
+/**
+ * Refuses `archon home doctor` on a file store, as `archon doctor`'s route does: the checks would
+ * create a database in an install that keeps files.
+ */
+export async function refuseDoctorOnFileStore(): Promise<void> {
+  if ((await loadStoreSelection()) === 'files') throw new FileStoreUnsupportedError('home doctor');
+}

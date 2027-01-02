@@ -65,7 +65,7 @@ import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calli
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { pairsValue, wholeNumber } from '../utils/command-flags';
-import { cliDoctorHost } from '../utils/doctor-host';
+import { cliDoctorHost, refuseDoctorOnFileStore } from '../utils/doctor-host';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
@@ -685,9 +685,7 @@ export async function cliOperatorOperation(
 ): Promise<CliExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, caller } = context;
-  // As `archon doctor`: its checks would create a database in an install that keeps files.
-  if (name === 'installHealth' && (await loadStoreSelection()) === 'files')
-    throw new FileStoreUnsupportedError('home doctor');
+  if (name === 'installHealth') await refuseDoctorOnFileStore();
   const execution =
     name === 'waitSignal'
       ? { forgeTrustedEnv }
