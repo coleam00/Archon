@@ -29,6 +29,8 @@ export const chatPluginDescriptorSchema = z.object({
   capabilities: z.object({
     attentionNotices: z.literal(true).optional(),
     canDetachProject: z.literal(true).optional(),
+    /** Names the files of a message, and reads them when the host asks. */
+    files: z.literal(true).optional(),
     resultFooter: z.literal(true).optional(),
     runEvents: z.literal(true).optional(),
     /** Takes the `stalled` attention notice; needs `attentionNotices`. */

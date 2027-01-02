@@ -1,3 +1,4 @@
+import { WebAPIPlatformError } from '@slack/web-api';
 import type { App, BlockAction, BlockElementAction, ViewSubmitAction } from '@slack/bolt';
 import type { SlackMessageEvent } from '../adapter';
 
@@ -5,6 +6,7 @@ type Post = Parameters<App['client']['chat']['postMessage']>[0];
 type Update = Parameters<App['client']['chat']['update']>[0];
 type Ephemeral = Parameters<App['client']['chat']['postEphemeral']>[0];
 type Reaction = Parameters<App['client']['reactions']['add']>[0];
+type FileInfo = NonNullable<Awaited<ReturnType<App['client']['files']['info']>>['file']>;
 type Command = Parameters<App['command']>[1];
 type EventHandler = (args: {
   event: SlackMessageEvent & { channel_type?: string; bot_id?: string };
@@ -38,6 +40,8 @@ export class StubSlack {
   historyLookups = 0;
   displayName = 'Alice';
   replies: { ts?: string; text?: string; user?: string; bot_id?: string }[] = [];
+  files = new Map<string, FileInfo>();
+  failFiles?: 'missing_scope';
   failPost?: Error;
   failUpdate?: Error;
   failUser?: Error;
@@ -83,6 +87,13 @@ export class StubSlack {
         if (this.failOpen) throw this.failOpen;
         this.opened.push(args);
         return { ok: true };
+      },
+    },
+    files: {
+      info: async ({ file }: { file: string }) => {
+        const error = this.failFiles ?? (this.files.has(file) ? undefined : 'file_not_found');
+        if (error) throw new WebAPIPlatformError({ ok: false, error });
+        return { ok: true, file: this.files.get(file) };
       },
     },
     users: {

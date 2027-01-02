@@ -9,6 +9,7 @@ export const descriptor = {
   capabilities: {
     attentionNotices: true,
     canDetachProject: true,
+    files: true,
     resultFooter: true,
     runEvents: true,
     stallNotices: true,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { App, SlashCommand } from '@slack/bolt';
 import {
   WebAPIHTTPError,
@@ -123,6 +123,69 @@ test('empty mentions and missing senders do not reach the host', async () => {
   await adapter.receive({ ...event, text: '<@UABC>' });
   await adapter.receive({ ...event, user: '' });
   expect(inbound).not.toHaveBeenCalled();
+});
+test('a mention and a direct message name their files, also without text', async () => {
+  await start();
+  const files = [{ id: 'F1', name: 'spec.pdf' }];
+  await slack.events.get('app_mention')!({ event: { ...event, files } });
+  await slack.events.get('message')!({ event: { ...event, text: '', files, channel_type: 'im' } });
+  expect(inbound.mock.calls.map(([message]) => message.files)).toEqual([
+    [{ id: 'F1' }],
+    [{ id: 'F1' }],
+  ]);
+});
+describe('reading a file', () => {
+  const requests: (string | null)[] = [];
+  let server: ReturnType<typeof Bun.serve>;
+  const file = (fields: object = {}) => ({
+    name: 'spec.txt',
+    mimetype: 'text/plain',
+    size: 8,
+    is_external: false,
+    url_private_download: server.url.toString(),
+    ...fields,
+  });
+  const read = (maxBytes = 100) => plugin.readFile({ id: 'F1', maxBytes });
+  beforeEach(async () => {
+    requests.length = 0;
+    server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(request) {
+        requests.push(request.headers.get('authorization'));
+        return new Response('the spec');
+      },
+    });
+    await start();
+  });
+  afterEach(() => server.stop(true));
+
+  test('its content is downloaded with the bot token', async () => {
+    slack.files.set('F1', file());
+    expect(await read()).toEqual({
+      status: 'read',
+      name: 'spec.txt',
+      mimeType: 'text/plain',
+      data: Buffer.from('the spec').toString('base64'),
+    });
+    expect(requests).toEqual(['Bearer bot']);
+  });
+  test('an external file gets no request, so never the token', async () => {
+    slack.files.set('F1', file({ is_external: true }));
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+    expect(requests).toEqual([]);
+  });
+  test('content of another size than Slack names, such as its login page, is not the file', async () => {
+    slack.files.set('F1', file({ size: 9 }));
+    expect(await read()).toMatchObject({ status: 'unavailable' });
+  });
+  test('without the scope, the answer names it', async () => {
+    slack.failFiles = 'missing_scope';
+    expect(await read()).toMatchObject({
+      status: 'unavailable',
+      message: expect.stringContaining('files:read'),
+    });
+  });
 });
 test('display names are cached; failed lookups retry without leaking identities', async () => {
   await start();

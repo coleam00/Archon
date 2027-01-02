@@ -15,6 +15,7 @@ test('descriptor owns capabilities and optional operations; config owns streamin
     onRunAction() {},
     runEvent: async () => {},
     attentionNotice: async () => ({}),
+    readFile: async () => ({ status: 'unavailable', message: 'no files' }),
     send: async params => {
       sends.push(params);
     },

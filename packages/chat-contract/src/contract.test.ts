@@ -22,6 +22,11 @@ import {
 import { runChatConformance, type ChatConformanceFixture } from './conformance';
 import { descriptor } from './fixtures/descriptor';
 
+const fileDescriptor = {
+  ...descriptor,
+  capabilities: { ...descriptor.capabilities, files: true as const },
+};
+
 async function fixture(startError?: Error): Promise<
   Required<ChatConformanceFixture> & {
     sent: string[];
@@ -42,13 +47,21 @@ async function fixture(startError?: Error): Promise<
   const writer = pair.provider.writable.getWriter();
   const stopped = serveChat(
     {
-      descriptor,
+      descriptor: fileDescriptor,
       async start(context) {
         if (startError) throw startError;
         ctx = context;
       },
       async send(params) {
         sent.push(params.text);
+      },
+      async readFile({ id, maxBytes }) {
+        const content = Buffer.from('fixture file');
+        // `careless` ignores the limit, which a plugin must not do.
+        if (content.length > maxBytes && id !== 'careless')
+          return { status: 'unavailable', message: 'too large' };
+        const data = content.toString('base64');
+        return { status: 'read', name: 'a.txt', mimeType: 'text/plain', data };
       },
       async resultFooter(params) {
         footers.push(params.cost ?? 0);
@@ -84,7 +97,7 @@ async function fixture(startError?: Error): Promise<
       }),
     }
   );
-  const chat = await connectChat(pair.host, descriptor);
+  const chat = await connectChat(pair.host, fileDescriptor);
   function context(): ChatContext {
     if (!ctx) throw new Error('fixture not started');
     return ctx;
@@ -420,6 +433,19 @@ test('malformed reply payloads reject the call and leave the connection usable',
   }
 });
 
+test('a file over the limit fails its own request and leaves the connection usable', async () => {
+  const f = await fixture();
+  try {
+    await expect(f.chat.readFile({ id: 'careless', maxBytes: 1 })).rejects.toBeInstanceOf(
+      PluginRemoteError
+    );
+    expect(await f.chat.readFile({ id: 'a', maxBytes: 100 })).toMatchObject({ status: 'read' });
+  } finally {
+    await f.chat.close();
+    await f.stopped;
+  }
+});
+
 test('optional capabilities are absent and cannot be invoked when undeclared', async () => {
   const pair = streamPair();
   const basic = { ...descriptor, capabilities: {} };
@@ -543,6 +569,7 @@ test('conformance refuses fabricated inbound success that never reached the host
     expect(violations).toEqual([
       'inbound allowed: inbound did not reach the host exactly once',
       'inbound denied: inbound did not reach the host exactly once',
+      'read file: the file did not reach the host',
     ]);
   } finally {
     log.mockRestore();

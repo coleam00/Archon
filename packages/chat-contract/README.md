@@ -24,6 +24,7 @@ shutdown of their platform connection after `serveChat` returns.
 | Plugin to host | `chat/inbound` | Accepted or rejected (`not_allowed`) |
 | Plugin to host | `chat/run_action` | Done, rejected, forbidden or refused |
 | Host to plugin | `chat/send` | `{}` |
+| Host to plugin | `chat/read_file` (`{id, maxBytes}`) | The file's name, type and base64 content, or `unavailable` with a message; requires `files` capability |
 | Host to plugin | `chat/result_footer` | `{}`; requires `resultFooter` capability |
 | Host to plugin | `chat/run_event` notification | Requires `runEvents` capability |
 | Host to plugin | `chat/attention_notice` | `{conversationId?}`; requires `attentionNotices` capability, and `stallNotices` for a `stalled` notice |
@@ -62,6 +63,14 @@ can mark the message that started each run. A message that continues a run is no
 trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
 run whose start event follows a host restart has none.
 
+An inbound message may name the files sent with it in `files`, each by an `id` that only the
+plugin understands. The host asks for each with `chat/read_file` after it checked the sender,
+when it handles the message, so the plugin downloads nothing for a stranger. The host owns
+which files are allowed, where they are stored and when they go. The `message` of an
+`unavailable` answer is posted in the conversation, and the assistant does not get the message.
+`serveChat` fails an answer with more than `maxBytes` of content. A host from before the field
+ignores `files`.
+
 `ChatAttentionNotice` goes to an install-level route the operator configured, not to
 a run's own conversation. `destination` is the route's opaque value. An `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
@@ -94,7 +103,7 @@ Unexpected host operation failures should become RPC errors, not a successful
 action result.
 
 The descriptor declares retention, streaming defaults and their environment key,
-an optional allowlist environment key, and optional footer, run-event, attention-notice
+an optional allowlist environment key, and optional file, footer, run-event, attention-notice
 and stall-notice support.
 
 ## Splitting a reply
@@ -111,7 +120,7 @@ limit minus room for the label. `limit` must be at least 2; a smaller one throws
 Within `CHAT_PLUGIN_PROTOCOL` (`archon-chat/<n>`), changes are additive: every
 message valid for the baseline shape stays valid for the current receiver.
 Plugins parse host messages without rejecting unknown fields, so behavior a plugin
-must honor is introduced behind a descriptor capability, as `resultFooter`,
+must honor is introduced behind a descriptor capability, as `files`, `resultFooter`,
 `runEvents`, `attentionNotices` and `stallNotices` are. Removing or narrowing a field, making one
 required, adding an enum value the receiver parses, or changing a field's meaning
 bumps the protocol. One removal does not: an optional descriptor field that no host reads
@@ -146,7 +155,7 @@ The runner installs fixture host handlers for sender ids `allowed` and `denied`.
 `PluginRemoteError` is exported from the conformance subpath for process-fixture
 drivers that carry a remote error through a separate control channel.
 It checks start success or typed failure, long sends, both sender outcomes,
-invalid-params without delivery, render-error containment, optional footer, an
+invalid-params without delivery, an optional file, render-error containment, optional footer, an
 optional attention notice and its terminal follow-up, an optional stall notice, and stdin closure. Each check has a bounded grace period (5 seconds by default).
 
 Generate the language-independent schema with
