@@ -156,6 +156,26 @@ describe('readProjectWorkflows', () => {
     ]);
   });
 
+  test('a file that does not load is named also when its name or file name is taken', async () => {
+    write(upstream, file('sub/twin'), workflow('twin', 'base'));
+    commitAll(upstream);
+    git(upstream, 'push', '-q', 'origin', 'HEAD:dev');
+    git(checkout, 'fetch', '-q');
+    // A copy of `demo` that keeps its name, and a file that shares its own with one of the base.
+    write(checkout, file('demo2'), workflow('demo', 'copy'));
+    write(checkout, file('other/twin'), 'name: twin2\ndescription: d\nnodes: 3\n');
+    commitAll(checkout);
+
+    const listed = await read();
+    expect(copies(listed)).toMatchObject({ demo: 'base', twin: 'base' });
+    expect(listed.errors).toEqual([]);
+    expect(listed.notStartable).toEqual([
+      { name: 'only', reason: 'branch_only', message: expect.any(String) },
+      { name: 'twin2', reason: 'branch_only', message: expect.stringContaining('nodes') },
+      { name: 'demo2', reason: 'branch_only', message: expect.stringContaining("'demo'") },
+    ]);
+  });
+
   test('a bundled workflow the base switched off is on no branch, so it is not named', async () => {
     write(checkout, '.archon/config.yaml', 'docs: {path: docs}\n');
     commitAll(checkout);

@@ -280,14 +280,11 @@ function selectWorkflowEntries(
       workflowEntries.map(entry => entry.workflow)
     );
     if (workflow === undefined) {
+      const beside = { beside: { errors: workflowLoadErrorsJson(errors) } };
       const withheld = notStartable.find(entry => entry.name === name);
       if (withheld !== undefined) {
         const message = `Workflow '${name}' cannot be started: ${withheld.message}`;
-        throw refused(
-          'workflow list',
-          { code: 'unknown_workflow', message },
-          { beside: { errors } }
-        );
+        throw refused('workflow list', { code: 'unknown_workflow', message }, beside);
       }
       const suggestedWorkflows = suggestWorkflowNames(
         name,
@@ -296,7 +293,7 @@ function selectWorkflowEntries(
         .map(candidate => `  - ${candidate}`)
         .join('\n');
       const message = `Workflow '${name}' not found.\n\nDid you mean:\n${suggestedWorkflows || '  (none)'}`;
-      throw refused('workflow list', { code: 'unknown_workflow', message }, { beside: { errors } });
+      throw refused('workflow list', { code: 'unknown_workflow', message }, beside);
     }
     return workflowEntries.filter(entry => entry.workflow.name === workflow.name);
   }

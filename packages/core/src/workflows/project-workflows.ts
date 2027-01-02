@@ -8,7 +8,7 @@
  * `selectStartedWorkflow`'s. This asks them about every name and collects the answers.
  */
 import { readdir } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { join, relative, sep } from 'node:path';
 import { commitOf, lastFetchedAt, toBranchName, toRepoPath } from '@archon/git';
 import { getWorkflowFolderSearchPaths } from '@archon/paths/archon-paths';
 import { sameDirectory } from '@archon/paths/canonical-path';
@@ -59,6 +59,7 @@ export interface ProjectWorkflows {
 
 /** One reading of a project's files, in the shape `readBindingDefinitions` decides on. */
 interface ProjectRead {
+  root: string;
   discovered: WorkflowLoadResult;
   recommended: readonly string[];
   /** What its workflow folder holds, as `/`-separated paths below it. */
@@ -113,43 +114,48 @@ export async function readProjectWorkflows(
     : await readAsItIs(viewed, loadConfig);
 
   const startReads = 'refused' in base ? live : base.read;
-  const unseen = new Map([
-    ...(await unseenIn(checkout, live, startReads)),
-    // Last, since the operator asks from there.
-    ...(elsewhere === undefined ? [] : await unseenIn(viewed, elsewhere, startReads)),
-  ]);
+  const beside = elsewhere === undefined ? [live] : [live, elsewhere];
+  const unseen = new Map((await Promise.all(beside.map(unseenIn))).flat());
   const workflows: WorkflowWithSource[] = [];
-  const notStartable: NotStartableWorkflow[] = [];
-  const reads = ['refused' in base ? undefined : base.read, live, elsewhere];
-  const names = reads.flatMap(read => read?.discovered.workflows.map(w => w.workflow.name) ?? []);
-  for (const name of new Set([...names, ...unseen.keys()])) {
+  const notStartable = new Map<string, NotStartableWorkflow>();
+  const names = new Set(
+    [startReads, ...beside].flatMap(read => read.discovered.workflows.map(w => w.workflow.name))
+  );
+  for (const name of names) {
     const entry = await startedAs(name, base, live, unseen.get(name));
     if (entry === undefined) continue;
     if ('workflow' in entry) workflows.push(entry);
-    else notStartable.push(entry);
+    else notStartable.set(name, entry);
   }
+  // By file, never by asking whether its name starts: another file may have that name.
+  for (const entry of unloadable(beside, startReads, names)) notStartable.set(entry.name, entry);
 
   return {
     workflows,
     errors: startReads.discovered.errors,
     recommended: startReads.recommended,
-    notStartable,
+    notStartable: [...notStartable.values()],
     definitions: await listedDefinitions(input, base),
   };
 }
 
 async function readAsItIs(root: string, loadConfig: LoadConfig): Promise<ProjectRead> {
   return {
+    root,
     discovered: await discoverWorkflowsWithConfig(root, loadConfig),
     recommended: (await loadRepoConfig(root)).recommendedWorkflows ?? [],
     files: await workflowFiles(root),
   };
 }
 
-async function workflowFiles(root: string): Promise<string[]> {
+function workflowFolder(root: string): string {
   const [folder = ''] = getWorkflowFolderSearchPaths();
+  return join(root, folder);
+}
+
+async function workflowFiles(root: string): Promise<string[]> {
   try {
-    const paths = await readdir(join(root, folder), { recursive: true });
+    const paths = await readdir(workflowFolder(root), { recursive: true });
     return paths.map(path => path.replaceAll(sep, '/'));
   } catch (error) {
     if (isMissingPathError(error)) return [];
@@ -167,6 +173,7 @@ async function readBase(
       // The composed files are the source, and the checkout the working directory, as in a start.
       const roots = liveSourceRoots(root, workflowSourceConfigFrom(await loadConfig(root)));
       const read = {
+        root,
         discovered: await discoverWorkflowsWithConfig(input.checkout, loadConfig, roots),
         recommended: (await loadRepoConfig(root)).recommendedWorkflows ?? [],
         files: await workflowFiles(root),
@@ -200,13 +207,8 @@ async function startedAs(
   name: string,
   base: BaseRead | { refused: DefinitionSourceError },
   live: ProjectRead,
-  unseen: Unseen | undefined
+  unseen: Reason | undefined
 ): Promise<WorkflowWithSource | NotStartableWorkflow | undefined> {
-  const withheld = ({ reason, message }: Reason): NotStartableWorkflow => {
-    const loadError = unseen?.loadError;
-    const broken = loadError === undefined ? '' : `. It does not load either: ${loadError}`;
-    return { name, reason, message: `${message}${broken}` };
-  };
   let read: ProjectRead;
   try {
     read = await readBindingDefinitions(
@@ -219,22 +221,16 @@ async function startedAs(
     );
   } catch (error) {
     if (!(error instanceof DefinitionSourceError)) throw error;
-    return withheld({ reason: 'refused', message: error.message });
+    return { name, reason: 'refused', message: error.message };
   }
   const started = selectStartedWorkflow({ workflowName: name }, read.discovered);
   if ('workflow' in started) return started;
   if (findWorkflowLoadError(read.discovered.errors, name) !== undefined)
-    return withheld({ reason: 'refused', message: started.refused });
-  return unseen && withheld(unseen.why);
+    return { name, reason: 'refused', message: started.refused };
+  return unseen && { name, ...unseen };
 }
 
 type Reason = Omit<NotStartableWorkflow, 'name'>;
-
-/** Why no start sees a project workflow, and its load error when its file does not load. */
-interface Unseen {
-  why: Reason;
-  loadError?: string;
-}
 
 const BRANCH_ONLY: Reason = {
   reason: 'branch_only',
@@ -249,40 +245,54 @@ const ofPackFolder = (root: string): Reason => ({
     `--source ${root}' runs it`,
 });
 
-/**
- * Why no start sees the project workflows `read` found in `root`, by name, for the names a start
- * does not find. A file that does not load is among them, with its load error, unless a start
- * reads that file too: then the start's own copy counts, and what is wrong with this one is not.
- */
-async function unseenIn(
-  root: string,
-  read: ProjectRead,
-  startReads: ProjectRead
-): Promise<[name: string, Unseen][]> {
-  const { workflows, errors } = read.discovered;
+/** Why no start sees the project workflows `read` loaded, for the names a start does not find. */
+async function unseenIn({ root, discovered }: ProjectRead): Promise<[name: string, Reason][]> {
   const pack = await loadablePackFolder(root);
-  return [
-    ...errors
-      .filter(error => error.source === 'project' && !holds(startReads, error))
-      .map((error): [string, Unseen] => [
-        workflowLoadErrorName(error),
-        // A file outside the workflow folder is one of the pack that `root` itself is.
-        { why: holds(read, error) ? BRANCH_ONLY : ofPackFolder(root), loadError: error.error },
-      ]),
-    ...workflows
-      .filter(({ source }) => source === 'project')
-      .map(({ workflow }): [string, Unseen] => [
-        workflow.name,
-        {
-          why: pack !== null && workflow.pack?.key === pack.name ? ofPackFolder(root) : BRANCH_ONLY,
-        },
-      ]),
-  ];
+  return discovered.workflows
+    .filter(({ source }) => source === 'project')
+    .map(({ workflow }) => [
+      workflow.name,
+      pack !== null && workflow.pack?.key === pack.name ? ofPackFolder(root) : BRANCH_ONLY,
+    ]);
 }
 
-/** Whether the file a load error names is in `read`'s workflow folder; some name only its end. */
-function holds({ files }: ProjectRead, { filename }: WorkflowLoadError): boolean {
-  return files.some(path => path === filename || path.endsWith(`/${filename}`));
+/**
+ * The project files that do not load in `reads` and that no start reads, each with its load
+ * error. Of a file a start reads too, the start's own copy counts. An entry has the name its file
+ * declares, or that of the file when something else has the declared one (`names`, or another
+ * entry), as after copying a workflow and not renaming it.
+ */
+function unloadable(
+  reads: readonly ProjectRead[],
+  startReads: ProjectRead,
+  names: ReadonlySet<string>
+): NotStartableWorkflow[] {
+  // By place, so a file that two checkouts hold counts once: as the last one has it.
+  const broken = new Map<string, { read: ProjectRead; error: WorkflowLoadError }>();
+  for (const read of reads) {
+    for (const place of read.files) broken.delete(place);
+    for (const error of read.discovered.errors) {
+      if (error.source === 'project') broken.set(placeOf(read, error), { read, error });
+    }
+  }
+  for (const place of startReads.files) broken.delete(place);
+  const declared = [...broken.values()].map(({ error }) => workflowLoadErrorName(error));
+  return [...broken].map(([place, { read, error }]) => {
+    const name = workflowLoadErrorName(error);
+    const taken = names.has(name) || declared.filter(other => other === name).length > 1;
+    // A file outside the workflow folder is one of the pack that the checkout itself is.
+    const { reason, message } = read.files.includes(place) ? BRANCH_ONLY : ofPackFolder(read.root);
+    return {
+      name: taken ? place.replace(/\.ya?ml$/, '') : name,
+      reason,
+      message: `${message}. It does not load either: ${error.error}`,
+    };
+  });
+}
+
+/** What a load error is about, as `ProjectRead.files` names it. */
+function placeOf({ root }: ProjectRead, { path, filename }: WorkflowLoadError): string {
+  return path === undefined ? filename : relative(workflowFolder(root), path).replaceAll(sep, '/');
 }
 
 async function listedDefinitions(
