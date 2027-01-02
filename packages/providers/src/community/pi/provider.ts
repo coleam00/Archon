@@ -1,7 +1,8 @@
-import type {
-  CredentialStatus,
-  ProviderDiagnostics,
-  ProviderModelCatalog,
+import {
+  PI_CREDENTIALS_CHECK_ID,
+  type CredentialStatus,
+  type ProviderDiagnostics,
+  type ProviderModelCatalog,
 } from '@archon/provider-contract';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
@@ -163,7 +164,7 @@ export class PiProvider implements IAgentProvider {
     });
     request.signal.throwIfAborted();
     checks.push({
-      id: 'pi-credentials',
+      id: PI_CREDENTIALS_CHECK_ID,
       label: 'Pi backend credentials',
       // Fails where run preflight refuses (`not_connected`, `unusable`) and where no model or
       // runtime resolves (`check_failed`). Only a backend that cannot be checked is skipped.

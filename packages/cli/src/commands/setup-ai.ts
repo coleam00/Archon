@@ -23,7 +23,6 @@ import {
 import { loadUserEnv } from '@archon/paths/env-loader';
 import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
 import { installDefaultAssistant, type GlobalConfig } from '@archon/core/config';
-import { loadMergedConfig } from '@archon/core/doctor/check';
 import { checkProviderDiagnostics } from '@archon/core/doctor/providers';
 import type { CheckResult } from '@archon/core/doctor/report';
 import { diagnosisFor, inspectWorkflowSelection } from '@archon/core/doctor/workflow-providers';
@@ -387,7 +386,7 @@ export function diagnoseWithSelectedModels(
     selection ??= inspectWorkflowSelection(repoPath, readInstallUserAiPrefs);
     return checkProviderDiagnostics(id, {
       ...diagnosisFor((await selection).selection, id),
-      load: () => loadMergedConfig(repoPath),
+      cwd: repoPath,
     });
   };
 }

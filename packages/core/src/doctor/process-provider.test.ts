@@ -44,6 +44,7 @@ test('doctor renders diagnostics returned by a registered process provider', asy
   try {
     expect(
       await checkProviderDiagnostics(registration.id, {
+        cwd: null,
         load: async () => ({
           assistants: { claude: {}, codex: {}, [registration.id]: { model: 'fixture/model' } },
         }),
@@ -73,6 +74,7 @@ test.each([
       mode,
     ]);
     const [check] = await checkProviderDiagnostics(registration.id, {
+      cwd: null,
       provider: registration.factory(),
       load: async () => ({ assistants: { claude: {}, codex: {} } }),
     });

@@ -14,7 +14,7 @@ import type { RunActor } from '../operations/run-authorization';
 import { hostForgeAccess, type ProjectCredentialEnv } from '../services/project-forge-access';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { checkAssistantLogin, loadAssistantLoginDeps } from './assistant-login';
-import { doctorLog, loadMergedConfig } from './check';
+import { doctorLog } from './check';
 import {
   checkChatConfig,
   checkConfigFiles,
@@ -156,7 +156,7 @@ export function doctorChecks(deps: DoctorDeps): DoctorChecks {
           return selection.unresolved.length > 0 || selection.models.has(id)
             ? checkProviderDiagnostics(id, {
                 ...diagnosisFor(selection, id),
-                load: () => loadMergedConfig(cwd),
+                cwd,
               })
             : unusedProviderDiagnostics(id);
         },

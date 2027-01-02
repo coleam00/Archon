@@ -706,11 +706,15 @@ export async function assertRunCredentials(
   };
 }
 
-async function checkStoredCredential(
-  deps: CredentialCheckDeps,
-  prepared: PreparedRunAiConfiguration,
+/**
+ * The stored-credential half of preflight, which doctor's credentials row asks too, so both
+ * give one answer. Throws where a run is refused.
+ */
+export async function checkStoredCredential(
+  deps: Pick<CredentialCheckDeps, 'providers' | 'selectRunCredential' | 'credentialStore'>,
+  prepared: Pick<PreparedRunAiConfiguration, 'codebaseId'>,
   requirement: RunCredentialRequirement,
-  reads: StoredCredentialReads
+  reads: StoredCredentialReads = { selections: new Map(), statuses: new Map() }
 ): Promise<StoredCredentialOutcome> {
   const { provider, vendor } = requirement;
   const select = deps.selectRunCredential;

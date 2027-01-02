@@ -15,6 +15,9 @@ export const providerDiagnosticsSchema = z.object({
 });
 export type ProviderDiagnostics = z.infer<typeof providerDiagnosticsSchema>;
 
+/** The check in which Pi reports its native login, which a stored credential takes precedence over. */
+export const PI_CREDENTIALS_CHECK_ID = 'pi-credentials';
+
 /**
  * The Settings scope a model listing answers for: `install` is the install-wide connection
  * (the provider's native login and the server env), `user` is the host's resolved stored

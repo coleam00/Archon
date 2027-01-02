@@ -182,6 +182,7 @@ export {
   offeredEffortLevels,
   listModelsRequestSchema,
   modelCatalogScopeSchema,
+  PI_CREDENTIALS_CHECK_ID,
   providerDiagnosticsSchema,
   providerModelCatalogSchema,
   providerModelSchema,
