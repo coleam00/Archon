@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { Readable, Writable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
 import { type OwnedTree, spawnOwnedTree } from '@archon/paths/owned-tree';
@@ -213,6 +214,9 @@ function startProcess(
         error: redact(error instanceof Error ? error.message : String(error)),
       },
       'provider.plugin.termination_failed'
+    );
+    tellOperator(
+      `The process of provider ${descriptor.id} could not be stopped and may still run: ${redact(error instanceof Error ? error.message : String(error))}`
     );
   };
   const forceStop = (): void => {

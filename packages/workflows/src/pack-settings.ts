@@ -33,6 +33,7 @@
  * from another pack takes nothing from its pack, and its includer passes what it needs
  * through `with:` (`include/inline.ts`).
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readdir, readFile, stat } from 'fs/promises';
 import type { z } from 'zod';
 import { isAbsolute, join, sep } from 'path';
@@ -429,8 +430,10 @@ export async function misnamedPackSettingsFiles(
   try {
     entries = await readdir(folder);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       getLog().warn({ err: error, folder }, 'pack_settings_misnamed_scan_failed');
+      tellOperator(`The pack settings in ${folder} could not be read: ${(error as Error).message}`);
+    }
     return undefined;
   }
   const name = pack.published?.name ?? pack.key;

@@ -3,6 +3,7 @@
  * request needs into a new locked worktree, and deleting branches on destroy.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { deleteBranchAt } from '@archon/git/delete-branch';
 import { GIT_TREE_TIMEOUT_MS } from '@archon/git/git-timeouts';
 import { SHORT_LOCK_WAIT_MS, waitOutGitLocks } from '@archon/git/lock-wait';
@@ -116,6 +117,7 @@ async function trackRemoteBranch(
     );
   } catch (err) {
     getLog().warn({ err, worktreePath, branch }, 'upstream_tracking_failed');
+    tellOperator(`Branch '${branch}' does not track its remote branch: ${(err as Error).message}`);
   }
 }
 

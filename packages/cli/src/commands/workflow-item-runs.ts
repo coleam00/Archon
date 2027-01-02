@@ -41,9 +41,9 @@ export async function findRunsCodebase(
   host: CliReaders,
   cwd: string
 ): Promise<RunsCodebase | Error> {
+  const inherited = await inheritedWorkflowCodebase(host);
+  if (inherited !== undefined) return inherited;
   try {
-    const inherited = await inheritedWorkflowCodebase(host);
-    if (inherited !== undefined) return inherited;
     // `resolveRunIdArg` uses this same lookup on the same cwd, so a listed prefix resolves.
     return await findCodebaseForCheckoutPath(cwd, host.records.codebases);
   } catch (error) {

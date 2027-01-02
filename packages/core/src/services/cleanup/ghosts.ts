@@ -1,6 +1,7 @@
 /**
  * Retiring worktree records whose own directory is missing on disk ("ghosts").
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { holderLogFields, retireMissingCheckout } from '@archon/isolation/types';
 import { unknownPlatformReason } from '../../platforms/registry';
@@ -27,6 +28,7 @@ export async function reconcileGhosts(
     const reason = unknownPlatformReason(env.created_by_platform);
     if (reason) {
       getLog().warn({ envId: env.id, reason }, 'isolation.cleanup_skipped');
+      tellOperator(`Environment ${env.id} is not cleaned up: ${reason}`);
       continue;
     }
     try {
@@ -46,6 +48,9 @@ export async function reconcileGhosts(
       getLog().warn(
         { err, envId: env.id, path: env.working_path },
         'isolation.ghost_reconciliation_failed'
+      );
+      tellOperator(
+        `The missing checkout ${env.working_path} could not be recorded as gone: ${err.message}`
       );
     }
   }
