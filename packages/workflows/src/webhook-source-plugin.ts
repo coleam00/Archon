@@ -389,17 +389,27 @@ export const sourceObservationSchema = z
     openedIssueFailures: z
       .array(z.object({ bindingId: z.string().min(1), reason: z.string().min(1) }).strict())
       .default([]),
+    /**
+     * Delivery ids among `acceptances` whose observed state is delivered at most once per item
+     * and binding (such as `checks.settled` at a commit). When the engine sees one as a replay
+     * for an open wait that nothing else in the same pass meets, that wait closes at once with
+     * a reason instead of staying open until its deadline.
+     */
+    closeOnReplay: z.array(z.string().min(1)).default([]),
   })
   .strict();
 export type SourceObservation = z.infer<typeof sourceObservationSchema>;
 
 /**
  * What a plugin's `observe` returns: `openedIssueFailures` only when the engine passed
- * `openedIssues`, and `rejected` only when it has one, so an engine that predates them still
- * parses the result.
+ * `openedIssues`, and `rejected` or `closeOnReplay` only when it has one, so an engine
+ * that predates them still parses the result.
  */
-export type SourceObservationInput = Omit<SourceObservation, 'openedIssueFailures' | 'rejected'> &
-  Partial<Pick<SourceObservation, 'openedIssueFailures' | 'rejected'>>;
+export type SourceObservationInput = Omit<
+  SourceObservation,
+  'openedIssueFailures' | 'rejected' | 'closeOnReplay'
+> &
+  Partial<Pick<SourceObservation, 'openedIssueFailures' | 'rejected' | 'closeOnReplay'>>;
 
 /** The data of `WebhookSourcePlugin.kept`; a header's name is as a request holds it, in lower case. */
 export const sourceKeptHeadersSchema = z.array(z.string().regex(/^[^A-Z]+$/, 'Use lower case'));

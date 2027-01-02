@@ -32,7 +32,7 @@ import { splitEventDerived } from '@archon/workflows/schemas/event-derived-inten
 import { getDatabaseType, getDatabase, pool } from './connection';
 import type { ItemAnswerRows } from '@archon/workflows/item-answers';
 import { readItemAnswerRowsIn, readRunMetadataIn } from './item-asks';
-import { recordRunRefusedStart } from './item-stops';
+import { recordRunRefusedStart, recordRunWaitClosed } from './item-stops';
 import type { TransactionQuery } from './resource-slots';
 import { toIsoTimestamp } from './timestamps';
 
@@ -186,6 +186,34 @@ export async function recordItemWaitReason(waitId: string, reason: string | null
     'UPDATE remote_agent_item_waits SET cannot_end_reason = $2 WHERE id = $1 AND closed_as IS NULL',
     [waitId, reason]
   );
+}
+
+/**
+ * Close an open wait as withdrawn because its settled state was already delivered to the item,
+ * recording the reason on the wait and on the waiting run's stop so an operator and the next
+ * stage can read it.
+ */
+export async function closeWaitCannotMeet(waitId: string, reason: string): Promise<void> {
+  const lock = getDatabaseType() === 'postgresql' ? ' FOR UPDATE' : '';
+  await getDatabase().withTransaction(async query => {
+    const found = await query<WaitRow>(
+      `SELECT * FROM remote_agent_item_waits WHERE id = $1${lock}`,
+      [waitId]
+    );
+    const row = found.rows[0];
+    if (row === undefined || row.closed_as !== null) return;
+    await query(
+      `UPDATE remote_agent_item_waits
+       SET closed_as = 'withdrawn', closed_at = $2, cannot_end_reason = $3
+       WHERE id = $1 AND closed_as IS NULL`,
+      [waitId, new Date().toISOString(), reason]
+    );
+    await recordRunWaitClosed(query, row.run_id, {
+      event: row.event,
+      about: waitAboutOf(row.about_kind, row.about),
+      reason,
+    });
+  });
 }
 
 export async function withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult> {

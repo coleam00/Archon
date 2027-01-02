@@ -360,7 +360,8 @@ export function stopCause({
   refused = [],
   handOffIncomplete = [],
   refusedStarts = [],
-}: Pick<StoppedItem, StopRecordKey | 'refusedStarts'>): string | undefined {
+  waitClosed,
+}: Pick<StoppedItem, StopRecordKey | 'refusedStarts' | 'waitClosed'>): string | undefined {
   const causes = [
     ...(limit === undefined ? [] : [limitText(limit)]),
     ...refused.map(
@@ -369,6 +370,11 @@ export function stopCause({
     ),
     ...(handOffIncomplete.length === 0 ? [] : [handOffIncompleteText(handOffIncomplete)]),
     ...refusedStarts.map(refusedStartText),
+    ...(waitClosed === undefined
+      ? []
+      : [
+          `wait '${waitClosed.event}' about '${waitAboutText(waitClosed.about)}' closed: ${oneLine(waitClosed.reason)}`,
+        ]),
   ];
   return causes.length === 0 ? undefined : causes.join(' and ');
 }
@@ -397,10 +403,18 @@ function limitLines(limit: StoppedLimit | undefined): string[] {
 /** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
 function stopCauseLines(item: StoppedItem): string[] {
   const { workflow, outcome } = item.stoppedIn;
-  const { limit, refused } = item;
+  const { limit, refused, waitClosed } = item;
+  const waitClosedLine =
+    waitClosed === undefined
+      ? undefined
+      : `wait '${waitClosed.event}' about '${waitAboutText(waitClosed.about)}' closed: ${oneLine(waitClosed.reason)}`;
   // A limit and refusals before launch can come from one run's end; each keeps its lines.
   if (limit !== undefined)
-    return [`${ended(workflow, outcome)}; ${limitText(limit)}`, oneMoreStartLine(limit)];
+    return [
+      `${ended(workflow, outcome)}; ${limitText(limit)}`,
+      oneMoreStartLine(limit),
+      ...(waitClosedLine === undefined ? [] : [waitClosedLine]),
+    ];
   const how = item.cancelled === true ? `${workflow} was cancelled` : ended(workflow, outcome);
   // A refused start says only what was refused: others the end caused may have started. A
   // refused restart leads; the lines below name each refusal.
@@ -409,7 +423,9 @@ function stopCauseLines(item: StoppedItem): string[] {
   if (refused !== undefined)
     return [
       `${how}; ${refused.some(isRestart) ? 'its restart was' : what(refused.length)} refused`,
+      ...(waitClosedLine === undefined ? [] : [waitClosedLine]),
     ];
+  if (waitClosedLine !== undefined) return [`${how}; ${waitClosedLine}`];
   const open =
     item.cancelled === true ? '' : ' and nothing it left (an ask or a wait) is still open';
   return [

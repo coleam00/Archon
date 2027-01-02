@@ -588,6 +588,9 @@ export async function createFileWorkflowStore(
     recordItemWaitReason: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    closeWaitCannotMeet: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // A scoped read opens only the named runs' files, so it costs what the scope does.
     listStoppedItemRuns: async scope =>
       scope?.runs.length === 0

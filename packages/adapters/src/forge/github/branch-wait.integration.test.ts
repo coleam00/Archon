@@ -22,6 +22,7 @@ import {
 import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { SqliteAdapter, sqliteDialect } from '@archon/core/db/adapters/sqlite';
+import { pool } from '@archon/core/db/connection';
 import { makeSqlConformanceHarness } from '@archon/core/db/workflow-store.conformance-harness';
 import { completeWithWaits, projectKey, readReceipt } from '@archon/core/db/item-waits.conformance';
 import { acceptStartReceipt } from '@archon/core/db/start-receipt-writes';
@@ -33,7 +34,7 @@ import {
 import { createItemWaitObserver } from '@archon/core/workflows/source-plugins';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItem } from '@archon/workflows/item-read';
-import { overdueWaitItems } from '@archon/workflows/queue-items-without-run';
+import { overdueWaitItems, stoppedItems } from '@archon/workflows/queue-items-without-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import type { ConfiguredBinding, SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
@@ -603,4 +604,64 @@ test("a checkout whose remotes cannot be read fails the pass, and the other proj
   expect(report?.receipts).toHaveLength(1);
   expect(report?.error).toContain(`the remotes of '${cwd.widgets}' cannot be read`);
   expect(report?.error).not.toContain('gadgets');
+});
+
+test('a wait for checks that already settled closes at once with a reason and lists the item in attention, while a new commit still wakes', async () => {
+  const { harness, passAt } = await landObserver(pullRequestChecks({ state: 'green' }), cwd => [
+    checksSettled('checks', cwd),
+  ]);
+  try {
+    // 1. First run waits at HEAD; settled checks wake it.
+    await completeWithWaits(harness, [PR_CHECKS], { workflow: 'land' });
+    const [woken] = (await passAt(0)) ?? [];
+    expect(woken?.receipts).toHaveLength(1);
+    expect(await harness.store.listOpenItemWaits()).toEqual([]);
+    // The woken start launched the next stage.
+    await pool.query(
+      "UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'complete' WHERE receipt_id = $1",
+      [woken?.receipts[0]]
+    );
+
+    // 2. Woken stage runs and waits again at the same commit HEAD: its wait closes at once.
+    const secondRunId = await completeWithWaits(harness, [PR_CHECKS], { workflow: 'land' });
+    const [replayed] = (await passAt(15)) ?? [];
+    expect(replayed?.receipts).toEqual([]);
+    expect(await harness.store.listOpenItemWaits()).toEqual([]);
+
+    // The item is listed in attention as stopped with the wait-closed reason, and item() reads it.
+    const source = {
+      store: harness.store,
+      readRunOutputs: async () => [],
+      itemsWithoutRun: () => stoppedItems(harness.store),
+      branchOf: async () => null,
+    };
+    const attention = await listAttentionQueue(source);
+    const stopped = attention.find(
+      entry => 'kind' in entry && entry.kind === 'stopped' && entry.stoppedIn.runId === secondRunId
+    );
+    expect(stopped).toMatchObject({
+      kind: 'stopped',
+      waitClosed: {
+        event: 'checks',
+        about: HEAD,
+        reason: expect.stringContaining(HEAD),
+      },
+      cause: expect.stringContaining(HEAD),
+    });
+    const item = await readItem(source, await projectKey(harness), 'pr-7');
+    expect(item?.runs.find(run => run.id === secondRunId)?.stopRecord?.waitClosed).toMatchObject({
+      event: 'checks',
+      about: HEAD,
+      reason: expect.stringContaining(HEAD),
+    });
+
+    // 3. Waiting at a new commit still wakes as today.
+    const nextCommit = 'd'.repeat(40);
+    await completeWithWaits(harness, [{ ...PR_CHECKS, about: nextCommit }], { workflow: 'land' });
+    const [wokenNext] = (await passAt(30)) ?? [];
+    expect(wokenNext?.receipts).toHaveLength(1);
+    expect(await harness.store.listOpenItemWaits()).toEqual([]);
+  } finally {
+    await harness.close();
+  }
 });

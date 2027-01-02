@@ -14351,6 +14351,17 @@ export interface components {
         reason: string;
         fix: string;
       }[];
+      waitClosed?: {
+        event: string;
+        /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or an object whose `branch` names a branch, to wait until that branch has settled green; since_commit says which commits count. */
+        about:
+          | string
+          | {
+              /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+              branch: string;
+            };
+        reason: string;
+      };
       refusedStarts?: components['schemas']['AttentionQueueRefusedStart'][];
       cause?: string;
       failed?: {
@@ -24107,6 +24118,17 @@ export interface components {
                 };
             retryable?: boolean;
           }[];
+          waitClosed?: {
+            event: string;
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or an object whose `branch` names a branch, to wait until that branch has settled green; since_commit says which commits count. */
+            about:
+              | string
+              | {
+                  /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+                  branch: string;
+                };
+            reason: string;
+          };
         };
       }[];
       queued: {
@@ -29040,6 +29062,17 @@ export interface components {
                 };
             retryable?: boolean;
           }[];
+          waitClosed?: {
+            event: string;
+            /** @description The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or an object whose `branch` names a branch, to wait until that branch has settled green; since_commit says which commits count. */
+            about:
+              | string
+              | {
+                  /** @description The branch's short name, such as 'dev', not 'refs/heads/dev'. */
+                  branch: string;
+                };
+            reason: string;
+          };
         };
       }[];
       queued: {

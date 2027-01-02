@@ -21,6 +21,7 @@ import { readEntries } from './read-entries';
 import { runDefinitionsSchema, runPackSettingsSchema } from './run-definitions';
 import { checkoutHeldSchema, storedCheckoutHeldSchema } from './checkout-held';
 import { recordedRouteSchema } from './refusal-route';
+import { itemWaitAboutSchema } from './item-wait';
 
 /**
  * Keys the sub-run machinery writes into a child run's untyped `metadata` JSONB, and the
@@ -363,6 +364,14 @@ export type StoppedRefusal = StoredStoppedRefusal & {
   retryable: boolean;
 };
 
+/** A wait closed because its settled state was already delivered to the item. */
+export const stoppedWaitSchema = z.object({
+  event: z.string(),
+  about: itemWaitAboutSchema,
+  reason: z.string(),
+});
+export type StoppedWait = z.infer<typeof stoppedWaitSchema>;
+
 /** A recorded stop: why the run stopped its item, and the starts its end caused that were refused. */
 export interface ItemStopped {
   summary: string | null;
@@ -374,6 +383,8 @@ export interface ItemStopped {
    * may be missing, until a hand-off retry (`completeHandOff`) hands the end on to each.
    */
   handOffIncomplete?: TriggerFileReport[];
+  /** Wait closed because its settled state had already been delivered to the item. */
+  waitClosed?: StoppedWait;
 }
 
 /** The metadata that marks a completed run as having stopped its item. */
@@ -389,16 +400,21 @@ export function itemStoppedMetadata(
 export function readItemStopped(metadata: Record<string, unknown>): ItemStopped | undefined {
   const value = metadata[ITEM_STOPPED_METADATA_KEY];
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
-  const { summary, limit, refused, handOffIncomplete } = value as Record<string, unknown>;
+  const { summary, limit, refused, handOffIncomplete, waitClosed } = value as Record<
+    string,
+    unknown
+  >;
   // Dropped from this view only: stop writers patch stored JSON, so unread parts stay on write-back.
   const readLimit = stoppedLimitSchema.safeParse(limit);
   const readRefused = readEntries(refused, readableStoppedRefusalSchema);
   const readUnread = readEntries(handOffIncomplete, triggerFileReportSchema);
+  const readWaitClosed = stoppedWaitSchema.safeParse(waitClosed);
   return {
     summary: typeof summary === 'string' ? summary : null,
     ...(readLimit.success ? { limit: readLimit.data } : {}),
     ...(readRefused.length > 0 ? { refused: readRefused } : {}),
     ...(readUnread.length > 0 ? { handOffIncomplete: readUnread } : {}),
+    ...(readWaitClosed.success ? { waitClosed: readWaitClosed.data } : {}),
   };
 }
 

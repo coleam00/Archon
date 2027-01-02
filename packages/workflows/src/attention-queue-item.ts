@@ -27,6 +27,7 @@ import {
 import { workflowRunStatusSchema } from './schemas/run-status';
 import {
   stoppedLimitSchema,
+  stoppedWaitSchema,
   storedStoppedRefusalSchema,
   triggerFileReportSchema,
 } from './schemas/run-metadata';
@@ -384,6 +385,8 @@ const stoppedItemSchema = z
      * run's end on to each file once it reads and takes it off this list.
      */
     handOffIncomplete: z.array(triggerFileReportSchema).optional(),
+    /** Wait closed because its settled state had already been delivered to the item. */
+    waitClosed: stoppedWaitSchema.optional(),
     /**
      * The refused starts on the item that this stop does not record (a fire, a schedule, a
      * webhook, a linked start, or one an earlier run caused), oldest first, each with its reason
