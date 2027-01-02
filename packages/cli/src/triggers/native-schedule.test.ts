@@ -13,12 +13,13 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
@@ -40,6 +41,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
+import { recordScheduleStart, scheduleStartRecordPath } from './schedule-start-record';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
@@ -393,45 +395,61 @@ describe('launchd', () => {
     }
   );
 
-  itOnPosixHost("reports a start launchd refused, from the job's own lines only", async () => {
-    const directory = await scratchDirectory();
-    await writeFile(join(directory, `${LABEL}.plist`), 'installed');
-    const inspect = (...lines: string[]) =>
-      inspectNativeSchedule(
-        config(),
-        darwin(directory, async () => `gui/501/${LABEL} = {\n${lines.join('\n')}\n}\n`)
-      );
-    const refusal = '\tlast exit reason = OS_REASON_CODESIGNING';
-    // Every job's print has such a block, whatever became of its start.
-    const nested =
-      '\tresource coalition = {\n\t\tstate = running\n\t\tjob state = spawn failed\n\t}';
-    const startAgain = `/bin/launchctl kickstart gui/501/${LABEL}`;
+  itOnPosixHost(
+    "reports the last start as launchd prints it, from the job's own lines",
+    async () => {
+      const directory = await scratchDirectory();
+      await writeFile(join(directory, `${LABEL}.plist`), 'installed');
+      const refusal = '\tlast exit reason = OS_REASON_CODESIGNING';
+      // Every job's print has such a block, whatever became of its start.
+      const nested =
+        '\tresource coalition = {\n\t\tstate = running\n\t\tjob state = spawn failed\n\t}';
+      const startAgain = `/bin/launchctl kickstart gui/501/${LABEL}`;
+      const codesigning = {
+        state: 'refused',
+        reason: 'OS_REASON_CODESIGNING',
+        startAgain,
+      } as const;
 
-    for (const lines of [
-      ['\tstate = not running', refusal, nested],
-      // macOS 27.3, as issue 8819 reports it.
-      ['\truns = 5', refusal, '\trun interval = 86400 seconds', '\tjob state = spawn failed'],
-    ])
-      expect(await inspect(...lines)).toMatchObject({
-        registered: true,
-        startFailure: { reason: 'OS_REASON_CODESIGNING', startAgain },
-      });
-    expect(
-      await inspect('\tlast exit code = 78: EX_CONFIG', '\tjob state = spawn failed')
-    ).toMatchObject({ startFailure: { reason: '78: EX_CONFIG', startAgain } });
-
-    for (const lines of [
-      // The start after the refusal is running; its predecessor's exit still shows.
-      ['\tstate = running', refusal],
-      ['\tstate = not running', '\tlast exit code = 0', nested],
-      ['\tstate = not running', '\tlast exit code = 1', '\tjob state = exited'],
-      ['something launchd does not print today'],
-    ]) {
-      const status = await inspect(...lines);
-      expect(status?.registered).toBe(true);
-      expect(status).not.toHaveProperty('startFailure');
+      for (const [lines, lastStart] of [
+        [['\tstate = not running', refusal, nested], codesigning],
+        // macOS 27.3, as issue 8819 reports it.
+        [
+          ['\truns = 5', refusal, '\trun interval = 86400 seconds', '\tjob state = spawn failed'],
+          codesigning,
+        ],
+        [
+          ['\tlast exit code = 78: EX_CONFIG', '\tjob state = spawn failed'],
+          { state: 'refused', reason: '78: EX_CONFIG', startAgain },
+        ],
+        // The start after the refusal is running; its predecessor's exit still shows.
+        [['\tstate = running', refusal], { state: 'running' }],
+        [['\tstate = running', '\tlast exit code = (never exited)'], { state: 'running' }],
+        [['\tstate = not running', '\tlast exit code = 0', nested], { state: 'exited', code: 0 }],
+        [
+          ['\tstate = not running', '\tlast exit code = 3', '\tjob state = exited'],
+          { state: 'exited', code: 3 },
+        ],
+        [['\tlast exit code = 75: EX_TEMPFAIL'], { state: 'exited', code: 75 }],
+        // A program launchd starts itself, and may not execute: macOS 27.2 prints only this.
+        [['\tlast exit code = 78: EX_CONFIG'], { state: 'refused', reason: expect.any(String) }],
+        // `/bin/sh` could not exec the job's command.
+        [['\tlast exit code = 126'], { state: 'refused', reason: expect.any(String) }],
+        [
+          ['\tstate = not running', '\tlast terminating signal = Killed: 9'],
+          { state: 'exited', code: null, reason: 'Killed: 9' },
+        ],
+        [['something launchd does not print today'], undefined],
+      ] as const) {
+        const status = await inspectNativeSchedule(
+          config(),
+          darwin(directory, async () => `gui/501/${LABEL} = {\n${lines.join('\n')}\n}\n`)
+        );
+        expect(status?.registered).toBe(true);
+        expect(status?.lastStart).toEqual(lastStart);
+      }
     }
-  });
+  );
 });
 
 /**
@@ -660,7 +678,7 @@ describe('systemd user timer', () => {
 
     commands.length = 0;
     await installNativeSchedule(job, linux);
-    expect(commands.map(command => command[2])).toEqual(['show-environment', 'is-active']);
+    expect(commands.map(command => command[2])).toEqual(['show-environment', 'is-active', 'show']);
 
     expect(await inspectNativeSchedule(job, linux)).toEqual({
       path: timer,
@@ -715,6 +733,35 @@ describe('systemd user timer', () => {
       expect(await readdir(units)).toEqual([]);
     }
   );
+
+  itOnPosixHost('reports the last start as systemctl shows it', async () => {
+    const systemdUserDirectory = await scratchDirectory();
+    await writeFile(join(systemdUserDirectory, `${LABEL}.timer`), 'installed');
+    const show = (active: string, result: string, code: number, status: number, ended = '77') =>
+      `Result=${result}\nExecMainExitTimestampMonotonic=${ended}\nExecMainCode=${String(code)}\nExecMainStatus=${String(status)}\nActiveState=${active}\n`;
+    for (const [shown, lastStart] of [
+      [show('activating', 'success', 0, 0, '0'), { state: 'running' }],
+      [show('inactive', 'success', 0, 0, '0'), undefined],
+      [show('inactive', 'success', 1, 0), { state: 'exited', code: 0 }],
+      [show('failed', 'exit-code', 1, 75), { state: 'exited', code: 75 }],
+      // 203 is systemd's own: it could not exec the command.
+      [show('failed', 'exit-code', 1, 203), { state: 'refused', reason: expect.any(String) }],
+      [show('failed', 'resources', 0, 0, '0'), { state: 'refused', reason: expect.any(String) }],
+      [
+        show('failed', 'signal', 2, 9),
+        { state: 'exited', code: null, reason: expect.stringContaining('9') },
+      ],
+      ['', undefined],
+    ] as const) {
+      const status = await inspectNativeSchedule(config(), {
+        platform: 'linux',
+        systemdUserDirectory,
+        runCommand: async (_, args) => (args.includes('show') ? shown : ''),
+      });
+      expect(status?.registered).toBe(true);
+      expect(status?.lastStart).toEqual(lastStart);
+    }
+  });
 });
 
 describe('Task Scheduler', () => {
@@ -830,8 +877,44 @@ describe('Task Scheduler', () => {
     expect(await inspectNativeSchedule(job, win32)).toMatchObject({ path: xml, registered: true });
 
     await writeFile(join(schedules, `${LABEL}.log`), 'ran\n');
+    const startRecord = scheduleStartRecordPath(join(schedules, `${LABEL}.cmd`));
+    const at = (seconds: number) => `2026-12-11T03:00:${String(seconds).padStart(2, '0')}.000Z`;
+    const ended = { startedAt: at(10), pid: 1, endedAt: at(20) };
+    // What Task Scheduler prints of the task's last run, beside what the launcher recorded.
+    for (const [printed, record, lastStart] of [
+      // Never run.
+      ['1999-11-29T15:00:00.0000000Z 3 267011', undefined, undefined],
+      [`${at(10)} 4 267009`, { startedAt: at(10), pid: 1 }, { state: 'running' }],
+      [`${at(10)} 3 0`, { ...ended, exitCode: 3 }, { state: 'exited', code: 3 }],
+      [
+        `${at(10)} 3 0`,
+        { ...ended, error: 'no desktop' },
+        { state: 'refused', reason: 'no desktop' },
+      ],
+      [`${at(10)} 3 0`, { startedAt: at(10), pid: 1 }, { state: 'exited', code: null }],
+      // A tick ignored while the job ran is no run of its own.
+      [`${at(15)} 3 0`, { ...ended, exitCode: 0 }, { state: 'exited', code: 0 }],
+      // Started after the recorded run was over: the launcher never ran.
+      [`${at(21)} 3 0`, { ...ended, exitCode: 0 }, { state: 'refused', at: at(21) }],
+      [`${at(21)} 3 0`, { startedAt: at(10), pid: 1 }, { state: 'refused', at: at(21) }],
+      // A task that an earlier release's launcher started, which recorded nothing.
+      [`${at(21)} 3 0`, undefined, { state: 'unrecorded', at: at(21) }],
+      ['', { ...ended, exitCode: 0 }, { state: 'unrecorded' }],
+    ] as const) {
+      await rm(startRecord, { force: true });
+      if (record !== undefined) await writeFile(startRecord, JSON.stringify(record));
+      const status = await inspectNativeSchedule(job, {
+        ...win32,
+        runCommand: async executable => (executable === 'powershell.exe' ? printed : ''),
+      });
+      if (lastStart === undefined) expect(status?.lastStart).toBeUndefined();
+      else expect(status?.lastStart).toMatchObject(lastStart);
+    }
+    const endAfterRemoval = recordScheduleStart(startRecord);
+
     commands.length = 0;
     expect(await removeNativeSchedule(job, win32)).toBe(true);
+    endAfterRemoval({ exitCode: 0 });
     expect(commands).toEqual([
       ['schtasks.exe', '/Query', '/TN', task],
       ['schtasks.exe', '/Delete', '/TN', task, '/F'],
@@ -1108,6 +1191,48 @@ describe('a host with no supported scheduler', () => {
 });
 
 describe('workflow wake native schedule', () => {
+  it('on Windows, a wake job whose watcher ended to restart and could not is failed', async () => {
+    const { readWakeJob, wakeLastRun, workflowWakeScheduleConfig } = await import(
+      '../commands/wake-schedule'
+    );
+    const job = { ...workflowWakeScheduleConfig(60), archonHome: await scratchDirectory() };
+    const win32 = { platform: 'win32' as const, windowsUserId: 'me' };
+    await installNativeSchedule(job, { ...win32, runCommand: async () => '' });
+    const wrapper = join(job.archonHome, 'schedules', `${scheduleLabel(job.id)}.cmd`);
+    const passedAt = '2026-12-20T00:00:00.000Z';
+    await writeWakeLastPass(wakeLastPassPath(job), {
+      at: passedAt,
+      pid: Bun.spawnSync([process.execPath, '--version']).pid,
+      host: hostname(),
+      ok: true,
+      parts: {},
+      key: scheduledJob(job).key,
+    });
+    await writeFile(
+      scheduleStartRecordPath(wrapper),
+      // 75: the watcher ended so that the next one runs on the updated Archon.
+      JSON.stringify({
+        startedAt: passedAt,
+        pid: 1,
+        endedAt: '2026-12-20T00:00:05.000Z',
+        exitCode: 75,
+      })
+    );
+    const outcome = async (startedAt: string) => {
+      const read = await readWakeJob(job, {
+        ...win32,
+        runCommand: async executable => (executable === 'powershell.exe' ? `${startedAt} 3 0` : ''),
+      });
+      if (!read.installed) throw new Error('the job should be installed');
+      return wakeLastRun(read).lastRun;
+    };
+    expect(await outcome(passedAt)).toEqual({ outcome: 'succeeded', at: passedAt });
+    expect(await outcome('2027-01-02T00:00:00.000Z')).toMatchObject({
+      outcome: 'failed',
+      at: '2027-01-02T00:00:00.000Z',
+    });
+  });
+
   itOnPosixHost(
     'leaves a refused start out of the health `archon update` refuses over',
     async () => {
@@ -1123,9 +1248,10 @@ describe('workflow wake native schedule', () => {
       };
       await installNativeSchedule(job, runtime);
       const status = await inspectNativeSchedule(job, runtime);
-      if (!status?.startFailure) throw new Error('the scheduler should report a refused start');
+      if (status?.lastStart?.state !== 'refused')
+        throw new Error('the scheduler should report a refused start');
       expect(describeWakeJobHealth(status, () => '')).toBeUndefined();
-      expect(await readWakeJob(job, runtime)).not.toHaveProperty('startFailure');
+      expect(await readWakeJob(job, runtime)).toMatchObject({ lastStart: status.lastStart });
     }
   );
 
@@ -1247,7 +1373,12 @@ describe('isolation cleanup native schedule', () => {
         PATH: '/usr/bin',
       });
       expect(isolationCleanupScheduleConfig(60, { ARCHON_HOME: archonHome }).id).toBe(generated.id);
-      expect(generated.programArguments.slice(-3)).toEqual(['isolation', 'cleanup', '--merged']);
+      expect(generated.programArguments.slice(-4)).toEqual([
+        'isolation',
+        'cleanup',
+        'schedule',
+        'run',
+      ]);
       expect(generated.workingDirectory).toBe(archonHomeIdentity(generated.archonHome));
       expect(generated.schedule).toEqual({ intervalSeconds: 21600, runAtLoad: true });
       expect(generated.output).toBe('log');

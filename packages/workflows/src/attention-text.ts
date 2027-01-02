@@ -11,6 +11,7 @@ import { containerLeakedLines } from './container-leaked-item';
 import { processesLeftLines } from './processes-left-item';
 import { noWakerLines } from './no-waker-item';
 import { overdueClockLines } from './overdue-clock-item';
+import { wakeJobFailingLines } from './wake-job-failing-item';
 import {
   eventSourcesLines,
   unreadTriggerFileLines,
@@ -614,6 +615,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return unreadTriggerFilesLines(item);
     case 'overdue_clock':
       return overdueClockLines(item);
+    case 'wake_job_failing':
+      return wakeJobFailingLines(item);
     case 'event_sources':
       return eventSourcesLines(item);
     case 'container_leaked':

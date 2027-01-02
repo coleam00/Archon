@@ -1,9 +1,11 @@
 // @archon-test-isolated
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { scheduleResultPath } from '@archon/core/operations/schedule-result-record';
+import { SCHEDULE_KEY_ENV, scheduledJob } from '../triggers/native-schedule';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { captureWorkflowCommand } from '../test-support/command';
@@ -74,7 +76,7 @@ function readEnvironments(
 }
 
 describe('isolation cleanup schedule', () => {
-  test('one scheduled pass releases a merged worktree and keeps one with uncommitted changes', async () => {
+  test('one scheduled pass releases a merged worktree, keeps one with uncommitted changes and records how it ended', async () => {
     const fixture = createFixture();
     // The worktrees are setup, so they are made in-process; the scheduled pass is the subject.
     const added = await captureWorkflowCommand(fixture.home, async host => {
@@ -109,11 +111,21 @@ describe('isolation cleanup schedule', () => {
     const config = isolationCleanupScheduleConfig(undefined, fixture.env);
     expect(config.workingDirectory).toBe(fixture.home);
     const archonArguments = config.programArguments.slice(scheduledCliProgramArguments().length);
-    const pass = Bun.spawnSync([process.execPath, CLI_ENTRY, ...archonArguments], {
-      cwd: config.workingDirectory,
-      env: fixture.env,
-    });
+    const key = scheduledJob(config).key ?? '';
+    const runJob = () =>
+      Bun.spawnSync([process.execPath, CLI_ENTRY, ...archonArguments], {
+        cwd: config.workingDirectory,
+        env: { ...fixture.env, [SCHEDULE_KEY_ENV]: key },
+      });
+    const recorded = async () => JSON.parse(await Bun.file(scheduleResultPath(config)).text());
+    const pass = runJob();
     if (pass.exitCode !== 0) throw new Error(pass.stderr.toString());
+    expect(await recorded()).toMatchObject({
+      key,
+      ok: true,
+      totals: { cleaned: 1, failed: 0 },
+      failures: [],
+    });
 
     const after = new Map(readEnvironments(fixture.home).map(env => [env.branch_name, env]));
     const landed = after.get('land-branch');
@@ -125,5 +137,12 @@ describe('isolation cleanup schedule', () => {
     expect(fixture.git('branch', '--list', 'land-branch')).toBe('');
     expect(dirty?.status).toBe('active');
     expect(existsSync(join(dirty?.working_path ?? '', 'uncommitted.txt'))).toBe(true);
+
+    // A store that does not open is the run's own recorded failure.
+    for (const suffix of ['-wal', '-shm'])
+      rmSync(join(fixture.home, `archon.db${suffix}`), { force: true });
+    writeFileSync(join(fixture.home, 'archon.db'), 'not a database');
+    expect(runJob().exitCode).toBe(1);
+    expect(await recorded()).toMatchObject({ key, ok: false, error: expect.any(String) });
   }, 30_000);
 });

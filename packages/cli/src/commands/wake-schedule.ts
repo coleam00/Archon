@@ -13,6 +13,7 @@ import { unlink } from 'node:fs/promises';
 import {
   readWakeLastPass,
   wakeJobId,
+  wakeJobState,
   wakeLastPassPath,
   type WakeLastPass,
 } from '@archon/core/workflows/wake-last-pass';
@@ -32,12 +33,16 @@ import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { parseIntervalSeconds } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
 import {
+  describeLastRun,
   describeScheduleHealth,
   errorMessage,
+  type JobResult,
+  type LastRun,
   parseScheduleOperation,
   type ScheduleOperation,
   type ScheduleOutcome,
   scheduleRefusal,
+  schedulerVerdict,
 } from './schedule-command';
 import {
   inspectInstalledSchedule,
@@ -45,6 +50,7 @@ import {
   removeNativeSchedule,
   replaceNativeSchedule,
   type InstalledJob,
+  type LoadedJob,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
   type NativeScheduleStatus,
@@ -52,7 +58,7 @@ import {
   NativeScheduleUnsupportedError,
   type ScheduledExecutable,
 } from '../triggers/native-schedule';
-import type { PlainExit } from '../utils/exit-codes';
+import { COMMAND_EXITS, type PlainExit } from '../utils/exit-codes';
 
 // Owned by the engine (`wake-schedule-commands`), whose `no_waker` attention item names it too.
 export { WAKE_SCHEDULE_INSTALL_COMMAND };
@@ -97,38 +103,44 @@ export function workflowWakeScheduleConfig(
   };
 }
 
-const failureText = (errors: readonly string[]): string =>
+/** Why a pass failed, from the errors it recorded. */
+export const wakeFailureText = (errors: readonly string[]): string =>
   errors.join('; ') || 'run archon workflow wake --json to see why';
 
 /**
- * For an operator: when the last pass ran, when and why this watcher last failed one, when
- * it could not record its passes, and the latest watcher that exited with a failure, which
- * the job then started again.
+ * For an operator: when the last pass ran and whether it succeeded, then what earlier went wrong
+ * (`describeWakeHistory`).
  */
 export function describeWakeLastPass(pass: WakeLastPass): string {
-  const exit = pass.lastExit;
-  const exited = exit
-    ? ` A watcher (pid ${String(exit.pid)}) exited with code ${String(exit.code)} at ${exit.at}: ${exit.reason}.`
-    : '';
+  const last = pass.ok ? 'succeeded' : `failed: ${failedParts(pass)}`;
+  return `Its last pass, at ${pass.at}, ${last}.${describeWakeHistory(pass)}`;
+}
+
+/**
+ * What went wrong before the last pass, each sentence after a space: when and why this watcher
+ * last failed one, when it could not record its passes, and the latest watcher that exited with
+ * a failure, which the job then started again.
+ */
+function describeWakeHistory(pass: WakeLastPass): string {
+  const failed =
+    pass.ok && pass.lastFailure
+      ? ` It failed a pass at ${pass.lastFailure.at}: ${wakeFailureText(pass.lastFailure.errors)}. A start that pass could not record may not be tried again until the watcher restarts.`
+      : '';
   const gap = pass.lastRecordFailure;
   const unrecorded = gap
     ? ` It could not record its passes from ${gap.since} to ${gap.at} in ${gap.path}, so failures in that time went unreported: ${gap.error}.`
     : '';
-  return `${describePasses(pass)}${unrecorded}${exited}`;
+  const exit = pass.lastExit;
+  const exited = exit
+    ? ` A watcher (pid ${String(exit.pid)}) exited with code ${String(exit.code)} at ${exit.at}: ${exit.reason}.`
+    : '';
+  return `${failed}${unrecorded}${exited}`;
 }
 
-function describePasses(pass: WakeLastPass): string {
-  const last = pass.ok
-    ? `Its last pass, at ${pass.at}, succeeded.`
-    : `Its last pass, at ${pass.at}, failed: ${failureText(
-        Object.values(pass.parts).flatMap(part =>
-          part === undefined || part.ok ? [] : part.errors
-        )
-      )}.`;
-  if (pass.ok && pass.lastFailure)
-    return `${last} It failed a pass at ${pass.lastFailure.at}: ${failureText(pass.lastFailure.errors)}. A start that pass could not record may not be tried again until the watcher restarts.`;
-  return last;
-}
+const failedParts = (pass: WakeLastPass): string =>
+  wakeFailureText(
+    Object.values(pass.parts).flatMap(part => (part === undefined || part.ok ? [] : part.errors))
+  );
 
 type Values = Record<string, unknown>;
 
@@ -235,20 +247,21 @@ async function remove(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
  */
 export type WakeJob =
   | { installed: false }
-  | (ScheduledExecutable & {
-      installed: true;
-      path: string;
-      registered: boolean;
-      /** The interval the definition holds; `null` when it is not a file Archon wrote. */
-      intervalSeconds: number | null;
-      /** The definition's launch key; absent from one an earlier version installed. */
-      key?: string;
-      /** The installation the definition runs (`installationOf` its command). */
-      installation?: string;
-      lastPass?: WakeLastPass;
-      lastWakePass?: { pid: number; at: string; ok: boolean };
-      lastPassUnreadable?: string;
-    });
+  | (ScheduledExecutable &
+      LoadedJob & {
+        installed: true;
+        path: string;
+        registered: boolean;
+        /** The interval the definition holds; `null` when it is not a file Archon wrote. */
+        intervalSeconds: number | null;
+        /** The definition's launch key; absent from one an earlier version installed. */
+        key?: string;
+        /** The installation the definition runs (`installationOf` its command). */
+        installation?: string;
+        lastPass?: WakeLastPass;
+        lastWakePass?: { pid: number; at: string; ok: boolean };
+        lastPassUnreadable?: string;
+      });
 
 /** Read the wake job of this install (`WakeJob`). */
 export async function readWakeJob(
@@ -257,7 +270,8 @@ export async function readWakeJob(
 ): Promise<WakeJob> {
   const installed = await inspectInstalledSchedule(config, scheduler);
   if (!installed) return { installed: false };
-  const { path, registered, intervalSeconds, executable, executableMissing } = installed.status;
+  const { path, registered, intervalSeconds, lastStart, executable, executableMissing } =
+    installed.status;
   const key = installed.job?.key;
   const installation = installed.job && installationOf(installed.job.programArguments);
   const recorded = await readWakeLastPass(wakeLastPassPath(config));
@@ -270,6 +284,7 @@ export async function readWakeJob(
     path,
     registered,
     intervalSeconds,
+    ...(lastStart === undefined ? {} : { lastStart }),
     ...scheduled,
     ...(key === undefined ? {} : { key }),
     ...(installation === undefined ? {} : { installation }),
@@ -348,21 +363,82 @@ export function describeWakeJobHealth(
   );
 }
 
+/** What the watchers of the installed definition recorded of their passes and failed exits. */
+function watcherResult(job: Extract<WakeJob, { installed: true }>): JobResult {
+  const pass = job.lastPass;
+  if (job.lastPassUnreadable !== undefined)
+    return {
+      recorded: false,
+      reason: `its last-pass record ${wakeLastPassPath()} does not read: ${job.lastPassUnreadable}`,
+    };
+  if (pass === undefined || job.key === undefined || pass.key !== job.key)
+    return { recorded: false, reason: 'no watcher it started has recorded a pass yet' };
+  const now = wakeJobState(pass);
+  return now.state === 'failed'
+    ? { recorded: true, ok: false, at: now.at, text: now.exit?.reason ?? failedParts(pass) }
+    : { recorded: true, ok: true, at: now.at, text: 'its watcher passed' };
+}
+
+/**
+ * How the wake job's last run stands. Its watcher passes for as long as it lives, so a pass that
+ * succeeded is its success, and the exit that lets the scheduler start it on new code is none
+ * of its failures.
+ */
+export function wakeLastRun(job: Extract<WakeJob, { installed: true }>): {
+  lastRun: LastRun;
+  result: JobResult;
+} {
+  const result = watcherResult(job);
+  const verdict = schedulerVerdict(job, result, [
+    0,
+    COMMAND_EXITS['workflow wake'].engineChanged.code,
+  ]);
+  if (verdict !== undefined) return { lastRun: verdict, result };
+  if (!result.recorded) return { lastRun: { outcome: 'unknown', reason: result.reason }, result };
+  const { ok, at, text } = result;
+  if (!ok) return { lastRun: { outcome: 'failed', reason: text, at }, result };
+  // A clean exit ends a watcher whose last pass succeeded well.
+  if (
+    job.lastPass !== undefined &&
+    wakeJobState(job.lastPass).state === 'stopped' &&
+    job.lastStart?.state !== 'exited'
+  )
+    return {
+      lastRun:
+        job.lastStart?.state === 'running'
+          ? { outcome: 'running' }
+          : {
+              outcome: 'unknown',
+              reason: 'its watcher is gone, and how it ended was not recorded',
+            },
+      result,
+    };
+  return { lastRun: { outcome: 'succeeded', at }, result };
+}
+
 async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
   const read = await readWakeJob(config);
   const installation = installationOf(archonCliInvocation());
   const passesHere = wakeJobPassesOn(read, installation, engineFingerprint()) ?? null;
-  const job = read.installed ? { ...read, passesHere } : read;
-  if (!job.installed) return { result: { installed: false }, text: NOT_INSTALLED };
+  if (!read.installed) return { result: { installed: false }, text: NOT_INSTALLED };
+  const { lastRun, result } = wakeLastRun(read);
+  const job = { ...read, passesHere, lastRun };
+  const ran = describeLastRun(
+    lastRun,
+    result,
+    read,
+    `Remove it, then install it again: ${showArchonCommands(wakeJobRepair(read))}`
+  );
   const unhealthy = describeWakeJobHealth(job, steps => ` ${showArchonCommands(steps)}`);
-  if (unhealthy !== undefined) return { result: job, text: unhealthy };
+  if (unhealthy !== undefined) return { result: job, text: `${unhealthy}. ${ran}` };
   const { path, intervalSeconds } = job;
+  // A pass that `ran` rests on is not told twice.
   const last =
-    job.lastPassUnreadable !== undefined
-      ? ` Its last-pass record ${wakeLastPassPath(config)} could not be read: ${job.lastPassUnreadable}`
-      : job.lastPass
-        ? ` ${describeWakeLastPass(job.lastPass)}`
-        : ' No watcher has recorded a pass yet.';
+    job.lastPass === undefined
+      ? ''
+      : result.recorded
+        ? describeWakeHistory(job.lastPass)
+        : ` ${describeWakeLastPass(job.lastPass)}`;
   const every =
     intervalSeconds === null ? '' : ` (restarted within ${String(intervalSeconds)}s when it exits)`;
   const here = passesHere?.ok
@@ -370,7 +446,7 @@ async function status(config: NativeScheduleConfig): Promise<ScheduleOutcome> {
     : ` Its own watch has not yet passed a wake on this archon (${installation ?? 'unknown'} at this revision).`;
   return {
     result: job,
-    text: `The wake watcher job is installed${every}: ${path}.${last}${here}`,
+    text: `The wake watcher job is installed${every}: ${path}. ${ran}${last}${here}`,
   };
 }
 

@@ -12,6 +12,7 @@
  */
 import { statSync } from 'node:fs';
 import {
+  installedScheduleInterval,
   installedScheduleKey,
   nativeScheduleDefinition,
   SCHEDULE_KEY_ENV,
@@ -20,6 +21,7 @@ import {
 import {
   readWakeLastPass,
   recordWakeLastExit,
+  wakeStillFailing,
   wakeLastPassPath,
   writeWakeLastPass,
   type WakeLastPass,
@@ -34,7 +36,7 @@ import { installationOf } from '../utils/cli-program-arguments';
 import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { installedPluginsIdentity, loadedPluginsIdentity } from '../utils/loaded-plugins';
 import { drainFailureReasons } from '@archon/core/operations/queued-start-drain';
-import { workflowWakeScheduleTarget } from './wake-schedule';
+import { wakeFailureText, workflowWakeScheduleTarget } from './wake-schedule';
 
 /**
  * The wake job's definition file as this watch found it: its path and the file's identity.
@@ -49,6 +51,8 @@ export interface FollowedWakeJob {
   key: string;
   installation: string | undefined;
   revision: string | undefined;
+  /** How soon the job starts a watcher that ended again; undefined when its definition does not say. */
+  restartSeconds: number | undefined;
 }
 
 /** Which file is at `path` now; a file written again in its place is another one. */
@@ -150,6 +154,7 @@ export async function followedWakeJob(
     key,
     installation: installationOf(archonCliInvocation()),
     revision,
+    restartSeconds: await installedScheduleInterval(target, scheduler),
   };
 }
 
@@ -216,13 +221,16 @@ export function lastPassRecorder(
   // The errors (each its code, or its message without one) logged in the run of failed writes
   // going on now, each once; emptied when a write succeeds, so a recurrence logs again.
   const logged = new Set<string>();
-  // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
+  let failing: WakeLastPass['failing'];
+  // What an earlier watcher left, kept: this watcher's records replace the file whole.
   const lastExit =
     job === undefined
       ? undefined
-      : readWakeLastPass(job.lastPass).then(read =>
-          read.kind === 'read' ? read.pass.lastExit : undefined
-        );
+      : readWakeLastPass(job.lastPass).then(read => {
+          if (read.kind !== 'read') return undefined;
+          failing = read.pass.failing;
+          return read.pass.lastExit;
+        });
   // One write, which never throws. The failure is read as the write runs, not as the record
   // was built, so a record queued behind a failed write still carries it.
   const attempt = async (path: string, pass: WakeLastPass): Promise<void> => {
@@ -254,9 +262,12 @@ export function lastPassRecorder(
     const exited = await lastExit;
     parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
+    if (part === 'wake')
+      failing = ok ? undefined : wakeStillFailing(failing, at, wakeFailureText(errors));
     const pass: WakeLastPass = {
       at,
       pid: process.pid,
+      host: currentProcessOwner.host,
       ok: Object.values(parts).every(entry => entry?.ok !== false),
       // A snapshot of which entries this record saw, so a record still queued behind an
       // earlier write keeps the parts its own `ok` was computed from. A record replaces its
@@ -264,6 +275,8 @@ export function lastPassRecorder(
       parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
       ...(exited ? { lastExit: exited } : {}),
+      ...(failing ? { failing } : {}),
+      ...(job.restartSeconds === undefined ? {} : { restartSeconds: job.restartSeconds }),
       key: job.key,
       ...(job.installation ? { installation: job.installation } : {}),
       ...(job.revision ? { revision: job.revision } : {}),

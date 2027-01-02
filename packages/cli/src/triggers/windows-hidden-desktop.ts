@@ -1,7 +1,12 @@
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { win32 } from 'node:path';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
+import {
+  recordScheduleStart,
+  scheduleStartRecordPath,
+  type ScheduleEnd,
+} from './schedule-start-record';
 
 /*
  * The second hop of a Windows schedule tick: run the job's `.cmd` wrapper on a desktop
@@ -160,24 +165,49 @@ export function launchOnHiddenDesktop(wrapper: string): number {
 }
 
 /**
- * The task's entry point. This process's output goes to a console with no window and is
- * lost, so a failure is appended to the job's log, where `schedule status` and the operator
- * look. The exit code goes to conhost, which does not pass it on, so Task Scheduler's last
- * result never shows it: the log is the only record of a launcher failure.
+ * The task's entry point. Nobody sees this process's output, and conhost does not pass its exit
+ * code on to Task Scheduler, so each start and its end are recorded (`schedule-start-record.ts`),
+ * where `schedule status` reads how it ended. What cannot be recorded goes to the job's log: why,
+ * and how the start ended. The job runs either way.
  */
 export function runScheduleLaunch(wrapper: string | undefined): number {
   if (wrapper === undefined || !wrapper.endsWith('.cmd')) {
     process.stderr.write(`Usage: archon ${SCHEDULE_LAUNCH_FLAG} <wrapper.cmd>\n`);
     return 2;
   }
-  try {
-    return launchOnHiddenDesktop(wrapper);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+  const log = (message: string): void =>
     appendFileSync(
       `${wrapper.slice(0, -'.cmd'.length)}.log`,
       `${new Date().toISOString()} archon schedule launcher: ${message}\n`
     );
-    return 1;
+  const logEnd = (end: ScheduleEnd): void =>
+    log('error' in end ? end.error : `the job ended with exit code ${String(end.exitCode)}`);
+  let recordEnd = logEnd;
+  try {
+    recordEnd = recordScheduleStart(scheduleStartRecordPath(wrapper));
+  } catch (error) {
+    log(`this start is not recorded: ${messageOf(error)}`);
   }
+  const end = launch(wrapper);
+  try {
+    recordEnd(end);
+  } catch (error) {
+    log(`how this start ended is not recorded: ${messageOf(error)}`);
+    logEnd(end);
+  }
+  return 'error' in end ? 1 : end.exitCode;
+}
+
+function launch(wrapper: string): ScheduleEnd {
+  // cmd.exe would exit 1 for it, as for a command that failed.
+  if (!existsSync(wrapper)) return { error: `${wrapper} does not exist` };
+  try {
+    return { exitCode: launchOnHiddenDesktop(wrapper) };
+  } catch (error) {
+    return { error: messageOf(error) };
+  }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

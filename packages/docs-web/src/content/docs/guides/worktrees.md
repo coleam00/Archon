@@ -228,7 +228,7 @@ The workflow that needs a row calls it:
 
 A squash or a cherry-pick of a child's commits does not count: the commits themselves are then not on your run's branch, and the child stays.
 
-A running server also cleans up on a schedule: merged worktrees, and those unused for 14 days. Without a server, `archon isolation cleanup schedule install` does the merged part. Do not install it beside a server.
+A running server also cleans up on a schedule: merged worktrees, and those unused for 14 days. Without a server, `archon isolation cleanup schedule install` does the merged part. Do not install it beside a server. `archon isolation cleanup schedule status` says how its last run ended, and which worktrees it could not remove.
 
 By hand:
 

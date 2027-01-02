@@ -262,6 +262,7 @@ const SAYS_OF_ITEM: Record<AttentionQueueItem['kind'], SaysOfItem> = {
   no_waker: 'waits',
   unread_trigger_files: 'waits',
   overdue_clock: 'waits',
+  wake_job_failing: 'waits',
   event_sources: 'waits',
   container_leaked: 'waits',
   stalled: 'nothing',

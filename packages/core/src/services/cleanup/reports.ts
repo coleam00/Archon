@@ -83,6 +83,16 @@ export const mergedCleanupOutcomeSchema = z.union([
 ]);
 export type MergedCleanupOutcome = z.infer<typeof mergedCleanupOutcomeSchema>;
 
+/** What a merged cleanup of every project came to. */
+export const mergedCleanupTotalsSchema = z.object({
+  cleaned: z.number(),
+  skipped: z.number(),
+  failed: z.number(),
+  /** Records of a gone repository left as they were: nothing checked them. */
+  notChecked: z.number(),
+});
+export type MergedCleanupTotals = z.infer<typeof mergedCleanupTotalsSchema>;
+
 /**
  * An active container environment and the run that owns it: `runStatus` is null for an
  * orphan, and `lookup-failed` when the owning run could not be read.

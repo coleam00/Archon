@@ -4343,6 +4343,28 @@ declare module 'archon:script' {
       readonly watched: boolean;
       readonly startWith: ReadonlyArray<string>;
     } | {
+      readonly kind: 'wake_job_failing';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly state: 'failing' | 'stopped';
+      readonly since: string;
+      readonly cause: string | null;
+      readonly showWith: string;
+    } | {
       readonly kind: 'event_sources';
       readonly ref: string;
       readonly project: {
@@ -6260,6 +6282,28 @@ declare module 'archon:script' {
         }>;
         readonly watched: boolean;
         readonly startWith: ReadonlyArray<string>;
+      } | {
+        readonly kind: 'wake_job_failing';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly state: 'failing' | 'stopped';
+        readonly since: string;
+        readonly cause: string | null;
+        readonly showWith: string;
       } | {
         readonly kind: 'event_sources';
         readonly ref: string;

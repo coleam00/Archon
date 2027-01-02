@@ -402,6 +402,8 @@ export function describeSqlItemAttentionScopeConformance(
     },
     // No waker ever passed in the scratch home, and the clock rule above waits for one.
     no_waker: { namesNoItem: async () => undefined },
+    // Not placed: a wake job's record alone keeps `no_waker` from being proven.
+    wake_job_failing: { namesNoItem: async () => undefined },
     event_sources: {
       namesNoItem: () => placeFile(join(getEventsPath(), 'sources'), 'broken.json', '{'),
     },
@@ -473,6 +475,7 @@ export function describeSqlItemAttentionScopeConformance(
       // A store other machines reach never proves that no waker runs, and only some systems have
       // a process table to read.
       const impossible = [
+        'wake_job_failing',
         ...(harness.db.dialect === 'postgres' ? ['no_waker'] : []),
         ...(processTableSupported ? [] : ['processes_left']),
       ];

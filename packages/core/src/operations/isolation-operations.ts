@@ -36,6 +36,8 @@ import {
   containerEnvSummarySchema,
   keptGoneCheckoutsSchema,
   mergedCleanupOutcomeSchema,
+  mergedCleanupTotalsSchema,
+  type MergedCleanupTotals,
   releasedFailedRunSchema,
 } from '../services/cleanup/reports';
 import { checkRemoval, sweepRemoteTips } from '../services/cleanup/run-lock';
@@ -575,18 +577,9 @@ export const mergedCleanupProjectSchema = z.intersection(
 );
 export type MergedCleanupProject = z.infer<typeof mergedCleanupProjectSchema>;
 
-const totalsSchema = z.object({
-  cleaned: z.number(),
-  skipped: z.number(),
-  failed: z.number(),
-  /** Records of a gone repository left as they were: nothing checked them. */
-  notChecked: z.number(),
-});
-type MergedCleanupTotals = z.infer<typeof totalsSchema>;
-
 export const cleanupMergedResultSchema = z.object({
   projects: z.array(mergedCleanupProjectSchema),
-  totals: totalsSchema,
+  totals: mergedCleanupTotalsSchema,
 });
 export type CleanupMergedResult = z.infer<typeof cleanupMergedResultSchema>;
 

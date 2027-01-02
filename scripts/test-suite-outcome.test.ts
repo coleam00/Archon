@@ -146,6 +146,7 @@ describe('Test Suite aggregate outcome', () => {
         : []
     );
     expect(mainOnly.sort()).toEqual([
+      'schedule-results',
       'scheduled-tests',
       'test-scripts-windows',
       'test-windows',
@@ -323,6 +324,7 @@ describe('CI wiring', () => {
     });
     expect(offLinux.sort()).toEqual([
       'file-store-primitives-macos',
+      'schedule-results',
       'serve-binary',
       'test-scripts-windows',
       'test-windows',
@@ -333,7 +335,8 @@ describe('CI wiring', () => {
     expect(GATED.get('file-store-primitives-macos')).toEqual(['run-macos']);
     for (const id of ['test-scripts-windows', 'test-windows'])
       expect({ id, gate: GATED.get(id) }).toEqual({ id, gate: ['run-windows-full-suite'] });
-    // A called workflow carries no `runs-on` here; it runs on Windows with the scheduled-only checks.
+    // A called workflow carries no `runs-on` here; both run with the scheduled-only checks.
+    expect(GATED.get('schedule-results')).toEqual(['run-scheduled-tests']);
     expect(GATED.get('windows-schedule-tick')).toEqual(['run-scheduled-tests']);
     expect(GATED.get('serve-binary')).toEqual(['run-serve-binary']);
     expect(GATED.get('docker-build')).toEqual(['run-docker-build']);

@@ -40,6 +40,7 @@ export function workBehind(item: AttentionQueueItem): WorkBehindItem | null {
     case 'no_waker':
     case 'unread_trigger_files':
     case 'overdue_clock':
+    case 'wake_job_failing':
     case 'event_sources':
       return null;
   }

@@ -117,6 +117,7 @@ export const COMMANDS: Readonly<Record<string, CommandRow>> = {
   'isolation cleanup': { flags: ['json'], words: 0 },
   'isolation cleanup schedule install': { flags: ['interval', 'json'], words: 0 },
   'isolation cleanup schedule remove': { flags: ['json'], words: 0 },
+  'isolation cleanup schedule run': { flags: [], words: 0 },
   'isolation cleanup schedule status': { flags: ['json'], words: 0 },
   metrics: {
     flags: ['since', 'until', 'subject', 'compare', 'by-model', 'by-dimension', 'project', 'json'],
@@ -264,8 +265,12 @@ export const COMMANDS: Readonly<Record<string, CommandRow>> = {
   'workflow wake schedule status': { flags: ['json'], words: 0 },
 };
 
-/** Declared paths no operator is told about: a removed command, and the installed job's argv. */
-export const UNADVERTISED_PATHS: readonly string[] = ['continue', 'home backup-schedule run'];
+/** Declared paths no operator is told about: a removed command, and the installed jobs' argv. */
+export const UNADVERTISED_PATHS: readonly string[] = [
+  'continue',
+  'home backup-schedule run',
+  'isolation cleanup schedule run',
+];
 
 interface FlagMode {
   selectedBy: CliFlag;

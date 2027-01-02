@@ -30,6 +30,10 @@ import {
   type OverdueClockQueueItem,
 } from '@archon/workflows/overdue-clock-item';
 import {
+  wakeJobFailingItems,
+  type WakeJobFailingQueueItem,
+} from '@archon/workflows/wake-job-failing-item';
+import {
   overdueWaitItems,
   type WaitItemStore,
   openAskItems,
@@ -96,7 +100,7 @@ import { eventWatcherStanding, readEventWatchers } from '../workflows/event-watc
 import { eventSourceReports } from '../workflows/events-read';
 import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
 import { knownDrainedHosts } from '../workflows/trigger-host';
-import { wakerStanding } from '../workflows/wake-last-pass';
+import { wakeJobFailure, wakerStanding } from '../workflows/wake-last-pass';
 import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 /** What a host's queue source reads from the store. */
@@ -386,10 +390,11 @@ export async function installOverdueClockItems(
 /**
  * The queue every operator surface lists and reads through: the CLI's attention list and the
  * operator table's deps on the CLI and the server, which the chat agent's operation tools run
- * over too. It is {@link attentionQueueSource} with the install's `no_waker` item among the items
- * no run holds (`installNoWakerItems`). So a ref one surface lists, every other reads. The
- * attention stream (`--watch`) reads `attentionQueueSource` and carries no `no_waker`.
- * The item names wakers as `hostWaking` does, the same list an answer on this host reports.
+ * over too. It is {@link attentionQueueSource} with the install's `no_waker` and
+ * `wake_job_failing` items among the items no run holds (`installNoWakerItems`,
+ * `installWakeJobFailingItems`). So a ref one surface lists, every other reads. The attention
+ * stream (`--watch`) reads `attentionQueueSource` and carries neither.
+ * The `no_waker` item names wakers as `hostWaking` does, the same list an answer on this host reports.
  */
 export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
   store: Store,
@@ -402,10 +407,25 @@ export function operatorAttentionQueue<Store extends QueueStore & NoWakerStore>(
     ...source,
     itemsWithoutRun: async (scope, reads) => [
       ...((await itemsWithoutRun?.(scope, reads)) ?? []),
-      // It names no item, so an item's scope leaves it out.
-      ...(scopedItem(scope) === undefined ? await installNoWakerItems(store, hostWaking) : []),
+      // They name no item, so an item's scope leaves them out.
+      ...(scopedItem(scope) === undefined
+        ? [
+            ...(await installNoWakerItems(store, hostWaking)),
+            ...(await installWakeJobFailingItems()),
+          ]
+        : []),
     ],
   };
+}
+
+/**
+ * The install's `wake_job_failing` item, when its wake job keeps failing (`wakeJobFailure`),
+ * whether or not any work waits: the operator installed the job.
+ */
+export async function installWakeJobFailingItems(
+  now = new Date()
+): Promise<WakeJobFailingQueueItem[]> {
+  return wakeJobFailingItems(await wakeJobFailure(now));
 }
 
 /** What the install's `no_waker` item reads from the store. */

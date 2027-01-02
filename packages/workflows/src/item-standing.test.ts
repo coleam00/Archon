@@ -422,6 +422,7 @@ const STANDS_BY_KIND = {
   no_waker: ['waiting', 'running'],
   unread_trigger_files: ['waiting', 'running'],
   overdue_clock: ['waiting', 'running'],
+  wake_job_failing: ['waiting', 'running'],
   event_sources: ['waiting', 'running'],
   container_leaked: ['waiting', 'running'],
   stalled: ['resting', 'running'],

@@ -1,5 +1,5 @@
 // @archon-test-isolated
-/** What the install's `no_waker` item lists of the event, clock and attention rules and waiting starts of a home. */
+/** What the install's `no_waker` item lists of the event, clock and attention rules and waiting starts of a home, and its `wake_job_failing` item. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -7,14 +7,20 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from '../db/connection';
 import { placeClockFile } from '../workflows/clock-rules.test-fixture';
 import { writeEventFiles } from '../workflows/event-files.test-fixture';
 import { eventWatchersPath } from '../workflows/event-watchers';
 import { createWorkflowStore } from '../workflows/store-adapter';
-import { recordWakePass, wakerPassPath, writeWakeLastPass } from '../workflows/wake-last-pass';
-import { installNoWakerItems } from './attention-queue';
+import {
+  recordWakePass,
+  wakeLastPassPath,
+  wakerPassPath,
+  writeWakeLastPass,
+} from '../workflows/wake-last-pass';
+import { installNoWakerItems, operatorAttentionQueue } from './attention-queue';
 
 const HOST = 'host';
 const CODEBASE_ID = '33333333-3333-4333-8333-333333333333';
@@ -82,6 +88,38 @@ test('a rule nothing reads is listed with the command that starts a waker, befor
     parts: {},
   });
   expect(await listed()).toMatchObject([{ rules, lastPass: LONG_AGO }]);
+});
+
+test("the operator's queue lists a wake job that keeps failing, unless another waker passes", async () => {
+  const isolation = {
+    findLatestByCodebaseAndWorkingPath: async () => null,
+    listActive: async () => [],
+  };
+  const items = async () =>
+    (
+      await listAttentionQueue(
+        operatorAttentionQueue(createWorkflowStore(), isolation, 'wakes_none')
+      )
+    ).filter(entry => 'kind' in entry && entry.kind === 'wake_job_failing');
+  const at = new Date().toISOString();
+  await writeWakeLastPass(wakeLastPassPath(), {
+    at,
+    pid: process.pid,
+    host: currentProcessOwner.host,
+    ok: false,
+    parts: { wake: { at, ok: false, errors: ['disk full'] } },
+    failing: { since: LONG_AGO, at, reason: 'disk full' },
+  });
+  expect(await items()).toMatchObject([
+    {
+      state: 'failing',
+      since: LONG_AGO,
+      cause: 'disk full',
+      showWith: 'archon workflow wake schedule status',
+    },
+  ]);
+  await recordWakePass('watch', true, []);
+  expect(await items()).toEqual([]);
 });
 
 test('a rule with a fault is left to the item that reports the fault', async () => {

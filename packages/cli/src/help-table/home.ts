@@ -44,7 +44,7 @@ export const homeHelp: HelpGroup = {
       description:
         'Manage the OS timer that backs up the install to a directory and keeps its newest backups there',
       prints:
-        'what it did, or for status the job, its settings, its last run and a start the\nscheduler refused;\nwith --json, { ok, action, ... } with the same facts',
+        'what it did, or for status the job, its settings, how its last run ended\nand why it failed;\nwith --json, { ok, action, ... } with the same facts',
       deletes:
         "with remove, the timer and its last-result record, never a backup. Each timed run, once\nits own backup checked, deletes this schedule's backups beyond --keep",
       scopedFlags: [

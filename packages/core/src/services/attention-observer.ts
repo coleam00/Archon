@@ -44,6 +44,7 @@ import {
   hostOwnerObserver,
   installNoWakerItems,
   installOverdueClockItems,
+  installWakeJobFailingItems,
   unreadTriggerFiles,
 } from '../operations/attention-queue';
 import { eventSourceReports } from '../workflows/events-read';
@@ -115,6 +116,11 @@ export async function readProbedKinds(
     no_waker: await installNoWakerItems(store, 'wakes_none'),
     unread_trigger_files: await unreadTriggerFiles(),
     overdue_clock: await installOverdueClockItems(store, now),
+    // Not the cause: a failing job can name another one on every pass.
+    wake_job_failing: (await installWakeJobFailingItems(now)).map(({ state, since }) => [
+      state,
+      since,
+    ]),
     // Read without this process's environment, which another holder of the lease may not share.
     // A watcher records what its own environment names, and that is read here.
     event_sources: await eventSourceReports({}),

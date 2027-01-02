@@ -48,6 +48,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   no_waker: 'No waker',
   unread_trigger_files: 'Unread trigger files',
   overdue_clock: 'Clock time not started',
+  wake_job_failing: 'Wake job fails',
   event_sources: 'Event sources',
   container_leaked: 'Container left behind',
   processes_left: 'Processes left behind',

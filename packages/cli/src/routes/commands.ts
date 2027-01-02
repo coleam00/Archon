@@ -481,8 +481,18 @@ export async function runIsolation({
   positionals,
   values,
   json,
+  forgeTrustedEnv,
 }: CliRouteContext): Promise<CliExit> {
   if (positionals[2] === 'schedule') {
+    if (positionals[3] === 'run') {
+      const { runIsolationCleanupJob } = await loadRoute(
+        () => import('../commands/isolation-cleanup-job')
+      );
+      // Not asked of `loadRoute`, which throws for a file store: the job records what it cannot
+      // do as its failure.
+      markDatabaseRouteLoaded();
+      return await runIsolationCleanupJob(forgeTrustedEnv);
+    }
     // The timer commands never open the store, but install refuses a file-store install:
     // the merged cleanup is SQL-only, so every pass it schedules would fail.
     const { isolationCleanupScheduleCommand } = await loadRoute(

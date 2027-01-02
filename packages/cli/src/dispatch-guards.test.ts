@@ -66,6 +66,7 @@ describe('rejectFlags counts the words of a command', () => {
   const NOT_IN_HELP: Readonly<Record<string, number>> = {
     'home backup-schedule run': 0,
     'isolation cleanup': 0,
+    'isolation cleanup schedule run': 0,
     version: 0,
     'workflow attention --watch': 0,
     'workflow run --internal-resume-run': 0,

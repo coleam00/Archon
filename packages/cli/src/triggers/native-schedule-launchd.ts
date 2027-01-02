@@ -5,6 +5,7 @@ import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LastStart,
   type LoadedJob,
   type NativeScheduleOptions,
   type RunCommand,
@@ -118,26 +119,39 @@ export function readMacosLaunchAgent(plist: string): InstalledJob | undefined {
   };
 }
 
+/** The codes `/bin/sh` exits with when `LAUNCHER`'s `exec` finds no program, or cannot run it. */
+const SHELL_COULD_NOT_EXEC = [126, 127];
+/** The code launchd reports (EX_CONFIG) for a program it could not run itself. */
+const LAUNCHD_COULD_NOT_RUN = 78;
+
 /**
- * Why launchd could not start the job the last time it tried, from what `launchctl print` says;
- * undefined when it reports no failed start. macOS can refuse the first start after an update of
- * a job that starts archon without `LAUNCHER`: the wake job, or one an earlier release installed.
+ * What `launchctl print` says about the job's last start; undefined when it says nothing this
+ * knows. macOS can refuse the first start after an update of a job that starts archon without
+ * `LAUNCHER`: the wake job, or one an earlier release installed.
  *
  * This reads vendor text because launchd says it nowhere else: `launchctl list` gives only a
- * signal number. So it may only add to a report, never decide an action, and text it does not
- * know reads as no failure.
+ * number. So it may only add to a report, never decide an action, and text it does not know
+ * reads as an unknown start.
  */
-function failedStart(printed: string): string | undefined {
+function lastStart(printed: string, startAgain: string): LastStart | undefined {
   // The job's own lines have one tab; the blocks nested in it repeat keys such as `state`.
   const own = new Map(
     [...printed.matchAll(/^\t([^\t\n=][^\n=]*) = (.*)$/gm)].map(([, key, value]) => [key, value])
   );
+  // A run that follows a refusal or a failure still shows its predecessor's exit.
+  if (own.get('state') === 'running') return { state: 'running' };
   const exitReason = own.get('last exit reason');
-  const spawnFailed = own.get('job state') === 'spawn failed';
-  // A run that follows a refusal still shows the refusal as its last exit.
-  if (own.get('state') === 'running') return undefined;
-  if (!spawnFailed && !exitReason?.startsWith('OS_REASON_CODESIGNING')) return undefined;
-  return exitReason ?? own.get('last exit code') ?? 'spawn failed';
+  const exitCode = own.get('last exit code');
+  if (own.get('job state') === 'spawn failed' || exitReason?.startsWith('OS_REASON_CODESIGNING'))
+    return { state: 'refused', reason: exitReason ?? exitCode ?? 'spawn failed', startAgain };
+  const signal = own.get('last terminating signal');
+  if (signal !== undefined) return { state: 'exited', code: null, reason: signal };
+  // `3`, or `75: EX_TEMPFAIL` for a code sysexits.h names.
+  const code = /^(\d+)(?:: .*)?$/.exec(exitCode ?? '')?.[1];
+  if (code === undefined) return undefined;
+  return [...SHELL_COULD_NOT_EXEC, LAUNCHD_COULD_NOT_RUN].includes(Number(code))
+    ? { state: 'refused', reason: `its start command could not run archon (exit code ${code})` }
+    : { state: 'exited', code: Number(code) };
 }
 
 export function launchdBackend(run: RunCommand, options: NativeScheduleOptions): ScheduleBackend {
@@ -150,9 +164,8 @@ export function launchdBackend(run: RunCommand, options: NativeScheduleOptions):
     const job = `${domain}/${label}`;
     const printed = await run(LAUNCHCTL, ['print', job]).catch(() => undefined);
     if (printed === undefined) return undefined;
-    const reason = failedStart(printed);
-    if (reason === undefined) return {};
-    return { startFailure: { reason, startAgain: `${LAUNCHCTL} kickstart ${job}` } };
+    const started = lastStart(printed, `${LAUNCHCTL} kickstart ${job}`);
+    return started === undefined ? {} : { lastStart: started };
   };
 
   const recorded = { path: plistPath, read: readMacosLaunchAgent };

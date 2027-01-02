@@ -55,7 +55,7 @@ export const isolationDeclarations = declareOperations({
     deletes:
       'The worktrees, with the git-ignored files and the unchanged worktree.copyFiles copies in them, and their local branches.\nA worktree with uncommitted changes is kept.\nWith includeClosed: also those whose pull request was closed without a merge.\nWith releaseGone: also everything left in the worktree directories of a project whose checkout is gone, uncommitted files included.',
     cli: {
-      // The installed cleanup timer runs exactly `isolation cleanup --merged`.
+      // A cleanup timer that an earlier release installed runs exactly `isolation cleanup --merged`.
       command: ['isolation', 'cleanup'],
       modeFlag: {
         flag: 'merged',

@@ -19,18 +19,11 @@ import {
   pruneScheduledBackups,
   takeBackup,
 } from '@archon/core/operations/home-backup';
-import {
-  homeBackupScheduleRecordPath,
-  writeHomeBackupScheduleRecord,
-  type HomeBackupScheduleRecord,
-} from '@archon/core/operations/home-backup-schedule-record';
-import {
-  SCHEDULE_KEY_ENV,
-  scheduleLabel,
-  type NativeScheduleTarget,
-} from '../triggers/native-schedule';
+import type { HomeBackupResult } from '@archon/core/operations/schedule-result-record';
+import { scheduleLabel, type NativeScheduleTarget } from '../triggers/native-schedule';
 import { writeStdout } from '../utils/stdout';
 import { cliInstallDeps } from './operator-operations';
+import { endScheduledRun } from './schedule-result';
 import type { PlainExit } from '../utils/exit-codes';
 import { WrongUse } from '../utils/wrong-use';
 
@@ -91,7 +84,7 @@ export async function scheduledBackupRefusal(
 async function backUpAndPrune(
   target: NativeScheduleTarget,
   settings: HomeBackupSettings
-): Promise<Omit<HomeBackupScheduleRecord, 'key'>> {
+): Promise<Omit<HomeBackupResult, 'key'>> {
   const { to, keep, insideHome } = settings;
   const base = { at: new Date().toISOString(), to, keep };
   try {
@@ -125,18 +118,13 @@ async function backUpAndPrune(
 /**
  * The job's entry: it does what its flags say. Retention still removes only backups whose
  * manifest names `--schedule-id` and this home's store id, and only after the new backup checked.
- * The result is recorded for `status` only when a timer started the run, with the launch key it
- * set; a run by hand prints its result and records nothing. The key is not checked here: that
- * would mean finding the installed definition, which the scheduler's environment may place
- * elsewhere. `status` compares it.
+ * A run a timer started records its result for `status`; every run prints it.
  */
 export async function runHomeBackupSchedule(values: Values): Promise<PlainExit> {
   const settings = parseHomeBackupSettings(values);
   const target = { id: settings.scheduleId, archonHome: getArchonHome() };
-  const key = process.env[SCHEDULE_KEY_ENV] || undefined;
   const result = await backUpAndPrune(target, settings);
-  if (key !== undefined)
-    await writeHomeBackupScheduleRecord(homeBackupScheduleRecordPath(target), { key, ...result });
+  const exit = await endScheduledRun(target, result);
   await writeStdout(`${JSON.stringify(result)}\n`);
-  return result.ok ? 0 : 1;
+  return exit;
 }

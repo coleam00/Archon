@@ -17,6 +17,7 @@ import type {
   ContainerCleanupReport,
   GoneCheckoutRelease,
   KeptGoneCheckouts,
+  MergedCleanupTotals,
 } from '@archon/core/services/cleanup/reports';
 import type { ResultOf } from '@archon/core/operations/operation';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
@@ -26,7 +27,8 @@ import type { OperationText } from './operator-operations';
 type IsolationEntries = typeof isolationOperationEntries;
 type EnvironmentList = ResultOf<IsolationEntries['isolationList']>;
 
-function projectName(project: { repositoryUrl: string | null; path: string }): string {
+/** The name a project has in what these commands print. */
+export function projectName(project: { repositoryUrl: string | null; path: string }): string {
   return project.repositoryUrl ?? project.path;
 }
 
@@ -140,7 +142,7 @@ function cleanupStaleText({ days, projects, totals }: CleanupStaleResult): strin
   return [
     `Worktrees inactive for ${String(days)}+ days and containers created ${String(days)}+ days ago:`,
     ...projects.flatMap(staleProjectLines),
-    `\nCleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notCheckedText(totals.notChecked)}`,
+    `\nCleanup complete: ${cleanupTotalsText(totals)}`,
   ].join('\n');
 }
 
@@ -197,11 +199,17 @@ function mergedProjectLines(project: MergedCleanupProject): string[] {
   return lines;
 }
 
-function cleanupMergedText({ projects, totals }: CleanupMergedResult): string {
+/** What a cleanup came to, in numbers. */
+export function cleanupTotalsText(totals: MergedCleanupTotals): string {
+  return `${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notCheckedText(totals.notChecked)}`;
+}
+
+/** What the merged cleanup did, project by project, then its totals. */
+export function cleanupMergedText({ projects, totals }: CleanupMergedResult): string {
   if (projects.length === 0) return 'No codebases with active worktrees found.';
   return [
     ...projects.flatMap(mergedProjectLines),
-    `\nMerged cleanup complete: ${String(totals.cleaned)} cleaned, ${String(totals.skipped)} skipped, ${String(totals.failed)} failed${notCheckedText(totals.notChecked)}`,
+    `\nMerged cleanup complete: ${cleanupTotalsText(totals)}`,
   ]
     .join('\n')
     .replace(/^\n/, '');

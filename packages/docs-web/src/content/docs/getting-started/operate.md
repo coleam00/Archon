@@ -55,12 +55,12 @@ The first word is `needs` in JSON:
 | `look` | Read the entry and run one of its commands |
 | `nothing` | Nothing. An entry you saw is closed, or the watch reads again |
 
-- A run that succeeds prints nothing. Add `--notices` to see ends and notices too.
-- While it runs, silence means that nothing needs you. When it cannot read for about 40 seconds it says so once (in JSON, `reason: "not_reading"`), and says so again when it has caught up (`reading`). You need not restart it. [Find out why](/reference/attention-stream/#notice-when-it-is-stuck) it cannot read. If the watch itself ended, start it again.
-- Add `--json` when a program reads the lines, or when you need what a line leaves out, such as the project, the labels, the options or the `cursor`.
-- It does not show `no_waker`. Read `archon workflow attention --all` once when you begin.
-- Do not pipe it through `grep`: some versions hold lines back until the stream ends. Use `--label k=v` to filter.
-- An agent that cannot keep a stream open polls instead: `archon workflow attention --wait --all --json`, then the same with `--after <cursor>`, using the cursor from the last reply.
+- A run that succeeds prints nothing. `--notices` shows ends and notices too.
+- While it runs, silence means that nothing needs you. When it cannot read for about 40 seconds it says so once (in JSON, `reason: "not_reading"`), and again when it has caught up (`reading`). [Find out why](/reference/attention-stream/#notice-when-it-is-stuck) it cannot read. If the watch itself ended, start it again.
+- Add `--json` when a program reads the lines, or when you need what a line leaves out, such as the labels or the `cursor`.
+- It does not show `no_waker` or `wake_job_failing`. Read `archon workflow attention --all` once when you begin.
+- Do not pipe it through `grep`, which can hold lines back. Filter with `--label k=v`.
+- An agent that cannot keep a stream open polls instead: `archon workflow attention --wait --all --json`, then the same with `--after <cursor>` from the last reply.
 
 ## What an entry means
 
@@ -81,7 +81,8 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 | `usage_limit` | A run waits for a provider's limit | Nothing, while a [waker](/guides/starts/#who-starts-the-work) runs: it retries at the reset time. Without one, resume it then |
 | `usage_limited_start` | A start waits for a provider's limit | Nothing, while a waker runs: it starts after the reset. Without one, drain its host then |
 | `stopping` | A cancelled run is ending | Nothing |
-| `no_waker` | Paused runs are due, starts wait, or event, clock or attention rules exist, and nothing runs that would handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
+| `no_waker` | Paused runs are due, starts wait, or rules exist, and nothing runs that would handle them | Start a [waker](/guides/starts/#who-starts-the-work) |
+| `wake_job_failing` | The [wake job](/guides/starts/#who-starts-the-work) keeps failing, or did not start again | Fix what `archon workflow wake schedule status` names |
 | `undrained_start` | A start waits on a host this install does not serve | If another machine serves that host, leave it. Draining it here runs the work on this machine; withdrawing drops it |
 | `drain_failed` | A host could not start its waiting work | Fix the cause it names, then drain again. Do not start the work a second time |
 | `unreadable_start` | A damaged start blocks the ones behind it | Withdraw it, then drain the host |

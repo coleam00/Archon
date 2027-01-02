@@ -14,7 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { homeBackupScheduleRecordPath } from '@archon/core/operations/home-backup-schedule-record';
+import { scheduleResultPath } from '@archon/core/operations/schedule-result-record';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   inspectInstalledSchedule,
@@ -201,7 +201,7 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
       settings: { to, keep: 3, insideHome: false, scheduleId: homeBackupScheduleTarget().id },
     });
     expect(fresh.text).toContain(`backing up every 3600s to ${to} and keeping its newest 3`);
-    expect(fresh.text).toContain('It has not run yet.');
+    expect(fresh.json).toMatchObject({ lastRun: { outcome: 'unknown' } });
 
     // Hand runs of the job's command do what their flags say, and record nothing for status.
     const outputs: string[] = [];
@@ -216,7 +216,7 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
       await handRun({ '--to': other, '--schedule-id': 'home-backup-by-hand', '--keep': '1' });
     expect(listed(cli, other).own.length).toBe(2);
     expect(listed(cli, other, 'home-backup-by-hand').own.length).toBe(1);
-    expect(status().text).toContain('It has not run yet.');
+    expect(status().json).toMatchObject({ lastRun: { outcome: 'unknown' } });
     const otherBefore = snapshot(other);
 
     for (let pass = 0; pass < 4; pass++) {
@@ -264,7 +264,7 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     const refused = status();
     expect(refused.text).toContain('failed: copy_failed');
     expect(refused.json).toMatchObject({ lastResult: { ok: false, to } });
-    const record = readFileSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()), 'utf8');
+    const record = readFileSync(scheduleResultPath(homeBackupScheduleTarget()), 'utf8');
 
     // Installed at the other destination, it prunes only there.
     expect(cli('home', 'backup-schedule', 'remove').exitCode).toBe(0);
@@ -272,7 +272,7 @@ describe.skipIf(process.platform === 'win32')('home backup-schedule', () => {
     const afterRemove = cli('home', 'backup-schedule', 'status', '--json');
     streams.push(afterRemove.stdout, afterRemove.stderr);
     expect(JSON.parse(afterRemove.stdout)).toMatchObject({ ok: true, installed: false });
-    expect(existsSync(homeBackupScheduleRecordPath(homeBackupScheduleTarget()))).toBe(false);
+    expect(existsSync(scheduleResultPath(homeBackupScheduleTarget()))).toBe(false);
     install(cli, '--to', other, '--keep', '1');
     const atOther = await runJob(fixture);
     outputs.push(atOther.output);

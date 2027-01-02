@@ -710,6 +710,25 @@ const overdueClockItemSchema = z
       'Clock times that passed without a start. A running watcher starts the last one of each rule, late; the item closes once each has a start, or its file is changed or removed.',
   });
 
+const wakeJobFailingItemSchema = z
+  .object({
+    kind: z.literal('wake_job_failing'),
+    ...itemBase,
+    /** `failing`: no wake pass succeeds. `stopped`: the watcher is gone and none was started again. */
+    state: z.enum(['failing', 'stopped']),
+    /** The first failure since a wake pass last succeeded, or when the gone watcher was last seen. */
+    since: z.string(),
+    /** Why the latest pass or watcher failed; null when `stopped`. */
+    cause: z.string().nullable(),
+    /** The command that says how the job's last run ended. */
+    showWith: z.string(),
+  })
+  .meta({
+    id: 'AttentionQueueWakeJobFailingItem',
+    description:
+      'The installed wake job has failed for five minutes or more, or its watcher is gone and the scheduler started none in its place, while no other waker is known to pass. Paused work may not continue. It closes once a wake pass succeeds or the job is removed.',
+  });
+
 const eventSourcesItemSchema = z
   .object({
     kind: z.literal('event_sources'),
@@ -814,6 +833,7 @@ const attentionQueueItemKinds = z.discriminatedUnion('kind', [
   noWakerItemSchema,
   unreadTriggerFilesItemSchema,
   overdueClockItemSchema,
+  wakeJobFailingItemSchema,
   eventSourcesItemSchema,
   containerLeakedItemSchema,
   processesLeftItemSchema,
@@ -848,6 +868,7 @@ export const attentionQueueItemVariants = {
   no_waker: noWakerItemSchema,
   unread_trigger_files: unreadTriggerFilesItemSchema,
   overdue_clock: overdueClockItemSchema,
+  wake_job_failing: wakeJobFailingItemSchema,
   event_sources: eventSourcesItemSchema,
   container_leaked: containerLeakedItemSchema,
   processes_left: processesLeftItemSchema,

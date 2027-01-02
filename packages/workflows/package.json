@@ -77,6 +77,7 @@
     "./drain-failed-items": "./src/drain-failed-items.ts",
     "./no-waker-item": "./src/no-waker-item.ts",
     "./overdue-clock-item": "./src/overdue-clock-item.ts",
+    "./wake-job-failing-item": "./src/wake-job-failing-item.ts",
     "./container-leaked-item": "./src/container-leaked-item.ts",
     "./processes-left-item": "./src/processes-left-item.ts",
     "./attention-counts": "./src/attention-counts.ts",
