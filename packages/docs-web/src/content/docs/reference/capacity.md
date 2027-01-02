@@ -102,7 +102,7 @@ archon item priority-list
 
 - To go before an item of another project, add `--before-project <project>`.
 - An item that is part of a work order takes the order's place, or its own when that is earlier.
-- `--before` a part that has no place of its own puts the item in front of its work order.
+- `--before` a part of a work order puts the item in front of the place the part takes, which can be that of the whole order.
 - Without `--before`, an item that is on the list stays where it is. To move it to the end, use `archon item priority-withdraw`, then set it again.
 - `priority-list` leaves out finished items. They keep their place, for when they are opened again.
 

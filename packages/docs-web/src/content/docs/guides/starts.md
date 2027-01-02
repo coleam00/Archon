@@ -158,7 +158,7 @@ A run that pauses at a question, a time or an event gives its slot back and keep
 
 `overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that nothing holds but a provider's usage limit or the [items limit](/reference/capacity/#limit-the-items-in-work) is kept under both.
 
-Queued starts on an item with priority go first, in the order of the priority list, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. 
+Queued starts on an item with priority go first, in the order of the priority list, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To put an item on the list:
 
 ```bash
 archon item priority-set --project my-app --item issue-42                     # at the end of the list
