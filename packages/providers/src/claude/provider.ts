@@ -755,9 +755,8 @@ export class ClaudeProvider implements IAgentProvider {
         diagnostics
       );
 
-      // Claude resumes-or-errors: an invalid resume id fails the turn, so reaching
-      // the result stream means the prior session was restored. Hence `true`
-      // whenever a resume was requested.
+      // Claude resumes-or-errors: an invalid resume id fails the turn, so reaching the result
+      // stream means the prior session was restored. Hence `true` for every requested resume.
       for await (const chunk of withResumedOutcome(
         closeOpenToolCalls(
           streamClaudeMessages(
@@ -765,6 +764,7 @@ export class ClaudeProvider implements IAgentProvider {
             toolResultQueue,
             spendBaseline,
             closeInput,
+            requestOptions?.outputFormat !== undefined,
             idleQuestion?.onSessionState
           ),
           // A result can arrive while background agents still run their tools.
