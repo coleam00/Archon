@@ -2739,6 +2739,46 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  it('tells a listed workflow that did not load from one the manifest does not list', async () => {
+    const source = await writePackFolder();
+    const manifestFile = join(source, 'archon-plugin.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    manifest.entrypoints['fixture-plan'] = 'fixture-plan/fixture-plan.yaml';
+    await writeFile(manifestFile, JSON.stringify(manifest));
+    await writeWorkflow(source, 'fixture-plan', 'name: fixture-plan\nnodes: [\n');
+    await mkdir(cwd, { recursive: true });
+    const refusal = async (workflow: string, wakes: string): Promise<string> => {
+      await writeFile(
+        join(source, '.pack', 'pack.yaml'),
+        `bindings:
+  one:
+    workflow: ${workflow}
+    resource: one
+    overlap: queue
+    event: { kind: check.changed, actions: [changed] }
+    wake: { workflow: ${wakes}, wait: checks, about: check.revision }
+`
+      );
+      const error = await packCommand(
+        'bindings',
+        ['fixture'],
+        options({ workflowSource: source })
+      ).catch((caught: unknown) => caught);
+      if (!(error instanceof Error)) throw new Error('pack bindings did not refuse');
+      return error.message;
+    };
+
+    const alone = await refusal('fixture-plan', 'fixture-sweep');
+    expect(alone).toContain("names workflow 'fixture-plan', which the archon-plugin.json");
+    expect(alone).toContain('fixture-plan.yaml');
+    expect(alone).not.toContain('does not provide');
+    const both = await refusal('fixture-plan', 'ghost');
+    expect(both).toStartWith(
+      "Binding 'one' names workflow 'ghost', which pack 'fixture' does not provide.\n"
+    );
+    expect(both).toContain(alone);
+  });
+
   it('refuses a binding to a workflow Git ignores, which a run of the folder leaves out', async () => {
     const source = await writePackFolder();
     const ignored = join('fixture-sweep', 'fixture-sweep.yaml');

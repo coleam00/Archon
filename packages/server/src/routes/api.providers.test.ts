@@ -320,7 +320,7 @@ describe('GET /api/providers', () => {
       costReporting: false,
       stopReasonReporting: false,
       turnCountReporting: false,
-      resolvedModelReporting: false,
+      resolvedModelReporting: true,
     });
   });
 

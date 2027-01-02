@@ -91,6 +91,7 @@
     "./item-window": "./src/item-window.ts",
     "./item-list": "./src/item-list.ts",
     "./run-ended-list": "./src/run-ended-list.ts",
+    "./limit-waits": "./src/limit-waits.ts",
     "./run-list": "./src/run-list.ts",
     "./run-summary": "./src/run-summary.ts",
     "./sub-runs": "./src/sub-runs.ts",
