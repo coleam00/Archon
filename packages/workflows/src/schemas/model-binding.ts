@@ -113,6 +113,11 @@ export const resolvedRunModelOverridesSchema = z.object({
 
 export type ResolvedRunModelOverrides = z.infer<typeof resolvedRunModelOverridesSchema>;
 
+/** The layers that can bind a tier or `@alias`, lowest first (`buildAiProfile`). */
+export const MODEL_BINDING_LAYERS = ['built-in', 'install', 'project', 'user', 'run'] as const;
+export const modelBindingLayerSchema = z.enum(MODEL_BINDING_LAYERS);
+export type ModelBindingLayer = z.infer<typeof modelBindingLayerSchema>;
+
 export const resolvedAiProfileSchema = z.object({
   defaultProvider: z.string().optional(),
   aliases: rawAliasesConfigSchema,
@@ -131,6 +136,11 @@ export type ResolvedAiProfile = z.infer<typeof resolvedAiProfileSchema> & {
    * binding itself. A tier left to an unusable default has no binding in `aliases`.
    */
   readonly unusableUserBindings?: Readonly<Record<string, UserAiPrefsError>>;
+  /**
+   * The layer that bound each name in `aliases`. In memory only, as above: a profile restored
+   * from a run's record has none.
+   */
+  readonly setBy?: Readonly<Record<string, ModelBindingLayer>>;
 };
 
 export const runModelBindingsMetadataSchema = z.object({

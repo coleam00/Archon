@@ -274,23 +274,6 @@ describe('a pack graph', () => {
     expect(crossing.stages.map(s => s.workflow)).toEqual(['a', 'report', 'd']);
   });
 
-  test('a stage lists the roles its nodes name, each with the tier it falls back to', () => {
-    const node = (id: string, model: unknown) => ({ id, prompt: 'Do it.', model });
-    const staged = stages(
-      wf('review', [
-        node('judge', ['@judge', 'medium']),
-        node('again', ['@judge', 'medium']),
-        node('write', ['@reviewer', '@writer', 'large']),
-        node('plain', 'small'),
-      ])
-    );
-    expect(graphOf(staged, { declared: undefined, installed: [] }).stages[0]?.roles).toEqual([
-      { role: '@judge', fallback: 'medium' },
-      { role: '@reviewer', fallback: 'large' },
-      { role: '@writer', fallback: 'large' },
-    ]);
-  });
-
   test('an asks arrow is active with its file and declared, inactive without one', () => {
     const asks = (workflow: string, from: string, settled: 'answered' | 'withdrawn') =>
       packAsksSettledBindingSchema.parse({
@@ -912,6 +895,8 @@ describe('a pack graph', () => {
       settings: [],
       settingsFile: { path: '.archon/packs/chain.yaml', read: true, problems: [] },
       unreadTriggerFiles: [],
+      rules: [],
+      timerRulesRead: true,
       laterField: 1,
       stages: graph.stages.map(s => ({ ...s, laterField: true })),
     };
@@ -947,9 +932,10 @@ describe("a pack's bindings checked statically", () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
     await mkdir(join(dir, '.pack'));
     // `plan` is listed though no workflow file exists: loading it is not this rule's business.
+    // `triage` is named in two fields, and refused once.
     await writeFile(
       join(dir, '.pack', 'pack.yaml'),
-      'bindings:\n  plan-after-triage:\n    workflow: plan\n    resource: plan\n    overlap: queue\n    run_ended: { workflow: triage, outcome: done }\n'
+      'bindings:\n  plan-after-triage:\n    workflow: plan\n    resource: plan\n    overlap: queue\n    limit: { starts: 2, reset_on: triage }\n    run_ended: { workflow: triage, outcome: done }\n'
     );
     // Without a manifest a directory is a pack only when discovery loaded stages from it, and
     // its bindings may name any workflow: `triage` is no stage, and is not refused.
@@ -980,7 +966,7 @@ describe("a pack's bindings checked statically", () => {
     });
   });
 
-  test('an invalid manifest is one refusal that names each bad field in a line', async () => {
+  test('an invalid manifest is unreadable, with one message that names each bad field in a line', async () => {
     const dir = trackTempRoot(await mkdtemp(join(tmpdir(), 'pack-bindings-manifest-')));
     await writeFile(
       join(dir, 'archon-plugin.json'),
@@ -993,8 +979,8 @@ describe("a pack's bindings checked statically", () => {
       })
     );
     const found = await packBindingRefusals(dir, []);
-    expect(found?.refusals).toHaveLength(1);
-    const [{ message, hint }] = found?.refusals ?? [];
+    if (found === undefined || !('unreadable' in found)) throw new Error('the manifest was read');
+    const { message, hint } = found.unreadable;
     expect(message).toMatch(/^Invalid .*archon-plugin\.json: name: .*; entrypoints\.hello: .*$/);
     expect(hint).not.toContain('bind one of them');
   });

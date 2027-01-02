@@ -154,7 +154,7 @@ const MESSAGE_ONLY_REFUSALS = [
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
 export function resumeRefusalOf(
-  error: ResumeCheckoutReleasedError | ResumeCheckoutMissingError
+  error: ResumeCheckoutReleasedError | ResumeCheckoutMissingError | CapturedWorkflowLoadError
 ): ResumeRefusal;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {

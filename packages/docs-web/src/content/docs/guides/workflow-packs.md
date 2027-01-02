@@ -211,7 +211,7 @@ The second command prints the plan and changes nothing. The third registers the 
 
 - **Validation does not catch every wrong rule, and neither does the dry run.** The dry run skips the checks of rules that follow a run or an answer, so a wrong outcome passes it. `--apply` checks every rule before it writes anything.
 - To check every rule and register nothing, leave `--apply` out. The command then only writes the files. Do this after each change to the rules.
-- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here.
+- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here. It also says which provider and model each `@alias` runs on for the rules that start its stage, and what set it: a run config, your own settings, the project, the install or a default tier.
 
 ## What the pack needs from the forge
 

@@ -2996,7 +2996,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Move a registered project to another checkout path */
+    /** Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect */
     post: {
       parameters: {
         query?: never;
@@ -4475,6 +4475,7 @@ export interface paths {
         /**
          * @description - `item_unreadable`: A run of the item cannot be read, so which run to act on is not known. runIds lists the unreadable ones; name a run by its id instead.
          *     - `no_run`: No run of the item is in a state this operation acts on. runs lists the item's runs.
+         *     - `under_repair`: Another run already does the item's failed work again, or a start waits to, so nothing was started. repairs names each, with the failed run it is for.
          *     - `several_runs`: Several runs of the item match. runs lists them; name one by its id, or ask for all where the operation takes it.
          *     - `not_terminal`: The run has not ended. Resume it, or abandon it before restarting it.
          *     - `sub_run`: The run is a sub-run, which would run outside its parent if it were restarted alone. Restart the parent, or the top run when the parent is a sub-run too; the message says what starts the work again when the parent cannot be restarted.
@@ -10334,7 +10335,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** A pack's stages, outcomes and run-ended arrows, each active or declared */
+    /** A pack's stages, outcomes and run-ended arrows, and the model each role runs on for each registered rule */
     get: {
       parameters: {
         query: {
@@ -15938,6 +15939,11 @@ export interface components {
       };
       previousPath: string;
       moved: boolean;
+      reconnectedWorktrees?: string[];
+      unlinkedWorktrees?: {
+        path: string;
+        reason: string;
+      }[];
     };
     ProjectMoveInput: {
       project: string;
@@ -18692,6 +18698,47 @@ export interface components {
             workflow: string;
             status: string;
             startedAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
+          code: 'under_repair';
+          message: string;
+          repairs: {
+            runId: string;
+            repair:
+              | {
+                  /** @enum {string} */
+                  by: 'run';
+                  runId: string;
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'start';
+                  start: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand: string;
+                  };
+                }
+              | {
+                  /** @enum {string} */
+                  by: 'restart';
+                  of: string;
+                  restart: {
+                    /** @description The start's id, which its run has too; null for one an older version recorded */
+                    startId: string | null;
+                    /** @enum {string} */
+                    status: 'admitted' | 'queued' | 'pending';
+                    runId: string | null;
+                    receiptId: string;
+                    withdrawCommand?: string;
+                  };
+                };
           }[];
         }
       | {
@@ -31269,8 +31316,8 @@ export interface components {
         workflow: string;
         entry: boolean;
         roles: {
-          role: string;
-          fallback: string;
+          names: string[];
+          fallback: string | null;
         }[];
         inFlow: boolean;
         returns: string | null;
@@ -31521,6 +31568,30 @@ export interface components {
             installed: unknown;
           }
       )[];
+      rules: {
+        rule: string;
+        file: string;
+        starts: string;
+        configSource: string | null;
+        runAsUserId: string;
+        roles: {
+          names: string[];
+          fallback: string | null;
+          resolution:
+            | {
+                provider: string;
+                model: string;
+                uses: string;
+                /** @enum {string|null} */
+                setBy: 'built-in' | 'install' | 'project' | 'user' | 'run' | null;
+              }
+            | {
+                problem: string;
+              };
+        }[];
+        problems: string[];
+      }[];
+      timerRulesRead: boolean;
       fanOutBlocks: {
         workflow: string;
         nodes: {

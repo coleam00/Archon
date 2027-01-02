@@ -623,12 +623,7 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
     const remaining = drainFault(error);
     if (remaining !== undefined) fault = { error: remaining };
   }
-  try {
-    await recordHostDrain(host.deps.store, host.hostId, fault);
-  } catch (error) {
-    log.error({ err: error as Error, hostId: host.hostId }, 'resource_start.drain_record_failed');
-    if (fault === null) throw error;
-  }
+  await recordHostDrain(host.deps.store, host.hostId, fault);
   if (failure !== null) throw failure.error;
 }
 

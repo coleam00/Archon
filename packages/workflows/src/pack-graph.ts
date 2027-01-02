@@ -19,7 +19,7 @@ import { packGraphSettingSchema, packGraphSettingsFileSchema } from './schemas/p
 import type { PackBinding } from './schemas/pack-bindings';
 import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
-import { isLoopGroupNode } from './schemas/node-guards';
+import { stageRoleSchema, stageRoles, stageRuleSchema } from './stage-roles';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
@@ -52,11 +52,10 @@ const packGraphStageSchema = z.object({
   /** A timer, event or fire binding of the pack starts the stage: work enters here. */
   entry: z.boolean(),
   /**
-   * The roles the stage's nodes name: each `@alias` of a `model:` preference list, with the
-   * tier or model the list ends in, which runs when no config defines the alias. The graph
-   * does not resolve them: a binding's run config, the project and the install each may.
+   * The roles the stage's nodes name: each `model:` that names an `@alias`. What one resolves
+   * to depends on the rule that starts the stage: see `rules`.
    */
-  roles: z.array(z.object({ role: z.string(), fallback: z.string() })),
+  roles: z.array(stageRoleSchema),
   /**
    * Work flows through the stage: it is an entry, or an arrow leads to or from it. False for
    * a workflow of the pack that only other workflows include or call, which no item stands at.
@@ -250,6 +249,22 @@ export const packGraphSchema = z.object({
   settings: z.array(packGraphSettingSchema),
   settingsFile: packGraphSettingsFileSchema,
   arrows: z.array(packGraphArrowSchema),
+  /**
+   * Every registered rule that starts a stage of the pack in this project, whatever fires it,
+   * with the model each role of that stage runs on for it. The answer is for a fresh start by
+   * the rule without an item, as `trigger check` judges one: a config recorded on an item, or
+   * named at the start, replaces the rule's `configSource`, and an item's landing branch can
+   * hold another project config. A rule whose file does not read, or shares its source with
+   * another, is not here: `archon trigger check` lists such files with their fix, so a stage
+   * with no rule here may still have one registered. An event rule whose plugin gives its
+   * binding another shape is not here either; `archon event list` shows it.
+   */
+  rules: z.array(stageRuleSchema),
+  /**
+   * Whether `rules` holds the rules that installed timers fire from outside the triggers
+   * directory. Only the CLI reads the scheduler, so the HTTP read leaves those out.
+   */
+  timerRulesRead: z.boolean(),
   /** The body of each fan-out include a stage or another body names, once per workflow. */
   fanOutBlocks: z.array(z.object({ workflow: z.string(), nodes: z.array(packGraphNodeSchema) })),
   /**
@@ -398,7 +413,7 @@ export function declaringPack(workflows: readonly WorkflowWithSource[]) {
  * so the name gets the pack's own prefix, never another pack's. A name that is a stage, or
  * that names another pack outright, is kept as written.
  */
-function qualifiedPackWorkflowName(names: readonly string[], declared: string): string {
+export function qualifiedPackWorkflowName(names: readonly string[], declared: string): string {
   if (names.includes(declared) || declared.includes(':')) return declared;
   const first = names[0] ?? '';
   const separator = first.indexOf(':');
@@ -641,23 +656,6 @@ function graphArrows(input: GraphInput): PackGraphArrow[] {
   return arrows;
 }
 
-/** Every `@alias` the nodes' model preference lists name, each once, with the list's last entry. */
-function stageRoles(nodes: Stage['nodes']): PackGraph['stages'][number]['roles'] {
-  const roles = new Map<string, { role: string; fallback: string }>();
-  const visit = (list: Stage['nodes']): void => {
-    for (const node of list) {
-      const model = 'model' in node ? node.model : undefined;
-      const fallback = Array.isArray(model) ? model.at(-1) : undefined;
-      if (Array.isArray(model) && fallback !== undefined)
-        for (const role of model.slice(0, -1))
-          roles.set(`${role}\0${fallback}`, { role, fallback });
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
-    }
-  };
-  visit(nodes);
-  return [...roles.values()];
-}
-
 function graphStage(
   stage: Stage,
   started: ReadonlySet<string>,
@@ -765,6 +763,8 @@ export function buildPackGraph(
   | 'settingsFile'
   | 'capacity'
   | 'unreadTriggerFiles'
+  | 'rules'
+  | 'timerRulesRead'
 > {
   const arrows = graphArrows(input);
   // Only an outcome arrow starts something for an outcome; an asks arrow starts on answers.

@@ -13,6 +13,7 @@ import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
 import { searchLeftoversIfDue } from '@archon/core/services/leftover-processes';
 import { createLogger } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workflows/source-plugins';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -31,6 +32,7 @@ import {
 } from '@archon/core/operations/queued-start-drain';
 import { drainHosts, drainInstallHosts, type StartedRun } from '../utils/install-hosts';
 
+import { keepRecordsOfRun } from '../output-policy';
 import { type WakeControl, wakeControl } from './wake-control';
 import { loadedEngine } from './wake-engine';
 import { startRetentionLoop } from './wake-retention';
@@ -75,6 +77,9 @@ async function admit(
         kind: 'ready',
         platform: new HeadlessPlatform(history.record, CLI_WORKFLOW_SURFACE),
         conversationId: freshRun.conversation_id ?? freshRun.id,
+        onAccepted: async () => {
+          keepRecordsOfRun();
+        },
       };
     },
     cursor,
@@ -589,6 +594,7 @@ function handPassRecorder(
   return (ok, errors) =>
     recordWakePass(watch ? 'watch' : 'once', ok, errors).catch((error: unknown) => {
       createLogger('cli.wake').warn({ err: error }, 'wake.waker_pass_record_failed');
+      tellOperator(`That this wake ran could not be recorded: ${errorMessage(error)}`);
     });
 }
 

@@ -1,4 +1,5 @@
 /** The starts a receipt recorded, as a command or a text names each (`StartName`). */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import type { StartReceiptInspection } from './resource-start-store';
 import type { SourceReceiptAcceptance } from './schemas/resource-start';
@@ -38,6 +39,7 @@ async function readToName(
     return await store.getStartReceipt(id);
   } catch (error) {
     getLog().warn({ err: error as Error, receiptId: id }, 'recorded_starts_unreadable');
+    tellOperator(`What receipt ${id} started could not be read: ${(error as Error).message}`);
     return null;
   }
 }

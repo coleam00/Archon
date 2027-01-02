@@ -120,7 +120,8 @@ export const projectDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary: 'Move a registered project to another checkout path',
+      summary:
+        'Move a registered project to another checkout path, and reconnect its worktrees whose repository is gone; the result names them, and those it could not reconnect',
       failure: 'Failed to move the project',
     },
   },

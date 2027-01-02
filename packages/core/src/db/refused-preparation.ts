@@ -4,6 +4,7 @@
  * of the run whose end or settled asks caused the start (`recordRefusedStartStop`), in the
  * same transaction, so that run, the item read and attention show the refused start.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { ZodError } from 'zod';
 import {
   type BindingRefusal,
@@ -49,6 +50,9 @@ export async function failStartBindingPreparation(input: FailedPreparation): Pro
       getLog().error(
         { receiptId: input.receiptId, bindingId: input.bindingId },
         'resource_start.refusal_stop_unreadable_intent'
+      );
+      tellOperator(
+        `The start of receipt ${input.receiptId}, binding ${input.bindingId}, was refused, but its item does not show that: the stored start could not be read.`
       );
       return true;
     }

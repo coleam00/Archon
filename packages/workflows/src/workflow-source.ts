@@ -96,6 +96,7 @@ export {
   InvalidSourcePackError,
   explicitSourceRoots,
   loadablePackFolder,
+  readWorkflowPackManifest,
   sourcePackFolder,
   type SourcePackFolder,
 } from './workflow-source/source-pack';
