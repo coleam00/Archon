@@ -25,6 +25,27 @@ test('an add tells a new project from one already registered, where nothing chan
   expect(repeated).toContain('nothing changed');
 });
 
+test('a move names the worktrees it reconnected and why others are not, also at the same path', async () => {
+  const move = (worktrees: object) =>
+    PROJECT_OPERATION_TEXT.projectMove.text(
+      {
+        project: { id: 'p-1', name: 'app', path: '/work/app' },
+        previousPath: '/work/app',
+        moved: false,
+        ...worktrees,
+      },
+      store
+    );
+  expect(await move({})).toContain('nothing changed');
+  const text = await move({
+    reconnectedWorktrees: ['/trees/a'],
+    unlinkedWorktrees: [{ path: '/trees/b', reason: 'Its repository is gone.' }],
+  });
+  expect(text).not.toContain('nothing changed');
+  for (const fact of ['/trees/a', '/trees/b', 'Its repository is gone.'])
+    expect(text).toContain(fact);
+});
+
 test('a removal names every folder it left on disk', async () => {
   const text = await PROJECT_OPERATION_TEXT.projectRemove.text(
     {
