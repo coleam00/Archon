@@ -94,17 +94,25 @@ type LeftOnItemReads =
 export type AskItemStore = Pick<IWorkflowStore, 'listOpenItemAsks' | LeftOnItemReads>;
 
 /**
- * The end that holds on item `itemId`, or null when none or an unreadable one, read once per
- * listing. What it hides (asks, waits, refused starts) shows again once a newer step opens it.
+ * The end that hides the asks and waits runs left on item `itemId`, or null when none holds or
+ * the one that does is unreadable. What it hides shows again once a newer step opens the item.
+ * The list and the read of an ask by its ref both take the rule from here.
  */
+export async function endHidingLeftWork(
+  store: Pick<IWorkflowStore, 'getHoldingItemEnd'>,
+  itemId: string
+): Promise<ItemEnd | null> {
+  const held = await store.getHoldingItemEnd(itemId);
+  return held !== null && 'type' in held ? null : held;
+}
+
+/** `endHidingLeftWork`, read once per item for a listing. */
 function holdingEndOn(
   store: Pick<IWorkflowStore, 'getHoldingItemEnd'>
 ): (itemId: string) => Promise<ItemEnd | null> {
   const read = new Map<string, Promise<ItemEnd | null>>();
   return itemId => {
-    const end =
-      read.get(itemId) ??
-      store.getHoldingItemEnd(itemId).then(held => (held && 'type' in held ? null : held));
+    const end = read.get(itemId) ?? endHidingLeftWork(store, itemId);
     read.set(itemId, end);
     return end;
   };
@@ -164,7 +172,7 @@ export async function askQueueItem(
 
 /**
  * The open asks as queue items, for `AttentionQueueSource.itemsWithoutRun`, but for those on
- * an item whose end holds (`getHoldingItemEnd`); with `itemId`, those on that item.
+ * an item whose end hides them (`endHidingLeftWork`); with `itemId`, those on that item.
  */
 export async function openAskItems(
   store: AskItemStore & Pick<IWorkflowStore, 'getHoldingItemEnd'>,

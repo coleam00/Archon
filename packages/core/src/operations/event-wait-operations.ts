@@ -136,6 +136,7 @@ async function signalWait(
 function notThisWait(read: AttentionItemRead, current: string | undefined, ref: string) {
   switch (read.kind) {
     case 'found':
+    case 'hidden':
       return refuse({
         code: 'not_event_wait',
         // A run an older version paused at a removed pause says why, and that abandon ends it.

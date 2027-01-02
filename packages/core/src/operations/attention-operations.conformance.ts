@@ -199,6 +199,53 @@ export function attentionConformance(host: ConformanceHost): void {
       );
     });
 
+    test('an open ask its item end hides reads as hidden, reads again once the item is opened, and takes an answer while hidden', async () => {
+      const ref = await openAsk();
+      const ask = await host.store.getItemAsk(askIdOfRef(ref) ?? '');
+      const item = await host.store.getItem(ask?.itemId ?? '');
+      /** A step on the ask's item. Another workflow than the asking run's, whose next run would replace the ask. */
+      async function startStep(): Promise<string> {
+        const run = await host.store.createWorkflowRun({
+          workflow_name: 'deliver',
+          user_message: '',
+          codebase_id: host.codebaseId,
+          item_key: item?.key,
+        });
+        await host.store.claimPendingWorkflowRun(run.id);
+        return run.id;
+      }
+      const endItem = (runId: string) =>
+        host.store.completeWorkflowRun(runId, { duration_ms: 1 }, undefined, {
+          outcome: { kind: 'enum', value: 'close' },
+          end: { reason: 'Nothing left to do', node: 'decide' },
+        });
+
+      const ending = await startStep();
+      await endItem(ending);
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('hidden_by_item_end', {
+          end: expect.objectContaining({
+            reason: 'Nothing left to do',
+            via: 'engine',
+            fromRun: { runId: ending, nodePath: 'decide' },
+          }),
+          item: asked(ref),
+        })
+      );
+
+      const reopening = await startStep();
+      expect(await call('attentionGet', { ref })).toEqual({
+        ok: true,
+        result: { item: asked(ref) },
+      });
+
+      await endItem(reopening);
+      expect(await call('attentionAnswer', { ref, choose: ['keep'] })).toMatchObject({ ok: true });
+      expect(await call('attentionGet', { ref })).toEqual(
+        refused('item_closed', { closedAs: 'answered' })
+      );
+    });
+
     test('an answer that does not fit the ask is refused and records nothing', async () => {
       const ref = await openAsk();
       expect(await call('attentionAnswer', { ref, choose: ['nope'] })).toEqual(

@@ -10,7 +10,11 @@
 import {
   attentionQueueItemSchema,
   attentionQueueItemVariants,
+  type AskQueueItem,
 } from '@archon/workflows/attention-queue';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { itemEndSchema, type ItemEnd } from '@archon/workflows/schemas/item-end';
+import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { preparationRetrySchema } from '@archon/workflows/schemas/preparation-retry';
 import { attentionDegradedSchema } from '@archon/workflows/schemas/attention-degraded';
 import {
@@ -27,6 +31,7 @@ import { bindingRefusalSchema } from '@archon/workflows/schemas/binding-refusal'
 import { startIdSchema } from '@archon/workflows/schemas/start-id';
 import {
   attentionClaimSchema,
+  claimHolderText,
   claimText,
   type AttentionClaim,
 } from '@archon/workflows/schemas/attention-claim';
@@ -88,6 +93,12 @@ export const attentionRefusalSchema = z.discriminatedUnion('code', [
     message: z.string(),
     closedAs: attentionClosedAsSchema.optional(),
   }),
+  z.object({
+    code: z.literal('hidden_by_item_end'),
+    message: z.string(),
+    end: itemEndSchema,
+    item: attentionQueueItemVariants.ask,
+  }),
   z.object({ code: z.literal('item_moved'), message: z.string(), movedTo: refSchema }),
   z.object({
     code: z.literal('takes_no_answer'),
@@ -120,6 +131,11 @@ export const attentionRefusals = refusalSet({
     item_closed: {
       kind: 'conflict',
       meaning: 'The item is no longer open. closedAs says how it closed, when that is known.',
+    },
+    hidden_by_item_end: {
+      kind: 'conflict',
+      meaning:
+        'The question is open and can be answered, but the end of its item keeps it out of the attention list. end says what ended the item and why; item is the question.',
     },
     item_moved: {
       kind: 'conflict',
@@ -214,6 +230,26 @@ export function itemClosed(
   });
 }
 
+/** Who ended an item: the run whose outcome ended it, or an operator. */
+function enderText({ via, fromRun, by, byProof }: ItemEnd): string {
+  if (via === ENGINE_RECORD_SURFACE && fromRun !== null) return `run ${fromRun.runId}`;
+  return `${by === null ? 'an operator who gave no name' : claimHolderText(by, byProof)} via ${via}`;
+}
+
+function hiddenByItemEnd(ref: string, item: AskQueueItem, end: ItemEnd) {
+  const ended = item.item === undefined ? 'its item' : `its item '${item.item.key}'`;
+  const answer = spellWorkflowCommand(
+    CLI_WORKFLOW_SURFACE,
+    `answer --ref ${ref} --choose <option>`
+  );
+  return refuse({
+    code: 'hidden_by_item_end',
+    message: `Question '${ref}' is open, but the end of ${ended} hides it from the attention list. The item was ended at ${end.at} by ${enderText(end)}, with the reason: ${end.reason}\nYou can still answer the question with ${operatorDeclarations.attentionAnswer.name} (on the CLI: \`${answer}\`).`,
+    end,
+    item,
+  });
+}
+
 export function claimHeld(ref: string, claim: AttentionClaim) {
   return refuse({ code: 'claim_held', message: `Item '${ref}' is ${claimText(claim)}.`, claim });
 }
@@ -250,7 +286,10 @@ export const getAttentionItemResultSchema = z.object({ item: attentionQueueItemS
 const attentionGet = operation(operatorDeclarations.attentionGet, {
   input: getAttentionItemInputSchema,
   result: getAttentionItemResultSchema,
-  refusals: { set: attentionRefusals, codes: ['unknown_ref', 'item_closed', 'item_moved'] },
+  refusals: {
+    set: attentionRefusals,
+    codes: ['unknown_ref', 'item_closed', 'hidden_by_item_end', 'item_moved'],
+  },
   run: async (deps, { ref }) => {
     const read = await readAttentionItem(deps, ref);
     switch (read.kind) {
@@ -263,6 +302,8 @@ const attentionGet = operation(operatorDeclarations.attentionGet, {
         return unknownRef(ref);
       case 'none':
         return itemClosed(ref, read.closedAs);
+      case 'hidden':
+        return hiddenByItemEnd(ref, read.item, read.end);
       case 'moved':
         return itemMoved(ref, read.item.ref);
     }

@@ -16,7 +16,7 @@ export const attentionDeclarations = declareOperations({
           required: true,
           value: '<ref>',
           description:
-            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused once it closed or moved',
+            'In place of listing: read the open item the queue lists under that ref, with no list\nflag; refused once it closed or moved, or while the end of its item hides it',
         },
       },
       selectedBy: 'ref',
