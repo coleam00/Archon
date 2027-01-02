@@ -31,6 +31,7 @@ import {
 } from './discovery';
 import { ForgeConfigError, normalizeHost, type ForgePluginConfig } from './plugin-config';
 import { remoteHost } from './remote-url';
+import { repairPluginStep, replacePluginStep } from './plugin-steps';
 import { relayStderr, runPluginProcess, type PluginProcessResult } from './plugin-process';
 import { type LimitWaitEnd, retryRead, waitOutLimit } from './repeat';
 export { neededCapabilities } from './needed-capabilities';
@@ -485,7 +486,11 @@ export async function checkForgeAccess(
   try {
     discovery = await discover(options);
   } catch (error) {
-    return { ok: false, error: discoveryFailure(error) };
+    return {
+      ok: false,
+      error: discoveryFailure(error),
+      remedy: repairPluginStep([error]),
+    };
   }
   const unbound = request.repo === undefined ? undefined : unboundClaim(discovery, request.repo);
   if (unbound) return { ok: false, error: unbound };
@@ -494,7 +499,11 @@ export async function checkForgeAccess(
   if (!plugin) {
     const unselected = unselectedClaim(discovery, host, request.remote ?? null);
     return unselected
-      ? { ok: false, error: unselected }
+      ? {
+          ok: false,
+          error: unselected,
+          remedy: repairPluginStep(discovery.unavailable),
+        }
       : refused({ kind: 'no_plugin_for_host', message: `no forge plugin claims ${host}` });
   }
   const { name, version, capabilities } = plugin.metadata;
@@ -682,26 +691,6 @@ function remedy(
   return kind === 'unsupported_op'
     ? replacePluginStep(plugin)
     : `Supply the credential plugin ${metadata.name} reads${metadata.token_env.length > 0 ? ` (${metadata.token_env.join(', ')})` : ''} in Archon's env file or the run's environment.`;
-}
-
-/**
- * How the operator gets a plugin version that serves a missing operation. Forge reads
- * no receipts, so it cannot tell whether `archon plugin add` owns what runs; it names
- * what runs and leaves ownership to `archon plugin list`, which shows each forge
- * receipt's executable. A configured entry's args are not echoed: they may hold a secret.
- */
-function replacePluginStep({ metadata, origin, command }: DiscoveredPlugin): string {
-  const plugin = `plugin ${metadata.name} ${metadata.version}`;
-  const owned =
-    "if `archon plugin list` shows a forge receipt for it, run `archon plugin update <id>` with that receipt's id, or the repair command the list prints for it; otherwise replace it with a version that supports the operation.";
-  switch (origin) {
-    case 'scanned':
-      return `Update ${command}, which runs ${plugin}: ${owned}`;
-    case 'configured':
-      return `Update the executable or script that the \`forge\` entry for ${plugin} in Archon's config runs: ${owned}`;
-    case 'source':
-      return `Update Archon: this source checkout runs ${plugin}, so a newer revision is where a version that supports the operation comes from.`;
-  }
 }
 
 async function runOperation(

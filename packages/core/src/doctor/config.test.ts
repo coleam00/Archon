@@ -3,6 +3,7 @@ import { setPlatformPolicies } from '../platforms/registry';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { discoverPlugins, PluginDiscoveryError } from '@archon/forge/discovery';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { checkConfigFiles, checkCwdEnvIsolation, checkForgeConfig } from './config';
 
@@ -115,9 +116,11 @@ describe('checkForgeConfig', () => {
     return dir;
   }
 
+  const answered = async () => ({ unavailable: [] });
+
   it('fails with the file and key of a forge setting every forge use refuses', async () => {
     const dir = home('forge:\n  hosts:\n    forge.example/git: github\n');
-    const result = await checkForgeConfig({ ARCHON_HOME: dir });
+    const result = await checkForgeConfig({ ARCHON_HOME: dir }, answered);
     expect(result.status).toBe('fail');
     expect(result.message).toContain(join(dir, 'config.yaml'));
     expect(result.message).toContain('forge.hosts.forge.example/git: ');
@@ -125,7 +128,31 @@ describe('checkForgeConfig', () => {
 
   it('passes a plain host key', async () => {
     const dir = home('forge:\n  hosts:\n    forge.example:8443: github\n');
-    expect((await checkForgeConfig({ ARCHON_HOME: dir })).status).toBe('pass');
+    expect((await checkForgeConfig({ ARCHON_HOME: dir }, answered)).status).toBe('pass');
+  });
+
+  it('fails when a configured plugin ends without an answer, and never shows what it printed', async () => {
+    const code = "console.log('sentinel-out'); console.error('sentinel-err'); process.exit(3)";
+    const broken = {
+      plugin: 'broken',
+      command: process.execPath,
+      args: ['--no-env-file', '-e', code],
+    };
+    const config = { plugins: [broken], scanPath: false };
+    const dir = home(JSON.stringify({ forge: config }));
+    const result = await checkForgeConfig({ ARCHON_HOME: dir }, () => discoverPlugins({ config }));
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain('broken');
+    expect(result.message).not.toContain('sentinel');
+  });
+
+  it('warns about a broken plugin that forge calls can do without', async () => {
+    const unavailable = [new PluginDiscoveryError('process_failed', 'forge plugin found failed')];
+    const result = await checkForgeConfig({ ARCHON_HOME: home('') }, async () => ({ unavailable }));
+    expect(result).toMatchObject({
+      status: 'warn',
+      message: expect.stringContaining('forge plugin found failed'),
+    });
   });
 });
 

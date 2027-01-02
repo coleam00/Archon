@@ -1,4 +1,5 @@
 import { join } from 'path';
+import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
 import { getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
@@ -63,41 +64,58 @@ export async function checkConfigFiles(
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
 
-async function checkConfiguredPlugins(
-  label: string,
-  read: () => Promise<ConfiguredPlugin[]>
+/** The plugins the config names, to follow a check's own message; empty when it names none. */
+function listedPlugins(heading: string, entries: readonly ConfiguredPlugin[]): string {
+  const named = entries.flatMap(entry =>
+    'plugin' in entry ? [`${entry.plugin} (${entry.source}, command ${entry.command})`] : []
+  );
+  return named.length > 0 ? `; ${heading}: ${named.join(', ')}` : '';
+}
+
+/**
+ * Report a `forge:` block that every use of the forge would refuse, and each forge plugin that
+ * does not work. `discover` is the discovery every forge call depends on, so this check passes
+ * only when those calls can find their plugin.
+ */
+export async function checkForgeConfig(
+  env: NodeJS.ProcessEnv,
+  discover: () => Promise<Pick<PluginDiscovery, 'unavailable'>>
 ): Promise<CheckResult> {
+  const label = 'Forge config';
+  let listed = '';
+  try {
+    const entries = await configuredForgePlugins(getArchonConfigPath(getArchonHome(env)));
+    listed = listedPlugins('plugins from config', entries);
+    const { unavailable } = await discover();
+    return unavailable.length > 0
+      ? {
+          label,
+          status: 'warn',
+          message: `${unavailable.map(({ message }) => message).join('; ')}${listed}`,
+        }
+      : { label, status: 'pass', message: `valid${listed}` };
+  } catch (err) {
+    return { label, status: 'fail', message: `${(err as Error).message}${listed}` };
+  }
+}
+
+/** Report each `chat.plugins` entry the server would refuse before starting it. */
+export async function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  const label = 'Chat config';
+  const home = getArchonHome(env);
   let entries: ConfiguredPlugin[];
   try {
-    entries = await read();
+    entries = await configuredChatPlugins(getArchonConfigPath(home), getPluginsPath(home));
   } catch (err) {
     return { label, status: 'fail', message: (err as Error).message };
   }
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
   );
-  const named = entries.flatMap(entry =>
-    'plugin' in entry ? [`${entry.plugin} (${entry.source}, command ${entry.command})`] : []
-  );
-  const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
+  const listed = listedPlugins('plugins from config, not started', entries);
   return problems.length > 0
     ? { label, status: 'fail', message: `${problems.join('; ')}${listed}` }
     : { label, status: 'pass', message: `valid${listed}` };
-}
-
-/** Report a `forge:` block that every use of the forge would refuse, with the same error. */
-export function checkForgeConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
-  return checkConfiguredPlugins('Forge config', () =>
-    configuredForgePlugins(getArchonConfigPath(getArchonHome(env)))
-  );
-}
-
-/** Report each `chat.plugins` entry the server would refuse before starting it. */
-export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
-  const home = getArchonHome(env);
-  return checkConfiguredPlugins('Chat config', () =>
-    configuredChatPlugins(getArchonConfigPath(home), getPluginsPath(home))
-  );
 }
 
 /**

@@ -183,7 +183,7 @@ const projectDoctor = (): DoctorDeps => ({
         return prefs;
       },
     }),
-    forgeAccess: () => Promise.reject(new Error('no check here reads a forge')),
+    forgeCredentialEnv: () => Promise.reject(new Error('no check here reads a forge')),
   },
   actor: { kind: 'user', userId: 'doctor-user' },
   env: process.env,

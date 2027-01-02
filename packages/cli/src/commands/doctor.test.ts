@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkChatConfig, checkForgeConfig } from '@archon/core/doctor/config';
+import { hostForgeAccess } from '@archon/core/services/project-forge-access';
 import type { CheckResult } from '@archon/core/doctor/report';
 import type { DoctorChecks } from '@archon/core/doctor/run';
 import { getLogLevel, setLogLevel } from '@archon/paths';
@@ -155,7 +156,10 @@ describe('plugins the config runs, in doctor and plugin list', () => {
     const results = [
       await captureCommand(env, () =>
         doctorCommand({
-          checks: { forge: () => checkForgeConfig(env), chat: () => checkChatConfig(env) },
+          checks: {
+            forge: () => checkForgeConfig(env, hostForgeAccess(env).discover),
+            chat: () => checkChatConfig(env),
+          },
         })
       ),
       await captureCommand(env, () =>
