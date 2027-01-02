@@ -410,7 +410,7 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
  * stop (completed or cancelled, naming no refused start, limit or incomplete hand-off); a
  * failure or a stop that names one is still listed. Standing rests an item with parts exactly
  * when this list holds no stop for it (`itemStanding`). An item it depends on is the store's
- * to read (`listStoppedItemRuns`), by the rule a refused start is held by.
+ * to read (`listStoppedItemRuns`).
  */
 async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
   if (run.status === 'failed' || run.item_id === null) return false;

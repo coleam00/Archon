@@ -1,8 +1,8 @@
 // @archon-test-isolated
 /**
  * A start a run's end caused that is refused before launch stops its item on that run, in
- * the item read and attention, until a later run on the item: real SQLite, every command
- * and every start it hands off run in this process.
+ * the item read and attention, until a run of the refused workflow on the item: real SQLite, every
+ * command and every start it hands off run in this process.
  */
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -77,7 +77,7 @@ nodes:
 `;
 
 describe('a start refused before launch', () => {
-  test('stops its item on the run whose end caused it, in the item read and attention, until a later run on the item', async () => {
+  test('stops its item on the run whose end caused it, in the item read and attention, until a run of the refused workflow on the item', async () => {
     const { fixture, cli, settle } = await noProviderFixture(track, 'no-provider');
     fixture.bind('judge-after-plan', RUN_ENDED, { workflowName: 'stage-ai' });
     const run = async (workflow: string) => {
@@ -229,7 +229,7 @@ describe('a start refused before launch', () => {
     ]);
   });
 
-  test('that a failure caused shows on the failed run, and in attention once, until a later step replaces it', async () => {
+  test('that a failure caused shows on the failed run, and in attention once, until a run of its workflow replaces it', async () => {
     const fixture = await makeFixture(track, 'failed-unmapped');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'), BREAKS);
     fixture.bind(
@@ -251,12 +251,12 @@ describe('a start refused before launch', () => {
     ]);
     expect(attention.match(/"reason":\s*"inputs_unmapped"/g)).toHaveLength(1);
 
-    await fixture.cli(route.run, runOn('stage-b', 'issue-1'));
+    await fixture.cli(route.run, [...runOf('repair'), '--item', 'issue-1']);
     await fixture.settle();
     expect(await view()).not.toContain(refused?.start_id ?? 'a start');
   });
 
-  test('at its limit after a failure shows on the failed run, and in attention once, until a later step replaces it', async () => {
+  test('at its limit after a failure shows once on the failed run and in attention, until a run of its workflow replaces it', async () => {
     const fixture = await makeFixture(track, 'failed-limit');
     writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'breaks.yaml'), BREAKS);
     fixture.bind(
@@ -274,12 +274,13 @@ describe('a start refused before launch', () => {
     const startId = fixture.rows<{ start_id: string }>(REFUSED_SQL)[0]?.start_id ?? 'a start';
     const view = () => fixture.cli(route.get, ['workflow', 'get', failed[1]?.id ?? '']);
     const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
-    for (const text of [await view(), attention])
+    for (const text of [await view(), attention]) {
       for (const fact of ["'repairs'", startId, '--grant']) expect(text).toContain(fact);
-    // The retry names the start too, so the refusal is counted by its inspection.
-    expect(attention.split(`archon start inspect ${startId}`)).toHaveLength(2);
+      // The retry names the start too, so the refusal is counted by its inspection.
+      expect(text.split(`archon start inspect ${startId}`)).toHaveLength(2);
+    }
 
-    await fixture.cli(route.run, runOn('stage-b', 'issue-1'));
+    await fixture.cli(route.run, [...runOf('repair'), '--item', 'issue-1']);
     await fixture.settle();
     expect(await view()).not.toContain(startId);
   });
@@ -296,14 +297,15 @@ describe('a start refused before launch', () => {
     await settle();
     const [planned] = fixture.rows<RunRow>(RUNS_SQL);
     const [receipt] = fixture.rows<{ start_id: string }>(REFUSED_SQL);
-    // The stage's view says what it did not start; the item waits on its ask first.
+    // The stage's view says what it did not start; attention lists it beside the ask.
     expect(await cli(route.get, ['workflow', 'get', planned?.id ?? ''])).toContain(
       receipt?.start_id ?? 'a start'
     );
     const asked = await attention();
-    expect(asked.map(item => item.kind)).toEqual(['ask']);
+    expect(asked.map(item => item.kind).sort()).toEqual(['ask', 'refused_start']);
 
-    await cli(route.answer, ['workflow', 'answer', '--ref', asked[0]?.ref ?? '', '--recommended']);
+    const open = asked.find(item => item.kind === 'ask');
+    await cli(route.answer, ['workflow', 'answer', '--ref', open?.ref ?? '', '--recommended']);
     expect(await attention()).toEqual([
       expect.objectContaining({
         kind: 'stopped',

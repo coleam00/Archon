@@ -46,7 +46,7 @@ import { firstReceiptOf, retryingReceiptSql } from './retry-chain';
 import { openRestarts } from './run-repairs';
 import type { TransactionQuery as Query } from './resource-slots';
 import { moveAttentionRule } from './attention-rules';
-import { takeTurn } from './take-turn';
+import { takeRefusedStartTurn, takeTurn } from './take-turn';
 import { getLog } from './workflow-run-shared';
 
 /**
@@ -194,15 +194,6 @@ function retriedRefusals({
         receiptId: retries,
         bindingId,
       }));
-}
-
-/**
- * The turn a retry and a withdrawal of one refused start take, each before it looks for the
- * other: a retry writes only its own receipt, never the refused row, so that row alone would let
- * both through.
- */
-export async function takeRefusedStartTurn(query: Query, refused: RefusedBinding): Promise<void> {
-  await takeTurn(query, ['refused-start', `${refused.receiptId}:${refused.bindingId}`]);
 }
 
 /**

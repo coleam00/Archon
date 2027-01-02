@@ -121,7 +121,7 @@ export const startRetryRefusals = refusalSet({
     not_grantable: {
       kind: 'conflict',
       meaning:
-        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.',
+        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stands on its item can be, once. Nothing was written; the message says why.',
     },
     ...notPermittedRefusals,
   },
@@ -150,7 +150,7 @@ export const startRetryInputSchema = z.union(
         .boolean()
         .optional()
         .describe(
-          'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal'
+          'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stands on its item, once per refusal'
         ),
     }),
     z.strictObject({
@@ -448,7 +448,7 @@ const startWithdrawRefusals = refusalSet({
     stops_item: {
       kind: 'conflict',
       meaning:
-        'The start was refused and stops its item, with no later run there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
+        'The start was refused and is the newest thing on its item, with no later step and nothing open there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
     },
     preparing: {
       kind: 'conflict',
