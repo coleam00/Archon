@@ -270,13 +270,24 @@ export const runDeclarations = declareOperations({
           kind: 'boolean',
           description: 'With --item: resume each failed or paused run of the item',
         },
+        rerun: {
+          kind: 'strings',
+          value: '<step>',
+          description:
+            'A finished step to do again, with everything that depends on it; repeatable',
+        },
+        reason: {
+          kind: 'string',
+          value: '<text>',
+          description: 'With --rerun: why, recorded with who asked',
+        },
       },
       noProjectScope: RUN_TARGET_SCOPE,
     },
     http: {
       method: 'post',
       summary:
-        'Resume a failed, paused or ownerless running run, by run id or by item; answers once it continues',
+        'Resume a failed, paused or ownerless running run, by run id or by item, and do the finished steps named in rerun again; answers once it continues',
       failure: 'Failed to resume the run',
     },
   },
@@ -311,7 +322,7 @@ export const runDeclarations = declareOperations({
     http: {
       method: 'post',
       summary:
-        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, and where its checkout is',
+        'Read one run, or a start that has no run yet: why it ended, what each node did, what it waits for and needs, what it returned and spent, the messages operators sent its steps, and where its checkout is',
       failure: 'Failed to read the run',
     },
   },
@@ -459,6 +470,53 @@ export const runDeclarations = declareOperations({
       failure: 'Failed to record the end-turn request',
     },
   },
+  runSteer: {
+    resource: 'run',
+    action: 'steer',
+    permission: 'runStarter',
+    readOnly: false,
+    deletes: null,
+    cli: {
+      command: ['workflow', 'steer'],
+      input: {
+        run: {
+          kind: 'string',
+          value: '<run-id>',
+          description: 'The running run, by its full id',
+        },
+        project: {
+          kind: 'string',
+          value: '<project>',
+          description: 'With --item: the project the item is in, by id, name or key',
+        },
+        item: {
+          kind: 'string',
+          value: '<key>',
+          description: 'In place of --run: the item whose running run to write to',
+        },
+        node: {
+          kind: 'string',
+          value: '<step>',
+          description: 'The running step whose agent gets the message',
+          required: true,
+        },
+        message: {
+          kind: 'string',
+          value: '<text>',
+          description: 'What to tell the agent',
+          required: true,
+        },
+      },
+      takesAs: true,
+      noProjectScope: RUN_TARGET_SCOPE,
+    },
+    http: {
+      method: 'post',
+      summary:
+        "Send a message to a running step's agent while it works, by run id or by item. The run's owner hands it over at its next check, and runGet then says under operatorMessages whether it was handed to the agent",
+      failure: 'Failed to record the message',
+    },
+  },
   runRestart: {
     resource: 'run',
     action: 'restart',
@@ -548,8 +606,7 @@ export const runDeclarations = declareOperations({
     },
     http: {
       method: 'post',
-      summary:
-        'End the processes an ended run left running, all that attention lists for it or some of them',
+      summary: 'End the processes an ended run left running, all that Archon found or some of them',
       failure: "Failed to end the run's processes",
     },
   },

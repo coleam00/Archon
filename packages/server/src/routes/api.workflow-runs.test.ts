@@ -1,3 +1,4 @@
+import { describeRerunRequest, type RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import {
   mockGetWorkflowRun,
   mockGetWorkflowRunsByIds,
@@ -48,6 +49,7 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
+import { describeOperatorMessage } from '@archon/workflows/schemas/workflow-event';
 import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { afterEach, describe, test, expect, beforeEach } from 'bun:test';
@@ -1286,6 +1288,70 @@ describe('GET /api/workflows/runs/:runId', () => {
     const body = (await response.json()) as { events: { cost_scope?: NodeCostScope }[] };
     expect(body.events.map(event => event.cost_scope)).toEqual(rows.map(row => row.scope));
     expect(body.events.at(-1)).not.toHaveProperty('cost_scope');
+  });
+
+  test('serves a request to do steps again in the words of the engine', async () => {
+    const data: RerunRequest = {
+      steps: ['checks', 'lint'],
+      reason: 'CI was flaky',
+      requested: {
+        at: NOW_DATE.toISOString(),
+        via: 'cli',
+        by: { declared: 'ops' },
+        byProof: 'declared',
+        fromRun: null,
+      },
+    };
+    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
+    mockListWorkflowEvents.mockImplementationOnce(async () => [
+      {
+        id: 'event-1',
+        workflow_run_id: MOCK_FAILED_RUN.id,
+        event_type: 'workflow_rerun_requested',
+        step_index: null,
+        step_name: null,
+        data,
+        created_at: NOW_DATE.toISOString(),
+      },
+    ]);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${MOCK_FAILED_RUN.id}`);
+    const body = (await response.json()) as { events: { rerun_text?: string }[] };
+    expect(body.events[0]?.rerun_text).toBe(describeRerunRequest(data));
+  });
+
+  test("serves an operator's message in the engine's words, with the sender and the outcome", async () => {
+    const data = {
+      messageId: 'm1',
+      attemptId: 'a1',
+      text: 'Skip the slow suite.',
+      via: 'cli',
+      by: { declared: 'alice' },
+      byProof: 'token',
+      fromRun: null,
+      state: 'not_delivered',
+      provider: 'codex',
+      reason: 'provider_refused',
+      error: 'no active turn',
+    } as const;
+    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_FAILED_RUN);
+    mockListWorkflowEvents.mockImplementationOnce(async () => [
+      {
+        id: 'event-1',
+        workflow_run_id: MOCK_FAILED_RUN.id,
+        event_type: 'operator_message',
+        step_index: null,
+        step_name: 'review',
+        data,
+        created_at: NOW_DATE.toISOString(),
+      },
+    ]);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${MOCK_FAILED_RUN.id}`);
+    const body = (await response.json()) as { events: { operator_message?: string }[] };
+    expect(body.events[0]?.operator_message).toBe(describeOperatorMessage('review', data));
+    for (const part of ['review', 'alice', 'not handed over', 'no active turn'])
+      expect(body.events[0]?.operator_message).toContain(part);
   });
 
   test('does not disguise an event query failure as an absent terminal record', async () => {

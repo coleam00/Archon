@@ -1,9 +1,7 @@
-import { spawn } from 'node:child_process';
-import { Readable } from 'node:stream';
+import { Readable, Writable } from 'node:stream';
+import { spawnOwnedTree } from '@archon/paths/owned-tree';
 import {
   describePluginCheckFailure,
-  stdinKeptOpen,
-  stopOwnedGroup,
   validateCommand,
   type PluginCheckFailure,
 } from '@archon/paths/plugin-process';
@@ -25,9 +23,9 @@ export class PluginCheckError extends Error {
 }
 
 /**
- * Start a plugin executable Archon has not run before, run `handshake` against it and stop it.
+ * Start a plugin executable Archon has not run before, run `handshake` against it and stop it
+ * with every process it started.
  *
- * The plugin is kept running until the stop, so its process group is still ours to signal.
  * After a failed stop this reports the process instead of waiting for one that may never close.
  *
  * A plugin it started is refused with a `PluginCheckError`, or with the handshake's own
@@ -44,18 +42,17 @@ export async function inspectPlugin<T>(
   const [executable, ...args] = plugin.argv;
   const invalid = validateCommand(executable);
   if (invalid) throw new Error(`Plugin ${executable}: ${invalid}`);
-  const spawnedAt = Date.now();
-  let child;
+  let tree;
   try {
-    child = spawn(executable, args, {
-      detached: process.platform !== 'win32',
-      windowsHide: true,
+    tree = spawnOwnedTree(executable, args, {
       env: plugin.env,
       stdio: ['pipe', 'pipe', 'ignore'],
+      windowsJob: true,
     });
   } catch {
     throw new PluginCheckError(executable, { kind: 'did_not_start' });
   }
+  const { child, stop: stopTree, release } = tree;
   const { pid, stdin, stdout } = child;
   const closed = new Promise<void>(resolve => {
     child.once('close', () => resolve());
@@ -72,22 +69,30 @@ export async function inspectPlugin<T>(
       reject(new PluginCheckError(executable, { kind: 'timed_out' }));
     }, 10_000);
   });
-  const stop = async (): Promise<void> => {
+  let stopping: Promise<boolean> | undefined;
+  const stop = (): Promise<boolean> => (stopping ??= stopTree());
+  // A child the plugin left may hold its stdout, and the handshake reads until that closes. A
+  // failed stop is reported below.
+  child.once('exit', () => void stop().catch(() => undefined));
+  const end = async (): Promise<void> => {
     try {
       // Without a pid nothing started, so there is nothing to stop.
       if (pid !== undefined)
-        await stopOwnedGroup(child, spawnedAt).catch(() => {
+        await stop().catch(() => {
           throw new PluginCheckError(executable, { kind: 'not_stopped', pid });
         });
     } finally {
       stdin.destroy();
       stdout.destroy();
+      release();
     }
     await closed;
   };
   try {
+    // Nothing started, and the child's `error` event says so.
+    if (pid === undefined) return await failed;
     return await Promise.race([
-      handshake({ readable: Readable.toWeb(stdout), writable: stdinKeptOpen(stdin) }),
+      handshake({ readable: Readable.toWeb(stdout), writable: Writable.toWeb(stdin) }),
       failed,
     ]);
   } catch (error) {
@@ -102,6 +107,6 @@ export async function inspectPlugin<T>(
     });
   } finally {
     clearTimeout(timer);
-    await stop();
+    await end();
   }
 }

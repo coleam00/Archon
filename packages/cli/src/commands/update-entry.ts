@@ -3,9 +3,10 @@
  * Archon is (`updateEntry`) and the CLI the update and its checks run, then the update itself
  * (`updateInstall`) and its printed report.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { runningCheckout } from '@archon/git/archon-commit';
 import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import {
   homebrewPrefix,
@@ -20,12 +21,6 @@ import { updateInstall, type UpdateDeps, type UpdateEntry, type UpdateFlags } fr
 import { onMount } from './update-image';
 import { renderResult } from './update-report';
 import type { PlainExit } from '../utils/exit-codes';
-
-/** The checkout this CLI runs from: the repository root above `packages/cli`. */
-export function runningCheckout(): string {
-  // Real path, so `archon` on PATH, which resolves through links, compares with it.
-  return realpathSync(resolve(import.meta.dir, '..', '..', '..', '..'));
-}
 
 /**
  * Where the pre-upgrade backup goes by default: beside the home (`~/.archon-backups` for

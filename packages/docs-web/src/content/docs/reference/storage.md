@@ -36,9 +36,10 @@ Archon creates and upgrades its tables when it starts. There is nothing to run b
 1. `archon hold set --install --reason "Moving PostgreSQL"`
 2. Wait until `archon workflow runs --all --status running` and `--status pending` are both empty.
 3. Stop `archon serve` and any `workflow wake --watch`, and run `archon workflow wake schedule remove`. Do this on every machine that uses the database.
-4. Copy the database with `pg_dump` and `pg_restore`, and set the new `DATABASE_URL`.
-5. `archon doctor`, start the server, and put the wake job back.
-6. `archon hold withdraw --install`. The hold came along with the copy.
+4. Keep the time zone. As the role in `DATABASE_URL`, run `SHOW timezone;` on the old server and `ALTER ROLE <role> SET timezone = '<name>';` on the new one. Message, conversation and project times are read in that zone, so another one shifts those already stored.
+5. Copy the database with `pg_dump` and `pg_restore`, and set the new `DATABASE_URL`.
+6. `archon doctor`, start the server, and put the wake job back.
+7. `archon hold withdraw --install`. The hold came along with the copy.
 
 GitHub does not send again what it could not deliver meanwhile.
 

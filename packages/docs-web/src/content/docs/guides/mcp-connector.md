@@ -24,15 +24,18 @@ sidebar:
 | `operate_read` | Runs any other operation that only reads |
 | `operate_write` | Runs any other operation that changes something |
 
-The server also serves a skill, `archon-attention`, that teaches the order of work and lists the input and the result of every operation that `operate_read` and `operate_write` run. Clients that support skills over MCP load it by themselves.
+The server also serves a skill, `archon-attention`, that teaches the order of work and how to order an item and follow it, and lists the input and the result of every operation that `operate_read` and `operate_write` run. Clients that support skills over MCP load it by themselves.
 
-Five reads find what the agent asks about:
+Six reads find what the agent asks about:
 
 - `attention_list`: what needs someone.
 - `runList`, through `operate_read`: the runs, on an item or not, with the full id that operations such as `runCancel` take.
 - `runGet`, through `operate_read`: one run: why it failed and at which step, how to go on when it cannot be resumed, what it waits for, and what it returned.
 - `itemList`, through `operate_read`: the work in flight on the items of a project.
+- `installHealth`, through `operate_read`: whether the install is healthy, and its version. It makes the checks of [`archon doctor`](/reference/cli/) that need no folder; the others say `not_checked`. It cannot see that Claude Code's own login or a Claude setup token has expired: that row is a `skip`, and runs then fail as `auth`. Only the operator or an admin may read it.
 - `workflowValidate`, through `operate_read`: what is wrong with a project's workflows, or one by name. Use it after you wrote or changed one.
+
+To start work, the agent orders an issue or pull request by its URL with `itemOrder`, through `operate_write`.
 
 The order is: list, work each entry (get, claim, answer or release), then wait with the cursor from the list. `attention_wait` lasts 30 seconds at most. When nothing changed, call it again with the cursor it returned; nothing is missed in between. A client that takes events [can be woken instead](#be-woken-by-events).
 

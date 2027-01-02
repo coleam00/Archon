@@ -5,11 +5,19 @@ import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
-import { operatorPause, operatorPauseWho } from '@archon/workflows/schemas/operator-pause';
+import { nodeCostScope } from '@archon/workflows/node-record-serialization';
+import { actorText } from '@archon/workflows/schemas/attention-claim';
+import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { describeRerunRequest, readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
 import { runCostMetadataShape } from '@archon/workflows/schemas/run-usage';
+import {
+  describeOperatorMessage,
+  operatorMessageEventDataSchema,
+  type WorkflowEventRow,
+} from '@archon/workflows/schemas/workflow-event';
 import {
   displayedRunOutcome,
   readSuppliedRunInputs,
@@ -24,6 +32,7 @@ import { conversationSchema, messageSchema } from './schemas/conversation.schema
 import {
   dashboardWorkflowRunSchema,
   dashboardWorkflowRunSummarySchema,
+  workflowEventSchema,
   workflowRunSchema,
   workflowRunSummarySchema,
 } from './schemas/workflow.schemas';
@@ -37,6 +46,7 @@ type ApiCodebase = z.infer<typeof codebaseSchema>;
 type ApiMessage = z.infer<typeof messageSchema>;
 type ApiWorkflowRun = z.infer<typeof workflowRunSchema>;
 type ApiWorkflowRunSummary = z.infer<typeof workflowRunSummarySchema>;
+type ApiWorkflowEvent = z.infer<typeof workflowEventSchema>;
 type ApiDashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
 type ApiDashboardWorkflowRunSummary = z.infer<typeof dashboardWorkflowRunSummarySchema>;
 
@@ -86,6 +96,22 @@ export function toApiMessage(row: MessageRow): ApiMessage {
   return { ...row, metadata: boundMetadataToolOutputs(metadata) };
 }
 
+/**
+ * An event with what the console cannot work out, because it cannot import the engine: what its
+ * cost measures, and an operator's message or request to do steps again in words.
+ */
+export function toApiWorkflowEvent(event: WorkflowEventRow): ApiWorkflowEvent {
+  if (typeof event.data.cost_usd === 'number')
+    return { ...event, cost_scope: nodeCostScope(event.data) };
+  const [rerun] = readRerunRequests([event]);
+  if (rerun !== undefined) return { ...event, rerun_text: describeRerunRequest(rerun) };
+  if (event.event_type !== 'operator_message' || event.step_name === null) return event;
+  const { data } = operatorMessageEventDataSchema.safeParse(event.data);
+  return data === undefined
+    ? event
+    : { ...event, operator_message: describeOperatorMessage(event.step_name, data) };
+}
+
 function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
   const attention = runAttention(row);
   return attention?.kind === 'terminal'
@@ -95,7 +121,7 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
 
 function toApiOperatorPause(row: WorkflowRun): ApiWorkflowRun['operator_pause'] {
   const pause = operatorPause(row);
-  return pause && { ...pause, who: operatorPauseWho(pause.requested) };
+  return pause && { ...pause, who: actorText(pause.requested) };
 }
 
 function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {

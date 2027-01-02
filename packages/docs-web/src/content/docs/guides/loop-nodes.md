@@ -185,7 +185,7 @@ A loop inside a round of another loop, or inside an item of a list, does not sto
 
 ## Resume a failed loop
 
-`archon workflow resume --run <run-id>` continues a loop in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. Raise `max_iterations` in the workflow and start a new run with `archon workflow restart --run <run-id>` instead.
+`archon workflow resume --run <run-id>` continues a loop in the round that stopped. Finished rounds stay done, and the unfinished one starts over. Used rounds still count, so a loop that failed because its rounds ran out fails again at once. To start it again from round one, resume with [`--rerun`](/guides/failure-and-resume/#run-a-completed-node-again) on a node before the loop, if that node can run again. Or raise `max_iterations` in the workflow and start a new run with `archon workflow restart --run <run-id>`.
 
 ## Test a loop
 

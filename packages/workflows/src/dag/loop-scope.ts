@@ -12,7 +12,7 @@ import {
   templateToken,
 } from '../output-ref';
 import { getLog } from './log';
-import type { TextSurface } from './references';
+import type { TextSurface } from '../workflow-variables';
 import { shellQuoteOrFile } from './shell-quote';
 
 /**

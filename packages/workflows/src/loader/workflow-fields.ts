@@ -29,6 +29,7 @@ import type {
 } from '../schemas/workflow';
 import type { PackSettingSpec } from '../schemas/pack-settings';
 import { messageInput } from '../workflow-inputs';
+import { packSettingValue } from '../pack-setting-value';
 import type { numbersAsWritten } from './yaml';
 import { getLog } from './log';
 
@@ -267,9 +268,8 @@ interface PackSettingInputs {
  * Parse optional inputs — the declared signature (#2470). A declaration that cannot be honoured
  * is a load error: dropping it would let the workflow start without a value its author requires.
  * Only a run already admitted drops a block that is not a mapping, and the inputs `readInput`
- * marks, with a warning. A number default of an input that is also a setting of the workflow's
- * pack becomes its text as written, as in the pack's declaration and the project's file; where
- * that text is not certain it is a load error. An absent or empty block leaves `inputs`
+ * marks, with a warning. The default of an input that is also a setting of the workflow's pack
+ * is checked by {@link checkedSettingDefaults}. An absent or empty block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
@@ -291,7 +291,7 @@ export function parseInputs(
     warnDropped(filename, 'inputs', 'invalid_workflow_inputs_block_ignored', { value: raw });
     return { value: undefined };
   }
-  const authored = settingDefaultsAsWritten(raw as Record<string, unknown>, packSettings);
+  const authored = checkedSettingDefaults(raw as Record<string, unknown>, packSettings);
   if ('error' in authored) return authored;
   const valid = validInputSpecs(authored.inputs, filename, packSettings.admittedRun);
   if (typeof valid === 'string') return { error: valid };
@@ -300,22 +300,30 @@ export function parseInputs(
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
 }
 
-/** The authored inputs, with a number default of each pack setting as its written text. */
-function settingDefaultsAsWritten(
+/**
+ * The authored inputs, with the default of each pack setting as its checked text. A number is
+ * first read as it was written, as in the pack's declaration and the project's file. A run
+ * already admitted keeps a default that is refused now: a refusal would strand it.
+ */
+function checkedSettingDefaults(
   rawInputs: Record<string, unknown>,
   { settings = {}, asWritten, admittedRun }: PackSettingInputs
 ): { inputs: Record<string, unknown> } | { error: string } {
   const inputs = { ...rawInputs };
-  for (const name of Object.keys(settings)) {
+  for (const [name, setting] of Object.entries(settings)) {
     const spec = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
     if (spec === null || typeof spec !== 'object' || !('default' in spec)) continue;
     const written = asWritten(spec.default, 'inputs', name, 'default');
-    // A run already admitted keeps the parsed number: a refusal now would strand it.
-    if (typeof written === 'number' && admittedRun !== true)
+    const checked = packSettingValue(setting, written);
+    if ('error' in checked && admittedRun !== true)
       return {
-        error: `Input '${name}' is a setting of this workflow's pack, and its number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes`,
+        error:
+          `Input '${name}' is a setting of this workflow's pack, and its ` +
+          (typeof written === 'number'
+            ? 'number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes'
+            : `default ${checked.error}`),
       };
-    inputs[name] = { ...spec, default: written };
+    inputs[name] = { ...spec, default: 'error' in checked ? written : checked.value };
   }
   return { inputs };
 }

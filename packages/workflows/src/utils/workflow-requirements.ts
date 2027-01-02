@@ -11,7 +11,7 @@ import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowDeps } from '../deps';
 import type { WorkflowPack } from '../schemas/pack-settings';
 import type { JsonValue } from '../output-ref';
-import { packSettingValue } from '../pack-settings';
+import { checkSettingInputs } from '../pack-setting-value';
 import {
   includeOnlyRefusal,
   missingInputsText,
@@ -173,7 +173,7 @@ function topLevelInputsText(missing: readonly string[]): string {
  * settings, which an invocation may set for this one run. A workflow input goes through
  * {@link resolveDeclaredInputs}, the same implementation `include:` and `workflow:` use, so
  * a map accepted when composing is accepted here and vice versa; a pack setting is checked
- * against its declared type. A name that is both is the workflow's input. Callers run this
+ * against its declared type, also when the workflow declares it as its input. Callers run this
  * BEFORE any worktree, clone, run row, or AI call, matching where the `workflow:` child
  * path resolves its own `with:` map.
  *
@@ -214,9 +214,11 @@ export function resolveTopLevelInputs(
  * The invocation contract every run-starting channel shares (`--input`, `runStart`,
  * the console, a trigger binding): a supplied name is the workflow's own input, checked by
  * {@link resolveDeclaredInputs}, or one of its pack's settings, checked against the
- * setting's type. A name that is both is the workflow's input. The start's `message`,
- * undefined for a start that has none, fills the input that takes it.
+ * setting's type ({@link checkSettingInputs}). A name that is both goes through both. The
+ * start's `message`, undefined for a start that has none, fills the input that takes it.
  *
+ * @param knownAtStart names whose value only the start knows, for a check before it: their
+ *   type is not checked.
  * @returns the supplied map with the message in it, a pack setting's value as its checked text.
  * @throws WorkflowInputContractError on an undeclared name (listing the pack settings
  *   too), a mistyped pack setting, a missing required input, or both the message and its input.
@@ -224,30 +226,28 @@ export function resolveTopLevelInputs(
 export function resolveInvocationInputs(
   workflow: InputBearingWorkflow,
   supplied: Readonly<Record<string, JsonValue>>,
-  message: StartMessage | undefined
+  message: StartMessage | undefined,
+  knownAtStart: ReadonlySet<string> = new Set()
 ): Record<string, JsonValue> {
   const context = `Cannot run workflow '${workflow.name ?? 'unknown'}'`;
   includeOnlyRefusal(workflow.inputs, context);
   const settings = workflow.pack?.settings ?? {};
-  const resolved: Record<string, JsonValue> = {};
-  const forWorkflow: Record<string, JsonValue> = {};
   const filled = suppliedWithMessage(supplied, workflow.inputs, message, context);
-  for (const [name, value] of Object.entries(filled)) {
-    const spec =
-      Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name)
-        ? settings[name]
-        : undefined;
-    if (spec === undefined) {
-      forWorkflow[name] = value;
-      resolved[name] = value;
-      continue;
-    }
-    const checked = packSettingValue(spec, value);
-    if ('error' in checked) {
-      throw new WorkflowInputContractError(`${context}: pack setting '${name}' ${checked.error}.`);
-    }
-    resolved[name] = checked.value;
-  }
+  const { values: resolved, problems } = checkSettingInputs(
+    filled,
+    workflow,
+    (_value, name) => !knownAtStart.has(name)
+  );
+  if (problems.length > 0)
+    throw new WorkflowInputContractError(
+      `${context}: ${problems.map(({ name, error }) => `pack setting '${name}' ${error}`).join('; ')}.`,
+      { mistypedSettings: problems.map(({ name }) => name) }
+    );
+  const isSettingOnly = (name: string): boolean =>
+    Object.hasOwn(settings, name) && !Object.hasOwn(workflow.inputs ?? {}, name);
+  const forWorkflow = Object.fromEntries(
+    Object.entries(resolved).filter(([name]) => !isSettingOnly(name))
+  );
   try {
     resolveDeclaredInputs(forWorkflow, workflow.inputs, context, 'it');
   } catch (err) {

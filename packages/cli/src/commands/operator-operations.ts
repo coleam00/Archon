@@ -15,6 +15,7 @@ import { deleteProject } from '@archon/core/operations/project-delete';
 import { setBranchPullRequestSource } from '@archon/core/services/branch-pull-requests';
 import * as namedCredentials from '@archon/core/db/named-credentials';
 import { moveCodebase, renameCodebase } from '@archon/core/db/codebases';
+import { remoteWithoutSshPort } from '@archon/core/services/project-follow';
 import * as oauthGrants from '@archon/core/db/oauth-grants';
 import * as operatorTokens from '@archon/core/db/operator-tokens';
 import { getUserById } from '@archon/core/db/users';
@@ -64,6 +65,7 @@ import { callingRunId, cliActor, explainCallingRunUnknown } from '../utils/calli
 import { type CliCaller, OPERATOR_CALLER } from '../utils/cli-caller';
 import { cliRunAsUser } from '../utils/cli-run-as';
 import { pairsValue, wholeNumber } from '../utils/command-flags';
+import { cliDoctorHost, refuseDoctorOnFileStore } from '../utils/doctor-host';
 import { cliBranchPullRequestReads, cliPullRequestReader } from '../utils/command-host';
 import { fileText, readDataFile, UsageError } from '../utils/data-file';
 import { startedHere } from '../utils/workflow-host';
@@ -530,6 +532,22 @@ export async function cliInstallDeps(): Promise<HomeBackupDeps & PermissionDeps>
 }
 
 /**
+ * A move on the file store, which cannot write a registration: refused when there is one to
+ * write, a path or a remote. Otherwise it changes nothing, and `projectMove` goes on to reconnect
+ * the project's worktrees.
+ */
+function moveOnFileStore(
+  codebases: WorkflowHost['records']['codebases']
+): OperatorDeps['projects']['moveProject'] {
+  return async (id, path) => {
+    const project = await codebases.getCodebase(id);
+    if (project?.default_cwd === path && (await remoteWithoutSshPort(project, path)) === null)
+      return {};
+    throw new FileStoreUnsupportedError('project move');
+  };
+}
+
+/**
  * The CLI's projects: registration works on either store; rename, move and removal are SQL-only.
  * A clone authenticates with the GitHub App where this process brought it up, as `archon chat`
  * does, and with the ambient Git credentials otherwise.
@@ -540,7 +558,7 @@ async function cliProjectDeps(host: WorkflowHost): Promise<OperatorDeps['project
     codebases: host.records.codebases,
     renameProject: files ? refuseOnFileStore('project rename') : renameCodebase,
     isolation: host.records.isolation,
-    moveProject: files ? refuseOnFileStore('project move') : moveCodebase,
+    moveProject: files ? moveOnFileStore(host.records.codebases) : moveCodebase,
     deleteProject: files ? refuseOnFileStore('project removal') : deleteProject,
     githubAppAuth: registeredGitHubAppAuth() ?? undefined,
   };
@@ -585,8 +603,10 @@ export async function cliOperatorDeps(
       bundled: bundledSourcePlugins,
       codebases: host.records.codebases,
       store: host.deps.store,
+      users: host.records.users,
     },
     endTurns: { store: host.deps.store },
+    steering: { store: host.deps.store },
     nodeSessions: {
       store: host.deps.store,
       getConversation: id => host.records.conversations.getConversationById(id),
@@ -624,6 +644,7 @@ export async function cliOperatorDeps(
     operatorTokens,
     oauthGrants,
     ...(await cliInstallDeps()),
+    installHealth: cliDoctorHost,
     // A retry's starts are prepared here, before the operation reads them back.
     ...startRetryDeps(host, bundledSourcePlugins, startedHere(host, 'start_retry')),
     ...handOffRetryDeps(host, startedHere(host, 'trigger_retry_hand_off')),
@@ -664,6 +685,7 @@ export async function cliOperatorOperation(
 ): Promise<CliExit> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
   const { forgeTrustedEnv, cwd, caller } = context;
+  if (name === 'installHealth') await refuseDoctorOnFileStore();
   const execution =
     name === 'waitSignal'
       ? { forgeTrustedEnv }

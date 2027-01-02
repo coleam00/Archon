@@ -19,8 +19,8 @@ import { loadProviderPlugins } from '@archon/core/providers/load-provider-plugin
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin';
 import { codexDescriptor } from '@archon/providers';
 import { parseProviderRunModel } from '@archon/provider-contract';
-import type { DoctorReport } from './doctor';
-import { checkAssistantLogin } from './doctor-assistant-login';
+import type { DoctorDocument } from './doctor';
+import { checkAssistantLogin } from '@archon/core/doctor/assistant-login';
 import { pluginCommand } from './plugin';
 import type { PluginCommandEnvironment } from '@archon/core/plugins/common';
 import { replacePlugin } from '@archon/core/plugins/install';
@@ -540,10 +540,10 @@ integration(
     );
     const previousCwd = process.cwd();
     process.chdir(env.projectDir);
-    let checks: DoctorReport['checks'];
+    let checks: DoctorDocument['checks'];
     try {
       const { stdout } = await cli(env, ['doctor', '--json']);
-      checks = (JSON.parse(stdout) as DoctorReport).checks;
+      checks = (JSON.parse(stdout) as DoctorDocument).checks;
     } finally {
       process.chdir(previousCwd);
     }

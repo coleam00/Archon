@@ -446,6 +446,7 @@ function expandComposeFanOut(
       namedScripts: expansion.namedScripts,
       includerPack,
       admittedRun: expansion.admittedRun,
+      itemInput: node.fan_out.as,
     }
   );
   list.includedRequirements.push(...(child.requires ?? []));

@@ -21,6 +21,7 @@ import type { OperationCallText, OperationHost } from './operator-operations';
 import { waitingStartLines } from './queued-start-text';
 import { missingRunLines } from './run-target';
 import { readLeftArtifacts, runDetailLines } from './workflow-inspect';
+import { refusedStartLines } from './workflow-run-output';
 import {
   getLog,
   resolveRunIdArg,
@@ -105,6 +106,7 @@ export const runGetText = (
     return runDetailLines(read, {
       transcriptPath: transcriptPath ?? null,
       artifacts,
+      refusedStarts: await refusedStartLines(host, run),
       verbose: input.verbose,
     }).join('\n');
   },

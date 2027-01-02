@@ -8,7 +8,6 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import { spawnOwnedTree } from '@archon/paths/owned-tree';
-import * as processTools from '@archon/paths/plugin-process';
 import * as windowsTree from '@archon/paths/windows-process-tree';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
@@ -143,7 +142,7 @@ test.each([
     stderr: { value: null },
   });
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
-  const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
+  const terminate = spyOn(windowsTree, 'terminateWindowsTree').mockImplementation(async () => {
     if (terminationFails) throw new Error('termination failed');
   });
   const table = listsWindowsProcesses(left);
@@ -174,11 +173,7 @@ test.each([
     );
     if (exited) {
       expect(terminate).not.toHaveBeenCalled();
-    } else
-      expect(terminate).toHaveBeenCalledWith(
-        expect.objectContaining({ pid: 424242 }),
-        expect.any(Number)
-      );
+    } else expect(terminate).toHaveBeenCalledWith(424242, expect.any(Number));
 
     await expect(run()).rejects.toThrow(
       'The run owner is terminating; node subprocess not started'
@@ -210,7 +205,7 @@ test.each([false, true])(
     );
     const [older, live] = children;
     const spawn = spyOn(childProcess, 'spawn').mockReturnValueOnce(older).mockReturnValueOnce(live);
-    const terminate = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async () => {
+    const terminate = spyOn(windowsTree, 'terminateWindowsTree').mockImplementation(async () => {
       if (terminationFails) throw new Error('termination failed');
     });
     const table = listsWindowsProcesses(terminationFails ? [424242] : []);
@@ -238,10 +233,7 @@ test.each([false, true])(
           : []
       );
       expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(
-        expect.objectContaining({ pid: 424242 }),
-        expect.any(Number)
-      );
+      expect(terminate).toHaveBeenCalledWith(424242, expect.any(Number));
     } finally {
       for (const child of children) child.emit('close', 0, null);
       trees.release();

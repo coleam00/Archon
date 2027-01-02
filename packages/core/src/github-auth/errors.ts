@@ -5,6 +5,7 @@
  * and the install link. AppPrivateKeyError messages never
  * repeat configured values, which may be key material.
  */
+import { EnvSettingError } from '@archon/paths/env-setting-error';
 
 export class AppNotInstalledError extends Error {
   constructor(
@@ -22,7 +23,7 @@ export class AppNotInstalledError extends Error {
   }
 }
 
-export class AppPrivateKeyError extends Error {
+export class AppPrivateKeyError extends EnvSettingError {
   constructor(message: string) {
     super(message);
     this.name = 'AppPrivateKeyError';

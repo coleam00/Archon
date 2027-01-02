@@ -25,6 +25,7 @@ import {
   readWorkflowWaitContext,
 } from '@archon/workflows/schemas/run-wait';
 import type { NamedRunRead } from '@archon/core/workflows/run-read';
+import { describeRerunRequest, readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { readIgnoredKeys, type RunRead } from '@archon/workflows/run-document';
 import { eventWaitLines } from './event-wait-text';
 import {
@@ -65,7 +66,7 @@ import {
   type RecordedWorkflowNotice,
 } from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { refusedStartLines, stallMessageLine } from './workflow-run-output';
+import { stallMessageLine } from './workflow-run-output';
 import {
   formatFanOutOutcome,
   fetchVerboseEvents,
@@ -460,13 +461,15 @@ export interface RunDetailFacts {
   transcriptPath: string | null;
   /** Undefined when they could not be listed. */
   artifacts: LeftArtifacts | undefined;
+  /** What the run's end could not start (`refusedStartLines`). */
+  refusedStarts: readonly string[];
   verbose: boolean | undefined;
 }
 
 /** The text view of `workflow get`, in its fixed line order. */
 export function runDetailLines(
   { read, needs }: Extract<NamedRunRead, { kind: 'run' }>,
-  { transcriptPath, artifacts, verbose }: RunDetailFacts
+  { transcriptPath, artifacts, refusedStarts, verbose }: RunDetailFacts
 ): string[] {
   const { run, events, terminalRecord } = read;
   const outcome = displayedRunOutcome(run);
@@ -486,7 +489,7 @@ export function runDetailLines(
     `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
     `  Status: ${runStatusText(run)}`,
     ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),
-    ...refusedStartLines(run),
+    ...refusedStarts,
     // Why a run that failed, or completed with a failed outcome, ended that way.
     ...terminalReason(terminalRecord).map(reason => `  Reason: ${reason}`),
     runTimeLine(run),
@@ -494,6 +497,7 @@ export function runDetailLines(
     ...runThroughputLines(read.throughput),
     ...pauseLines(run, needs, read.capacityWait),
     ...noticeLines(readWorkflowNotices(events)),
+    ...readRerunRequests(events).map(rerun => `  Rerun:  ${describeRerunRequest(rerun)}`),
     ...(stopped ? [`  Stopped: ${stopped}`] : []),
     ...(runError ? [`  Error:  ${runError}`] : []),
     ...failedNodeErrorLines(terminalRecord, runError),

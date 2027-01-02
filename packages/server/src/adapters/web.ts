@@ -89,23 +89,6 @@ export class WebAdapter implements IPlatformAdapter {
     });
 
     await this.transport.emit(conversationId, event);
-
-    // A workflow result arrives after the parent lock is released (the run is detached),
-    // so it would never be flushed. Force persistence flush for these messages.
-    if (metadata?.category === 'workflow_result') {
-      this.persistence.flush(conversationId).catch((e: unknown) => {
-        getLog().error({ conversationId, err: e }, 'workflow_result_flush_failed');
-      });
-    }
-  }
-
-  /**
-   * Send a message that belongs to no chat turn, so no lock release saves it: save it now, and
-   * keep it apart from the text of a turn that is running.
-   */
-  async sendNotice(conversationId: string, message: string): Promise<void> {
-    await this.sendMessage(conversationId, message, { segment: 'new' });
-    await this.persistence.flush(conversationId);
   }
 
   async sendStructuredEvent(conversationId: string, chunk: PlatformStructuredEvent): Promise<void> {
@@ -222,7 +205,7 @@ export class WebAdapter implements IPlatformAdapter {
 
   async start(): Promise<void> {
     this.workflowBridge.setStepTransitionCallback((workerConversationId: string) => {
-      this.persistence.flush(workerConversationId).catch((e: unknown) => {
+      this.persistence.flush(workerConversationId, 'interim').catch((e: unknown) => {
         getLog().error(
           { conversationId: workerConversationId, err: e },
           'step_transition_flush_failed'
@@ -236,7 +219,7 @@ export class WebAdapter implements IPlatformAdapter {
 
   async stop(): Promise<void> {
     this.persistence.stopPeriodicFlush();
-    await this.persistence.flushAll();
+    await this.persistence.flushAll('final');
     this.transport.stop();
     this.workflowBridge.stop();
     this.persistence.clearAll();
@@ -250,7 +233,7 @@ export class WebAdapter implements IPlatformAdapter {
    */
   async emitLockEvent(conversationId: string, locked: boolean, turnId?: string): Promise<void> {
     if (!locked) {
-      // Finalize ALL running tools and emit tool_result for each before lock release
+      // Emit a tool_result for each tool still running before lock release
       const convTools = this.runningTools.get(conversationId);
       if (convTools && convTools.size > 0) {
         const now = Date.now();
@@ -265,18 +248,10 @@ export class WebAdapter implements IPlatformAdapter {
             timestamp: now,
           });
           await this.transport.emit(conversationId, resultEvent);
-          // Persist fallback output to DB (real output may have been captured via PostToolUse hook)
-          try {
-            this.persistence.appendToolResult(conversationId, tool.toolCallId, '', duration);
-          } catch (e: unknown) {
-            getLog().error({ conversationId, err: e }, 'tool_result_persist_failed');
-          }
         }
         this.runningTools.delete(conversationId);
       }
-      // Finalize tool durations in persistence buffer before flushing to DB
-      this.persistence.finalizeRunningTools(conversationId);
-      await this.persistence.flush(conversationId).catch((e: unknown) => {
+      await this.persistence.flush(conversationId, 'final').catch((e: unknown) => {
         getLog().error({ conversationId, err: e }, 'lock_release_flush_failed');
       });
     }

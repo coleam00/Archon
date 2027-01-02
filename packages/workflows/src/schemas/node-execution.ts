@@ -164,6 +164,12 @@ export const executionBindingSchema = z.object({
   effort: effortLevelSchema.optional(),
   sessionPreview: z.string().max(SESSION_PREVIEW_LENGTH).optional(),
   sessionOrigin: z.enum(['fresh', 'resumed', 'resume-failed-cold']).optional(),
+  /**
+   * Whether the attempt's agent takes messages while it works: the provider declares
+   * `turnMessages`, and the Archon that runs the attempt reads operator messages. Absent on a
+   * node that runs no agent, and on a record an Archon from before it wrote.
+   */
+  takesMessages: z.boolean().optional(),
 });
 export type ExecutionBinding = z.infer<typeof executionBindingSchema>;
 
@@ -416,8 +422,11 @@ export const nodeCacheRecordSchema = z.object({
     z.object({ action: z.literal('reset'), prior: executionOutputSchema }),
     z.object({
       action: z.literal('invalidated'),
-      prior: executionOutputSchema,
+      /** Absent on a rerun's record: the step's earlier completion row still holds the output. */
+      prior: executionOutputSchema.optional(),
       invalidatingDeps: z.array(z.string()),
+      /** An operator's rerun asked for it; absent when a dependency changed. */
+      requestedBy: z.literal('operator').optional(),
     }),
   ]),
 });

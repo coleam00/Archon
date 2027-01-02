@@ -183,7 +183,8 @@ export function attentionSkillFiles(): Map<string, SkillFile> {
       'SKILL.md',
       {
         text: `${skill.trimEnd()}\n\n${kindsSection()}\n`,
-        description: "How to work an Archon install's attention over MCP",
+        description:
+          "How to work an Archon install's attention over MCP, and how to order work and follow it",
       },
     ],
   ]);

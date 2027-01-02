@@ -54,9 +54,14 @@ for (const entry of [
       subscriptionType: 'Claude Max',
       apiProvider: 'firstParty',
     },
-    expected: 'usable',
+    expected: 'not_checked',
   },
-  { account: { apiKeySource: 'ANTHROPIC_API_KEY' }, expected: 'usable' },
+  // A rejected token is reported as a working one is, so neither counts as usable.
+  {
+    account: { tokenSource: 'CLAUDE_CODE_OAUTH_TOKEN', apiProvider: 'firstParty' },
+    expected: 'not_checked',
+  },
+  { account: { tokenSource: 'none', apiKeySource: 'ANTHROPIC_API_KEY' }, expected: 'usable' },
   { account: { apiProvider: 'bedrock' }, expected: 'not_checked' },
 ] as const) {
   test(`Claude native account ${JSON.stringify(entry.account)}: ${entry.expected}`, async () => {

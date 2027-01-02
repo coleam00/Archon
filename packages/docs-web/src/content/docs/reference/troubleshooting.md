@@ -85,7 +85,7 @@ archon forge check --data '{"remote":"https://github.com/<owner>/<name>","operat
 
 This makes one real read with your token or `gh` login, and says why it fails. One is enough: a `gh auth login`, or one of `GH_TOKEN` and `GITHUB_TOKEN`. See [forge](/reference/forge/).
 
-**With a GitHub App, this command does not test the App, and you need no login.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
+**With a GitHub App and no `gh` login, this command tests the App.** Set neither variable: the server refuses to start with one. Do not log in to `gh` just to make the command pass: event sources and the item tracker would then use that login in place of the App. `archon event list` shows why a source failed, and [the App page](/adapters/github-app-setup/#something-is-refused) says what to do.
 
 ## Why did a node do that?
 
@@ -140,6 +140,8 @@ The project keeps its runs, items and state. The move also reconnects the projec
 `unlinkedWorktrees` names each worktree that was not reconnected, with the reason and what to do. A worktree that still works with another checkout, such as the original after you moved the project to a copy, is left alone. It also names a worktree whose own folder is not at the path Archon has for it, for example because it moved with the project. Put the folder back at that path, which `archon isolation list` shows, then repeat `archon project move` with the project's current path.
 
 If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
+
+The command also records a Git remote that [lost its SSH port](/reference/forge/#an-ssh-remote-with-a-port). Any other change of remote is not recorded.
 
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 

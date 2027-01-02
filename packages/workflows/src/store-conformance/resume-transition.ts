@@ -9,6 +9,7 @@ import { archonBuild } from '@archon/git/archon-build';
 import { readArchonBuilds } from '../schemas/archon-builds';
 import { readExecutionOwner } from '../schemas/run-metadata';
 import { readRunStopRequest } from '../schemas/run-stop-request';
+import { readRerunRequests, type RerunRequest } from '../schemas/run-rerun';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import { pauseAtAttention, testRunOwnerLease } from './fixtures';
 const schedule = {
@@ -242,6 +243,61 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
           attempt: schedule.attempt,
           resume_at: schedule.resumeAt,
         });
+    }
+  );
+
+  test.each([
+    ['a step that runs again', true],
+    ['another step', false],
+  ])(
+    'a resume with a rerun records it in the claim, and drops the wait of %s only',
+    async (_case, dropped) => {
+      const { store } = getHarness();
+      const run = await store.createWorkflowRun({ workflow_name: 'rerun', user_message: '' });
+      await store.claimPendingWorkflowRun(run.id);
+      for (const step_name of ['before', 'checks'])
+        await store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type: 'node_completed',
+          step_name,
+          data: { node_output: 'red' },
+        });
+      await store.persistWorkflowEvent({
+        workflow_run_id: run.id,
+        event_type: 'node_failed',
+        step_name: 'verdict',
+        data: { error: 'red' },
+      });
+      await pauseAtAttention(store, run.id);
+      const paused = await store.getWorkflowRun(run.id);
+      const request: RerunRequest = {
+        steps: ['checks'],
+        reason: null,
+        requested: {
+          at: '2026-01-01T00:00:00.000Z',
+          via: 'cli',
+          by: null,
+          byProof: null,
+          fromRun: null,
+        },
+      };
+      const exec = (id: string) => ({ id, kind: 'exec', runtime: 'sh' }) as const;
+      const resumed = await store.resumeWorkflowRun(run.id, undefined, undefined, {
+        request,
+        steps: [
+          { node: exec('checks'), invalidatingDeps: [] },
+          { node: exec('verdict'), invalidatingDeps: ['checks'] },
+          ...(dropped
+            ? [{ node: { id: 'ask', kind: 'wait' } as const, invalidatingDeps: ['checks'] }]
+            : []),
+        ],
+      });
+      const snapshot = await store.getDagResumeSnapshot(run.id);
+      expect([...snapshot.completedNodeOutputs.keys()]).toEqual(['before']);
+      expect([...snapshot.failedNodes.keys()]).toEqual([]);
+      expect(readRerunRequests(await store.listWorkflowEvents(run.id))).toEqual([request]);
+      const staysOpen = Object.assign({}, paused?.metadata.wait, { staysOpen: true });
+      expect(resumed.metadata.wait).toEqual(dropped ? undefined : staysOpen);
     }
   );
 }

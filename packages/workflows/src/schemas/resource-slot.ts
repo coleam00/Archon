@@ -10,6 +10,24 @@ export const resourceCapacitySourceSchema = z.enum(['install_config', 'start']);
 export type ResourceCapacitySource = z.infer<typeof resourceCapacitySourceSchema>;
 
 /**
+ * Where a queued start stands in its resource's queue, in queue order: on an item with
+ * `priority`, its own or inherited; on an item already `underway` on the resource; or `new`.
+ * Within one rank the oldest goes first. Which rank a start has is the store's to read.
+ */
+export const queueRankSchema = z.enum(['priority', 'underway', 'new']);
+export type QueueRank = z.infer<typeof queueRankSchema>;
+
+/** A rank as the number SQL orders by and admission compares: its place above, lower first. */
+export function queueRankNumber(rank: QueueRank): number {
+  return queueRankSchema.options.indexOf(rank);
+}
+
+/** The rank `queueRankNumber` gives `number`. */
+export function queueRankAt(number: number): QueueRank {
+  return queueRankSchema.parse(queueRankSchema.options[number]);
+}
+
+/**
  * A resource slot as admission sees it: the limit it applies and where that limit comes
  * from, the live runs holding a slot (oldest first), the paused runs waiting to take one back, and
  * the queued starts a drain considers (a start a hold keeps is left out) in the order it admits them.
@@ -26,7 +44,12 @@ export const resourceSlotInspectionSchema = z.object({
     z.object({ runId: z.string(), workflowName: z.string().nullable(), since: z.string() })
   ),
   queued: z.array(
-    z.object({ requestId: z.string(), hostId: z.string(), workflowName: z.string().nullable() })
+    z.object({
+      requestId: z.string(),
+      hostId: z.string(),
+      workflowName: z.string().nullable(),
+      rank: queueRankSchema,
+    })
   ),
 });
 export type ResourceSlotInspection = z.infer<typeof resourceSlotInspectionSchema>;
