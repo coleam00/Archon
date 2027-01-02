@@ -4,7 +4,7 @@ import { operationTextStore } from '../test-support/operation-text-store';
 
 const store = operationTextStore();
 
-test('a list names the paused runs waiting for a resource in the order they go, before its queue', async () => {
+test('a list names the paused runs waiting for a resource in the order they go, then its queue in the order given', async () => {
   const slot = {
     limit: 1,
     source: 'install_config' as const,
@@ -14,7 +14,12 @@ test('a list names the paused runs waiting for a resource in the order they go, 
   };
   const since = '2026-12-28T21:39:22.000Z';
   const waiters = ['b', 'a'].map(runId => ({ runId, workflowName: 'plan', since }));
-  const queued = [{ requestId: 'c', hostId: 'host', workflowName: 'plan' }];
+  const queued = (['underway', 'new'] as const).map(rank => ({
+    requestId: rank,
+    hostId: 'host',
+    workflowName: 'plan',
+    rank,
+  }));
   const text = await CAPACITY_OPERATION_TEXT.capacityList.text(
     {
       resources: [
@@ -27,9 +32,11 @@ test('a list names the paused runs waiting for a resource in the order they go, 
   );
   expect(text.split('\n')).toEqual([
     'idle: 0 of 1 held (install config), 0 queued',
-    'plan: 0 of 1 held (install config), 2 paused waiting to continue, 1 queued',
+    'plan: 0 of 1 held (install config), 2 paused waiting to continue, 2 queued',
     `  run b (plan) waits to continue, first refused ${since}`,
     `  run a (plan) waits to continue, first refused ${since}`,
+    '  start underway (plan) is queued on host host, goes ahead: its item has already run on this resource',
+    '  start new (plan) is queued on host host',
   ]);
 });
 
@@ -85,8 +92,8 @@ test('a set whose host drain failed names the retry, and only its undrained host
         holders: [],
         waiters: [],
         queued: [
-          { requestId: 'r', hostId: 'host-a', workflowName: 'train' },
-          { requestId: 's', hostId: 'host-b', workflowName: 'train' },
+          { requestId: 'r', hostId: 'host-a', workflowName: 'train', rank: 'new' },
+          { requestId: 's', hostId: 'host-b', workflowName: 'train', rank: 'new' },
         ],
       },
       undrainedHosts: ['host-b'],

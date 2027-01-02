@@ -156,7 +156,7 @@ A run that pauses at a question, a time or an event gives its slot back and keep
 
 `overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that waits only for a provider's usage limit is kept under both.
 
-An item with priority goes ahead of ordinary queued starts, and never takes a slot from a running run: `archon item priority-set --project <project> --item <key>`.
+Queued starts on an item with priority go first, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To give an item priority: `archon item priority-set --project <project> --item <key>`.
 
 To limit all runs of the install, see [capacity](/reference/capacity/).
 

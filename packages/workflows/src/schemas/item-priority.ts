@@ -1,8 +1,8 @@
 /**
  * An item's priority: one flag, the item's own or inherited from an item it is `part_of`
  * through active links, at any depth. A queued start of an item with priority goes ahead of
- * every ordinary queued start on its resource and host; within each group the queue stays
- * first in, first out. A slot already held is never taken.
+ * every one without on its resource and host (`queueRankSchema`), the oldest first. A slot already
+ * held is never taken.
  */
 import { z } from 'zod';
 import { workflowItemSchema } from './workflow-run';

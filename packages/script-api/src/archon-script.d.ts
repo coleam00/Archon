@@ -2961,6 +2961,7 @@ declare module 'archon:script' {
             readonly requestId: string;
             readonly hostId: string;
             readonly workflowName: string | null;
+            readonly rank: 'priority' | 'underway' | 'new';
           }>;
         };
         readonly ahead: {
@@ -4858,6 +4859,7 @@ declare module 'archon:script' {
               readonly requestId: string;
               readonly hostId: string;
               readonly workflowName: string | null;
+              readonly rank: 'priority' | 'underway' | 'new';
             }>;
           };
           readonly ahead: {
