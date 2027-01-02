@@ -1,5 +1,6 @@
 import {
   chatSendSchema,
+  type ChatReadFileResponse,
   type ChatPluginDescriptor,
   type ConnectedChat,
 } from '@archon/chat-contract';
@@ -48,6 +49,11 @@ export class ChatPluginPlatform implements IPlatformAdapter {
   sendMessage(conversationId: string, text: string, metadata?: MessageMetadata): Promise<void> {
     const params = chatSendSchema.parse({ conversationId, text, metadata });
     return this.connection.request(chat => chat.send(params));
+  }
+
+  /** The content of a file an inbound message named. */
+  readFile(id: string, maxBytes: number): Promise<ChatReadFileResponse> {
+    return this.connection.request(chat => chat.readFile({ id, maxBytes }));
   }
 
   async ensureThread(conversationId: string): Promise<string> {

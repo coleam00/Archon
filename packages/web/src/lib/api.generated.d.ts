@@ -24937,6 +24937,15 @@ export interface components {
         key: string;
         title?: string | null;
       };
+      priority: {
+        own: boolean;
+        inheritedFrom: {
+          id: string;
+          projectKey: string;
+          key: string;
+          title?: string | null;
+        }[];
+      } | null;
       standing: {
         runId: string | null;
         /** @enum {string} */

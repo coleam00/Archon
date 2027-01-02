@@ -2,6 +2,8 @@ import { App, LogLevel, type SlashCommand } from '@slack/bolt';
 import {
   ChatStartError,
   type ChatContext,
+  type ChatReadFile,
+  type ChatReadFileResponse,
   type ChatSend,
   type ChatResultFooter,
   splitMessage,
@@ -10,6 +12,14 @@ import { formatCostFooter } from './blocks';
 import { logFailure, platformErrorOf } from './log';
 
 const MAX_MARKDOWN_BLOCK_LENGTH = 12000;
+
+// The host gives up on a request after 30 seconds and restarts a plugin that lets two in a row
+// time out. Slack's client retries a failed call for much longer than that.
+const READ_FILE_TIMEOUT_MS = 25_000;
+
+function unavailable(message: string): ChatReadFileResponse {
+  return { status: 'unavailable', message };
+}
 
 // chat.postMessage's answers that the blocks themselves are not valid: the only failures a
 // block-free re-post can fix. Slack answered ok:false and stored nothing, so the plain-text post
@@ -38,6 +48,7 @@ export interface SlackMessageEvent extends SlackMessageRef {
   user: string;
   text: string;
   thread_ts?: string;
+  files?: readonly { id: string }[];
 }
 
 export function splitConversationId(id: string): [string, string | undefined] {
@@ -57,6 +68,7 @@ export function stripBotMention(text: string): string {
 export class SlackAdapter {
   private app?: App;
   private ctx?: ChatContext;
+  private botToken?: string;
   private readonly names = new Map<string, string>();
 
   constructor(
@@ -114,7 +126,8 @@ export class SlackAdapter {
 
   async receive(event: SlackMessageEvent): Promise<void> {
     const text = stripBotMention(event.text);
-    if (!text || !event.user || !this.ctx) return;
+    const files = event.files?.map(({ id }) => ({ id })) ?? [];
+    if ((!text && files.length === 0) || !event.user || !this.ctx) return;
     const conversationId = `${event.channel}:${event.thread_ts ?? event.ts}`;
     const inThread = event.thread_ts !== undefined && event.thread_ts !== event.ts;
     let threadContext: string | undefined;
@@ -144,6 +157,7 @@ export class SlackAdapter {
         parentConversationId: inThread ? conversationId : undefined,
         text,
         threadContext,
+        ...(files.length > 0 ? { files } : {}),
         sender: {
           platformUserId: event.user,
           displayName: await this.fetchDisplayName(event.user),
@@ -164,6 +178,7 @@ export class SlackAdapter {
     if (!botToken || !appToken)
       throw new ChatStartError('SLACK_BOT_TOKEN and SLACK_APP_TOKEN are required', false);
     this.ctx = ctx;
+    this.botToken = botToken;
     this.app = this.createApp(botToken, appToken);
     this.app.event('app_mention', async ({ event }) => {
       if (event.user) await this.receive({ ...event, user: event.user });
@@ -174,17 +189,16 @@ export class SlackAdapter {
         event.channel_type !== 'im' ||
         ('bot_id' in event && event.bot_id) ||
         !('user' in event) ||
-        !event.user ||
-        !('text' in event) ||
-        !event.text
+        !event.user
       )
         return;
       await this.receive({
         channel: event.channel,
         ts: event.ts,
         user: event.user,
-        text: event.text,
+        text: ('text' in event && event.text) || '',
         thread_ts: 'thread_ts' in event ? event.thread_ts : undefined,
+        files: 'files' in event ? event.files : undefined,
       });
     });
     this.app.command('/archon', async ({ command, ack, respond }) => {
@@ -277,6 +291,60 @@ export class SlackAdapter {
         await this.getApp().client.chat.postMessage({ channel, thread_ts: threadTs, text: body });
       }
     }
+  }
+
+  async readFile(params: ChatReadFile): Promise<ChatReadFileResponse> {
+    const deadline = AbortSignal.timeout(READ_FILE_TIMEOUT_MS);
+    const expired = new Promise<never>((_, reject) => {
+      deadline.addEventListener('abort', () => {
+        reject(new Error('reading the file took too long'));
+      });
+    });
+    try {
+      return await Promise.race([this.download(params, deadline), expired]);
+    } catch (err) {
+      logFailure('files.read', err);
+      return platformErrorOf(err) === 'missing_scope'
+        ? unavailable(
+            'Archon may not read files in this workspace yet. Add the scope `files:read` to its ' +
+              'Slack app, install the app again, and send the message with its files again.'
+          )
+        : unavailable(
+            'A file sent with this message could not be read from Slack. Send the message with its files again.'
+          );
+    }
+  }
+
+  private async download(
+    { id, maxBytes }: ChatReadFile,
+    signal: AbortSignal
+  ): Promise<ChatReadFileResponse> {
+    const { file } = await this.getApp().client.files.info({ file: id });
+    const name = file?.name || id;
+    const url = file?.url_private_download ?? file?.url_private;
+    // The address of an external file can be anyone's, and the request carries the bot token.
+    if (file?.is_external !== false || !url)
+      return unavailable(
+        `"${name}" is not stored in Slack, so Archon cannot read it. Upload the file itself, with your message.`
+      );
+    if ((file.size ?? 0) > maxBytes)
+      return unavailable(
+        `"${name}" is larger than ${Math.floor(maxBytes / 1024 / 1024)} MB, the most Archon takes.`
+      );
+    const response = await fetch(url, {
+      headers: { authorization: `Bearer ${this.botToken}` },
+      signal,
+    });
+    const content = Buffer.from(await response.arrayBuffer());
+    // Slack can answer with its login page and status 200.
+    if (!response.ok || content.length !== file.size)
+      throw new Error('Slack did not return the file');
+    return {
+      status: 'read',
+      name,
+      mimeType: file.mimetype ?? '',
+      data: content.toString('base64'),
+    };
   }
 
   async resultFooter(params: ChatResultFooter): Promise<void> {

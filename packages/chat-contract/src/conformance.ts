@@ -13,6 +13,7 @@ import {
 /** Plugin-owned drivers exercise platform traffic without adding fixture methods to the wire. */
 export interface ChatConformanceFixture {
   chat: ConnectedChat;
+  /** When the message has `files`, the platform must hold one of more than one byte for each. */
   inbound(message: ChatInbound): Promise<ChatInboundResponse>;
   /** Required of a plugin that offers buttons. Without it the suite skips run actions and says so. */
   runAction?(action: ChatRunAction): Promise<ChatRunActionResponse>;
@@ -79,6 +80,30 @@ async function checkRunActions(
   }
 }
 
+/** `received` is what the host got as the files of the last inbound message. */
+async function checkFiles(
+  fixture: ChatConformanceFixture,
+  received: () => ChatInbound['files'],
+  check: Check
+): Promise<void> {
+  const { chat } = fixture;
+  if (!chat.descriptor.capabilities.files) return;
+  await check('read file', async () => {
+    await fixture.inbound({
+      conversationId: 'fixture',
+      text: 'fixture',
+      files: [{ id: 'fixture' }],
+      sender: { platformUserId: 'allowed' },
+    });
+    const [file] = received() ?? [];
+    if (!file) throw new Error('the file did not reach the host');
+    const read = await chat.readFile({ id: file.id, maxBytes: 1024 * 1024 });
+    assert(read.status === 'read', 'the file was not read');
+    const tooLarge = await chat.readFile({ id: file.id, maxBytes: 1 });
+    assert(tooLarge.status === 'unavailable', 'a file over maxBytes was not unavailable');
+  });
+}
+
 export async function runChatConformance(
   connect: () => Promise<ChatConformanceFixture>,
   graceMs = 5000
@@ -100,9 +125,11 @@ export async function runChatConformance(
   }
   const rejected = { status: 'rejected', reason: 'not_allowed' } as const;
   let inboundCalls = 0;
+  let inboundFiles: ChatInbound['files'];
   let actionCalls = 0;
   chat.onInbound(message => {
     inboundCalls++;
+    inboundFiles = message.files;
     return message.sender.platformUserId === 'allowed' ? { status: 'accepted' } : rejected;
   });
   chat.onRunAction(action => {
@@ -162,6 +189,7 @@ export async function runChatConformance(
         );
         assert(inboundCalls === before, 'malformed inbound reached the handler');
       });
+      await checkFiles(fixture, () => inboundFiles, check);
       if (chat.descriptor.capabilities.runEvents) {
         await check('rendering failure containment', async () => {
           const rendered = fixture.failNextRunEvent();

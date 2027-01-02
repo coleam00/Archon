@@ -2,6 +2,8 @@ import type {
   ChatAttentionNoticeRequest,
   ChatAttentionNoticeResponse,
   ChatPlugin,
+  ChatReadFile,
+  ChatReadFileResponse,
   ChatContext,
   ChatRunEvent,
   ChatSend,
@@ -30,6 +32,9 @@ export class SlackPlugin implements ChatPlugin {
 
   send(params: ChatSend): Promise<void> {
     return this.adapter.send(params);
+  }
+  readFile(params: ChatReadFile): Promise<ChatReadFileResponse> {
+    return this.adapter.readFile(params);
   }
   resultFooter(params: ChatResultFooter): Promise<void> {
     return this.adapter.resultFooter(params);

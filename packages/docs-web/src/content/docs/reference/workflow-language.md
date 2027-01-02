@@ -238,7 +238,7 @@ A start without a message is refused before anything runs, and the refusal repea
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
 
-A run that the assistant starts from a console chat message gets a copy of each file sent with it, in `$ARTIFACTS_DIR/message-files/`. The message, and the input it fills, end with that folder and the file names. Files alone do not count as a message. A start whose files cannot be copied fails. A [restart](/guides/stop-and-resume/) gets its own copies.
+A run that the assistant starts from a console or Slack message gets a copy of each file sent with it, in `$ARTIFACTS_DIR/message-files/`. The message, and the input it fills, end with that folder and the file names. Files alone do not count as a message. A start whose files cannot be copied fails. A [restart](/guides/stop-and-resume/) gets its own copies.
 
 ## Providers and models
 

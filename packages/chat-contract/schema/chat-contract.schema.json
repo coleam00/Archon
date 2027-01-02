@@ -213,6 +213,10 @@
               "type": "boolean",
               "const": true
             },
+            "files": {
+              "type": "boolean",
+              "const": true
+            },
             "resultFooter": {
               "type": "boolean",
               "const": true
@@ -321,6 +325,21 @@
         "threadContext": {
           "type": "string"
         },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
         "sender": {
           "type": "object",
           "properties": {
@@ -372,6 +391,73 @@
           "required": [
             "status",
             "reason"
+          ]
+        }
+      ]
+    },
+    "ChatReadFile": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "maxBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "maxBytes"
+      ]
+    },
+    "ChatReadFileResponse": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "read"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            },
+            "mimeType": {
+              "type": "string"
+            },
+            "data": {
+              "type": "string",
+              "format": "base64",
+              "contentEncoding": "base64",
+              "pattern": "^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$"
+            }
+          },
+          "required": [
+            "status",
+            "name",
+            "mimeType",
+            "data"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "message": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "status",
+            "message"
           ]
         }
       ]
