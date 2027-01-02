@@ -5000,7 +5000,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** End the processes an ended run left running, all that attention lists for it or some of them */
+    /** End the processes an ended run left running, all that Archon found or some of them */
     post: {
       parameters: {
         query?: never;
@@ -19795,7 +19795,7 @@ export interface components {
         };
     RunEndProcessesInput: {
       run: string;
-      /** @description Only these processes, by the ids attention lists; all of them when left out */
+      /** @description Only these processes, by the ids attention lists. When left out, all that Archon found for the run, also those attention does not show yet because the run ended a short time ago */
       processes?: string[];
     };
     RunGetResult: components['schemas']['RunDocument'] | components['schemas']['WaitingStart'];

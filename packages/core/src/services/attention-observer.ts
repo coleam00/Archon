@@ -87,7 +87,7 @@ export async function readProbedKinds(
   const lost = await observeLostOwners(owners, runs);
   const elsewhere = await observeElsewhere(owners, runs, now.getTime());
   const drained = await knownDrainedHosts(store);
-  const { left, failure } = await readLeftovers(store);
+  const { left, failure } = await readLeftovers(store, now);
   return {
     // Which runs, never for how long.
     owner_elsewhere: runs.flatMap((run, index) =>

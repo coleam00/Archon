@@ -3,10 +3,10 @@
  * The host's attention observer over a scratch home's SQLite database. With the probe injected:
  * a change moves the attention sequence within one cadence and an unchanged result never does,
  * two contenders on one host leave one probing, and a stop hands the lease on. With the real
- * probe: a process an ended run left moves it when a search finds it and when it is gone, a
- * start's preparer moves it once when it dies, and so does a host this install stops draining.
+ * probe: a process an ended run left moves it once it has stayed and when it is gone, a start's
+ * preparer moves it once when it dies, and so does a host this install stops draining.
  */
-import { afterAll, expect, spyOn, test } from 'bun:test';
+import { afterAll, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
@@ -28,7 +28,9 @@ const { attentionQueueSource } = await import('../operations/attention-queue');
 const { createWorkflowStore } = await import('../workflows/store-adapter');
 const { holdAttentionObserver, observationDigest, observeHostAttention, readProbedKinds } =
   await import('./attention-observer');
-const { leftoverProcessesPath, searchLeftovers } = await import('./leftover-processes');
+const { LEFTOVER_STAYS_MS, leftoverProcessesPath, searchLeftovers } = await import(
+  './leftover-processes'
+);
 
 afterAll(async () => {
   await closeDatabase();
@@ -105,18 +107,22 @@ test('two contenders on one host leave one probing; a stop hands the lease to th
 });
 
 test.skipIf(!processTableSupported)(
-  'a process an ended run left moves the sequence when a search finds it and when it is gone, and a repeated search does not',
+  'a process an ended run left moves the sequence once it has stayed and when it is gone; one that ends before, and a repeated search, do not',
   async () => {
     const store = createWorkflowStore();
     const run = await store.createWorkflowRun({ workflow_name: 'left', user_message: '' });
     await store.claimPendingWorkflowRun(run.id);
     await store.completeWorkflowRun(run.id, { duration_ms: 1 });
     // Not one of Apple's programs: macOS hides their environment, so no search finds them.
-    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-      env: { ...process.env, WORKFLOW_ID: run.id },
-      stdio: 'ignore',
-    });
-    const exited = once(child, 'exit');
+    const leave = () => {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        env: { ...process.env, WORKFLOW_ID: run.id },
+        stdio: 'ignore',
+      });
+      return { child, exited: once(child, 'exit') };
+    };
+    const stays = leave();
+    const brief = leave();
     const before = await sequence();
     const stop = holdAttentionObserver({
       store,
@@ -128,6 +134,16 @@ test.skipIf(!processTableSupported)(
     try {
       await reaches(before + 1);
       await searchLeftovers(store);
+      const found = await readFile(leftoverProcessesPath(), 'utf8');
+      for (const { child } of [stays, brief]) expect(found).toContain(`"pid":${String(child.pid)}`);
+      await Bun.sleep(CADENCE_MS * 6);
+      brief.child.kill('SIGKILL');
+      await brief.exited;
+      await Bun.sleep(CADENCE_MS * 6);
+      expect(await sequence()).toBe(before + 1);
+
+      // No write and no search: the time alone.
+      setSystemTime(Date.now() + 2 * LEFTOVER_STAYS_MS);
       await reaches(before + 2);
 
       // What may differ between two searches that find the same processes.
@@ -141,11 +157,12 @@ test.skipIf(!processTableSupported)(
       await Bun.sleep(CADENCE_MS * 6);
       expect(await sequence()).toBe(before + 2);
 
-      child.kill('SIGKILL');
-      await exited;
+      stays.child.kill('SIGKILL');
+      await stays.exited;
       await reaches(before + 3);
     } finally {
-      child.kill('SIGKILL');
+      setSystemTime();
+      for (const { child } of [stays, brief]) child.kill('SIGKILL');
       await stop();
     }
   }

@@ -175,7 +175,7 @@ The allowed edges live in `PACKAGE_LAYERING` ([`scripts/check-package-edges.ts`]
   On Windows a job object holds each provider and plugin; a detached run leaves that job through a broker ([`paths/src/run-job-broker.ts`](../packages/paths/src/run-job-broker.ts) starts it, [`cli/src/utils/run-job-escape.ts`](../packages/cli/src/utils/run-job-escape.ts) serves it).
 - **Leftover processes.** On macOS and Linux, what an agent's shell detaches is in no process group Archon stops.
   [`core/src/services/leftover-processes.ts`](../packages/core/src/services/leftover-processes.ts) owns which processes an ended run left, by the run id they inherited and Archon's own records.
-  It searches the process table ([`paths/src/process-table.ts`](../packages/paths/src/process-table.ts)) at every run end and in a waker's pass, and attention reads only the listing it stored.
+  It searches the process table ([`paths/src/process-table.ts`](../packages/paths/src/process-table.ts)) at every run end and in a waker's pass, and attention reads only the listing it stored, naming a process once it has outlived its run by a fixed time.
   The host's attention observer reads the same listing and wakes waiters when what it says changes.
   The search ends nothing: the `runEndProcesses` operation does, for one run an operator names.
 - **Webhooks and triggers.** The server verifies a forge delivery ([`server/src/routes/webhooks.ts`](../packages/server/src/routes/webhooks.ts)) and passes it to the forge adapter's `receiveWebhook` (for GitHub, [`adapters/src/forge/github/adapter.ts`](../packages/adapters/src/forge/github/adapter.ts)).
