@@ -141,6 +141,8 @@ The project keeps its runs, items and state. The move also reconnects the projec
 
 If the disk is only not mounted, mount it and try again. Point a project at a main checkout, not at a worktree that you will delete.
 
+The command also records a Git remote that [lost its SSH port](/reference/forge/#an-ssh-remote-with-a-port). Any other change of remote is not recorded.
+
 A chat whose folder is gone refuses each message. Send `/setproject <name>` to continue in the project's checkout.
 
 ### A worktree directory was deleted by hand

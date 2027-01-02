@@ -363,7 +363,7 @@ export const operatorHelp: HelpGroup = {
     operationEntry('projectRename', 'Rename a project; refused when another project has the name'),
     operationEntry(
       'projectMove',
-      'Move a project to another checkout path; refused on a held checkout or a storage move.\nReconnects its worktrees whose repository is gone, as after the folder was renamed, and\nleaves one that works with another checkout alone: reconnectedWorktrees and\nunlinkedWorktrees name them. Repeat it on the current path to reconnect them later'
+      'Move a project to another checkout path; refused on a held checkout or a storage move.\nReconnects its worktrees whose repository is gone, as after the folder was renamed, and\nleaves one that works with another checkout alone: reconnectedWorktrees and\nunlinkedWorktrees name them. Repeat it on the current path to reconnect them later, or to\nrecord a git remote that lost its SSH port'
     ),
     operationEntry(
       'projectSet',

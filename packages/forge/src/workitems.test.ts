@@ -46,7 +46,6 @@ const matches = (request: ForgeRequest, result: ForgeResponse): boolean =>
   matchesForgeOperationResponse(request, result, plugin, {
     repository: repo.host,
     selected: repo.host,
-    aliased: false,
   });
 const facts = {
   workitem: item,

@@ -16,6 +16,7 @@
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
@@ -24,6 +25,7 @@ import { endedStartText, startStateOf, type StartState } from '@archon/core/work
 import { refusedStartReportLines } from '@archon/workflows/attention-text';
 import { rowQueuedAttention } from '@archon/workflows/given-up-attention';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
+import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
@@ -54,7 +56,7 @@ import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { followRunTranscript } from './workflow-query';
 import { runNeeds, waitedRunNeedsText } from './workflow-run-needs';
 import { printRefusedStart } from './workflow-run-output';
-import { resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -287,6 +289,56 @@ function endWithoutRun(text: string): OperationExit<'runStart'> {
   return OPERATION_EXITS.runStart.refused.code;
 }
 
+type UnpreparedItemStart = Extract<ItemStart, { phase: 'unprepared' }>;
+
+/**
+ * How long a follow waits for the starts a failure caused to be prepared. The process that fails
+ * the run drains them right after, mostly within a second; one that an install hold or another
+ * host keeps waiting must not keep the command open.
+ */
+const CAUSED_STARTS_WAIT_MS = 10_000;
+
+/**
+ * Wait until no start that the failure of `run` caused is still to be prepared, so that one
+ * refused at its limit or in preparation can be printed, and return those still unprepared.
+ */
+async function awaitCausedStarts(
+  host: Follow,
+  run: WorkflowRun,
+  signal: AbortSignal
+): Promise<UnpreparedItemStart[]> {
+  if (run.status !== 'failed' || run.item_id === null) return [];
+  const until = Date.now() + CAUSED_STARTS_WAIT_MS;
+  for (;;) {
+    const unprepared = (await host.deps.store.listItemStarts(run.item_id)).filter(
+      (start): start is UnpreparedItemStart =>
+        start.phase === 'unprepared' &&
+        start.cause?.kind === 'run_failed' &&
+        start.cause.runId === run.id
+    );
+    if (unprepared.length === 0 || signal.aborted || Date.now() >= until) return unprepared;
+    await pause(signal);
+  }
+}
+
+/** Print the next stages that the end of `run` could not start, and how to start them. */
+async function printNextStages(host: Follow, run: WorkflowRun, signal: AbortSignal): Promise<void> {
+  let waiting: UnpreparedItemStart[] = [];
+  try {
+    waiting = await awaitCausedStarts(host, run, signal);
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_caused_starts_failed');
+    tellOperator(
+      `Could not read whether a start that the failure of run ${run.id} caused still waits to be prepared: ${(error as Error).message}`
+    );
+  }
+  await printRefusedStart(host, run);
+  for (const start of waiting)
+    console.error(
+      `The start of ${start.workflow ?? 'a workflow'} that this failure caused is not prepared yet, so it may still be refused. Inspect it: ${inspectStartCommand(start)}`
+    );
+}
+
 /**
  * Follow run `runId`'s transcript until it ends, waits for an operator or loses the process that
  * executes it, `ownWait` ends it before its claim, or `signal` stops it.
@@ -340,8 +392,7 @@ async function followRun(
   }
   const { line, code } = await endOf(host, run);
   if (line !== undefined) console.error(line);
-  // A next stage the run's end could not start, and how to start it.
-  printRefusedStart(run);
+  await printNextStages(host, run, signal);
   return code;
 }
 

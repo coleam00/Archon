@@ -1,8 +1,9 @@
 /**
- * Following a repository that was renamed or transferred on its forge: which project may take
- * the new name and repository, which of its checkout's git remotes change with it, and those
- * changes. `renameCodebase` performs a follow; `archon doctor` only plans one, to say what the
- * rename would do.
+ * When a project's recorded remote may change. Following a repository that was renamed or
+ * transferred on its forge: which project may take the new name and repository, which of its
+ * checkout's git remotes change with it, and those changes. `renameCodebase` performs a follow;
+ * `archon doctor` only plans one, to say what the rename would do. And a checkout's remote that
+ * is the recorded one without its SSH port, which `moveCodebase` records.
  */
 import {
   holdPreviousRemote,
@@ -12,15 +13,22 @@ import {
   replaceRemoteUrl,
 } from '@archon/git/remote-urls';
 import { getManagedSourcePath } from '@archon/paths';
-import { maskRemoteCredentials, withRepository } from '@archon/paths/git-remote';
+import {
+  maskRemoteCredentials,
+  parseGitRemote,
+  withRepository,
+  type GitRemote,
+} from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
 import { assertAbsoluteDefaultCwd, missingCheckoutMessage } from '../utils/codebase-path';
 import { remoteIdentity, type RemoteAliases } from './project-registration-identity';
 import {
   assertSavedCheckoutRemote,
+  effectiveRegistrationUrl,
   expandRegistrationUrl,
   findRemoteOwner,
   ProjectRegistrationError,
+  registrationRemotes,
   savedCheckoutState,
   type RemoteIdentities,
 } from './registration-remote';
@@ -230,4 +238,51 @@ export async function followInCheckout(
   await holdPreviousRemote(cwd, recorded);
   for (const { key, from, to } of edits) await replaceRemoteUrl(cwd, key, from, to);
   return edits.map(({ key }) => key.slice('remote.'.length, key.lastIndexOf('.')));
+}
+
+/**
+ * Whether `observed` is the recorded remote without its SSH port: the same host and repository
+ * path over SSH, where the operator moved the port to their SSH config. The login is not compared,
+ * as `remoteIdentity` does not.
+ */
+export function dropsSshPort(recorded: string, observed: string): boolean {
+  const from = portedSshRemote(recorded);
+  const to = parseGitRemote(observed);
+  return (
+    from !== undefined &&
+    to.kind === 'git' &&
+    (to.remote.form === 'ssh' || to.remote.form === 'scp') &&
+    to.remote.port === undefined &&
+    to.remote.host === from.host &&
+    to.remote.repository === from.repository
+  );
+}
+
+function portedSshRemote(url: string): GitRemote | undefined {
+  const parsed = parseGitRemote(url);
+  return parsed.kind === 'git' && parsed.remote.form === 'ssh' && parsed.remote.port !== undefined
+    ? parsed.remote
+    : undefined;
+}
+
+/**
+ * The remote of the checkout at `cwd` when it is `project`'s recorded one without its SSH port,
+ * else null. Git is read only for a project whose recorded remote has such a port.
+ */
+export async function remoteWithoutSshPort(
+  { kind, repository_url: recorded }: Pick<Codebase, 'kind' | 'repository_url'>,
+  cwd: string
+): Promise<string | null> {
+  if (kind !== 'repo' || recorded === null || !portedSshRemote(recorded)) return null;
+  try {
+    const { selected } = await registrationRemotes(cwd);
+    const observed = selected === null ? null : await effectiveRegistrationUrl(cwd, selected);
+    return observed !== null && dropsSshPort(recorded, observed) ? observed : null;
+  } catch (error) {
+    if (error instanceof ProjectRegistrationError) throw error;
+    throw new ProjectRegistrationError(
+      `Cannot read the git remote of the checkout at ${cwd}, so nothing was changed.`,
+      { cause: error }
+    );
+  }
 }
