@@ -6,7 +6,7 @@
  * starts, a process as in production.
  */
 import { expect, test } from 'bun:test';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -92,7 +92,10 @@ test('each failure of a run on an item starts the bound stage on that item, once
 
 test('a rule that reads an input the failed workflow does not declare starts nothing until it is corrected', async () => {
   const fixture = await makeFixture(track, 'failed-mistyped');
-  writeFileSync(join(fixture.projectRoot, '.archon', 'workflows', 'stage-fail.yaml'), STAGE_FAIL);
+  // In pack `kit`, whose rules follow only its own workflows.
+  const stage = join(fixture.projectRoot, '.archon', 'workflows', 'kit', 'stage-fail');
+  mkdirSync(stage, { recursive: true });
+  writeFileSync(join(stage, 'stage-fail.yaml'), STAGE_FAIL);
   const bind = (input: string) =>
     fixture.bind(
       'repair-after-failure',

@@ -44,8 +44,6 @@ archon event list          # which watcher runs, and when each label was last re
 - Run it once per repository, and again after every pack update. It adds and replaces rules, removes those the pack dropped, and keeps files you edited and your labellers.
 - **A rule you removed stays off.** The output lists it as left out, with the command that brings it back. A rule the pack gained is added, marked `(new in the pack)`: read the dry run first.
 - The files in the `--out` folder record what you turned off. Keep them, use the same `--out` each time, and give the `trigger` and `event` commands those files.
-- Timers are installed only when you add `--schedule`.
-- When the install has no GitHub event source, the command adds one that polls every 60 seconds.
 - `archon pack graph <pack>` shows how the pack's stages connect.
 
 ## Write a rule
@@ -168,6 +166,8 @@ Replace `schedule` with `on` and the rule starts from a run on an item:
 | `asksSettled: { workflowName, settled: "answered" }` | The questions a run left are answered |
 | `runFailed: { workflowName }` | A run of that workflow fails after it began work. A pack cannot declare this one |
 
+A rule `pack bindings` wrote follows only its own pack's runs. One you wrote by hand follows every run of that name.
+
 With `inputs`, each of the three can pass on an input the run was given: `"inputs": { "issue": { "input": "issue" } }`. If the run's workflow does not declare the name you read, the start is refused and `archon workflow attention` lists it. Only that start: the run's end, its failure or your answer still goes through.
 
 A complete rule that reports a failed build:
@@ -210,7 +210,7 @@ archon trigger remove report-failed-build       # by binding id
 ```
 
 - Never edit a file inside `~/.archon/triggers/`. Every run that ends reads that folder. Edit a copy and add it again.
-- `trigger add` refuses a file that does not read, and says why. `trigger check` finds what keeps a rule from starting, and lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
+- `trigger add` refuses a file that does not read, and says why. `trigger check` finds what keeps a rule from starting, such as another pack's workflow, and lists outcomes no rule follows. It starts nothing, posts nothing to a tracker, and fetches each rule's base branch to read its workflows.
 - The `fix` of each entry repairs what its problem names: the base branch, the checkout, the config, or the rule. It offers `archon trigger remove` only for a file that does not read, for two rules that do the same work, or, beside the repair, when a workflow or directory is gone.
 - A clean check does not prove that a start is accepted. It tests neither the forge access that a pack requires nor the run-as user of a rule for an [event source](/guides/event-sources/).
 - Before you remove a rule that has a timer, run `archon trigger schedule remove --config <file>`. The timer stays otherwise.

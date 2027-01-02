@@ -22,6 +22,7 @@ import type { BindingDefinitionsDeps } from './definition-source';
 import { readEventStarts } from './event-files';
 import { bindingProjectKey, type RunEndedStartsDependencies } from './run-ended';
 import {
+  followsPack,
   type OnBindings,
   readRegisteredBindings,
   readWatchedBindings,
@@ -57,14 +58,16 @@ export async function rulePlace(
 }
 
 /**
- * The rules of `project` that start a workflow `touches` says is the pack's. A file that does
- * not read is left out, and so is one that the readers its starts come through count as unread
+ * The rules of `project` that start a workflow `touches` says is the pack's. One another pack
+ * wrote starts that pack's own workflow (`followsPack`), so it is left out. A file that does not
+ * read is left out, and so is one that the readers its starts come through count as unread
  * (`on`, the read of the files with `on`, and `readWatchedBindings`), such as two files that
  * share a source. `archon trigger check` lists each with its fix.
  */
 export async function readPackRules(
   on: Pick<OnBindings, 'unread'>,
   project: string,
+  packKey: string,
   touches: (workflowName: string) => boolean,
   deps: PackRulesDeps
 ): Promise<Pick<PackGraph, 'rules' | 'timerRulesRead'>> {
@@ -81,7 +84,7 @@ export async function readPackRules(
   const rules: StageRule[] = [];
   for (const file of files) {
     const { bindingId, runAsUserId, launch } = file.binding;
-    if (!touches(launch.workflowName)) continue;
+    if (!followsPack(file, packKey) || !touches(launch.workflowName)) continue;
     const place = await rulePlace(file, project, deps);
     if (place === 'elsewhere') continue;
     rules.push({

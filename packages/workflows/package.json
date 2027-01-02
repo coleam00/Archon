@@ -18,6 +18,7 @@
     "./run-git-credential-binding": "./src/run-git-credential-binding.ts",
     "./run-forge-access": "./src/run-forge-access.ts",
     "./pr-head-start": "./src/pr-head-start.ts",
+    "./run-pack": "./src/run-pack.ts",
     "./run-paths": "./src/run-paths.ts",
     "./run-source": "./src/run-source.ts",
     "./run-result": "./src/run-result.ts",

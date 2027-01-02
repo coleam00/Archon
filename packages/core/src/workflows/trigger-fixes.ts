@@ -68,6 +68,17 @@ export function missingWorkflowFix(file: StartFile, workflowName: string): strin
   );
 }
 
+/**
+ * The fix of a pack's rule where the workflow of that name is not the pack's own. Applying the
+ * pack again cannot repair it. Without `pack`, the rule follows every run of the name.
+ */
+export function otherPackFix(
+  { file, pack }: Required<Pick<OnBindingFile, 'file' | 'pack'>>,
+  workflowName: string
+): string {
+  return `make '${workflowName}' of pack '${pack.key}' the one that loads where the rule reads it; or, to follow the one that loads now, ${ruleFix({ file }, 'delete `pack`')}`;
+}
+
 /** The fix of a rule whose `launch.cwd` does not exist. */
 export function missingDirectoryFix(file: StartFile, cwd: string): string {
   return goneFix(file, `restore the directory ${cwd}`, 'set binding.launch.cwd to one that exists');
