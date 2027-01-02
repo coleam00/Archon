@@ -29,6 +29,7 @@ import {
   oauthClientEndpoint,
   withoutWithheldMetadata,
 } from './auth/mcp-oauth';
+import { MCP_OAUTH_DISCOVERY_PATHS } from './auth/mcp-login-free-paths';
 import { withLoggedRefusal } from './auth/mcp-oauth-refusals';
 import { apiError } from './routes/api-route-kit';
 import type { PlatformAdapters } from './platform-adapters';
@@ -153,14 +154,10 @@ export function mountWebAuth(app: OpenAPIHono): void {
 }
 
 /**
- * The OAuth discovery documents a hosted MCP client reads after `/mcp`'s 401: RFC 9728
- * protected-resource metadata for `/mcp` and RFC 8414 authorization-server metadata. Better
- * Auth's `mcp()` plugin serves both from its handler, less the fields Archon withholds
- * (`MCP_OAUTH_WITHHELD_METADATA`). The issuer is `<public>/api/auth`, so its document is at
- * the RFC 8414 path-inserted `/.well-known/oauth-authorization-server/api/auth`; the provider
- * also answers `/api/auth/.well-known/oauth-authorization-server`, mounted here too so both
- * get the same public issuer and withholding before the `/api/auth/*` catch-all. They are
- * public, and before the SPA fallback. Without OAuth they are not mounted, the log line says
+ * The OAuth discovery documents (`MCP_OAUTH_DISCOVERY_PATHS`). Better Auth's `mcp()` plugin
+ * serves them from its handler, less the fields Archon withholds (`MCP_OAUTH_WITHHELD_METADATA`);
+ * mounting them here before the `/api/auth/*` catch-all gives each the public issuer and that
+ * withholding. They are public, and before the SPA fallback. Without OAuth they are not mounted, the log line says
  * why, and a client registration attempt is refused with that reason.
  */
 function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
@@ -177,14 +174,8 @@ function mountMcpOAuthDiscovery(app: OpenAPIHono): void {
     return;
   }
   // Hono answers HEAD through the GET route; the plugin sees the raw method.
-  app.on(
-    'GET',
-    [
-      '/.well-known/oauth-protected-resource/mcp',
-      '/.well-known/oauth-authorization-server/api/auth',
-      '/api/auth/.well-known/oauth-authorization-server',
-    ],
-    async c => withoutWithheldMetadata(await webAuth.handler(forBetterAuth(c, oauth)))
+  app.on('GET', [...MCP_OAUTH_DISCOVERY_PATHS], async c =>
+    withoutWithheldMetadata(await webAuth.handler(forBetterAuth(c, oauth)))
   );
   getLog().info({ issuer: oauth.issuer, resource: oauth.resource }, 'mcp_oauth.enabled');
 }

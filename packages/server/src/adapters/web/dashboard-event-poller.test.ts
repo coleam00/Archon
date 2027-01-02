@@ -101,7 +101,7 @@ describe('mapWorkflowEventRow', () => {
     const cases: [Partial<WorkflowEventRow>, string][] = [
       [
         { event_type: 'workflow_failed', data: { workflowName: 'build', error: 'oops' } },
-        '{"type":"workflow_status","runId":"r1","workflowName":"build","status":"failed","error":"oops","timestamp":1000}',
+        '{"type":"workflow_status","runId":"r1","status":"failed","error":"oops","timestamp":1000}',
       ],
       [
         {
@@ -144,15 +144,12 @@ describe('mapWorkflowEventRow', () => {
   });
 
   test('workflow_started → workflow_status running', () => {
-    const out = mapWorkflowEventRow(
-      row({ event_type: 'workflow_started', data: { workflow_name: 'wf' } })
-    );
+    const out = mapWorkflowEventRow(row({ event_type: 'workflow_started' }));
     expect(out).not.toBeNull();
     expect(JSON.parse(out as string)).toMatchObject({
       type: 'workflow_status',
       runId: 'r1',
       status: 'running',
-      workflowName: 'wf',
     });
   });
 

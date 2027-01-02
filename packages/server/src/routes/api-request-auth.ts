@@ -35,6 +35,7 @@ import {
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
+import { isMcpPath } from '../auth/mcp-login-free-paths';
 import { routeWriters } from '../services/route-writers';
 import { apiError, getLog } from './api-route-kit';
 
@@ -127,11 +128,6 @@ export type BearerLookup =
     }
   | { kind: 'refused'; token: BearerKind }
   | { kind: 'failed'; token: BearerKind; error: Error };
-
-/** `/mcp` and everything under it: the one resource an OAuth access token is for. */
-export function isMcpPath(path: string): boolean {
-  return path === '/mcp' || path.startsWith('/mcp/');
-}
 
 /** One bearer lookup per request, shared by the API gate and the route it lets through. */
 const bearerLookups = new WeakMap<Request, Promise<BearerLookup>>();

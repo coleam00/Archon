@@ -79,14 +79,13 @@ test('suspended node stays running and carries only public execution metadata', 
 test.each([
   [
     { type: 'workflow_completed', runId: 'run-1', workflowName: 'build', duration: 100 },
-    { type: 'workflow_status', runId: 'run-1', workflowName: 'build', status: 'completed' },
+    { type: 'workflow_status', runId: 'run-1', status: 'completed' },
   ],
   [
     { type: 'workflow_failed', runId: 'run-1', workflowName: 'build', error: 'failed' },
     {
       type: 'workflow_status',
       runId: 'run-1',
-      workflowName: 'build',
       status: 'failed',
       error: 'failed',
     },
@@ -391,7 +390,6 @@ test('attention publication and clearing invalidate existing dashboard readers w
       expect(payload).toEqual({
         type: 'workflow_status',
         runId: 'run',
-        workflowName: '',
         status: 'running',
         timestamp: expect.any(Number),
       });
