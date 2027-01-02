@@ -9,6 +9,7 @@ import {
 import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
 import { isInlineScript } from '../executor-shared';
 import type { LiveWorkflowSourceRoots } from '../workflow-source';
+import { packagedScriptNotFound } from '../workflow-discovery/named-scripts';
 import type { ResourceValidation } from './context';
 import { reportMissing } from './missing';
 import type { ScriptValidationResult, ValidationIssue } from './types';
@@ -100,11 +101,16 @@ export async function validateScript(
   const detectedRuntime = entry?.runtime ?? null;
 
   if (!foundPath || !detectedRuntime) {
+    const packaged = await packagedScriptNotFound(scriptName, host.cwd, roots);
     issues.push({
       level: 'error',
       field: 'file',
-      message: `Script '${scriptName}' not found in .archon/scripts/ or ~/.archon/scripts/`,
-      hint: `Create .archon/scripts/${scriptName}.ts (bun) or .archon/scripts/${scriptName}.py (uv). Place at ~/.archon/scripts/ to share across repos.`,
+      ...(packaged !== undefined
+        ? { message: packaged }
+        : {
+            message: `Script '${scriptName}' not found in .archon/scripts/ or ~/.archon/scripts/`,
+            hint: `Create .archon/scripts/${scriptName}.ts (bun) or .archon/scripts/${scriptName}.py (uv). Place at ~/.archon/scripts/ to share across repos.`,
+          }),
     });
     return { scriptName, valid: false, issues };
   }
