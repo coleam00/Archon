@@ -17,9 +17,9 @@ import {
   bindsRunEnd,
   type OnBinding,
   type OnBindingFile,
-  type RunEndedBinding,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { type RunEndedBinding } from './trigger-files';
 import { onBindingCheck } from './on-binding-checks';
 
 /**

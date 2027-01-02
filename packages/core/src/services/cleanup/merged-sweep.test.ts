@@ -357,6 +357,19 @@ describe('cleanupMergedWorktrees', () => {
     expect(result.skipped).toEqual([{ branchName: 'pr-unavailable', reason: UNANSWERED_REASON }]);
   });
 
+  test('keeps a worktree Git proves merged when no plugin serves the port of its remote', async () => {
+    mergedSweepFinds(worktreeEnv('ssh-port'));
+    mockIsBranchMerged.mockResolvedValue(true);
+    mockReadBranchPullRequests.mockResolvedValue({
+      failure: { kind: 'no_plugin_for_host', message: 'the SSH remote names port 2222' },
+    });
+
+    const result = await sweepMerged('codebase-1', '/workspace/repo');
+
+    expect(result.removed).toEqual([]);
+    expect(mockDestroy).not.toHaveBeenCalled();
+  });
+
   test('opens the forge plugin reads once for all the worktrees of a sweep', async () => {
     mergedSweepFinds(worktreeEnv('one'), worktreeEnv('two'));
     let opened = 0;

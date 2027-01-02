@@ -92,7 +92,7 @@ function refusal(command: string): string | undefined {
     return (error as Error).message;
   }
   const { positionals, values } = parsed;
-  const { path, next } = declaredCommand(positionals);
+  const { path, runs, next } = declaredCommand(positionals);
   const named = path.join(' ');
   if (UNADVERTISED_PATHS.includes(named)) return `No operator is told about archon ${named}.`;
   if (next.length > 0 && /^(?:<.*>|\.\.\.)$/.test(positionals[path.length] ?? '')) {
@@ -103,12 +103,14 @@ function refusal(command: string): string | undefined {
     );
     return accepted ? undefined : `No command under archon ${named} reads these flags together.`;
   }
+  // Elsewhere `...` stands for the arguments a page leaves out.
+  const words = positionals.filter(word => word !== '...');
   // Asked as help, the guard accepts the bare name of a group (`archon trigger`), and answers for
   // `state` and `forge`, which otherwise refuse an unknown word themselves. It is asked again with
-  // the flags, which a bare group does not read.
+  // the flags and the words a command reads, of which a bare group has none.
   return (
-    rejectWords(positionals, { ...values, help: true }) ??
-    (Object.keys(values).length === 0 ? undefined : rejectFlags(positionals, values))
+    rejectWords(words, { ...values, help: true }) ??
+    (!runs && Object.keys(values).length === 0 ? undefined : rejectFlags(words, values))
   );
 }
 
@@ -142,6 +144,7 @@ describe('documented commands', () => {
     ['a real flag on the wrong command', '`archon doctor --watch`', [1]],
     ['an unknown command', '`archon frob`', [1]],
     ['an unknown subcommand of state', '`archon state frob`', [1]],
+    ['a word the command does not read', '`archon doctor <dir>`', [1]],
     ['a flag on a bare group', '`archon trigger --json`', [1]],
     ['a made-up flag after a placeholder', '`archon ai ... --made-up`', [1]],
     ['a made-up flag after a text flag', '`archon workflow runs --project --made-up`', [1]],
@@ -161,7 +164,8 @@ describe('documented commands', () => {
   it.each([
     ['a bare group', '`archon trigger`'],
     ['a placeholder for a command word', '`archon ai ... --scope user` and `archon <command>`'],
-    ['a quoted value that names a flag', '`archon workflow run wf "explain --made-up"`'],
+    ['a placeholder for other arguments', '`archon workflow run ... --branch <branch>`'],
+    ['a quoted value that names a flag', '`archon chat "explain --made-up"`'],
     ['a version request', '`archon --version`'],
     ['a comment', '```bash\narchon doctor # not --made-up\n```'],
     ['what follows a pipe', '```bash\narchon workflow status --json | jq --made-up\n```'],

@@ -441,7 +441,7 @@ async function startWebAdapter(): Promise<WebPlatform> {
     // Flush (not clear!) — the orchestrator/workflow may still be writing messages
     // even though the SSE stream disconnected. Clearing the dbId mapping would cause
     // all subsequent messages to be lost (never persisted to DB).
-    void persistence.flush(conversationId).catch((e: unknown) => {
+    void persistence.flush(conversationId, 'interim').catch((e: unknown) => {
       getLog().error({ conversationId, err: e }, 'transport_cleanup_flush_failed');
     });
   });
@@ -682,7 +682,7 @@ function createShutdown(services: ServerServices): () => void {
 
     // Flush all buffered messages before stopping adapters
     services.web.persistence
-      .flushAll()
+      .flushAll('final')
       .catch((e: unknown) => {
         getLog().error({ err: e }, 'shutdown_flush_failed');
       })

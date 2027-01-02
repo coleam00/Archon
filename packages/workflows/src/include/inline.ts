@@ -19,6 +19,14 @@ import { applyInputsMacro, resolveIncludeInputs } from './inputs-macro';
 import { rewriteNodeOutputRefs } from './output-refs';
 import { findUnpassedPackSettingReads, type ExecInputSource } from '../exec-input-validation';
 import { parseWhenExpression } from '../when-atom';
+import {
+  checkSettingInputs,
+  isWrittenValue,
+  packSettingValue,
+  settingProblemsText,
+  type OpenSetting,
+} from '../pack-setting-value';
+import { formatIncludeBoundaryId } from '../skip-cause';
 
 export interface ExpandedInclude {
   /** The child's nodes, deep-cloned, id-namespaced, edges + refs rewired. */
@@ -122,7 +130,12 @@ function bodyComposedMeta(patch: ComposedNodeMeta, body: DagNode): ComposedNodeM
 }
 
 function bodyBoundary(boundary: ComposedBlockBoundary): ComposedBlockBoundary {
-  const { isEntry: _isEntry, entryTriggerRule: _entryTriggerRule, ...predicate } = boundary;
+  const {
+    isEntry: _isEntry,
+    entryTriggerRule: _entryTriggerRule,
+    settings: _settings,
+    ...predicate
+  } = boundary;
   return {
     ...structuredClone(predicate),
     loopDepth: (boundary.loopDepth ?? 0) + 1,
@@ -130,15 +143,23 @@ function bodyBoundary(boundary: ComposedBlockBoundary): ComposedBlockBoundary {
   };
 }
 
-/** What every node of one include instance is inlined with. */
-interface InlineScope {
+/** One include instance, before its inputs are settled. */
+interface InlinedInclude {
   includeNode: IncludeDirective;
   child: ResolvedWorkflow;
   commandContents: ReadonlyMap<string, IncludeCommandContent>;
-  prefix: string;
   includeId: string;
   /** `ComposedNodeMeta.includes` this level records on every node it inlines. */
   includes: readonly string[];
+  /** See `ComposedBlockBoundary.settings`. */
+  openSettings: Readonly<Record<string, OpenSetting>>;
+  /** See `ParseContext.admittedRun`. */
+  admittedRun: boolean | undefined;
+}
+
+/** What every node of one include instance is inlined with. */
+interface InlineScope extends InlinedInclude {
+  prefix: string;
   childTopLevelIds: ReadonlySet<string>;
   /** Original ids of child nodes no session-starting child node runs before. */
   sessionColdIds: ReadonlySet<string>;
@@ -165,7 +186,8 @@ function inlineInclude(
   includeId: string,
   includes: readonly string[],
   includerPack: PackIdentity,
-  admittedRun: boolean | undefined
+  admittedRun: boolean | undefined,
+  itemInput: string | undefined
 ): ExpandedInclude {
   // Prove the child's lexical boundary before its nodes share the parent's flat id/output
   // maps. Discovery already parsed each file independently; this repeat is intentional so
@@ -180,8 +202,18 @@ function inlineInclude(
     );
   }
   const fromOwnPack = isSamePack(includerPack, child.pack);
-  const passed = includeInputs(includeNode, child, fromOwnPack);
-  let scope = inlineScope(includeNode, child, commandContents, includeId, includes, passed, []);
+  const { values, open } = checkedIncludeWith(includeNode, child, admittedRun, itemInput);
+  const passed = includeInputs({ ...includeNode, with: values }, child, fromOwnPack);
+  const include = {
+    includeNode,
+    child,
+    commandContents,
+    includeId,
+    includes,
+    openSettings: open,
+    admittedRun,
+  };
+  let scope = inlineScope(include, passed, []);
   let namespaced = child.nodes.map(cn => inlineChildNode(scope, cn));
 
   // From its own pack, a block reads the run's settings as it does run directly: each
@@ -192,15 +224,7 @@ function inlineInclude(
   const forwardedSettings = fromOwnPack ? readUnpassedSettings(scope, namedScripts) : [];
   if (forwardedSettings.length > 0) {
     const forwarded = Object.fromEntries(forwardedSettings.map(name => [name, `$INPUTS.${name}`]));
-    scope = inlineScope(
-      includeNode,
-      child,
-      commandContents,
-      includeId,
-      includes,
-      { ...passed, ...forwarded },
-      forwardedSettings
-    );
+    scope = inlineScope(include, { ...passed, ...forwarded }, forwardedSettings);
     namespaced = child.nodes.map(cn => inlineChildNode(scope, cn));
   }
 
@@ -237,6 +261,30 @@ function inlineInclude(
     primarySink: scope.prefix + (child.returns ?? sinkOriginalIds[0] ?? ''),
     forwardedSettings,
   };
+}
+
+/**
+ * The include's `with:` held to the settings of the block's pack: each value written there as
+ * its checked text, and the ones only a run knows as `open`. A run already admitted keeps a
+ * value that is refused now. `itemInput` is the input a fan-out fills with each item, which
+ * `planComposeInstances` checks.
+ */
+function checkedIncludeWith(
+  includeNode: IncludeDirective,
+  child: ResolvedWorkflow,
+  admittedRun: boolean | undefined,
+  itemInput: string | undefined
+): ReturnType<typeof checkSettingInputs> {
+  const checked = checkSettingInputs(
+    includeNode.with ?? {},
+    child,
+    (value, name) => name !== itemInput && isWrittenValue(value)
+  );
+  if (checked.problems.length > 0 && admittedRun !== true)
+    throw new IncludeExpansionError(
+      `Node '${includeNode.id}': included block '${child.name}' reads settings of its pack: ${settingProblemsText(checked.problems)}`
+    );
+  return checked;
 }
 
 /**
@@ -314,14 +362,11 @@ function assertPackSettingReadsPassed(
 }
 
 function inlineScope(
-  includeNode: IncludeDirective,
-  child: ResolvedWorkflow,
-  commandContents: ReadonlyMap<string, IncludeCommandContent>,
-  includeId: string,
-  includes: readonly string[],
+  include: InlinedInclude,
   resolvedInputs: Record<string, JsonValue>,
   forwarded: readonly string[]
 ): InlineScope {
+  const { includeNode, child } = include;
   const prefix = `${includeNode.id}__`;
   // A session input is never a value: it reaches no prompt, condition or environment, only
   // the `context.resume` of the block's steps that name it.
@@ -343,11 +388,7 @@ function inlineScope(
     );
   }
   return {
-    includeNode,
-    includeId,
-    includes,
-    child,
-    commandContents,
+    ...include,
     prefix,
     childTopLevelIds,
     sessionColdIds: sessionColdIds(child.nodes),
@@ -416,6 +457,7 @@ function inlineChildNode(scope: InlineScope, cn: DagNode): DagNode {
     includeNode,
     scope.resumeInputs
   );
+  settleBoundarySettings(scope, clone);
   // Stamped AFTER both passes, for the same reason the caller's values are inserted
   // after the rename: these are the CALLER's strings, so they stay parent-scoped here
   // and are walked by the next level out, not by this one. Each node gets its own copy
@@ -426,6 +468,26 @@ function inlineChildNode(scope: InlineScope, cn: DagNode): DagNode {
   if (wasEntry) attachIncludeGate(scope, clone, cn);
   else clone.depends_on = (cn.depends_on ?? []).map(rename);
   return clone;
+}
+
+/**
+ * Check each setting value of a deeper include that this include's own `with:` made known, and
+ * drop it: only values still open are left for the run.
+ */
+function settleBoundarySettings(scope: InlineScope, node: DagNode): void {
+  for (const { boundary, settings = {} } of readComposedMeta(node)?.boundaries ?? []) {
+    for (const [name, { value, spec }] of Object.entries(settings)) {
+      if (!isWrittenValue(value)) continue;
+      const checked = packSettingValue(spec, value);
+      if ('error' in checked && scope.admittedRun !== true)
+        throw new IncludeExpansionError(
+          `Node '${scope.includeNode.id}': include '${formatIncludeBoundaryId(boundary.includeId)}' (workflow '${boundary.workflow}'): input '${name}' ${checked.error}`
+        );
+      delete settings[name];
+    }
+  }
+  if (isLoopGroupNode(node))
+    for (const body of node.loop_group.nodes) settleBoundarySettings(scope, body);
 }
 
 function namespaceBoundaryOwners(node: DagNode, includeId: string): void {
@@ -457,12 +519,14 @@ function composedMeta(scope: InlineScope, cn: DagNode, wasEntry: boolean): Compo
 function blockBoundary(scope: InlineScope, cn: DagNode, wasEntry: boolean): ComposedBlockBoundary {
   const { includeNode, parentDeps } = scope;
   const [firstEntryTriggerRule, ...remainingEntryTriggerRules] = scope.entryTriggerRules;
+  const hasOpen = Object.keys(scope.openSettings).length > 0;
   return wasEntry
     ? {
         boundary: { includeId: scope.includeId, workflow: scope.child.name },
         dependsOn: [...parentDeps],
         entryTriggerRules: [firstEntryTriggerRule, ...remainingEntryTriggerRules],
         ...(includeNode.when !== undefined ? { when: includeNode.when } : {}),
+        ...(hasOpen ? { settings: structuredClone(scope.openSettings) } : {}),
         isEntry: true,
         entryTriggerRule: cn.trigger_rule ?? includeNode.trigger_rule ?? 'all_success',
       }
@@ -471,6 +535,7 @@ function blockBoundary(scope: InlineScope, cn: DagNode, wasEntry: boolean): Comp
         dependsOn: [...parentDeps],
         entryTriggerRules: [firstEntryTriggerRule, ...remainingEntryTriggerRules],
         ...(includeNode.when !== undefined ? { when: includeNode.when } : {}),
+        ...(hasOpen ? { settings: structuredClone(scope.openSettings) } : {}),
         isEntry: false,
       };
 }
@@ -543,6 +608,8 @@ export function instantiateResolvedInclude(
     includerPack?: PackIdentity;
     /** See `ParseContext.admittedRun`. */
     admittedRun?: boolean;
+    /** The input a fan-out fills with each item, whose value no load knows. */
+    itemInput?: string;
   } = {}
 ): ExpandedInclude {
   return inlineInclude(
@@ -553,7 +620,8 @@ export function instantiateResolvedInclude(
     options.includeId ?? boundaryIdComponent(includeNode.id),
     options.includes ?? [includeNode.id],
     options.includerPack,
-    options.admittedRun
+    options.admittedRun,
+    options.itemInput
   );
 }
 

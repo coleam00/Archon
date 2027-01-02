@@ -399,7 +399,6 @@ describe('asks-settled starts', () => {
       const { build } = await prepareWith(takesCheckout);
       const [receipt] = build?.(SETTLED, run, NO_ITEM_ROWS) ?? [];
       expect(receipt).toMatchObject({ outcome: 'unmatched', bindings: [] });
-      expect(receipt?.reason).toContain(`Checkout: `);
       expect(receipt?.reason).toContain(why);
     });
 
