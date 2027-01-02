@@ -29,6 +29,8 @@ import type {
 } from './schemas';
 import type { IStateDocumentStore } from './state-document-store';
 import type { ItemAct } from './schemas/item-act';
+import type { ItemPriority, ItemPriorityTarget } from './schemas/item-priority';
+import type { ItemPullRequest } from './schemas/item-pull-request';
 import type {
   ItemMerge,
   ItemMergeDegraded,
@@ -340,9 +342,7 @@ export interface IWorkflowStore
    * The pull request of each of these items that has one on record, by item id, in one read for
    * any number of items: the recorded change, else the one the recorded merge names.
    */
-  listItemPullRequests(
-    itemIds: readonly string[]
-  ): Promise<ReadonlyMap<string, import('./schemas/item-pull-request').ItemPullRequest>>;
+  listItemPullRequests(itemIds: readonly string[]): Promise<ReadonlyMap<string, ItemPullRequest>>;
   /**
    * Record the change proposed for the item `key` names, such as its pull request URL,
    * writing the item on first use. Recording again replaces it.
@@ -357,18 +357,18 @@ export interface IWorkflowStore
     title: string;
   }): Promise<import('./schemas/workflow-run').WorkflowItem>;
   /** The item's priority, its own or through items it is `part_of`; null when it has none. */
-  getItemPriority(itemId: string): Promise<import('./schemas/item-priority').ItemPriority | null>;
+  getItemPriority(itemId: string): Promise<ItemPriority | null>;
+  /** `getItemPriority` of many items in one read, by item id; an item with none is absent. */
+  listItemPriorities(itemIds: readonly string[]): Promise<ReadonlyMap<string, ItemPriority>>;
   /** Give the item `key` names its own priority, writing the item on first use. */
-  setItemPriority(
-    input: import('./schemas/item-priority').ItemPriorityTarget
-  ): Promise<import('./schemas/item-priority').ItemPriority>;
+  setItemPriority(input: ItemPriorityTarget): Promise<ItemPriority>;
   /**
    * Remove the item's own priority and return what it still has through items it is
    * `part_of`. Null when the project has no item under the key; withdrawing never creates one.
    */
   withdrawItemPriority(
-    input: import('./schemas/item-priority').ItemPriorityTarget
-  ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
+    input: ItemPriorityTarget
+  ): Promise<{ priority: ItemPriority | null } | null>;
   /**
    * Every link from or to an item, ended ones included, in recording order; with `active`,
    * only those not ended. A row that does not read is reported as unreadable in its place,
