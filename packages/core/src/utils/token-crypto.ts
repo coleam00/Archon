@@ -2,6 +2,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
 import { readFileSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { getCredentialKeyPath } from '@archon/paths/archon-paths';
+import { EnvSettingError } from '@archon/paths/env-setting-error';
 import { createLogger } from '@archon/paths/logger';
 
 const ALGORITHM = 'aes-256-gcm';
@@ -124,7 +125,7 @@ export function getEncryptionKey(env: NodeJS.ProcessEnv = process.env): Buffer {
   const hex = env.TOKEN_ENCRYPTION_KEY;
   if (hex) {
     if (!HEX_KEY_RE.test(hex)) {
-      throw new Error(
+      throw new EnvSettingError(
         'TOKEN_ENCRYPTION_KEY must be a 64-character hex string (32 bytes). ' +
           'Generate with: openssl rand -hex 32'
       );

@@ -264,9 +264,10 @@ function recordedWriteBackDecision(
  * after an apply answer), `discarded` (a resume after discard) or `skipped` (nothing to
  * apply; complete normally).
  *
- * No recorded decision (only an engine re-entry reaches that, since resume refuses an
- * unanswered wait) inspects the overlay again and raises a fresh wait, so the live root is
- * never touched without one.
+ * No recorded decision inspects the overlay again and raises a fresh wait, so the live root is
+ * never touched without one. An engine re-entry reaches that, and so does an operator's resume
+ * that does finished steps again while the run waits here; any other resume refuses an
+ * unanswered wait.
  */
 export async function runContainerWriteBackGate(
   deps: WorkflowDeps,

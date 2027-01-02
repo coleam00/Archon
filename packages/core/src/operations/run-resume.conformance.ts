@@ -5,9 +5,14 @@
  * conformance one, which only claims the run, so nothing executes.
  */
 import { describe, expect, test } from 'bun:test';
+import { readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { executionClaim } from '@archon/workflows/store';
 import { startRunLiveOwner } from '../services/run-live-owner';
-import type { ConformanceHost, SurfaceOutcome } from './operation.conformance';
+import {
+  CONFORMANCE_OPERATOR,
+  type ConformanceHost,
+  type SurfaceOutcome,
+} from './operation.conformance';
 import { RunActionForbiddenError } from './run-authorization';
 import type { RunResumeRefusal } from './run-operations';
 
@@ -269,6 +274,40 @@ export function runResumeConformance(host: ConformanceHost): void {
         operations.resumeWorkflow = resume;
       }
       expect(await statusOf(runId)).toBe('failed');
+    });
+
+    test('the steps to do again and the reason reach the claim of the run, with who asked', async () => {
+      const runId = await failedRun('build');
+      const input = { run: runId, rerun: ['checks', 'lint'], reason: 'CI was flaky' };
+      expect(await call('runResume', input)).toMatchObject({ ok: true });
+      expect(readRerunRequests(await host.store.listWorkflowEvents(runId))).toEqual([
+        {
+          steps: ['checks', 'lint'],
+          reason: 'CI was flaky',
+          requested: expect.objectContaining({ by: { declared: CONFORMANCE_OPERATOR } }),
+        },
+      ]);
+    });
+
+    test('rerun with all, and a reason without rerun, are refused', async () => {
+      const item = newItem();
+      const runId = await failedRun('build', item);
+      const all = { project: 'conformance', item, all: true };
+      expect(await call('runResume', { ...all, rerun: ['checks'] })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await call('runResume', { run: runId, reason: 'why' })).toEqual(
+        refused('input_invalid')
+      );
+      expect(await statusOf(runId)).toBe('failed');
+    });
+
+    test('a run that waits for an answer resumes when steps are to be done again', async () => {
+      const runId = await awaitingRun('build');
+      expect(await call('runResume', { run: runId, rerun: ['checks'] })).toEqual({
+        ok: true,
+        result: { runs: [resumed(runId, 'build', 'paused')] },
+      });
     });
 
     test('a target that names nothing, or an input that is no target, is refused', async () => {

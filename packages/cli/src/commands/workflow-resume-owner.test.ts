@@ -32,6 +32,27 @@ describe('ownResumedRun', () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValue({ workflows: [], errors: [] });
   });
 
+  /** The run once it paused on a time wait that is due. */
+  const pausedOnDueWait = () => {
+    const wait = {
+      owner: 'node' as const,
+      kind: 'time' as const,
+      nodeId: 'delay',
+      pauseId: 'pause-1',
+      waitingSince: new Date(0).toISOString(),
+      resumeAt: new Date(1).toISOString(),
+    };
+    const waiting = makeContinuationRun({
+      ...run,
+      status: 'paused',
+      working_path: tmpdir(),
+      conversation_id: null,
+      codebase_id: null,
+      metadata: { wait },
+    });
+    return { wait, waiting };
+  };
+
   test('answers ok once the engine admitted the run, before the run settles', async () => {
     const host = createTestWorkflowHost();
     const execution =
@@ -94,22 +115,7 @@ describe('ownResumedRun', () => {
 
   test('a login lost while the process waited is recorded on the run, as a wake pass records it', async () => {
     const host = createTestWorkflowHost();
-    const wait = {
-      owner: 'node' as const,
-      kind: 'time' as const,
-      nodeId: 'delay',
-      pauseId: 'pause-1',
-      waitingSince: new Date(0).toISOString(),
-      resumeAt: new Date(1).toISOString(),
-    };
-    const waiting = makeContinuationRun({
-      ...run,
-      status: 'paused',
-      working_path: tmpdir(),
-      conversation_id: null,
-      codebase_id: null,
-      metadata: { wait },
-    });
+    const { wait, waiting } = pausedOnDueWait();
     host.deps.store.getWorkflowRun = async () => waiting;
     const defer = mock<typeof host.deps.store.deferWorkflowContinuation>(async () => undefined);
     host.deps.store.deferWorkflowContinuation = defer;
@@ -137,5 +143,35 @@ describe('ownResumedRun', () => {
     expect(answers).toEqual([{ ok: true }]);
     expect(resume).toHaveBeenCalledTimes(1);
     expect(defer.mock.calls[0]?.[3]).toMatchObject({ reason: 'ai_not_ready' });
+  });
+
+  test('the steps to do again go to the first resume only, never to a later wake', async () => {
+    const host = createTestWorkflowHost();
+    const { wait, waiting } = pausedOnDueWait();
+    host.deps.store.getWorkflowRun = async () => waiting;
+    const waitCursor = deadlineWaitCursor(wait);
+    const settled = { success: true, workflowRunId: run.id } as const;
+    const asked: unknown[] = [];
+    host.engine.resume = async input => {
+      asked.push(input.rerun);
+      const first = asked.length === 1;
+      return {
+        runId: run.id,
+        settled: Promise.resolve(first ? { ...settled, paused: true, waitCursor } : settled),
+      };
+    };
+    const rerun = {
+      steps: ['checks'],
+      reason: null,
+      requested: {
+        at: '2026-01-01T00:00:00.000Z',
+        via: 'cli',
+        by: null,
+        byProof: null,
+        fromRun: null,
+      },
+    };
+    await resumeOwned(host, run, answer, rerun);
+    expect(asked).toEqual([rerun, undefined]);
   });
 });

@@ -6,7 +6,9 @@ import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/sch
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { eventWaitRef } from '@archon/workflows/attention-queue';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
-import { operatorPause, operatorPauseWho } from '@archon/workflows/schemas/operator-pause';
+import { actorText } from '@archon/workflows/schemas/attention-claim';
+import { operatorPause } from '@archon/workflows/schemas/operator-pause';
+import { describeRerunRequest, readRerunRequests } from '@archon/workflows/schemas/run-rerun';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
@@ -96,11 +98,13 @@ export function toApiMessage(row: MessageRow): ApiMessage {
 
 /**
  * An event with what the console cannot work out, because it cannot import the engine: what its
- * cost measures, and an operator's message in words.
+ * cost measures, and an operator's message or request to do steps again in words.
  */
 export function toApiWorkflowEvent(event: WorkflowEventRow): ApiWorkflowEvent {
   if (typeof event.data.cost_usd === 'number')
     return { ...event, cost_scope: nodeCostScope(event.data) };
+  const [rerun] = readRerunRequests([event]);
+  if (rerun !== undefined) return { ...event, rerun_text: describeRerunRequest(rerun) };
   if (event.event_type !== 'operator_message' || event.step_name === null) return event;
   const { data } = operatorMessageEventDataSchema.safeParse(event.data);
   return data === undefined
@@ -117,7 +121,7 @@ function toApiRunAttention(row: WorkflowRun): ApiWorkflowRun['attention'] {
 
 function toApiOperatorPause(row: WorkflowRun): ApiWorkflowRun['operator_pause'] {
   const pause = operatorPause(row);
-  return pause && { ...pause, who: operatorPauseWho(pause.requested) };
+  return pause && { ...pause, who: actorText(pause.requested) };
 }
 
 function toApiRunMetadata(metadata: WorkflowRun['metadata']): ApiWorkflowRun['metadata'] {

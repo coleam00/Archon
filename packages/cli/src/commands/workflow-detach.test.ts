@@ -1,13 +1,16 @@
 import { describe, it, expect, spyOn, mock } from 'bun:test';
 import * as childProcess from 'node:child_process';
+import { parseArgs } from 'node:util';
 import { PassThrough } from 'node:stream';
 // Registers the module mocks `cliContinueRun` reaches: the executor it must never call.
 import '../test-support/workflow-command-harness';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { detachedResumeReceipt } from '../utils/detached-resume-receipt';
+import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '@archon/paths/run-job-broker';
-import { buildDetachedRunCmd, cliContinueRun } from './workflow-detach';
+import { cliArgOptions } from '../args';
+import { buildDetachedRunCmd, cliContinueRun, readRerunArg } from './workflow-detach';
 
 describe('cliContinueRun', () => {
   // working_path is deliberately a distro-style path: the child must spawn in the command's
@@ -85,6 +88,23 @@ describe('cliContinueRun', () => {
 describe('buildDetachedRunCmd', () => {
   const source: [string, ...string[]] = ['/bun', '--no-env-file', '/cli.ts'];
   const resume = ['workflow', 'run', '--cwd', '/project', '--internal-resume-run', 'run-1'];
+
+  it('hands the request to do steps again to the child unchanged', () => {
+    const rerun: RerunRequest = {
+      steps: ['checks', 'lint'],
+      reason: 'CI was "flaky"\n--run other',
+      requested: {
+        at: '2026-01-01T00:00:00.000Z',
+        via: 'cli',
+        by: { declared: 'ops' },
+        byProof: 'declared',
+        fromRun: null,
+      },
+    };
+    const argv = buildDetachedRunCmd(source, [], '/project', 'run-1', rerun).slice(source.length);
+    const { values } = parseArgs({ args: argv, options: cliArgOptions, allowPositionals: true });
+    expect(readRerunArg(values['internal-resume-rerun'])).toEqual(rerun);
+  });
 
   it("drops the caller's Bun flags before changing cwd", () => {
     const execArgv = ['--config=./config.toml', '--config=/caller/config.toml', '--inspect'];

@@ -1,6 +1,6 @@
 /**
- * How the operations on the install's home (`archon home backup`, `backups`, `restore`, `compact`
- * and `recreate-tables`) read as CLI text. The commands are the operator table's
+ * How the operations on the install's home (`archon home backup`, `backups`, `restore`, `compact`,
+ * `recreate-tables` and `doctor`) read as CLI text. The commands are the operator table's
  * (`./operator-operations`).
  */
 import type { databaseOperationEntries } from '@archon/core/operations/database-operations';
@@ -14,6 +14,9 @@ import type {
   homeRestoreOperationEntries,
   RestoreHomeResult,
 } from '@archon/core/operations/home-restore';
+import type { installHealthOperationEntries } from '@archon/core/operations/install-health-operation';
+import { OPERATION_EXITS } from '../utils/exit-codes';
+import { doctorText } from './doctor-text';
 import type { OperationText } from './operator-operations';
 import { formatBytes } from './run-cleanup-operation-text';
 
@@ -110,11 +113,12 @@ function restoreText(result: RestoreHomeResult): string {
 type HomeEntries = typeof homeBackupOperationEntries &
   typeof homeRestoreOperationEntries &
   typeof homeCompactOperationEntries &
-  typeof databaseOperationEntries;
+  typeof databaseOperationEntries &
+  typeof installHealthOperationEntries;
 
 /** What each home operation prints. */
 export const HOME_OPERATION_TEXT: {
-  [Name in keyof HomeEntries]: OperationText<HomeEntries[Name]>;
+  [Name in keyof HomeEntries]: OperationText<HomeEntries[Name], Name>;
 } = {
   backupCreate: { text: async result => createText(result) },
   backupList: { text: async result => listText(result) },
@@ -124,4 +128,8 @@ export const HOME_OPERATION_TEXT: {
       `Compacted ${database}: ${formatBytes(before.bytes)} before, ${formatBytes(after.bytes)} after.`,
   },
   databaseRecreateTables: { text: async ({ message }) => message },
+  installHealth: {
+    text: async report => `Archon ${report.version}\n\n${doctorText(report)}`,
+    exitCode: ({ healthy }) => (healthy ? 0 : OPERATION_EXITS.installHealth.unhealthy.code),
+  },
 };

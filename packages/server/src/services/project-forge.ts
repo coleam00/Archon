@@ -6,7 +6,7 @@ import {
   publicError,
   type ProjectCodebase,
   type ProjectForgeAccess,
-} from '@archon/adapters/project-forge-access';
+} from '@archon/core/services/project-forge-access';
 import type { ForgeError } from '@archon/forge/operations';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import { repoCredentialSource, unsupportedOpRemedy } from '@archon/forge/dispatch';

@@ -84,6 +84,13 @@ describe('toRunEvent — node transitions', () => {
     expect(e.content).toContain('dev is fine');
   });
 
+  test('a request to do steps again is visible text, in the words the server gives', () => {
+    const rerun_text = 'checks and what depends on it, asked by operator ops via cli: CI was flaky';
+    const e = toRunEvent(raw({ event_type: 'workflow_rerun_requested', rerun_text }));
+    if (e.kind !== 'text') throw new Error('expected text');
+    expect(e.content).toContain(rerun_text);
+  });
+
   test('nodeName prefers data.name, falling back to step_name', () => {
     const named = toRunEvent(
       raw({ event_type: 'node_started', step_name: 'plan', data: { name: 'Plan the work' } })

@@ -26,6 +26,7 @@ import { eventConformance } from './event-operations.conformance';
 import { trackerConformance } from './tracker-operations.conformance';
 import { isolationConformance } from './isolation-operations.conformance';
 import { databaseConformance } from './database-operations.conformance';
+import { installHealthConformance } from './install-health-operation.conformance';
 import { homeBackupConformance } from './home-backup.conformance';
 import { itemConfigConformance } from './item-config-operations.conformance';
 import { itemConformance } from './item-operations.conformance';
@@ -160,6 +161,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   linkConformance,
   homeBackupConformance,
   databaseConformance,
+  installHealthConformance,
   holdConformance,
   credentialConformance,
   operatorTokenConformance,
@@ -392,8 +394,10 @@ export function runOperatorConformance(
         // The store's real claim of the run, so a lost claim is a real conflict; nothing
         // executes the run afterwards. A running run resumes only under a live-owner lease,
         // which nothing here opens, so the fixtures resume failed and paused runs.
-        continueRun: async run => {
-          await store.resumeWorkflowRun(run.id);
+        // No workflow backs the run, so the claim records what was asked with no step planned for it.
+        continueRun: async (run, _actor, rerun) => {
+          const plan = rerun && { request: rerun, steps: [] };
+          await store.resumeWorkflowRun(run.id, undefined, undefined, plan);
           return { ok: true };
         },
         hostWaking,
@@ -437,6 +441,15 @@ export function runOperatorConformance(
           storeKind: async () => 'sqlite',
           now: () => new Date(Date.UTC(2026, 0, 1) + 1000 * tick++),
           freeBytes: async () => Number.MAX_SAFE_INTEGER,
+        },
+        installHealth: {
+          readHolds: () => store.listHolds(),
+          openRecords: async () => ({
+            codebases: records.codebases,
+            users: records.users,
+            getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
+          }),
+          forgeAccess: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,
