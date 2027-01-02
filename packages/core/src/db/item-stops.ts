@@ -253,23 +253,6 @@ export function stoppedItemRunsSql(
 }
 
 /**
- * Those of `items` that have a stop or an open failure now (`stoppedItemRunsSql`), read in the
- * caller's transaction. A repair underway is the caller's to look at: it ends no failure yet.
- */
-export async function stoppedItemsOf(
-  query: Query,
-  items: readonly string[]
-): Promise<ReadonlySet<string>> {
-  if (items.length === 0) return new Set();
-  const params: unknown[] = [];
-  const { rows } = await query<{ item_id: string }>(
-    `SELECT DISTINCT stop.item_id FROM (${stoppedItemRunsSql(params, { runs: [], items })}) stop`,
-    params
-  );
-  return new Set(rows.map(row => String(row.item_id)));
-}
-
-/**
  * SQL true when run `alias` is a stop because it was cancelled: a top-level run cancelled while
  * it was live, since that decides nothing about its item. A failed run a person abandoned is
  * cancelled with its failure ended, and stops nothing.

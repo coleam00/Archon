@@ -17,15 +17,17 @@
 import { checkoutHolder } from './checkout-keys';
 import {
   compareCapacityWaiters,
-  itemsLimitHolder,
-  queuedItemHolder,
-  runnableQueue,
-  type HeldByItemsLimit,
   type QueuedStart,
   type ResourceBlocker,
   type ResourceSlotOccupancy,
   type StartBlocker,
 } from './resource-start-store';
+import {
+  itemsLimitHolder,
+  queuedItemHolder,
+  runnableQueue,
+  type HeldByItemsLimit,
+} from './start-queue';
 import { usageLimitHolder, type UsageLimit } from './provider-usage-limits';
 import { readAdmissionCheckoutGuard, type ResourceStartIntent } from './schemas/resource-start';
 import { readStartProviders } from './schemas/prepared-launch';

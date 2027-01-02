@@ -5,13 +5,13 @@
  *
  * An item counts while it is underway on the resource (`underwayRun`) and its next move is the
  * engine's or an event's. It does not count while it rests until somebody acts, or the limit
- * would stop all new work without a word (`inWork`).
+ * would stop all new work without a word (`countedItems`).
  */
 import { waitsForOperator } from '@archon/workflows/given-up-attention';
-import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
+import type { ResourceSlotInspection } from '@archon/workflows/schemas/resource-slot';
 import { getDialect } from './connection';
 import { currentChangeMerged } from './item-changes';
-import { stoppedItemsOf } from './item-stops';
+import { stoppedItemRunsSql } from './item-stops';
 import { launchRunsStep, stepRun } from './item-step';
 import { underwayRun } from './item-underway';
 import { ITEM_COLUMNS, itemOf, type ItemRow } from './items';
@@ -20,14 +20,9 @@ import type { AdmissionFacts, TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
 import { liveRunCondition } from './workflow-run-reads';
 
-/** An item in work, with its newest run on the resource. */
-type ItemInWork = WorkflowItem & { runId: string };
-
-/** The items limit of a resource with the items that count against it, oldest item first. */
-export interface ItemsInWork {
-  limit: number;
-  items: readonly ItemInWork[];
-}
+/** The items limit of a resource with the items that count against it, as the slot read lists them. */
+type ItemsInWork = NonNullable<ResourceSlotInspection['items']>;
+type ItemInWork = ItemsInWork['inWork'][number];
 
 /** The items limit of `resource` and what counts against it now; null, reading nothing, without one. */
 export async function readItemsInWork(
@@ -39,7 +34,7 @@ export async function readItemsInWork(
   if (limit === undefined) return null;
   const underway = await query<ItemRow & { run_id: string }>(itemsUnderwaySql(), [resource]);
   const candidates = underway.rows.map(row => ({ ...itemOf(row), runId: String(row.run_id) }));
-  return { limit, items: await inWork(query, facts, candidates) };
+  return { limit, inWork: await countedItems(query, facts, candidates) };
 }
 
 /**
@@ -78,7 +73,7 @@ export function itemsUnderwaySql(): string {
  * 6. Other items are `part_of` it: no, its work goes on in them and they count themselves.
  * 7. Else yes: it is between two stages, or waits for an event such as its checks.
  */
-async function inWork(
+async function countedItems(
   query: TransactionQuery,
   { holds, live }: Pick<AdmissionFacts, 'holds' | 'live'>,
   items: readonly ItemInWork[]
@@ -92,7 +87,7 @@ async function inWork(
   return free.filter(({ id }) => !rests(id));
 }
 
-/** Lines 2 to 7 of `inWork`: whether an item of `items` rests, so does not count. */
+/** Lines 2 to 7 of `countedItems`: whether an item of `items` rests, so does not count. */
 async function readRest(
   query: TransactionQuery,
   live: readonly LiveAdmissionRun[],
@@ -131,4 +126,21 @@ async function readRest(
   const starts = idsOf(queued.filter(({ launch }) => launchRunsStep(launch) === 'step'));
   const resting = new Set([...idsOf(wholes), ...(await stoppedItemsOf(query, ids))]);
   return id => !goesOn.has(id) && (waits.has(id) || (!starts.has(id) && resting.has(id)));
+}
+
+/**
+ * Those of `items` that have a stop or an open failure now (`stoppedItemRunsSql`), read in the
+ * caller's transaction. A repair underway is the caller's to look at: it ends no failure yet.
+ */
+async function stoppedItemsOf(
+  query: TransactionQuery,
+  items: readonly string[]
+): Promise<ReadonlySet<string>> {
+  if (items.length === 0) return new Set();
+  const params: unknown[] = [];
+  const { rows } = await query<{ item_id: string }>(
+    `SELECT DISTINCT stop.item_id FROM (${stoppedItemRunsSql(params, { runs: [], items })}) stop`,
+    params
+  );
+  return new Set(rows.map(row => String(row.item_id)));
 }

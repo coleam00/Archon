@@ -24,13 +24,14 @@ import {
   resourceSlotInspectionSchema,
   type ResourceSlotInspection,
 } from '@archon/workflows/schemas/resource-slot';
+import { ITEMS_LIMIT_FEATURE } from '@archon/workflows/schemas/items-limit';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
 import { z } from 'zod';
 import { loadAdmissionConfig } from '../config/concurrency-config';
 import { updateGlobalConfig } from '../config/config-loader';
 import { ConfigParseError, InvalidConfigError } from '../config/config-validation';
-import { ITEMS_LIMIT_FEATURE, loadStoreSelection } from '../config/store-selection';
+import { loadStoreSelection } from '../config/store-selection';
 import { listProviderAttemptHolders, releaseProviderAttemptHolder } from '../db/provider-attempts';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';

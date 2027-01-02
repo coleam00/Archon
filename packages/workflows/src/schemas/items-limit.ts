@@ -14,3 +14,6 @@ export type ItemsLimit = z.infer<typeof itemsLimitSchema>;
 export function describeItemsLimit({ limit, inWork }: ItemsLimit, resource: string): string {
   return `the items limit of resource '${resource}' (${String(inWork)} of ${String(limit)} items in work)`;
 }
+
+/** What a store that keeps no items refuses the limit as. */
+export const ITEMS_LIMIT_FEATURE = 'concurrency.items (how many items may be in work)';

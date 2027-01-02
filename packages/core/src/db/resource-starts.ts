@@ -67,7 +67,7 @@ import {
 import { readLiveAdmissionRuns, resourceWaiters } from './live-admission-runs';
 import { checkoutSharers } from './checkout-claim';
 import { type HoldCover, readHoldCover, readHoldsNow } from './holds';
-import { readItemsInWork, type ItemsInWork } from './items-in-work';
+import { readItemsInWork } from './items-in-work';
 import { drainAdmits } from './run-room';
 import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
@@ -159,10 +159,7 @@ async function admitResourceStartWithQuery(
     decideStart({ resource }) ??
     decideStart({
       resource,
-      runLimit: await newStartRunLimitFact(query, facts, intent.hostId, {
-        resource: intent.resource,
-        slot,
-      }),
+      runLimit: await newStartRunLimitFact(query, facts, intent, slot),
     });
   const blocker = storedBlocker(held);
   const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
@@ -517,15 +514,12 @@ export async function listResourceSlots({
           since,
         })),
         queued: queue,
-        items: itemsInspection(await readItemsInWork(query, { config, holds, live }, resource)),
+        items: await readItemsInWork(query, { config, holds, live }, resource),
       });
     }
     return inspected;
   });
 }
-
-const itemsInspection = (found: ItemsInWork | null): ResourceSlotInspection['items'] =>
-  found && { limit: found.limit, inWork: [...found.items] };
 
 /**
  * Whether a hold keeps a queued start out of the drain. A row that does not parse is not

@@ -103,7 +103,11 @@ export function describeItemsInWorkConformance(makeHarness: () => Promise<Harnes
       ]);
       const request = await store.getResourceStartRequest(third.id);
       if (request === null) throw new Error('The queued start has no request');
-      const waiting = await readWaitingStart(store, { kind: 'queued', request });
+      const waiting = await readWaitingStart(store, {
+        kind: 'queued',
+        request,
+        codebaseId: CONFORMANCE_CODEBASE_ID,
+      });
       expect(waitingStartDocument(waiting, null)).toMatchObject({ itemsLimit: number });
       const read = await readItem(itemDeps(harness).queue, projectKey, 'third');
       expect(read?.queued).toMatchObject([{ waitsForItemsLimit: number }]);

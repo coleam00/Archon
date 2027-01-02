@@ -1229,7 +1229,7 @@ describe('a start waiting for a full resource', () => {
       if (full) throw new ItemsLimitError(itemsLimit, 'pool');
       return null;
     });
-    const updateWorkflowRunMetadataIfPending = mock(async () => undefined);
+    const updateWorkflowRunMetadataIfPending = mock(async () => true);
     await waitWith(
       { admitPendingRun, updateWorkflowRunMetadataIfPending },
       () => {

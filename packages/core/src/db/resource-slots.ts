@@ -753,7 +753,7 @@ export async function resourceStartOccupancy(
     ...(inWork && {
       itemsInWork: {
         limit: inWork.limit,
-        items: new Map(inWork.items.map(item => [item.id, item.runId])),
+        items: new Map(inWork.inWork.map(item => [item.id, item.runId])),
       },
     }),
   };

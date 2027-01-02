@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { getFileStoreRoot } from '@archon/paths/archon-paths';
 import { FileStoreUnsupportedError, readReplacedFile } from '@archon/workflows/file-store';
+import { ITEMS_LIMIT_FEATURE } from '@archon/workflows/schemas/items-limit';
 import type { WorkflowStoreKind } from '@archon/workflows/store';
 import { logConfigWarnings, readConfigFileAt, readStoreSetting } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
@@ -61,9 +62,6 @@ export async function otherStoreHistory(kind: ArchonStoreKind): Promise<string |
   const others = kind === 'files' ? [sqlite] : kind === 'sqlite' ? [files] : [sqlite, files];
   return others.filter(Boolean).join(' and ') || undefined;
 }
-
-/** What the file store, which keeps no items, refuses `concurrency.items` as. */
-export const ITEMS_LIMIT_FEATURE = 'concurrency.items (how many items may be in work)';
 
 export async function assertFileStoreConfiguration(): Promise<void> {
   refuseDatabaseUrl();

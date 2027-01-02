@@ -7,7 +7,6 @@
 import { checkoutKeys, holdCheckout, type CheckoutHolders } from './checkout-keys';
 import { itemHoldKey } from './item-hold';
 import {
-  validQueuedStarts,
   type ItemsLimitedStart,
   type QueuedStart,
   type ResourceSlotOccupancy,
@@ -20,6 +19,7 @@ import type { ItemsLimit } from './schemas/items-limit';
 import { readAdmissionCheckoutGuard } from './schemas/prepared-launch';
 import type { CountedRunLimit } from './schemas/run-limit';
 import { decideStart, slotOccupants } from './start-admission';
+import { validQueuedStarts } from './start-queue';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
@@ -82,16 +82,7 @@ export function decideHostStarts(input: {
   >();
   const heldItems = new Map<string, string>();
   for (const [resource, slot] of input.slots) {
-    const state = {
-      slot,
-      holders: [...slot.holders],
-      held: new Map(slot.heldCheckouts),
-      foreign: new Map(slot.foreignHeldCheckouts),
-      inWork: slot.itemsInWork && {
-        limit: slot.itemsInWork.limit,
-        items: new Map(slot.itemsInWork.items),
-      },
-    };
+    const state = slotState(slot);
     states.set(resource, state);
     for (const [key, holder] of slot.heldItems) heldItems.set(key, holder);
     for (const start of validQueuedStarts(slot))
@@ -115,6 +106,18 @@ export function decideHostStarts(input: {
     verdicts.push({ ...entry, verdict: 'admit' });
   }
   return verdicts;
+}
+
+/** A resource before the walk, copied so that an admit changes only the walk's own state. */
+function slotState(slot: ResourceSlotOccupancy): SlotState {
+  const { itemsInWork } = slot;
+  return {
+    slot,
+    holders: [...slot.holders],
+    held: new Map(slot.heldCheckouts),
+    foreign: new Map(slot.foreignHeldCheckouts),
+    inWork: itemsInWork && { limit: itemsInWork.limit, items: new Map(itemsInWork.items) },
+  };
 }
 
 /** What holds a queued start (`decideStart`) as the walk has left its resource and the items. */
