@@ -1061,6 +1061,50 @@ test("a pack's rule collides with no other pack's, and one on a workflow of no p
   expect(exitCode).toBe(1);
 });
 
+test("a rule on 'expired' starts only where the asking workflow has a deadline", async () => {
+  const { root, archonHome, config, check } = await fixture();
+  const workflows = join(root, 'project', '.archon', 'workflows');
+  for (const [name, deadline] of [
+    ['timed', ', deadline_ms: 60000'],
+    ['open', ''],
+  ] as const) {
+    await writeFile(
+      join(workflows, `${name}.yaml`),
+      `name: ${name}
+description: Asks
+returns: { node: one, asks: asks, options: [{ id: go, does: d, cost: c }, { id: stop, does: d, cost: c }]${deadline} }
+nodes:
+  - id: one
+    bash: echo '{"asks":[]}'
+    output_format: { type: object, properties: {} }
+`
+    );
+    const { binding, ...rest } = config({ a: 1 }, false);
+    await writeFile(
+      join(archonHome, 'triggers', `${name}.json`),
+      JSON.stringify({
+        ...rest,
+        sourceInstanceId: name,
+        binding: {
+          ...binding,
+          bindingId: name,
+          launch: { ...binding.launch, isolation: { kind: 'default' } },
+        },
+        on: { asksSettled: { workflowName: name, settled: 'answered', option: 'expired' } },
+      })
+    );
+  }
+  const { asksSettled } = (await check()) as unknown as {
+    asksSettled: { sourceInstanceId: string; problems: string[] }[];
+  };
+  expect(
+    asksSettled.map(({ sourceInstanceId, problems }) => [sourceInstanceId, problems.length])
+  ).toEqual([
+    ['open', 1],
+    ['timed', 0],
+  ]);
+});
+
 /** The whole report on valid and invalid rules of each kind, and on rules that collide. */
 test('reports every kind of `on` rule, alone and beside the others, entry by entry', async () => {
   const { root, archonHome, user, check } = await fixture();

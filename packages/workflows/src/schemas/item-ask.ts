@@ -14,6 +14,7 @@
  * options are the only answers. A workflow may also declare that its asks carry names, from a
  * list (`names: [...]`) or chosen by the run (`names: true`), by which the stage that reads an
  * answer finds it. The engine stores both on the ask, and every surface reads them there.
+ * With `deadline_ms` it also stores when the ask expires (`deadlineAt`).
  *
  * The option and recommendation derive from the schemas a `wait: attention` node uses. What
  * an ask adds is a context, a cost per option and artifact links.
@@ -29,6 +30,8 @@ import {
   askOffersOther,
   askOptionSchema,
   type DeclaredAskOption,
+  EXPIRED_ASK_OPTION,
+  expiredIdProblem,
   refineOptionIds,
 } from './ask-option';
 import { attentionRecommendationSchema, OTHER_ATTENTION_OPTION } from './wait-node';
@@ -93,6 +96,26 @@ function recommendationSchema<O extends z.ZodType<string>>(option: O) {
     );
 }
 
+/** The options a run writes, `reserved` saying which id besides `other` it may not use. */
+function writtenOptionsSchema(reserved: string) {
+  return z
+    .array(askOptionSchema)
+    .min(2)
+    .describe(
+      `Two to four real choices. The id '${OTHER_ATTENTION_OPTION.id}' is reserved: every ask also offers it, answered with text.${reserved}`
+    );
+}
+
+/** The options a run writes on an ask with a deadline: none takes the engine's own answer. */
+const optionsBeforeDeadlineSchema = writtenOptionsSchema(
+  ` The id '${EXPIRED_ASK_OPTION.id}' is reserved too: Archon answers it when nobody has in time.`
+).superRefine((options, ctx) => {
+  for (const [index, { id }] of options.entries()) {
+    const message = expiredIdProblem(id);
+    if (message !== undefined) ctx.addIssue({ code: 'custom', path: [index, 'id'], message });
+  }
+});
+
 const askFields = {
   question: z
     .string()
@@ -106,12 +129,7 @@ const askFields = {
     .describe(
       'What is at stake and why it came up, in a few sentences: what you found, not how you found it. The operator reads it later, without your run open.'
     ),
-  options: z
-    .array(askOptionSchema)
-    .min(2)
-    .describe(
-      `Two to four real choices. The id '${OTHER_ATTENTION_OPTION.id}' is reserved: every ask also offers it, answered with text.`
-    ),
+  options: writtenOptionsSchema(''),
   recommendation: recommendationSchema(
     attentionRecommendationSchema.shape.option.describe('The id of the option you would take.')
   ),
@@ -169,8 +187,11 @@ function askNameSchema(names: NonNullable<AskDeclaration['names']>) {
 function writtenAskSchema(declaration: AskDeclaration) {
   const { names, options } = declaration;
   const name = names === undefined ? {} : { name: askNameSchema(names) };
-  if (options === undefined)
-    return z.strictObject({ ...name, ...askFields }).superRefine(refineAsk);
+  if (options === undefined) {
+    const own =
+      declaration.deadline_ms === undefined ? {} : { options: optionsBeforeDeadlineSchema };
+    return z.strictObject({ ...name, ...askFields, ...own }).superRefine(refineAsk);
+  }
   const offered = options
     .map(option => `'${option.id}': ${option.does} (cost: ${option.cost})`)
     .join('; ');
@@ -222,8 +243,8 @@ function refineAskNames(asks: readonly { name?: unknown }[], ctx: z.RefinementCt
 }
 
 /**
- * An ask as the store opens it. `name` and `other` are there only when the workflow named
- * the ask or closed `other`. A recommendation of no option is stored as none, with the
+ * An ask as the store opens it. `name`, `other` and `deadlineAt` are there only when the
+ * workflow named the ask, closed `other` or declared a deadline. A recommendation of no option is stored as none, with the
  * stage's reason beside it, so a binary that reads a recommendation as always naming an
  * option still reads the ask.
  */
@@ -237,6 +258,8 @@ export type ItemAsk = Omit<WrittenAsk, 'name' | 'recommendation' | 'options'> & 
   recommendation: { option: string; why: string } | null;
   /** Why the stage recommends none, in its words; only with no recommendation. */
   no_recommendation?: string;
+  /** When the engine answers the ask `expired` if nobody has (`returns.deadline_ms`). */
+  deadlineAt?: string;
 };
 
 function openedAsk(
@@ -270,6 +293,7 @@ export const storedItemAskSchema = z
       .min(2),
     recommendation: attentionRecommendationSchema.loose().nullable(),
     no_recommendation: z.string().min(1).optional(),
+    deadlineAt: z.string().datetime().optional(),
   })
   .superRefine(refineAsk);
 export type StoredAsk = z.infer<typeof storedItemAskSchema>;
@@ -380,6 +404,7 @@ export type AskClosedEventData = z.infer<typeof askClosedEventDataSchema>;
 /**
  * The option an answer chose and what it does, or undefined when the answer chose none
  * the ask offers. `other` reads as the reserved option: its answer text says what to do.
+ * On an ask with a deadline, `expired` reads as the engine's answer (`EXPIRED_ASK_OPTION`).
  */
 export function chosenAskOption(
   ask: StoredAsk,
@@ -388,7 +413,9 @@ export function chosenAskOption(
   if (!('decision' in answer)) return undefined;
   const option = ask.options.find(candidate => candidate.id === answer.decision);
   if (option !== undefined) return { id: option.id, does: option.does };
-  return answer.decision === OTHER_ATTENTION_OPTION.id
-    ? { id: OTHER_ATTENTION_OPTION.id, does: OTHER_ATTENTION_OPTION.does }
+  if (answer.decision === OTHER_ATTENTION_OPTION.id)
+    return { id: OTHER_ATTENTION_OPTION.id, does: OTHER_ATTENTION_OPTION.does };
+  return ask.deadlineAt !== undefined && answer.decision === EXPIRED_ASK_OPTION.id
+    ? { ...EXPIRED_ASK_OPTION }
     : undefined;
 }

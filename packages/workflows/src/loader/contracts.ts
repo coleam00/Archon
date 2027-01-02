@@ -14,6 +14,7 @@ import { isOutputFormatEnforced } from '../schemas/node-ignored-fields';
 import { declaredFieldsFromSchema, outputFieldConstraints } from '../output-ref';
 import { compileOutputSchema } from '../structured-output';
 import { declaredOutcome, outcomeValues, stringEnumValues } from '../completed-outcome';
+import { expiredIdProblem } from '../schemas/ask-option';
 import { itemAsksJsonSchema } from '../schemas/item-ask';
 import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { itemWaitsJsonSchema } from '../schemas/item-wait';
@@ -40,6 +41,8 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
     return 'Workflow returns.options declares the options of asks; declare returns.asks too';
   if (workflow.result?.names !== undefined && workflow.result.asks === undefined)
     return 'Workflow returns.names says that asks carry names; declare returns.asks too';
+  const deadline = askDeadlineError(workflow.result);
+  if (deadline !== null) return deadline;
   if (workflow.result?.other !== undefined && workflow.result.options === undefined)
     return 'Workflow returns.other says whether asks also offer an answer outside returns.options; declare returns.options too';
   const declared = declaredResultFields(workflow.result);
@@ -52,6 +55,17 @@ export function validateWorkflowResultContract(workflow: ContractWorkflow): stri
     if (error !== null) return error;
   }
   return returnsNodeError(workflow, declared);
+}
+
+/** Why `returns.deadline_ms` has no ask to close, or an option takes the id of its answer, or null. */
+function askDeadlineError(result: ContractWorkflow['result']): string | null {
+  if (result?.deadline_ms === undefined) return null;
+  if (result.asks === undefined)
+    return 'Workflow returns.deadline_ms says how long asks stay open; declare returns.asks too';
+  const problem = result.options?.flatMap(({ id }) => expiredIdProblem(id) ?? [])[0];
+  return problem === undefined
+    ? null
+    : `Workflow returns.options with returns.deadline_ms: ${problem}`;
 }
 
 /** Why the returns node cannot carry the properties the contract declares, or null. */

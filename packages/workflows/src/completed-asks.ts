@@ -1,6 +1,6 @@
 /**
  * The asks and waits a workflow declares with `returns: { node, asks: <property>, options?,
- * names?, other?, waits: <property> }` and node `asks: true`: the engine's schemas added to
+ * names?, other?, deadline_ms?, waits: <property> }` and node `asks: true`: the engine's schemas added to
  * the nodes that write them, and the asks and waits a completed run leaves, read from its
  * returns node when it is about to complete. The schemas and their checks live in
  * `schemas/item-ask.ts` and `schemas/item-wait.ts`.
@@ -121,7 +121,8 @@ export type CompletedAsksReading =
  * open. A completed one with the property absent leaves none. A value that is not a list of asks
  * is invalid: the run fails naming the field instead of completing. The node's own output check
  * already refuses one (`validateNodeOutput`); this holds output a resumed run reuses from
- * before that check existed.
+ * before that check existed. With `returns.deadline_ms`, every ask gets one deadline, counted
+ * from now.
  */
 export function readCompletedAsks(
   workflow: Pick<WorkflowDefinition, 'returns' | 'result' | 'name'>,
@@ -151,9 +152,12 @@ export function readCompletedAsks(
   }
   if (value === undefined || value === null) return { kind: 'asks', asks: [] };
   const parsed = parseItemAsks(value, workflow.result);
-  return 'problems' in parsed
-    ? { kind: 'invalid', error: `${subject}: ${parsed.problems.join('; ')}` }
-    : { kind: 'asks', asks: parsed.asks };
+  if ('problems' in parsed)
+    return { kind: 'invalid', error: `${subject}: ${parsed.problems.join('; ')}` };
+  const wait = workflow.result?.deadline_ms;
+  if (wait === undefined) return { kind: 'asks', asks: parsed.asks };
+  const deadlineAt = new Date(Date.now() + wait).toISOString();
+  return { kind: 'asks', asks: parsed.asks.map(ask => ({ ...ask, deadlineAt })) };
 }
 
 export type CompletedWaitsReading =

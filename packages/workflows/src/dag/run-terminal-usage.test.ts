@@ -1730,6 +1730,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     options: {
       asks?: boolean;
       names?: string[];
+      deadlineMs?: number;
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
       nodes?: DagNode[];
@@ -1746,7 +1747,9 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
           name: 'leaves-asks',
           nodes: options.nodes ?? [resultNode],
           returns: 'decide',
-          ...(options.asks === false ? {} : { result: { asks: 'asks', names: options.names } }),
+          ...(options.asks === false
+            ? {}
+            : { result: { asks: 'asks', names: options.names, deadline_ms: options.deadlineMs } }),
         },
         workflowRun: options.workflowRun ?? makeWorkflowRun('asks-run'),
       })
@@ -1889,6 +1892,21 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const empty = createMockStore();
     await run(empty);
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
+  });
+
+  it('gives every ask of a run one deadline, counted from its completion', async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk, anAsk] });
+    const store = createMockStore();
+    const before = Date.now();
+    await run(store, { deadlineMs: 60_000 });
+    const opened = store.completeWorkflowRun.mock.calls[0]?.[3]?.asks ?? [];
+    const [deadlineAt = ''] = opened.map(ask => ask.deadlineAt);
+    expect(opened).toEqual([
+      { ...anAsk, deadlineAt },
+      { ...anAsk, deadlineAt },
+    ]);
+    expect(Date.parse(deadlineAt)).toBeGreaterThanOrEqual(before + 60_000);
+    expect(Date.parse(deadlineAt)).toBeLessThanOrEqual(Date.now() + 60_000);
   });
 
   it("has the agent correct an ask that offers the reserved 'other', then opens it as corrected", async () => {

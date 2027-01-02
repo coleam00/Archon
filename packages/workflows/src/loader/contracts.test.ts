@@ -769,6 +769,24 @@ nodes:
     });
   });
 
+  it("reserves the option id 'expired' only where a deadline answers with it", () => {
+    const options = [
+      { id: 'expired', does: 'd', cost: 'c' },
+      { id: 'take-as-is', does: 'd', cost: 'c' },
+    ];
+    const written = { ...ask, options };
+    const own = parseItemAsks([written]);
+    if ('problems' in own) throw new Error(own.problems.join('; '));
+    expect(storedItemAskSchema.safeParse(own.asks[0]).success).toBe(true);
+    expect(parseItemAsks([written], { deadline_ms: 60_000 })).toEqual({
+      problems: [expect.stringContaining("[0].options[0].id 'expired'")],
+    });
+    const { error } = parse(
+      '{ node: decide, asks: asks, options: [{ id: land, does: d, cost: c }, { id: expired, does: d, cost: c }] }'
+    );
+    expect(error).toBeNull();
+  });
+
   it('refuses two asks with one name, naming it', () => {
     const named = { ...ask, name: 'route' };
     const options = [
@@ -786,6 +804,12 @@ nodes:
     ['no names', '{ node: decide, asks: asks, names: [] }', 'names'],
     ['names: false', '{ node: decide, asks: asks, names: false }', 'names'],
     ['other without options', '{ node: decide, asks: asks, other: false }', 'returns.other'],
+    ['a deadline without asks', '{ node: decide, deadline_ms: 60000 }', 'returns.deadline_ms'],
+    [
+      'a deadline with an option of its answer',
+      '{ node: decide, asks: asks, deadline_ms: 60000, options: [{ id: land, does: d, cost: c }, { id: expired, does: d, cost: c }] }',
+      "'expired'",
+    ],
   ])('refuses %s', (_case, returns, named) => {
     const { workflow, error } = parse(returns);
     expect(workflow).toBeNull();
