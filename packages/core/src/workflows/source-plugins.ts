@@ -3,8 +3,8 @@
  * source that declares `observe` is read, over the open item waits and the labels and issues
  * its bindings start on (`createItemWaitObserver`). A webhook
  * delivery (`source-deliveries.ts`) rings a bell for the reads it says are due, which the observer
- * then makes at once, and starts by itself only the bindings no read serves. Both admit through the
- * same `admit`, so each event is recorded, deduplicated and matched against the waits alike.
+ * then makes at once, and starts by itself only the bindings no read serves. Both admit through
+ * `admitSourceAcceptance`, so each event is recorded, deduplicated and matched against the waits alike.
  * Loaded by the server and by `archon workflow wake`, which is why it lives here and not in
  * the server.
  */
@@ -15,18 +15,13 @@ import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { bindingsWaking, type ObserveFailure, readBindings } from './binding-reads';
 import { causeChain } from './config-problems';
 import type { EventSet, LoadedSource } from './event-set';
-import {
-  admitSourceAcceptance,
-  type SourceAdmission,
-  type SourceAdmissionStore,
-} from './source-admission';
+import { admitSourceAcceptance, type SourceAdmissionStore } from './source-admission';
 import { guardedOpenedLists, openedIssueReads, openedSeenMarker } from './opened-issue-reads';
 import { type SourceDeliveries, sourceDeliveries } from './source-deliveries';
 import { labelSeenMarker, seenMarkerAcceptance, deliveryReceiptId } from './seen-markers';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import {
-  type KeptSourceMessage,
   ObservationMetNoWaitError,
   type ObservedItemWait,
   type PinnedReadOf,
@@ -109,18 +104,16 @@ export function createWebhookSourceHost(
 
   const observing = (): ObservingSource[] => events.current.sources.filter(observes);
 
-  const admit = (
-    sourceInstanceId: string,
-    acceptance: SourceReceiptAcceptance,
-    keep?: KeptSourceMessage
-  ): Promise<SourceAdmission> =>
-    admitSourceAcceptance(dependencies, sourceInstanceId, acceptance, keep);
-
   return {
     events,
     hasSource: sourceInstanceId =>
       events.current.sources.some(source => source.sourceInstanceId === sourceInstanceId),
-    ...sourceDeliveries(events, admit, dependencies),
+    ...sourceDeliveries(
+      events,
+      (sourceInstanceId, acceptance, keep) =>
+        admitSourceAcceptance(dependencies, sourceInstanceId, acceptance, 'record', keep),
+      dependencies
+    ),
     get observing() {
       return observing();
     },
@@ -200,7 +193,12 @@ export function createWebhookSourceHost(
       const record = async (acceptance: SourceReceiptAcceptance): Promise<void> => {
         const wait = observedWaitOf(acceptance);
         try {
-          const admitted = await admit(sourceInstanceId, acceptance);
+          const admitted = await admitSourceAcceptance(
+            dependencies,
+            sourceInstanceId,
+            acceptance,
+            'throw'
+          );
           if (admitted.outcome === 'conflict') result.conflicts += 1;
           else result.admitted.push({ receiptId: admitted.receiptId, replay: admitted.replay });
           if (wait !== undefined && admitted.outcome === 'accepted' && !admitted.replay)

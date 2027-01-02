@@ -223,6 +223,7 @@ test("says which of a binding's events a running watcher's webhook address takes
       bundled: {},
       codebases: {} as never,
       store: {} as never,
+      users: {} as never,
     });
     const events = projects.flatMap(project => project.events);
     return {

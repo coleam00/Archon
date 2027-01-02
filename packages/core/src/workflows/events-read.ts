@@ -26,11 +26,14 @@ import {
   registeredProjectForPath,
   type resolveCodebaseForPath,
 } from '../services/codebase-checkout-resolver';
+import { bindingRefusal, knownUserIn } from './binding-acceptance';
 import {
   type EventBindingFile,
+  eventFileFault,
   eventFileFaults,
   eventFileIds,
   type EventFiles,
+  eventStartOf,
   readEventFiles,
 } from './event-files';
 import {
@@ -101,6 +104,7 @@ export const listedEventBindingSchema = z.object({
   reason: z.string().nullable(),
   lastRead: z.string().nullable(),
   lastFailure: z.object({ at: z.string(), error: z.string() }).nullable(),
+  /** Why its file does not load, or, when it does, why this install refuses every start of it. */
   fault: triggerFileReportSchema.nullable(),
 });
 export type ListedEventBinding = z.infer<typeof listedEventBindingSchema>;
@@ -196,7 +200,10 @@ export const eventsReadSchema = z.object({
       webhookAddress: webhookAddressSchema.nullable(),
     })
   ),
-  /** The files that do not load as they are, each with its fix; the others are unaffected. */
+  /**
+   * The files that do not load as they are, and the bindings whose every start is refused, each
+   * with its fix; the others are unaffected.
+   */
   faults: z.array(triggerFileReportSchema),
   /** What still names the hand-written sources file, which nothing reads. */
   oldSources: z.array(triggerFileReportSchema),
@@ -215,6 +222,8 @@ export interface EventsReadDeps {
     IWorkflowStore,
     'hasStartReceiptForDelivery' | 'getStartReceipt' | 'readAttentionRule'
   >;
+  /** Where the bindings' run-as users are looked up. */
+  users: Parameters<typeof knownUserIn>[0];
 }
 
 const distinct = (reports: readonly TriggerFileReport[]): TriggerFileReport[] => [
@@ -394,9 +403,26 @@ function describedPart(
   };
 }
 
+/** By file, each binding whose run-as user this install does not know, as a fault of its file. */
+async function unknownUserFaults(
+  bindings: readonly EventBindingFile[],
+  users: EventsReadDeps['users']
+): Promise<Map<string, TriggerFileReport>> {
+  const isKnownUser = knownUserIn(users);
+  const faults = new Map<string, TriggerFileReport>();
+  for (const file of bindings) {
+    const start = eventStartOf(file);
+    const refusal = start && (await bindingRefusal(start.binding, isKnownUser, start));
+    if (refusal)
+      faults.set(file.file, { ...eventFileFault(file, refusal.problem), fix: refusal.fix });
+  }
+  return faults;
+}
+
 function listedBinding(
   file: EventBindingFile,
   set: EventSetSnapshot,
+  userFaults: ReadonlyMap<string, TriggerFileReport>,
   reads: ReturnType<typeof latestBindingReads>,
   watchers: readonly RecordedEventWatcher[]
 ): ListedEventBinding {
@@ -426,7 +452,7 @@ function listedBinding(
     reason: reasonOf(fault, keptBy, source, description),
     lastRead: last?.lastRead ?? null,
     lastFailure: last?.lastFailure ?? null,
-    fault: fault ?? null,
+    fault: fault ?? userFaults.get(file.file) ?? null,
   };
 }
 
@@ -525,6 +551,7 @@ export async function readEvents(
 ): Promise<EventsRead> {
   const set = await createEventSet({ host: 'read', bundled: deps.bundled }).refresh();
   const files = await readEventFiles();
+  const userFaults = await unknownUserFaults(files.bindings, deps.users);
   const watchers = await readEventWatchers();
   const reads = latestBindingReads(watchers.map(({ watcher }) => watcher));
   const watched = await readWatchedBindings(getTriggersPath());
@@ -560,7 +587,7 @@ export async function readEvents(
           ]
     ),
     projects: await byProject(
-      files.bindings.map(file => listedBinding(file, set, reads, watchers)),
+      files.bindings.map(file => listedBinding(file, set, userFaults, reads, watchers)),
       clocks,
       attention,
       fires,
@@ -575,7 +602,7 @@ export async function readEvents(
       differences: eventFileDifferences(watcher, files),
       webhookAddress: watcher.webhookAddress ?? null,
     })),
-    faults: distinct([...set.faults, ...recordedFaults(watchers, files)]),
+    faults: distinct([...set.faults, ...userFaults.values(), ...recordedFaults(watchers, files)]),
     oldSources: distinct([
       ...oldSourcesNotices([...(await oldSourcesUses()), ...uses]),
       ...recordedNotices(watchers),

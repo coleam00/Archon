@@ -14370,6 +14370,11 @@ export interface components {
         | {
             /** @enum {string} */
             kind: 'unnamed';
+          }
+        | {
+            /** @enum {string} */
+            kind: 'run_as';
+            userId: string;
           };
       problem?: string;
       inputs?: string[];
@@ -15280,6 +15285,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -15528,6 +15538,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16303,6 +16318,11 @@ export interface components {
                   | {
                       /** @enum {string} */
                       kind: 'unnamed';
+                    }
+                  | {
+                      /** @enum {string} */
+                      kind: 'run_as';
+                      userId: string;
                     };
                 problem?: string;
                 inputs?: string[];
@@ -16469,6 +16489,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -16661,6 +16686,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -16981,6 +17011,11 @@ export interface components {
                     | {
                         /** @enum {string} */
                         kind: 'unnamed';
+                      }
+                    | {
+                        /** @enum {string} */
+                        kind: 'run_as';
+                        userId: string;
                       };
                   problem?: string;
                   inputs?: string[];
@@ -18711,6 +18746,11 @@ export interface components {
                 | {
                     /** @enum {string} */
                     kind: 'unnamed';
+                  }
+                | {
+                    /** @enum {string} */
+                    kind: 'run_as';
+                    userId: string;
                   };
               problem?: string;
               inputs?: string[];
@@ -18998,6 +19038,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19150,6 +19195,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -19348,6 +19398,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -22789,6 +22844,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -23000,6 +23060,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -24315,6 +24380,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -25585,6 +25655,11 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'unnamed';
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_as';
+              userId: string;
             };
         problem?: string;
         inputs?: string[];
@@ -26111,6 +26186,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
@@ -26546,6 +26626,11 @@ export interface components {
               | {
                   /** @enum {string} */
                   kind: 'unnamed';
+                }
+              | {
+                  /** @enum {string} */
+                  kind: 'run_as';
+                  userId: string;
                 };
             problem?: string;
             inputs?: string[];
