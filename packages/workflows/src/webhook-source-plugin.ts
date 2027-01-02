@@ -30,8 +30,8 @@ export interface WebhookSourceRequest {
  * Every acceptance a plugin returns is this one schema — a webhook's, an observation's, and
  * each label read's inside it — so a refusal names the field that carried it and no second
  * walk has to repeat the rule. For the same reason it is where a rejection that names no
- * `fault` gets `unnamed`: only a plugin's rejection is an event that did not fit its rule, and
- * the engine's own (a wake it could not resolve) never pass here.
+ * `fault` gets `unnamed`: the engine's own rejections (an unknown run-as user, a wake it could
+ * not resolve) never pass here.
  */
 export const sourcePluginAcceptanceSchema = sourceReceiptAcceptanceSchema
   .refine(

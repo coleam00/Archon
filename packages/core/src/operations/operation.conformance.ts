@@ -410,7 +410,7 @@ export function runOperatorConformance(
           };
         },
         capacity: { store },
-        events: { bundled: {}, codebases: records.codebases, store },
+        events: { bundled: {}, codebases: records.codebases, store, users: records.users },
         runReads: runReader({ store, ...records }),
         runLists: { store },
         runCleanup: { store },

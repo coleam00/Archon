@@ -585,6 +585,7 @@ export async function cliOperatorDeps(
       bundled: bundledSourcePlugins,
       codebases: host.records.codebases,
       store: host.deps.store,
+      users: host.records.users,
     },
     endTurns: { store: host.deps.store },
     nodeSessions: {
