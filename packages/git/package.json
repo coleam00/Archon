@@ -18,7 +18,8 @@
     "./lock-wait": "./src/lock-wait.ts",
     "./push-commit": "./src/push-commit.ts",
     "./remote-urls": "./src/remote-urls.ts",
-    "./worktree-command": "./src/worktree-command.ts"
+    "./worktree-command": "./src/worktree-command.ts",
+    "./worktree-link": "./src/worktree-link.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -87,6 +88,9 @@
     ],
     [
       "src/repository.test.ts"
+    ],
+    [
+      "src/pack-table.test.ts"
     ],
     [
       "src/safe-directory.test.ts"

@@ -43,6 +43,7 @@ import {
   type OpenRestart,
   type StartStanding,
 } from '../schemas/start-acceptance';
+import { retryAhead, retryOverdueAt } from '../schemas/preparation-retry';
 import {
   evaluatedBindingRefusal,
   maskedAcceptance,
@@ -148,6 +149,7 @@ export function createReceiptOperations(
     const { startOverrides, refusal, withdrawnAt, withdrawal, ...stored } = item;
     const inspection = startBindingInspectionSchema.parse({
       ...stored,
+      retry: OWED_START_BINDING_STATUSES.includes(item.status) ? item.retry : null,
       intent: item.intent && startOverrides ? { ...item.intent, startOverrides } : item.intent,
     });
     const request = requestId ? await tx.request(requestId) : null;
@@ -308,6 +310,7 @@ export function createReceiptOperations(
                 status: 'pending' as const,
                 ownerId: null,
                 error: null,
+                retry: null,
                 forgeRefusal: null,
                 intent: storedIntent,
                 startOverrides: startOverrides ?? null,
@@ -322,6 +325,7 @@ export function createReceiptOperations(
               status: item.status,
               ownerId: null,
               error: item.reason,
+              retry: null,
               refusal: evaluatedBindingRefusal(item, input.route),
               forgeRefusal: null,
               intent: null,
@@ -458,11 +462,12 @@ export function createReceiptOperations(
         for (const { read } of await receiptDocuments()) {
           if ('unread' in read) continue;
           const { id: receiptId, receivedAt, createdAt, bindings } = read.receipt;
-          for (const { bindingId, hostId, status, error, intent } of bindings)
+          for (const { bindingId, hostId, status, error, retry, intent } of bindings)
             if (
               CLAIMABLE_START_BINDING_STATUSES.includes(status) &&
               hostId !== null &&
-              error !== null
+              error !== null &&
+              (retry === null || retryOverdueAt(retry) <= Date.now())
             )
               waiting.push({
                 startId: recordedStartId(read.receipt, bindingId),
@@ -487,6 +492,7 @@ export function createReceiptOperations(
       write(async tx => {
         const item = await tx.binding(input);
         if (!item || !CLAIMABLE_START_BINDING_STATUSES.includes(item.status)) return false;
+        if (retryAhead(item.retry, new Date())) return false;
         item.status = 'preparing';
         item.ownerId = input.ownerId;
         return true;
@@ -525,6 +531,7 @@ export function createReceiptOperations(
         const result = await tx.admit(preparedBindingStart(item.intent, input), runs);
         item.status = 'complete';
         item.error = null;
+        item.retry = null;
         item.forgeRefusal = null;
         return result;
       }),
@@ -545,6 +552,7 @@ export function createReceiptOperations(
         item.status = 'pending';
         item.ownerId = null;
         item.error = input.problem ?? null;
+        item.retry = input.retry ?? null;
         return true;
       }),
     replaceStartBindingIntent: input =>

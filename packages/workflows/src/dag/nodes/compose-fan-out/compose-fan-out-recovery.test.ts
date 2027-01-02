@@ -118,13 +118,10 @@ describe('composed fan-out resume, claims and pauses (#2512)', () => {
     'carries prior loop cost proof through an instance: %j',
     async ({ priorCost, partial, exit }) => {
       await writeBlock(`name: compose-blk
-description: prior loop and new work
+description: prior and new work
 nodes:
   - id: prior
-    loop:
-      prompt: Already completed.
-      until_bash: "true"
-      max_iterations: 1
+    prompt: Already completed.
   - id: work
     prompt: New work.
     depends_on: [prior]
@@ -141,16 +138,7 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
             startNodeExecution({
               runId,
               path: composeInnerStep(instance.identity, 'prior'),
-              node: {
-                id: 'prior',
-                kind: 'loop',
-                loop: {
-                  prompt: 'Prior',
-                  until_bash: 'true',
-                  max_iterations: 1,
-                  fresh_context: false,
-                },
-              },
+              node: { id: 'prior', kind: 'agent', source: { kind: 'inline', prompt: 'Prior' } },
               invocation: newNodeInvocation(),
               provider: 'claude',
             }),
@@ -283,10 +271,7 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
 description: repeated loop recovery
 nodes:
   - id: prior
-    loop:
-      prompt: Prior work.
-      until_bash: "true"
-      max_iterations: 1
+    prompt: Prior work.
   - id: work
     prompt: New work.
     depends_on: [prior]
@@ -307,16 +292,7 @@ nodes:
               startNodeExecution({
                 runId,
                 path: composeInnerStep(instance.identity, 'prior'),
-                node: {
-                  id: 'prior',
-                  kind: 'loop',
-                  loop: {
-                    prompt: 'Prior',
-                    until_bash: 'true',
-                    max_iterations: 1,
-                    fresh_context: false,
-                  },
-                },
+                node: { id: 'prior', kind: 'agent', source: { kind: 'inline', prompt: 'Prior' } },
                 invocation: newNodeInvocation(),
                 provider: 'claude',
               }),
@@ -1770,7 +1746,7 @@ nodes:
     expect(finalWrapper?.data.structured_output).toEqual([['x'], ['x']]);
   });
 
-  it('carries a claimed pause policy into a deterministic loop_group body', async () => {
+  it('carries a claimed pause policy into a deterministic loop body', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1778,7 +1754,7 @@ nodes:
         'mutates_checkout: false',
         'nodes:',
         '  - id: group',
-        '    loop_group:',
+        '    loop:',
         "      until_bash: 'exit 0'",
         '      max_iterations: 1',
         '      nodes:',

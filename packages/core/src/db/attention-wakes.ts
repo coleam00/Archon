@@ -37,7 +37,8 @@ const ATTENTION_WAKES = {
   // The hosts this install drains are kept in files and the environment.
   undrained_start: ['write', 'probe'],
   unmet_hold: ['write'],
-  drain_failed: ['write'],
+  // A start that is prepared again by itself is listed once nobody did so in time.
+  drain_failed: ['write', 'deadline'],
   // Not covered: a resource's capacity changed in `config.yaml` can open or close it too, which
   // wakes nobody until something else moves attention.
   usage_limited_start: ['write', 'deadline'],

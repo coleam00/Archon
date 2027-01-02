@@ -123,6 +123,7 @@ export function projectWorkflowDescription(
 }
 
 async function reportUnavailablePlugins(): Promise<void> {
+  // For `--json`, where the line plugin discovery prints for each is silent.
   // Discovery reports scan failures alongside any independently loaded workflows.
   const scan = await scanReceipts(getPluginsPath()).catch(() => undefined);
   if (!scan) return;

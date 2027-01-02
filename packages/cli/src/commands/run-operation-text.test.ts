@@ -153,6 +153,7 @@ async function queuedTexts(
         workflow: 'plan',
         status: 'complete' as const,
         error: null,
+        retry: null,
         retryable: false,
         refusal: null,
         disposition: {

@@ -59,7 +59,11 @@ export async function withTurnGithubAccess<T>(
       const identity = await resolveRunGithubIdentity(deps, codebase, userId, configuredEnv, {
         unselectedGitHubGit: 'inherit',
       });
-      return handedOn(identity.env, credential, identity.protectedKeys);
+      return handedOn(
+        identity.env,
+        identity.user === 'none' ? credential : '',
+        identity.protectedKeys
+      );
     });
   } finally {
     release();

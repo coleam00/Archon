@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { dirname, join } from 'path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { readPackGraph } from '@archon/core/workflows/pack-graph';
+import { providerRegistry } from '@archon/providers';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerPackGraphRoute } from './api.packs';
 import { packGraphResponseSchema } from './schemas/workflow.schemas';
@@ -38,6 +39,8 @@ async function graphApp(
       assistants: { claude: {}, codex: {} },
     }),
     triggersDirectory: () => triggersDirectory,
+    eventsDirectory: () => join(project, 'events'),
+    providers: providerRegistry,
     projectKeyOf: async () => null,
     isKnownUser: async () => true,
     projectOf: async () => null,

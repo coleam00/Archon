@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readProviderEventRows } from '@archon/workflows/provider-event-reader';
 import { WORKFLOW_ORIGIN_ANCHOR_ID } from './workflow-origin-anchor';
 import {
@@ -34,7 +35,6 @@ import { sqlInList } from './sql-in-list';
 import { storeFailure, UnreadableEventDataError } from './workflow-run-shared';
 import {
   PROVIDER_EVENT_ROW_TYPES,
-  NODE_ATTEMPT_EVENT_TYPES,
   NODE_STATE_EVENT_TYPES,
   foldActiveNodeIds,
   foldQueuedNodes,
@@ -84,6 +84,9 @@ function parseEventData(row: { id: string; workflow_run_id: string; data: unknow
     getLog().warn(
       { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
+    );
+    tellOperator(
+      `Run ${row.workflow_run_id} has events whose data cannot be read; they are shown without it.`
     );
     return {};
   }
@@ -158,6 +161,9 @@ export async function createWorkflowEvent(data: ObservabilityEventInput): Promis
       },
       'db.workflow_event_create_failed'
     );
+    tellOperator(
+      `A '${data.event_type}' event of run ${data.workflow_run_id} was not recorded: ${(error as Error).message}`
+    );
     // Fire-and-forget: never throw
   }
 }
@@ -222,7 +228,7 @@ export async function persistWorkflowEventIfRunning(
     attemptPredicate = ` AND $8 = (
        SELECT e.id FROM remote_agent_workflow_events e
        WHERE e.workflow_run_id = $2 AND e.step_name = $9
-         AND e.event_type IN (${sqlInList(params, NODE_ATTEMPT_EVENT_TYPES)})
+         AND e.event_type IN (${sqlInList(params, NODE_STATE_EVENT_TYPES)})
        ORDER BY COALESCE(e.event_order, 0) DESC, e.created_at DESC, e.id DESC LIMIT 1)`;
   }
   const insert = (query: EventInsertQuery): Promise<QueryResult<unknown>> =>
@@ -503,6 +509,9 @@ export async function listLatestAgentMessages(
         return [runId, await readLatestAgentMessage(runId)];
       } catch (error) {
         getLog().error({ err: error as Error, runId }, 'db.latest_agent_message_read_failed');
+        tellOperator(
+          `The latest message of run ${runId} could not be read: ${(error as Error).message}`
+        );
         return [runId, null];
       }
     })

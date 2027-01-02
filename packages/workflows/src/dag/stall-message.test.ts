@@ -21,22 +21,12 @@ import { executeDagWorkflow } from '../dag-executor';
 
 type Work = 'stalls' | 'progresses' | 'refuses';
 
-/** An agent node or a one-iteration loop node that completes after its iteration. */
-function nodeOf(kind: 'agent' | 'loop') {
-  return kind === 'agent'
-    ? {
-        id: 'ci',
-        kind: 'agent' as const,
-        source: { kind: 'command' as const, name: 'my-cmd' },
-        idle_timeout: 5_000,
-      }
-    : {
-        id: 'ci',
-        kind: 'loop' as const,
-        idle_timeout: 5_000,
-        loop: { prompt: 'Check CI', max_iterations: 1, until_bash: 'true', fresh_context: false },
-      };
-}
+const node = {
+  id: 'ci',
+  kind: 'agent' as const,
+  source: { kind: 'command' as const, name: 'my-cmd' },
+  idle_timeout: 5_000,
+};
 
 describe('messages to a running agent', () => {
   let testDir: string;
@@ -53,9 +43,9 @@ describe('messages to a running agent', () => {
     await removeTempTree(testDir);
   });
 
-  async function runNode(kind: 'agent' | 'loop', provider: 'claude' | 'codex' | 'pi', work: Work) {
+  async function runNode(provider: 'claude' | 'codex' | 'pi', work: Work) {
     const store = createMockStore();
-    const workflowRun = makeWorkflowRun(`stall-message-${kind}-${provider}-${work}`);
+    const workflowRun = makeWorkflowRun(`stall-message-${provider}-${work}`);
     store.getWorkflowRunStatus.mockImplementation(async () => workflowRun.status);
     store.getWorkflowRun.mockImplementation(async () => workflowRun);
     store.setToolCallAttention.mockImplementation(async (_run, _stream, calls) => {
@@ -111,7 +101,7 @@ describe('messages to a running agent', () => {
           workflows: { autoResumeOnQuotaReset: false, toolCallAttentionMs: 20 },
         },
         cwd: testDir,
-        workflow: { name: 'stall-message', nodes: [nodeOf(kind)] },
+        workflow: { name: 'stall-message', nodes: [node] },
         workflowRun,
       })
     );
@@ -125,40 +115,36 @@ describe('messages to a running agent', () => {
     };
   }
 
-  it.each(['agent', 'loop'] as const)(
-    'a stalled %s receives one message in its session and completes without an operator',
-    async kind => {
-      const outcome = await runNode(kind, 'claude', 'stalls');
-      expect(outcome.completed).toBe(true);
-      expect(outcome.aborted).toBe(false);
-      expect(outcome.received).toHaveLength(1);
-      expect(outcome.received[0]).toContain('Bash ("sleep 900")');
-      expect(outcome.messages).toEqual([
-        expect.objectContaining({
-          step_name: 'ci',
-          data: expect.objectContaining({
-            sent: true,
-            sender: 'engine',
-            provider: 'claude',
-            count: 1,
-            limit: 2,
-            text: outcome.received[0],
-            ...(kind === 'loop' ? { iteration: 1 } : {}),
-          }),
+  it('a stalled node receives one message in its session and completes without an operator', async () => {
+    const outcome = await runNode('claude', 'stalls');
+    expect(outcome.completed).toBe(true);
+    expect(outcome.aborted).toBe(false);
+    expect(outcome.received).toHaveLength(1);
+    expect(outcome.received[0]).toContain('Bash ("sleep 900")');
+    expect(outcome.messages).toEqual([
+      expect.objectContaining({
+        step_name: 'ci',
+        data: expect.objectContaining({
+          sent: true,
+          sender: 'engine',
+          provider: 'claude',
+          count: 1,
+          limit: 2,
+          text: outcome.received[0],
         }),
-      ]);
-    }
-  );
+      }),
+    ]);
+  });
 
   it('a session that keeps reporting progress gets no message', async () => {
-    const outcome = await runNode('agent', 'claude', 'progresses');
+    const outcome = await runNode('claude', 'progresses');
     expect(outcome.offered).toBe(true);
     expect(outcome.completed).toBe(true);
     expect(outcome.messages).toEqual([]);
   });
 
   it('a message the provider refuses is recorded as refused, not as delivered', async () => {
-    const outcome = await runNode('agent', 'codex', 'refuses');
+    const outcome = await runNode('codex', 'refuses');
     expect(outcome.completed).toBe(true);
     expect(outcome.messages.map(event => event.data)).toEqual([
       {
@@ -172,18 +158,38 @@ describe('messages to a running agent', () => {
     ]);
   });
 
-  it.each(['agent', 'loop'] as const)(
-    'an operator message to a running %s reaches its session, and one it cannot take any more is recorded',
-    async kind => {
+  it.each([
+    { where: 'outside a loop', stepName: 'ci', nodes: [node] },
+    {
+      where: 'inside a loop',
+      stepName: 'group.ci',
+      nodes: [
+        {
+          id: 'group',
+          kind: 'loop_group' as const,
+          loop_group: {
+            nodes: [node],
+            until_bash: 'true',
+            max_iterations: 1,
+            fresh_context: false,
+          },
+        },
+      ],
+    },
+  ])(
+    'an operator message to an agent $where reaches its session, and one it cannot take any more is recorded',
+    async ({ stepName, nodes }) => {
       const store = createMockStore();
-      const workflowRun = makeWorkflowRun(`operator-message-${kind}`);
+      const workflowRun = makeWorkflowRun(`operator-message-${stepName}`);
       const steer = async (messageId: string): Promise<void> => {
-        const started = persistedEvents(store).find(event => event.event_type === 'node_started');
+        const started = persistedEvents(store).find(
+          event => event.event_type === 'node_started' && event.step_name === stepName
+        );
         const attempt = started?.data?.attempt as { id: string };
         await store.createWorkflowEvent({
           workflow_run_id: workflowRun.id,
           event_type: 'operator_message',
-          step_name: 'ci',
+          step_name: stepName,
           data: {
             state: 'requested',
             messageId,
@@ -229,7 +235,7 @@ describe('messages to a running agent', () => {
           deps: createMockDeps(store),
           workflowProvider: 'claude',
           cwd: testDir,
-          workflow: { name: 'operator-message', nodes: [nodeOf(kind)] },
+          workflow: { name: 'operator-message', nodes },
           workflowRun,
         })
       );
@@ -250,7 +256,7 @@ describe('messages to a running agent', () => {
   );
 
   it('a provider that cannot take a message gets none, and the stall is recorded', async () => {
-    const outcome = await runNode('agent', 'pi', 'stalls');
+    const outcome = await runNode('pi', 'stalls');
     expect(outcome.offered).toBe(false);
     expect(outcome.completed).toBe(true);
     expect(outcome.messages.map(event => event.data)).toEqual([

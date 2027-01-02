@@ -1,6 +1,7 @@
 /**
  * PostgreSQL adapter using pg Pool
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createHash } from 'node:crypto';
 import { DatabaseSchemaNotCurrentError } from './read-only';
 import { Pool } from 'pg';
@@ -477,6 +478,9 @@ export class PostgresAdapter implements IDatabase, DbNotificationListener, LostT
       getLog().warn(
         { err: e instanceof Error ? e : new Error(String(e)) },
         'db.postgres_push_triggers_install_failed'
+      );
+      tellOperator(
+        `PostgreSQL refused to install Archon's notification triggers, so changes are noticed by polling: ${(e as Error).message}`
       );
       return false;
     }

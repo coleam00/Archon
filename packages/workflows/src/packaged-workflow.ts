@@ -5,7 +5,6 @@ import {
   isExecNode,
   isIncludeDirective,
   isLoopGroupNode,
-  isLoopNode,
   isWorkflowNode,
 } from './schemas';
 import { workflowSourceSchema } from './schemas/workflow';
@@ -145,9 +144,6 @@ function rewriteNodeResources(
   }
   if (isExecNode(node) && node.runtime !== 'sh' && isNamedScript(node.script)) {
     node.script = rewrite(node.script);
-  }
-  if (isLoopNode(node) && node.loop.command !== undefined) {
-    node.loop.command = rewrite(node.loop.command);
   }
   if (isLoopGroupNode(node)) {
     for (const child of node.loop_group.nodes) rewriteNodeResources(child, rewrite);

@@ -29,8 +29,8 @@ export const startContinuationSchema = z.object({
  * - `container`: whether a folder project's run works in a container, over the workflow's and
  *   the config's `container.enabled`. A binary that predates it drops it and decides as before;
  * - `files`: the files sent with the message that made the start, by their names in the artifacts
- *   folder of start `startId`. A retry carries the key unchanged, so its `startId` is the refused
- *   start's. A binary that predates it drops it and does not tell the run of them.
+ *   folder of start `startId`: this start, the refused start for a retry, or the old run for a
+ *   restart or a start that supersedes it. A binary that predates it drops it and does not tell the run of them.
  * Never a resolved profile, which belongs to the install at preparation time.
  *
  * A run keeps them beside its stored intent rather than inside it, because the intent is what

@@ -15,6 +15,7 @@ import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import type { HoldDeps } from '@archon/core/operations/hold-operations';
 import { reportedDrain, type QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import type { RefusedStartFields } from '@archon/workflows/refused-start';
+import type { RetryingStart } from '@archon/workflows/schemas/preparation-retry';
 import { cliPullRequestReader } from './command-host';
 
 /**
@@ -32,6 +33,8 @@ export interface InstallHostsDrain {
   startedRuns: StartedRun[];
   /** Each start these drains refused, whether or not that failed its host's drain. */
   refusedStarts: RefusedStartFields[];
+  /** Each start these drains put back to be prepared again later. */
+  retryingStarts: RetryingStart[];
   /** One per host whose drain failed, and one per trigger file that did not read (no host). */
   failures: { hostId?: string; error: unknown }[];
 }
@@ -58,8 +61,9 @@ export function recordedHandOff(
 /**
  * Drain each of `hostIds`, one after another, handing each admitted start to `dispatch`.
  * Admission is the store's, so capacity is checked there and nowhere else. One host's failure
- * does not keep the others from draining; every failure, every refused start and every start
- * `dispatch` took is returned. One whose `dispatch` rejects is its host's failure, not a start.
+ * does not keep the others from draining; every failure, every start refused or put back to be
+ * prepared again and every start `dispatch` took is returned. One whose `dispatch` rejects is its
+ * host's failure, not a start.
  */
 export async function drainHosts(
   host: WorkflowHost,
@@ -68,6 +72,7 @@ export async function drainHosts(
 ): Promise<InstallHostsDrain> {
   const startedRuns: StartedRun[] = [];
   const refusedStarts: RefusedStartFields[] = [];
+  const retryingStarts: RetryingStart[] = [];
   const failures: InstallHostsDrain['failures'] = [];
   for (const hostId of hostIds) {
     try {
@@ -76,12 +81,13 @@ export async function drainHosts(
         hostId,
         startAdmitted: recordedHandOff(dispatch, hostId, startedRuns),
         startRefused: start => void refusedStarts.push(start),
+        startRetrying: start => void retryingStarts.push(start),
       });
     } catch (error) {
       failures.push({ hostId, error });
     }
   }
-  return { hostIds, startedRuns, refusedStarts, failures };
+  return { hostIds, startedRuns, refusedStarts, retryingStarts, failures };
 }
 
 /** Drain every host `installHosts` names; a trigger file that did not read is a failure too. */
@@ -135,7 +141,8 @@ export async function installUpdateHoldDeps(
 
 /**
  * What a drain after a change that opened room left undone, and what the operator runs: each
- * start it refused, in attention's lines, which name what starts it again; then each failure,
+ * start it refused, in attention's lines, which name what starts it again; each it put back to be
+ * prepared again, with when and why; then each failure,
  * with the drain to run again. `done` says what the change did; it stands either way. An error
  * comes last, so nothing is appended to text that may end in its own period. A hold withdrawal
  * or allow, `capacity set` and `archon update` print it.
@@ -143,15 +150,19 @@ export async function installUpdateHoldDeps(
 export function queuedStartDrainLines(
   {
     refusedStarts,
+    retryingStarts,
     failures,
   }: {
     refusedStarts: readonly Pick<QueuedStartDrain['refusedStarts'][number], 'lines'>[];
+    retryingStarts: readonly Pick<QueuedStartDrain['retryingStarts'][number], 'lines'>[];
     failures: readonly QueuedStartDrain['failures'][number][];
   },
   done: string
 ): string[] {
   return [
-    ...refusedStarts.map(({ lines }) => `${done}, but ${lines.join('\n  ')}`),
+    ...[...refusedStarts, ...retryingStarts].map(
+      ({ lines }) => `${done}, but ${lines.join('\n  ')}`
+    ),
     ...failures.map(({ hostId, notRun, error }) => {
       if (notRun)
         return `${done}, but the drain after it could not run, so no waiting start was drained. Once its cause is fixed, run archon trigger drain --host <host> for each host archon trigger whoami lists under triggerHost.\n  The cause: ${error}`;

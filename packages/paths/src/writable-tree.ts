@@ -6,7 +6,7 @@
  *   stripped from its files and directories so a write through a run's link fails instead of
  *   changing a capture other runs share. It cannot be removed on POSIX (unlinking needs write
  *   on the directory) nor on Windows (the read-only attribute blocks deletion), so every path
- *   that removes or edits one calls `restoreWrite` first.
+ *   that removes one, or edits its files, calls `restoreWrite` first.
  * - A run's own files may hold folders the run locked, such as one a permission test left at
  *   mode 0600: `withFoldersOpen` looks inside such a tree, and `removeTree` removes it.
  */

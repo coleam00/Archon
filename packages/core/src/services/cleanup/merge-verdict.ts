@@ -3,6 +3,7 @@
  * the one decision, counting pull requests, for the merged sweep, the sweeps by age and
  * `archon isolation complete`. What Git alone shows is in `git-landing.ts`.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type {
   BranchPullRequests,
   EndedPullRequest,
@@ -300,7 +301,7 @@ async function readBases(
 
 /**
  * Runs a Git step of the judgment, and says what could not be done when it fails. What Git said
- * may hold a remote's address, so only the log has it, redacted.
+ * may hold a remote's address, so it is only logged and told, redacted.
  */
 async function gitCheck<T>(
   { codebase_id: codebaseId, branch_name: branchName }: JudgedEnvironment,
@@ -312,6 +313,7 @@ async function gitCheck<T>(
   } catch (error) {
     const reason = redactCredentialText(error instanceof Error ? error.message : String(error));
     getLog().warn({ codebaseId, branchName, what, reason }, 'cleanup.landing_check_failed');
+    tellOperator(`Git could not ${what} for branch '${branchName}': ${reason}`);
     throw new Error(`could not ${what}`);
   }
 }

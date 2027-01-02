@@ -59,6 +59,7 @@ export const runResumeStateRefusalSchema = z.discriminatedUnion('code', [
   z.object(refused('checkout_unlinked', false)),
   z.object(refused('checkout_unverified', false)),
   z.object(refused('ai_not_ready', false)),
+  z.object(refused('workflow_not_loadable', true)),
   z.object({ ...refused('source_unavailable', true), restartCommand: z.string().optional() }),
   z.object({ ...refused('other_home', true), host: z.string().optional() }),
   z.object(refused('source_home_unknown', true)),
@@ -150,6 +151,11 @@ export const runResumeStateRefusals = {
     meaning:
       "The run's AI configuration cannot be used, or a login it needs is missing. The run is unchanged. message gives the cause; resume again once it is repaired.",
   },
+  workflow_not_loadable: {
+    kind: 'conflict',
+    meaning:
+      'The run started from a workflow file this version of Archon no longer loads, as after an upgrade that removed a form it uses. The run is unchanged. message gives the load error; abandon the run, change the workflow and start it again.',
+  },
   source_unavailable: {
     kind: 'conflict',
     meaning:
@@ -208,6 +214,7 @@ export function resumeStateRefusal(refusal: ResumeRefusal): RunResumeStateRefusa
       };
     case 'awaiting_answer':
     case 'run_files_retired':
+    case 'workflow_not_loadable':
     case 'source_home_unknown':
       return { code: refusal.kind, message, final: true };
     case 'live_owner':
@@ -277,23 +284,19 @@ export const notContinuableOnServer = (runId: string, reason: string): RunResume
 /**
  * The CLI's refusal of `run`, which it cannot continue. No other surface is left to send the
  * operator to, so it names the repair and the fresh start (`parent` as `startAgainAdvice` takes
- * it). A run's stored source is shared by every run of the same definitions, so a restart can open
- * the same unusable files.
+ * it).
  */
 export const notContinuableOnCli = (
   run: Parameters<typeof startAgainAdvice>[0],
   parent: RunRecord | undefined,
-  { reason, sourceError }: Omit<Extract<ContinuationAdmission, { kind: 'unavailable' }>, 'kind'>
+  { reason }: Pick<Extract<ContinuationAdmission, { kind: 'unavailable' }>, 'reason'>
 ): RunResumeStateRefusal => {
-  const { text, restartCommand } = startAgainAdvice(run, parent, 'If it cannot be fixed');
+  const { text } = startAgainAdvice(run, parent, 'If it cannot be fixed');
   return notContinuableHere(
     reason,
     cause =>
       `Run ${run.id} cannot resume: ${cause}. It stays ${run.status}. ` +
-      `Once that is fixed, resume it again. ${text}.` +
-      (sourceError === undefined || restartCommand === undefined
-        ? ''
-        : " A restart can be refused for the same cause while the project's definitions are unchanged.")
+      `Once that is fixed, resume it again. ${text}.`
   );
 };
 

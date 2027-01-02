@@ -181,8 +181,13 @@ describe('the text of a failure', () => {
       nodes: [
         {
           id: 'work',
-          kind: 'loop',
-          loop: { fresh_context: false, prompt: 'Work.', until_bash: 'false', max_iterations: 1 },
+          kind: 'loop_group',
+          loop_group: {
+            fresh_context: false,
+            until_bash: 'false',
+            max_iterations: 1,
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
+          },
         },
       ],
     });

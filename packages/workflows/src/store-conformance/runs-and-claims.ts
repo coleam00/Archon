@@ -448,14 +448,8 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
         );
       await node('node_started');
       const first = await newestId();
-      // Another step's rows, and a loop iteration's retry, leave the attempt live.
+      // Another step's rows leave the attempt live.
       await node('node_started', 'other');
-      await store.persistWorkflowEvent({
-        workflow_run_id: run.id,
-        event_type: 'node_retry_scheduled',
-        step_name: 'build',
-        data: {},
-      });
       expect(await write(first)).toEqual({ persisted: true });
       await node('node_failed');
       expect(await write(first)).toEqual({ persisted: false });

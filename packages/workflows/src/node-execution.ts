@@ -40,8 +40,6 @@ export function describeExecutionNode(node: DagNode): NodeDescriptor {
       };
     case 'exec':
       return { ...base, kind, runtime: node.runtime };
-    case 'loop':
-      return { ...base, kind, ...(node.loop.command ? { command: node.loop.command } : {}) };
     case 'workflow':
       return { ...base, kind, ...(node.fan_out !== undefined ? { fanOut: true } : {}) };
     default:

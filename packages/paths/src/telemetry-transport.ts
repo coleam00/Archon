@@ -4,6 +4,7 @@
  * keeps the process alive. Errors log at debug, with the first network failure on a custom
  * POSTHOG_HOST also logged at warn.
  */
+import { tellOperator } from './operator-warning';
 import { BUNDLED_VERSION } from './bundled-build';
 import { createLogger } from './logger';
 import { getApiKey, getHost, getTelemetryId, isTelemetryDisabled } from './telemetry-consent';
@@ -69,6 +70,9 @@ function logFetchFailure(ctx: { status?: number; err?: Error }, event: string): 
     getLog().warn(
       { ...ctx, host: getHost() },
       `${event} (first failure shown; subsequent suppressed to debug)`
+    );
+    tellOperator(
+      `Telemetry could not be sent to ${getHost()}: ${ctx.err?.message ?? `it answered ${String(ctx.status)}`}`
     );
     return;
   }

@@ -41,7 +41,6 @@ import {
   type RunLayersContext,
   type SessionResumeIntent,
   forkableHandle,
-  operatorMessageStep,
   sessionCheckpoint,
 } from '../../run-context';
 import { namedStart, type ResumeFork } from '../../resume-lineage';
@@ -132,7 +131,15 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork, record: session.record },
           checkout
         );
-      }).finally(() => endOperatorMessages(operatorMessageStep(ctx, node, provider))),
+      }).finally(() =>
+        endOperatorMessages({
+          store: ctx.deps.store,
+          logDir: ctx.logDir,
+          runId: ctx.workflowRun.id,
+          stepName: ctx.stepNamePrefix + node.id,
+          provider,
+        })
+      ),
     runRetryBoundary({
       node,
       platform: ctx.platform,

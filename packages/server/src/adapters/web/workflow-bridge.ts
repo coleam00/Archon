@@ -311,12 +311,15 @@ export function mapWorkflowEventRow(row: WorkflowEventRow): string | null {
   const timestamp = Date.now();
   const workflowStatus = ROW_WORKFLOW_STATUS[row.event_type];
   if (workflowStatus) return mapWorkflowStatusRow(row, workflowStatus, timestamp);
-  if (isLoopIterationEventType(row.event_type))
+  if (isLoopIterationEventType(row.event_type)) {
+    const { duration_ms: duration, ...iteration } = loopIterationEventDataSchema.parse(row.data);
     return loopIterationFrame(row.event_type, {
-      ...loopIterationEventDataSchema.parse(row.data),
+      ...iteration,
+      duration,
       runId: row.workflow_run_id,
       nodeId: row.step_name ?? '',
     });
+  }
   const nodeStatus = rowNodeStatus(row.event_type);
   if (nodeStatus) return mapNodeRow(row, nodeStatus, timestamp);
   return null;

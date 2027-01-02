@@ -69,6 +69,7 @@ By default a run gets its own git worktree on a new branch, so it does not touch
 
 - `--branch` never resets a branch that exists. It is refused when another path has the branch checked out.
 - `--base` must exist on the remote.
+- `--from` must name a commit or branch that the project's checkout has. Otherwise the start is refused.
 - `--no-worktree` uses the checkout the project is registered with, not your folder. It takes no `--branch`, `--base` or `--from`.
 - `--adopt` also keeps the models of the earlier run. `--supersedes` for the same workflow takes over its inputs, and any `--input` you pass replaces that one. Inputs filled from the item (`result_of`, `history_of`) are read again.
 

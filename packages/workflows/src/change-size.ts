@@ -7,16 +7,23 @@
  * commit with the landing branch to the end commit, what a pull request to that branch shows.
  * A merge of the landing branch into the change adds nothing to it, and a run on a checkout
  * another run left needs no base of its own: the merge base is a property of the commit.
+ *
+ * A run that declares `mutates_checkout: false` and works in its project's own folder has no
+ * change to measure: the commits there are not the item's, and a size would replace the
+ * build's where the item's newest one is shown.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { landingBranchRef } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { ExecutionContext } from '@archon/provider-contract';
+import { sameCheckout } from './checkout-keys';
 import { runGit, sampleCheckout } from './checkout-observation';
 import type { WorkflowConfig } from './deps';
 import { resolveRunRemote } from './run-remote';
 import { resultCommitFromSample } from './run-result';
 import { type ChangeSize, recordedChangeSize } from './schemas/change-size';
 import type { WorkflowRun } from './schemas/workflow-run';
+import type { IWorkflowStore } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -24,7 +31,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-type SizedRun = Pick<WorkflowRun, 'id' | 'item_id'>;
+type SizedRun = Pick<WorkflowRun, 'id' | 'item_id' | 'codebase_id'>;
 
 /** Where a run's change is measured: its checkout and the landing branch it resolved. */
 export interface ChangeLanding {
@@ -32,6 +39,13 @@ export interface ChangeLanding {
   /** `$BASE_BRANCH` as the run resolved it; empty when it resolved none. */
   baseBranch: string;
   config: Pick<WorkflowConfig, 'remote'>;
+}
+
+/** What tells whether the commits at a run's checkout are its item's change. */
+export interface RunCheckout extends ChangeLanding {
+  /** False when the run's workflow declares `mutates_checkout: false`. */
+  mutatesCheckout: boolean;
+  deps: { store: Pick<IWorkflowStore, 'getCodebase'> };
 }
 
 /** Why a change was not measured; the measure records it and stores no size. */
@@ -94,17 +108,18 @@ export async function measureChange(
 /**
  * The size an item run records when it ends: `measureChange` at the clean commit it ended on.
  * Only a run of an item is measured: nothing else reads the size. Null, never zeros, when the
- * run has no item, its checkout ended on no clean commit, or the change is unmeasured, whose
- * reason is logged. Never throws.
+ * run has no item, its checkout ended on no clean commit, it has no change of its own
+ * (`hasNoChangeOfItsOwn`), or the change is unmeasured, whose reason is logged. Never throws.
  */
 export async function measureChangeSize(
   run: SizedRun,
-  landing: ChangeLanding,
+  checkout: RunCheckout,
   endCommit: string | null
 ): Promise<ChangeSize | null> {
   if (run.item_id === null || endCommit === null) return null;
   try {
-    const measure = await measureChange(landing, endCommit);
+    if (await hasNoChangeOfItsOwn(run, checkout)) return null;
+    const measure = await measureChange(checkout, endCommit);
     if (measure.kind === 'measured') return measure.size;
     getLog().info(
       { workflowRunId: run.id, reason: measure.reason, code: measure.code },
@@ -113,8 +128,21 @@ export async function measureChangeSize(
     return null;
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_failed');
+    tellOperator(
+      `The size of run ${run.id}'s change could not be measured: ${(error as Error).message}`
+    );
     return null;
   }
+}
+
+/** Whether a run that declares `mutates_checkout: false` works in its project's own folder. */
+async function hasNoChangeOfItsOwn(
+  run: SizedRun,
+  { mutatesCheckout, cwd, deps }: RunCheckout
+): Promise<boolean> {
+  if (mutatesCheckout || run.codebase_id === null) return false;
+  const project = await deps.store.getCodebase(run.codebase_id);
+  return project !== null && sameCheckout(cwd, project.default_cwd);
 }
 
 /**
@@ -123,12 +151,12 @@ export async function measureChangeSize(
  */
 export async function measureFailedChangeSize(
   run: SizedRun,
-  landing: ChangeLanding,
+  checkout: RunCheckout,
   execContext: ExecutionContext
 ): Promise<ChangeSize | null> {
   if (run.item_id === null) return null;
-  const ended = resultCommitFromSample(await sampleCheckout(landing.cwd, execContext));
-  return measureChangeSize(run, landing, ended.held ? ended.commit : null);
+  const ended = resultCommitFromSample(await sampleCheckout(checkout.cwd, execContext));
+  return measureChangeSize(run, checkout, ended.held ? ended.commit : null);
 }
 
 /** The size a run's row recorded when it ended, for a reader: an unreadable one reads as none. */
@@ -137,6 +165,7 @@ export function readChangeSize(run: WorkflowRun): ChangeSize | null {
     return recordedChangeSize(run);
   } catch (error) {
     getLog().warn({ err: error, workflowRunId: run.id }, 'workflow.change_size_unreadable');
+    tellOperator(`The size of run ${run.id}'s change cannot be read: ${(error as Error).message}`);
     return null;
   }
 }

@@ -14,6 +14,7 @@ import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { listedStartsSchema, readListedStarts } from '@archon/core/workflows/listed-starts';
 import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
 import {
   failureClosed,
@@ -419,7 +420,7 @@ export function registerWorkflowRunReadRoutes(
       const owner = await observeRunOwner(store, run);
       return c.json({
         run: {
-          ...toApiWorkflowRun(run),
+          ...toApiWorkflowRun(await withLoadRefusal(run)),
           ...(await failedRunFields(store, run, events)),
           platform_type: platformType,
           worker_platform_id: workerPlatformId,

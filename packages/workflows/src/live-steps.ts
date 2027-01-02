@@ -1,9 +1,9 @@
 /**
  * The steps of a run whose attempt is live now, read from the run's events: a step is live
- * while the newest row that begins, ends or resets an attempt of it is its `node_started`.
+ * while the newest node-state row of it is its `node_started`.
  */
 import { readNodeRow } from './node-record-reader';
-import { NODE_ATTEMPT_EVENT_TYPES, type IWorkflowStore } from './store';
+import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
 
 export interface LiveStep {
   /** The step's path, such as `outer.inner`. */
@@ -23,7 +23,7 @@ export async function readLiveSteps(
   store: Pick<IWorkflowStore, 'listEventsForRuns'>,
   runId: string
 ): Promise<LiveStep[]> {
-  const rows = (await store.listEventsForRuns([runId], NODE_ATTEMPT_EVENT_TYPES)).get(runId) ?? [];
+  const rows = (await store.listEventsForRuns([runId], NODE_STATE_EVENT_TYPES)).get(runId) ?? [];
   const started = new Map<string, (typeof rows)[number]>();
   for (const row of rows) {
     if (row.step_name === null) continue;

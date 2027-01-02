@@ -12,6 +12,9 @@ settings:
   # Starts what a pull request skips, on the change's own branch, before the change lands. The
   # host policy says which changes need it.
   full_run_command: gh workflow run before-merge.yml --ref "$FULL_RUN_BRANCH"
+  # How many changes one full run tests together. Runs go one at a time and take about 20 minutes,
+  # so a small number makes finished changes queue; a large one makes more of them wait for a red run.
+  full_run_size: "8"
   # Which items may start without an ask (admit): a shadow here, it records its judgment
   # and nothing acts on it.
   admit_policy: .archon/factory/policy/admit.md
@@ -22,6 +25,9 @@ settings:
   # and acts on it: a change every line of the policy holds for lands with no ask, any other asks.
   land_policy: .archon/factory/policy/land.md
   land_gate: policy
+  # An agent decides the order finished changes land in, each time a full test run starts. It
+  # sets holds and priority, signed `merge queue`; what may land stays with the land policy.
+  merge_queue: act
   # Archon is where the factory's shadow judgments are measured before they are wired, so
   # they run here; the pack's default for other projects is off.
   shadows: "on"

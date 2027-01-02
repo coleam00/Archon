@@ -41,7 +41,7 @@ import {
   type DeletedWorkflowRun,
   type RunFilesKeptReason,
   type RunFilesRetention,
-  NODE_ATTEMPT_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
   waitCompletionEvents,
   FAN_OUT_CANCEL_REASONS,
   isRecoverableFanOutCancel,
@@ -556,7 +556,7 @@ export function createTransactionView(
             event =>
               event.workflow_run_id === input.workflow_run_id &&
               event.step_name === input.step_name &&
-              NODE_ATTEMPT_EVENT_TYPES.some(type => type === event.event_type)
+              NODE_STATE_EVENT_TYPES.some(type => type === event.event_type)
           )
           .at(-1);
         if (newest?.id !== options.liveAttemptEventId) return { persisted: false };
@@ -733,7 +733,7 @@ export function createTransactionView(
       run.metadata.wait = workflowWaitContextSchema.parse(wait);
       run.metadata[PAUSE_CAUSE_METADATA_KEY] = pauseCauseOfWait(wait);
       if (pause.kind === 'started') {
-        record(waitStartedEvent(id, wait, pause.stepName));
+        record(waitStartedEvent(id, wait, pause));
         if (pause.nodeEvent) record(pause.nodeEvent);
       } else record(waitContinuedEvent(id, wait));
     },

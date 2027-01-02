@@ -141,6 +141,8 @@ const graph: PackGraph = {
   fanOutBlocks: [],
   discoveryErrors: [],
   unreadTriggerFiles: [],
+  rules: [],
+  timerRulesRead: false,
 };
 
 const ask: ItemAsk = {

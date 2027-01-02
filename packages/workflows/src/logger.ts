@@ -127,9 +127,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
  * spend is on the rows it names.
  *
  * Do not read an absent `cost_usd` on a run's transcript as "the whole run was free"; read
- * it per row. A `loop:` node's cumulative totals reach its persisted event on either
- * outcome, and a success exit writes the terminal transcript row for the loop's own id just
- * as a failure does; its per-iteration rows carry duration and no usage.
+ * it per row.
  *
  * Each axis is omitted when nothing was reported for it, so on a row that reports its own
  * spend an absent `cost_usd` means the provider reported no cost (Codex reports none at all

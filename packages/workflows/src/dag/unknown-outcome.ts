@@ -32,6 +32,7 @@ export async function failRunOnUnknownOutcome(
     | 'logDir'
     | 'cwd'
     | 'baseBranch'
+    | 'mutatesCheckout'
     | 'config'
     | 'execContext'
     | 'totalCostUsd'

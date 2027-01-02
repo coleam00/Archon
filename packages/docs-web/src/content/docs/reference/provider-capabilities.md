@@ -43,7 +43,7 @@ Archon checks the provider that the node resolves to, also through a tier or an 
 | Token reporting | ✅ | ✅ | ✅ |
 | Stop reason reporting | ✅ | ❌ | ✅ |
 | Turn count reporting | ✅ | ❌ | ❌ |
-| Resolved model reporting | ✅ | ❌ | ✅ |
+| Resolved model reporting | ✅ | ✅ | ✅ |
 | Effort control (`effort`) | ✅ | ✅ | ✅ |
 | Fallback model (`fallbackModel`) | ✅ | ❌ | ❌ |
 | Sandbox (`sandbox`) | ✅ | ❌ | ❌ |

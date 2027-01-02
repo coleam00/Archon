@@ -368,8 +368,13 @@ describe('executeDagWorkflow -- terminal reasons and failure kinds', () => {
     const { failureKinds } = await runDag([
       {
         id: 'my-loop',
-        kind: 'loop',
-        loop: { fresh_context: false, prompt: 'Do task.', until_bash: 'false', max_iterations: 2 },
+        kind: 'loop_group',
+        loop_group: {
+          fresh_context: false,
+          until_bash: 'false',
+          max_iterations: 2,
+          nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Do task.' } }],
+        },
       },
     ]);
     expect(failureKinds).toEqual({ 'my-loop': 'max_iterations' });
@@ -509,7 +514,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('propagates a loop_group body halt write failure after paid work', async () => {
+  it('propagates a loop body halt write failure after paid work', async () => {
     const store = createMockStore();
     const cause = new Error('cancel record failed');
     store.cancelWorkflowRun = mock(async () => {
@@ -601,7 +606,7 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
     expect(emitted).not.toContain('node_completed');
   });
 
-  it.each(['agent', 'script', 'loop'] as const)(
+  it.each(['agent', 'script'] as const)(
     'does not retry successful %s work when its completion write rejects',
     async kind => {
       const store = createMockStore();
@@ -631,26 +636,14 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       const node: DagNode =
         kind === 'agent'
           ? { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'finish once' }, retry }
-          : kind === 'loop'
-            ? {
-                id: 'work',
-                kind: 'loop',
-                loop: {
-                  prompt: 'finish once',
-                  until_bash: 'true',
-                  max_iterations: 3,
-                  fresh_context: false,
-                },
-                retry: { max_attempts: 2, delay_ms: 1 },
-              }
-            : {
-                id: 'work',
-                kind: 'exec',
-                runtime: 'bun',
-                script:
-                  'import { appendFileSync } from "node:fs"; appendFileSync("workload-count", "x"); console.log("done");',
-                retry,
-              };
+          : {
+              id: 'work',
+              kind: 'exec',
+              runtime: 'bun',
+              script:
+                'import { appendFileSync } from "node:fs"; appendFileSync("workload-count", "x"); console.log("done");',
+              retry,
+            };
       const emitted: string[] = [];
       await expect(run(store, createMockPlatform(), [node], emitted)).rejects.toMatchObject({
         name: 'NodeEventWriteError',

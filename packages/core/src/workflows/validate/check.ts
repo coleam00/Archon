@@ -5,7 +5,7 @@
  * changes no file of the project. It may start the install's forge plugins to ask what they
  * serve, and fetch the base branch a pack's settings would be read from.
  */
-import { access, readFile, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import {
@@ -60,6 +60,7 @@ import {
   bindingInputIssues,
   loosePackFileResults,
   loosePacks,
+  nearestManifestDir,
   packBindingResults,
   type LoosePack,
 } from './pack-bindings';
@@ -69,7 +70,10 @@ import { packSettingsIssues, packSettingsResults, type RunSettingsDeps } from '.
 export interface CheckTarget {
   /** The project's checkout, read as it is. */
   cwd: string;
-  /** The directory whose `archon-plugin.json` is checked: `cwd`, or a plugin's folder in it. */
+  /**
+   * Where the search for the `archon-plugin.json` to check starts, upwards to `cwd`
+   * (`nearestManifestDir`): `cwd`, or a folder in it. An explicit source is searched instead.
+   */
   pluginRoot: string;
   /**
    * An explicit source, read live, as a fresh `workflow try --source` discovers it: workflows,
@@ -136,6 +140,7 @@ export async function checkWorkflows(
   if ((request.name || source !== undefined) && reportsNothing(selected))
     return nothingToReport(request.name, discovery, loose);
   const { workflowEntries, unreported } = discovery;
+  const manifestDir = await nearestManifestDir(source ?? pluginRoot, source ?? cwd);
   let results = await collectWorkflowResults(cwd, selected, deps.discoverForgePlugins);
   // A pack's bindings and layout, the manifest, the pack document and the settings a run would
   // use are not workflows, so the name filter does not apply to them.
@@ -149,19 +154,16 @@ export async function checkWorkflows(
       unreported.workflows,
       carried
     )),
-    ...(await packBindingResults(
-      source ?? cwd,
-      source === undefined ? pluginRoot : undefined,
-      workflowEntries
-    )),
+    ...(await packBindingResults(source ?? cwd, manifestDir, workflowEntries, selected.loadErrors)),
     ...loosePackFileResults(loose),
-    ...(await manifestResults(source ?? pluginRoot)),
-    ...(await packDocumentResults(source ?? pluginRoot, workflowEntries))
+    ...(manifestDir === undefined
+      ? []
+      : [
+          ...(await manifestResults(manifestDir)),
+          ...(await packDocumentResults(manifestDir, workflowEntries)),
+        ])
   );
-  results = withDisplayIssues(
-    results,
-    await packDisplayIssues(source ?? pluginRoot, workflowEntries)
-  );
+  results = withDisplayIssues(results, await packDisplayIssues(manifestDir, workflowEntries));
 
   results.sort((a, b) => {
     const aErrors = a.issues.filter(i => i.level === 'error').length;
@@ -488,20 +490,16 @@ async function packDocumentResults(
  * no flow, has nothing to check.
  */
 async function packDisplayIssues(
-  packDir: string,
+  packDir: string | undefined,
   entries: readonly WorkflowWithSource[]
 ): Promise<Map<string, ValidationIssue[]>> {
   const byStage = displayDeclarationIssues(entries);
-  try {
-    await access(join(packDir, PLUGIN_MANIFEST_FILE));
-  } catch {
-    return byStage;
-  }
+  if (packDir === undefined) return byStage;
   let graph: ReturnType<typeof buildPackGraph> | undefined;
   try {
     ({ graph } = await packStages(packDir, entries));
   } catch {
-    // A manifest that does not read is reported by `manifestResults`.
+    // A manifest that does not read is reported by discovery or `packBindingResults`.
     return byStage;
   }
   if (graph === undefined) return byStage;
@@ -516,19 +514,18 @@ async function packDisplayIssues(
 }
 
 /**
- * The plugin root's own manifest. Keys this Archon ignores are warnings: readers strip
+ * The manifest in `manifestDir` itself. Keys this Archon ignores are warnings: readers strip
  * them so a newer Archon can add a field, and the author still sees a typo. A declared
- * skill folder without a `SKILL.md` is an error, because install refuses it. Schema
- * failures are discovery load errors and are not repeated here. A binding to a workflow
- * the manifest does not list is `packBindingResults`'.
+ * skill folder without a `SKILL.md` is an error, because install refuses it. A manifest that
+ * does not read or is invalid is reported by discovery or `packBindingResults`, not here. A
+ * binding to a workflow the manifest does not list is `packBindingResults`' too.
  */
-async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]> {
+async function manifestResults(manifestDir: string): Promise<WorkflowValidationResult[]> {
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(join(cwd, PLUGIN_MANIFEST_FILE), 'utf-8'));
+    raw = JSON.parse(await readFile(join(manifestDir, PLUGIN_MANIFEST_FILE), 'utf-8'));
   } catch {
-    // No manifest is the common case. An unreadable or invalid pack manifest is already a
-    // load error from discovery, and another kind's manifest is not this command's subject.
+    // Reported by discovery or `packBindingResults`.
     return [];
   }
   const issues = unknownManifestKeys(raw).map(
@@ -542,7 +539,7 @@ async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]>
   const pack = workflowPackManifestSchema.safeParse(raw);
   const skill = pack.success ? pack.data.skill : undefined;
   if (skill) {
-    const skillFile = join(cwd, skill.path, 'SKILL.md');
+    const skillFile = join(manifestDir, skill.path, 'SKILL.md');
     const present = await stat(skillFile).then(
       info => info.isFile(),
       () => false

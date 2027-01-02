@@ -13,8 +13,11 @@ import type {
   ConfiguredBinding,
   DescribedBinding,
   SourceBindingDescription,
+  WebhookSourcePlugin,
 } from '@archon/workflows/webhook-source-plugin';
+import { shellWord } from '@archon/paths/shell-word';
 import type { z } from 'zod';
+import { githubRemoteAliases } from './api';
 import {
   type GitHubSourceBinding,
   githubSourceBinding,
@@ -174,7 +177,9 @@ function describeBinding(
     reads: describedReads(binding, read),
     delivered,
     ...(read.kind === 'none' && {
-      unserved: delivered ? `${read.reason}; it starts from its signed delivery` : read.reason,
+      unserved: delivered
+        ? `${read.reason}; it starts from its signed delivery to archon serve`
+        : read.reason,
     }),
     ...(wake && {
       wake: {
@@ -211,4 +216,19 @@ export function loadBindings(
         : { bindingId, refused: result.refused }
     ),
   };
+}
+
+/** Whether the source's deliveries ring for the reads of its bindings, or why they cannot. */
+export function sourceBells(
+  sourceInstanceId: string,
+  { webhookSecretEnv }: Pick<GitHubSourceConfig, 'webhookSecretEnv'>,
+  descriptions: readonly SourceBindingDescription[]
+): Pick<WebhookSourcePlugin, 'bells' | 'noBells'> {
+  if (webhookSecretEnv === undefined)
+    return {
+      noBells: `its source names no webhook secret. Put one in ~/.archon/.env, name its variable as webhookSecretEnv in the source's config, and run: archon event source set ${shellWord(sourceInstanceId)} --config <file>`,
+    };
+  return descriptions.some(entry => 'reads' in entry && entry.reads.length > 0)
+    ? { bells: { remoteAliases: Object.fromEntries(githubRemoteAliases) } }
+    : {};
 }

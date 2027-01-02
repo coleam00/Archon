@@ -19,20 +19,10 @@ import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
 
 export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
-/**
- * The node-state rows that begin or end an attempt of a step, or reset it. The step's newest
- * one says whether an attempt is live: it is while that row is its `node_started`. A scheduled
- * retry is not one: a loop iteration's retry goes on inside the same attempt, and a node's
- * follows the row that ended the attempt.
- */
-export const NODE_ATTEMPT_EVENT_TYPES = [
-  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
-  ...Object.values(NODE_REPLAY_EVENT_TYPES),
-] as const;
-
 /** Node state writes must remain durable, including resume-cache invalidations. */
 export const NODE_STATE_EVENT_TYPES = [
-  ...NODE_ATTEMPT_EVENT_TYPES,
+  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
+  ...Object.values(NODE_REPLAY_EVENT_TYPES),
   // Follows the failed attempt's own `node_failed`. `data` carries `nodeId`, `retry_class`,
   // `retry_attempt`, `max_retries`, `delay_ms`, for a loop iteration `iteration`, and for an
   // agent attempt `checkout_recovery`.

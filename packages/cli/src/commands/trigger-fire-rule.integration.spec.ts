@@ -29,8 +29,8 @@ type FireOptions = Parameters<typeof triggerCommand>[3];
 const { fireFixture } = triggerStoreFixtures(trackTempRoots());
 
 /** `fireFixture` with a second project, a writer of rule files and a scratch scheduler. */
-async function ruleFixture() {
-  const fixture = await fireFixture();
+async function ruleFixture(fileStore = false) {
+  const fixture = await fireFixture(fileStore);
   const { host, userId } = fixture;
   const root = dirname(fixture.project);
   const other = join(root, 'other');
@@ -265,14 +265,14 @@ test('a rule fired by name is held to what a fire of its file is', async () => {
 });
 
 test('--config beside --rule is a run config layer, and flags that contradict are refused', async () => {
-  const f = await ruleFixture();
+  // The file host, which can store a config layer with a run; the scratch one cannot.
+  const f = await ruleFixture(true);
   try {
     const file = await f.rule('here', ['kit', 'sweep'], f.project);
     const named = { rule: 'kit/sweep', project: 'portable' };
     const layer = join(f.outside, 'layer.yaml');
     await writeFile(layer, 'env:\n  A: b\n');
-    // The fixture's file store records the start and refuses to prepare one with a config layer.
-    await refusal(f.fire({ ...named, config: layer }), 'refused');
+    await f.fire({ ...named, config: layer });
     const [receipt] = await f.host.deps.store.listStartReceipts(1);
     const stored = await f.host.deps.store.getStartReceipt(receipt?.id ?? '');
     expect(stored?.bindings[0]?.intent?.startOverrides).toEqual({ config: { path: layer } });

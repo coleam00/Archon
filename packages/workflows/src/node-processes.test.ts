@@ -397,7 +397,7 @@ test.each([
     members: async () => {
       const pids = reads.shift();
       if (pids === undefined) throw new Error('unreadable');
-      return [...pids];
+      return pids.map(pid => ({ pid }));
     },
     release: () => undefined,
   };

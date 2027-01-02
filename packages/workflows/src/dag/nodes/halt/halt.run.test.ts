@@ -132,7 +132,7 @@ test('a cancel node inside a loop_group is named with the group prefix', async (
   const { result } = await runEnds(
     [
       '  - id: rounds',
-      '    loop_group:',
+      '    loop:',
       '      until_bash: "true"',
       '      max_iterations: 1',
       '      nodes:',

@@ -41,7 +41,7 @@ import type { StreamStall } from './tool-call-attention';
 export interface AgentMessengerOptions extends OperatorMessageStep {
   /** The node attempt the messages are for, as its `node_started` row names it. */
   attemptId: string;
-  /** The loop iteration, for a loop node. */
+  /** The round, inside a loop. */
   iteration?: number;
   capabilities: Pick<ProviderCapabilities, 'turnMessages'>;
   /** The run's `workflows` policy: `stallMessageLimit` and `toolCallAttentionMs`. */
