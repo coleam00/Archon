@@ -20,6 +20,10 @@ import {
   refusedBindingRetryable,
   retryOrRouteLine,
 } from '@archon/workflows/schemas/binding-refusal';
+import {
+  type PreparationRetry,
+  preparationRetryText,
+} from '@archon/workflows/schemas/preparation-retry';
 import { describeHolds, type Hold } from '@archon/workflows/schemas/hold';
 import {
   cancelledByNodeLabel,
@@ -37,6 +41,7 @@ import {
   type StartName,
 } from '@archon/workflows/start-commands';
 import { drainCommand } from '@archon/workflows/trigger-commands';
+import type { PreparationWait } from '../utils/preparation-retries';
 import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 
@@ -61,15 +66,6 @@ export function receiptHolds(
   }
   return [...holds.values()];
 }
-
-/**
- * How long `fire` waits for another process preparing its binding. Bounded because a
- * stopped owner looks the same as a slow one; past it the fire changes nothing and names
- * the owner.
- */
-export const PREPARATION_WAIT: PreparationWait = { intervalMs: 250, timeoutMs: 60_000 };
-
-export type PreparationWait = { intervalMs: number; timeoutMs: number };
 
 /**
  * Another process's drain can claim the binding this fire just accepted, so the fire's own
@@ -192,13 +188,13 @@ async function answerOf(
       return {
         failure: [
           `${name} is recorded, but it did not begin. Do not start it again.`,
-          `try it now: ${drainCommand(binding?.hostId ?? '<host>')}`,
+          drainLine(state.retry, drainCommand(binding?.hostId ?? '<host>')),
           cause(state.problem),
         ],
       };
     case 'queued':
       return {
-        note: `Start ${state.requestId} is queued; when it starts, ${CHECKOUT_NOTE}. Watch it with \`${inspectStartCommand({ startId: state.requestId })}\`.`,
+        note: `Start ${state.requestId} is queued. Watch it with \`${inspectStartCommand({ startId: state.requestId })}\`.`,
       };
     case 'admitted':
       if (run === null)
@@ -249,6 +245,12 @@ async function answerOf(
   }
 }
 
+/** What begins a start that was not prepared, and from when on. */
+const drainLine = (retry: PreparationRetry | null, command: string): string =>
+  retry === null
+    ? `try it now: ${command}`
+    : `it is ${preparationRetryText(retry)}; to try it yourself, from then on: ${command}`;
+
 const cause = (why: string | null): string => `The cause: ${why ?? 'no reason was recorded'}`;
 
 /** How the work of dead run `run` goes on, and why it failed, as `workflow get` says both. */
@@ -277,18 +279,9 @@ const repeatLines = (deliveryId: string | null): string[] =>
         `a repeat of delivery id '${deliveryId}' answers for this same start and starts nothing; to start a corrected trigger file, fire it with a new delivery id`,
       ];
 
-/**
- * Admission checks what it can before a slot is taken, but the checkout is prepared
- * when the run starts, in its own process. Say so, so an admitted receipt is not read
- * as a run that is ready and cannot fail before its first node.
- */
-const CHECKOUT_NOTE =
-  'its checkout is prepared when it starts, and that can still fail before its first node, for example on a base branch the remote does not have';
-
 /** Where the run of a start that is under way or did its work stands. */
 function runNote(run: WorkflowRun): string {
   const inspect = `Inspect it with \`archon workflow get ${run.id}\`.`;
-  if (run.status === 'pending') return `Run ${run.id} is admitted; ${CHECKOUT_NOTE}. ${inspect}`;
   const byNode = run.status === 'cancelled' ? readCancelledByNode(run.metadata) : undefined;
   if (byNode) return `Run ${run.id}: ${cancelledByNodeLabel(byNode)}`;
   const resume = pendingScheduledResume(run);

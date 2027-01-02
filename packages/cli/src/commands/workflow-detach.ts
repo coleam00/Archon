@@ -1,8 +1,10 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getArchonHome } from '@archon/paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { dirname, join } from 'node:path';
 import { mkdirSync, openSync, closeSync, readFileSync, writeSync } from 'node:fs';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { backgroundLogEnv } from '../utils/background-log';
 import { detachedChildEnv } from '../utils/detached-run-control';
 import { RUN_JOB_ESCAPE_BUN_CONFIG_ARG } from '../utils/run-job-escape';
 import { keepDesktopForDetachedChild } from '../utils/windows-desktop-handoff';
@@ -99,6 +101,9 @@ function openDetachedRunLog(conversationId: string) {
   } catch (error) {
     closeDetachedRunLog(logFd);
     getLog().warn({ err: error as Error }, 'cli.detached_run_log_open_failed');
+    tellOperator(
+      `The run's process has no log, because its file could not be opened: ${(error as Error).message}`
+    );
     logPath = null;
     logFd = undefined;
   }
@@ -181,6 +186,7 @@ async function spawnDetachedOwner<T>(
       cwd,
       env: {
         ...detachedChildEnv(true),
+        ...(logPath === null ? {} : backgroundLogEnv(logPath)),
         ...env,
       },
       stdio: [
@@ -195,16 +201,23 @@ async function spawnDetachedOwner<T>(
     // Unlike Bun.spawn, Node's spawn does NOT throw synchronously on a bad
     // executable or cwd — the failure arrives as an async 'error' event, which
     // would crash the CLI as an uncaught exception without this listener.
-    child.on('error', (error: Error) => {
-      getLog().error(
-        { err: error, execPath: cmd[0], conversationId },
-        'cli.detached_run_spawn_failed'
-      );
+    const failure = new Promise<Error>(resolve => {
+      child.on('error', (error: Error) => {
+        getLog().error(
+          { err: error, execPath: cmd[0], conversationId },
+          'cli.detached_run_spawn_failed'
+        );
+        resolve(error);
+      });
     });
     // pid is set synchronously iff the OS-level spawn succeeded (same check as
-    // setup-spawn.ts's trySpawn) — fail fast instead of acking a run that never started.
+    // setup-spawn.ts's trySpawn). Without one, the 'error' event is on its way with the cause.
     if (child.pid === undefined) {
-      throw new Error(`Failed to start detached workflow child (executable: ${cmd[0]})`);
+      const cause = await failure;
+      throw new Error(
+        `Failed to start detached workflow child (executable: ${cmd[0]}): ${cause.message}`,
+        { cause }
+      );
     }
     keepDesktopForDetachedChild(child.pid);
     return await started(child, logPath);

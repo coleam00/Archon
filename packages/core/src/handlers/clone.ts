@@ -2,6 +2,7 @@
  * Standalone repository clone/register logic.
  * Extracted from command-handler.ts for reuse by REST endpoints.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   codebaseSourceSchema,
   type CodebaseSource,
@@ -155,7 +156,9 @@ export async function validateBaseBranch(
       { path, remote, evidence: result.evidence },
       'registration.base_branch_remote_unavailable'
     );
-    // Git's evidence can hold a URL with credentials, so it stays in the log.
+    tellOperator(`Git could not read remote '${remote}': ${result.evidence}`);
+    // Git's evidence can hold a URL with credentials, so it is only logged and told, which mask
+    // it. The message reaches every surface as it is.
     return {
       kind: 'remote_unavailable',
       message: `Base branch "${branch}" was saved without checking that it exists: the remote "${remote}" could not be read. Set the base branch again once the remote can be read.`,
@@ -204,6 +207,7 @@ export async function inspectProjectBaseBranch(
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');
+    tellOperator(`Git could not read the remote's default branch: ${result.evidence}`);
     return { kind: 'repo', defaultBranch: null, reason: 'remote_unavailable' };
   }
   return {
@@ -389,7 +393,7 @@ async function createClonedRow(
       },
       {
         place: async () => {
-          await placeCheckout(clonePath, targetPath, () =>
+          await placeCheckout(clonePath, targetPath, 'new_project', () =>
             ensureProjectStructure(project.owner, project.repo)
           );
           placed = true;
@@ -604,7 +608,9 @@ async function createRegisteredProjectStorage(name: string, localPath: string): 
   if (key.kind !== 'repo')
     throw new ProjectRegistrationError(`Cannot derive project storage for ${localPath}`);
   const { owner, repo } = key;
-  await createProjectSourceSymlink(owner, repo, localPath).catch(refuseOccupiedSource);
+  await createProjectSourceSymlink(owner, repo, localPath).catch(
+    refuseOccupiedSource('new_project')
+  );
   getLog().info(
     { owner, repo, path: getProjectSourcePath(owner, repo) },
     'project_structure_created'

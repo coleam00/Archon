@@ -1,6 +1,6 @@
 /** The `run` operator operations, joined into the one table in `../operator-declarations`. */
 import { declareOperations } from '../operation-names';
-import { RUN_LIST_FLAGS, RUN_LIST_SCOPE } from './run-list';
+import { RUN_LIST_FLAGS, RUN_LIST_LIMIT, RUN_LIST_SCOPE } from './run-list';
 import { INSTALL_SCOPE, RUN_TARGET_SCOPE } from './scopes';
 
 /** The confirmation every run cleanup takes: without it, a cleanup only lists. */
@@ -402,6 +402,37 @@ export const runDeclarations = declareOperations({
       summary:
         'List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome',
       failure: 'Failed to list the ended runs',
+    },
+  },
+  runListLimitWaits: {
+    resource: 'run',
+    action: 'listLimitWaits',
+    permission: 'anyone',
+    readOnly: true,
+    cli: {
+      command: ['workflow', 'limit-waits'],
+      input: {
+        since: {
+          kind: 'string',
+          value: '<40m|24h|7d|2w|ISO>',
+          description:
+            'The waits that overlap the time from then to now, also those that began earlier; without\nit, the default window of archon metrics',
+        },
+        project: RUN_LIST_FLAGS.project,
+        all: RUN_LIST_FLAGS.all,
+        limit: {
+          ...RUN_LIST_FLAGS.limit,
+          description: `How many waits to list (default ${String(RUN_LIST_LIMIT.default)}, at most ${String(RUN_LIST_LIMIT.max)}); the count and the total\ntime cover every match`,
+        },
+      },
+      noProjectScope: RUN_LIST_SCOPE,
+    },
+    // A read despite the POST: a query string carries no number or boolean.
+    http: {
+      method: 'post',
+      summary:
+        "List the waits for a provider's limit in a window, over or not: the run and its item, when each began and ended, the provider, and whether a quota was used up or a rate limit was hit, with their count and total time",
+      failure: "Failed to list the waits for a provider's limit",
     },
   },
   runEndTurn: {

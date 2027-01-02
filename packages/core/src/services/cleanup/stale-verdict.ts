@@ -1,7 +1,7 @@
 // Whether age may remove a worktree: the one rule the server's schedule and
 // `isolation cleanup --days` share. The branch's evidence is judged first, then its age.
 import type { IsolationEnvironmentRow } from '@archon/isolation';
-import { getLastCommitDate, toBranchName, toWorktreePath, worktreeExists } from '@archon/git';
+import { getLastCommitDate, toWorktreePath, worktreeExists } from '@archon/git';
 import type { RepoPath } from '@archon/git';
 import type { ReadBranchPullRequests } from '@archon/workflows/pull-request-read';
 import { loadRepoConfig } from '../../config/config-loader';
@@ -21,6 +21,9 @@ export interface SweepReads {
   remoteTips: RemoteTipsReader;
 }
 
+/** The branch's verdict, or what keeps it when the repository has no remote to judge it against. */
+export type SweptVerdict = MergeVerdict | { kind: 'kept'; reason: string };
+
 /**
  * What git and the forge say about a swept environment's branch. A throw is the caller's to
  * report as a failure. It must not fall through to age: an unresolved merge check would then
@@ -29,21 +32,13 @@ export interface SweepReads {
 export async function judgeSweptBranch(
   env: IsolationEnvironmentRow,
   repoPath: RepoPath,
-  { readBranchPullRequests, remoteTips }: SweepReads
-): Promise<MergeVerdict> {
+  reads: SweepReads
+): Promise<SweptVerdict> {
   const remote = await resolveMergeRemote(repoPath, await loadRepoConfig(repoPath));
   // Kept, not left to age: nothing has judged this work unmerged.
   if (!remote) return { kind: 'kept', reason: NO_MERGE_REMOTE_REASON };
-  // Fetches the remote once per sweep, so the judgment's base is current.
-  await remoteTips(repoPath);
-  return judgeBranchForRemoval({
-    repoPath,
-    branchName: toBranchName(env.branch_name),
-    codebaseId: env.codebase_id,
-    readBranchPullRequests,
-    remote,
-    worktreePath: toWorktreePath(env.working_path),
-  });
+  const { readBranchPullRequests, remoteTips } = reads;
+  return judgeBranchForRemoval({ env, repoPath, remote, readBranchPullRequests, remoteTips });
 }
 
 /** `kept`: the branch's evidence keeps it at any age. `recent`: it is not old enough yet. */
@@ -56,7 +51,7 @@ export type StaleVerdict = { kind: 'stale' } | { kind: 'kept' | 'recent'; reason
  */
 export async function judgeStaleness(
   env: IsolationEnvironmentRow,
-  verdict: MergeVerdict,
+  verdict: SweptVerdict,
   staleDays: number
 ): Promise<StaleVerdict> {
   const worktreePath = toWorktreePath(env.working_path);

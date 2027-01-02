@@ -21,7 +21,7 @@ nodes:
     bash: "true"
   - id: rounds
     depends_on: [prep]
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:

@@ -71,10 +71,13 @@ describe('cliContinueRun', () => {
     // Bun's failed spawn: no pid and no receipt pipe; the ENOENT arrives later as an event.
     const child = new childProcess.ChildProcess();
     Object.defineProperty(child, 'stdio', { value: [null, null, null, null] });
-    const spawnSpy = spyOn(childProcess, 'spawn').mockReturnValue(child);
+    const spawnSpy = spyOn(childProcess, 'spawn').mockImplementation((() => {
+      setTimeout(() => child.emit('error', new Error('ENOENT: no such file')), 0);
+      return child;
+    }) as unknown as typeof childProcess.spawn);
     try {
       await expect(cliContinueRun('/launch/cwd')(failedRun, { kind: 'operator' })).rejects.toThrow(
-        /Failed to start detached workflow child \(executable: /
+        /Failed to start detached workflow child \(executable: .*ENOENT/
       );
     } finally {
       spawnSpy.mockRestore();

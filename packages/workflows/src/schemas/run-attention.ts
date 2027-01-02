@@ -28,6 +28,7 @@ import {
   attentionRecommendationSchema,
   type AttentionRecommendation,
 } from './wait-node';
+import { questionArtifactSchema } from './artifact-pointer';
 import type { WorkflowRun } from './workflow-run';
 
 // ---------------------------------------------------------------------------
@@ -125,6 +126,8 @@ const nonTerminalRunAttentionSchemas = [
     /** The option with id `other` is the reserved one: an answer choosing it needs text. */
     other: z.literal(true).optional(),
     recommendation: attentionRecommendationSchema.optional(),
+    /** The files of this run the operator should read, as the pause found them. */
+    artifacts: z.array(questionArtifactSchema).optional(),
     /** When the engine answers it `expired`, if nobody has. */
     deadline: z.string().datetime().optional(),
   }),
@@ -355,6 +358,13 @@ export function isRemovedPauseReason(
   return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
 }
 
+/** Whether nothing but an abandon works on a run with this reason, whatever it was paused at. */
+export function takesOnlyAbandon(
+  reason: RunAttentionUnreadableReason
+): reason is 'removed_approval_gate' | 'wait_without_pause_id' | 'workflow_not_loadable' {
+  return isRemovedPauseReason(reason) || reason === 'workflow_not_loadable';
+}
+
 /** An event or attention wait an older version recorded before pauses had an identity. */
 function waitWithoutPauseId(runId: string, wait: WorkflowWaitContext): RunAttention {
   return unreadableAttention(
@@ -381,6 +391,7 @@ export function openAttention(
     options: [...attentionOptions(wait)],
     ...(wait.other === true ? { other: true } : {}),
     ...(wait.recommendation !== undefined ? { recommendation: wait.recommendation } : {}),
+    ...(wait.artifacts !== undefined ? { artifacts: wait.artifacts } : {}),
     ...(wait.deadlineAt !== undefined ? { deadline: wait.deadlineAt } : {}),
   };
 }

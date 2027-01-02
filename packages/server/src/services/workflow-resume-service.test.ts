@@ -632,7 +632,15 @@ describe('workflow continuation scanner', () => {
     mockListDueWorkflowContinuations.mockResolvedValue([paused]);
     const updateWorkflowRun = mock(async () => undefined);
     const store = {
-      listDueWorkflowContinuations: mockListDueWorkflowContinuations,
+      canBeShared: () => false,
+      listDueWorkflowContinuations: async (
+        _now: Date,
+        _limit?: number,
+        takes: (run: WorkflowRun) => Promise<boolean> = async () => true
+      ) => {
+        const [due] = await mockListDueWorkflowContinuations();
+        return due !== undefined && (await takes(due)) ? [due] : [];
+      },
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
       expireAttentionWait: async () => ({ expired: false }),
       updateWorkflowRun,

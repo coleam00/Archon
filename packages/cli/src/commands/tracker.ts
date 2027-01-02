@@ -10,6 +10,7 @@ import {
   type TrackerPassReport,
 } from '@archon/adapters/item-tracker/item-tracker';
 import { loadConfig } from '@archon/core/config/config-loader';
+import { hostGitHubApp } from '@archon/core/github-auth/process-app';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
 import { writeStdout } from '../utils/stdout';
 import type { PlainExit } from '../utils/exit-codes';
@@ -20,7 +21,10 @@ export async function activateConfiguredTracker(
 ): Promise<ItemTracker | undefined> {
   const { itemTracker } = await loadConfig();
   if (!itemTracker) return undefined;
-  const tracker = new ItemTracker(itemTracker, hostItemTrackerForge(forgeTrustedEnv));
+  const tracker = new ItemTracker(
+    itemTracker,
+    hostItemTrackerForge(hostGitHubApp, forgeTrustedEnv)
+  );
   await tracker.activate();
   return tracker;
 }
@@ -63,7 +67,8 @@ function releaseCommand(project: string): string {
   return `archon ${operatorDeclarations.trackerRelease.cli.command.join(' ')} --project ${project}`;
 }
 
-function reportLines(report: TrackerPassReport): string {
+/** One project's pass as text lines, for `tracker sync` and the pass at a command's end. */
+export function reportLines(report: TrackerPassReport): string {
   const { project } = report;
   switch (report.outcome) {
     case 'scanned':

@@ -132,7 +132,7 @@ Each metric has its `value`, the number of records `n`, the cost of the runs beh
 
 `--by-dimension` combines with `--compare`. `--by-model` combines with neither.
 
-- For `--compare`, use the time your install picked up the change, not the time it was merged. Records are split by when their runs started. A record with runs on both sides counts in neither.
+- For `--compare`, use the time your install picked up the change, not the time it was merged. `archonBuilds` and `installedPack` in `archon workflow get <run-id> --json` name the Archon and the pack commit of a run, so the first run that names the change gives the time. Records are split by when their runs started. A record with runs on both sides counts in neither.
 - Look at `separated`. It is true when the interval of the difference does not contain zero. Two intervals that overlap prove nothing by themselves.
 - The newer group has had less time. Slow outcomes, such as merges, are still missing from it.
 - A node id belongs to one workflow, and includes the prefix of its include, such as `review__code`. `none` holds the records of runs that never ran that node.
@@ -166,6 +166,12 @@ Merge rate, lead time and review rounds need no records. Archon knows the runs, 
 ```
 
 `share` is the part of the items that match `where`. `count` is the mean per item of its `runs` or `answers`. `duration` is the mean in hours. All look at the items with a run that started in the window. `archon metrics --project <project>` prints them.
+
+A `workflow` value is the `name:` of a workflow in the same pack, never the public `owner/plugin:<entrypoint>` name. The pack therefore reads its own runs the same way in the project and installed. Runs of other packs do not match, whatever their workflow is called. Neither do runs recorded before Archon stored the pack's workflow name. A filter without `workflow` looks at every run on the item.
+
+`group_by` also gives the figure for each group of items: by `first_run.workflow`, `last_run.workflow` or `last_run.outcome`. The two workflow groups carry the same `name:`. An item whose first or last run is another pack's, or recorded no pack, is in the group `(none)`, which is `null` in JSON.
+
+A pack that moves from the project to an install counts as another pack, so its installed copy does not count the earlier runs.
 
 ## Cards in the console
 

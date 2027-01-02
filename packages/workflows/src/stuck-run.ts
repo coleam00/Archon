@@ -14,6 +14,7 @@ import {
 import { readContinuationGiveUp } from './schemas/continuation-give-up';
 import {
   isRemovedPauseReason,
+  takesOnlyAbandon,
   type RunAttention,
   type RunAttentionUnreadableReason,
 } from './schemas/run-attention';
@@ -41,7 +42,7 @@ function unreadableMoves(
   checkoutGone = false
 ): readonly UnreadableMove[] {
   // A resume would run it from a workflow that no longer loads.
-  if (isRemovedPauseReason(reason)) return ['abandon'];
+  if (takesOnlyAbandon(reason)) return ['abandon'];
   switch (reason) {
     // The run is running and nothing proves its process gone, so a resume is refused.
     case 'malformed_tool_call_attention':
@@ -49,6 +50,9 @@ function unreadableMoves(
     // A resume is refused for as long as the directory is missing. Once it is back, a wake pass
     // continues the run.
     case 'checkout_missing':
+      return ['abandon'];
+    // A resume from here is refused; the cause says to make it on the machine with the files.
+    case 'source_home_unknown':
       return ['abandon'];
     case 'continuation_given_up':
       return checkoutGone ? ['abandon'] : ['resume', 'abandon'];
@@ -122,6 +126,8 @@ function unreadableCause(
       return givenUpCause(run, parent) ?? detail;
     case 'requirement_unmet':
       return connectForResumeText(run.user_id);
+    case 'source_home_unknown':
+      return 'its workflow files were not found on the host that last tried to continue it, and it does not record which machine has them. Resume it on the machine that started it, or abandon it if the files are gone';
     case 'checkout_missing':
       return `its working directory (${run.working_path ?? 'not recorded'}) was not found on the host that last tried to continue it. ${CHECKOUT_MAY_BE_ELSEWHERE} ${checkoutGoneAdvice(run, parent, { commands: false }).text}`;
     default:

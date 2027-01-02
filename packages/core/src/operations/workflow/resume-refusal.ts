@@ -3,6 +3,7 @@ import { RerunRefusedError } from '@archon/workflows/rerun';
 import type { WorkflowRequirement } from '@archon/workflows/schemas/workflow';
 import { ResumeRequirementUnmetError } from '@archon/workflows/utils/workflow-requirements';
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
+import { CapturedWorkflowLoadError } from '@archon/workflows/workflow-source';
 import {
   StartHeldError,
   ResumeCheckoutHeldError,
@@ -60,12 +61,19 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  *   later resume asks again.
  * `ai_not_ready`: the AI configuration the run recorded cannot be restored, or a login it needs is
  *   missing. It clears once an operator repairs that.
+ * `workflow_not_loadable`: the workflow the run started with is intact, and this version no longer
+ *   loads it, as after an upgrade that removed a form it uses. The run can only be abandoned and
+ *   its work started again from a changed workflow.
  * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
  *   only a resume by hand continues the run, so `runResume` never returns it.
  * `source_unavailable`: the run's stored workflow source (its store entry or its link to it) is
  *   gone. The one refusal after which the run is not unchanged: the resume failed a paused or
  *   running run with stop reason `source_unavailable`, or dropped a failed run's scheduled
  *   resume (`failOnGoneSource`). `restartCommand` as for `not_resumable`.
+ * `other_home`: another Archon home on this database stored the run's workflow files, so only that
+ *   home continues it. `host` is where the run last ran, when it says.
+ * `source_home_unknown`: the run's workflow files are not in this home, and the run is from before
+ *   homes were recorded, so nobody here can tell gone files from another home's.
  * `requirement_unmet`: the run's workflow requires a connection (`requirement`) that `userId`,
  *   the user the run runs as, does not have. It clears once that user connects.
  * `rerun_refused`: the resume named a finished step (`step`) whose work a fresh pass would not
@@ -99,8 +107,11 @@ export type ResumeRefusal =
   | { kind: 'checkout_unlinked'; message: string }
   | { kind: 'checkout_unverified'; message: string }
   | { kind: 'ai_not_ready'; message: string }
+  | { kind: 'workflow_not_loadable'; message: string }
   | { kind: 'outcome_unknown'; outcomes: readonly LiveUnknownOutcome[]; message: string }
   | { kind: 'source_unavailable'; message: string; restartCommand?: string }
+  | { kind: 'other_home'; message: string; host?: string }
+  | { kind: 'source_home_unknown'; message: string }
   | {
       kind: 'requirement_unmet';
       message: string;
@@ -118,7 +129,9 @@ export type PrecheckRefusal = Extract<
       | 'awaiting_answer'
       | 'live_owner'
       | 'owner_unreachable'
-      | 'source_unavailable';
+      | 'source_unavailable'
+      | 'other_home'
+      | 'source_home_unknown';
   }
 >;
 
@@ -137,6 +150,7 @@ const MESSAGE_ONLY_REFUSALS = [
   [ResumeCheckoutUnlinkedError, 'checkout_unlinked'],
   [ResumeCheckoutUnverifiedError, 'checkout_unverified'],
   [ResumeAiNotReadyError, 'ai_not_ready'],
+  [CapturedWorkflowLoadError, 'workflow_not_loadable'],
 ] as const;
 
 /**
@@ -144,7 +158,7 @@ const MESSAGE_ONLY_REFUSALS = [
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
 export function resumeRefusalOf(
-  error: ResumeCheckoutReleasedError | ResumeCheckoutMissingError
+  error: ResumeCheckoutReleasedError | ResumeCheckoutMissingError | CapturedWorkflowLoadError
 ): ResumeRefusal;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {

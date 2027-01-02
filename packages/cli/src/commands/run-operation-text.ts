@@ -35,8 +35,8 @@ import { describeOpenStart } from '@archon/workflows/run-failed-text';
 import type { ReportedOpenRestart } from '@archon/workflows/schemas/start-acceptance';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import type { OperationText, OperationTextStore } from './operator-operations';
-import { readQueuedStart } from '@archon/core/workflows/waiting-start-read';
-import { queuedStartLines } from './queued-start-text';
+import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
+import { waitingStartLines } from './queued-start-text';
 
 /** One line per run a refusal lists, for the operator to choose from. */
 export function itemRunLine(run: TargetRun): string {
@@ -194,7 +194,13 @@ async function queuedLines(id: string, store: OperationTextStore): Promise<strin
   const request = await store.getResourceStartRequest(id);
   return [
     ...(request?.status === 'queued'
-      ? queuedStartLines(await readQueuedStart(store, request))
+      ? waitingStartLines(
+          await readWaitingStart(store, {
+            kind: 'queued',
+            request,
+            codebaseId: request.launch.run.codebase_id,
+          })
+        )
       : []),
     `Inspect it: archon workflow get ${id}`,
   ];

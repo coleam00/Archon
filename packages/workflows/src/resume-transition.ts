@@ -1,3 +1,4 @@
+import type { ArchonBuild } from '@archon/git/archon-build';
 import type { WorkflowRun } from './schemas/workflow-run';
 import {
   CAPACITY_WAIT_METADATA_KEY,
@@ -7,6 +8,7 @@ import {
   pendingScheduledResume,
   readWorkflowWaitContext,
 } from './schemas/workflow-run';
+import { archonBuildsPatch } from './schemas/archon-builds';
 import {
   CANCELLED_REASON_METADATA_KEY,
   EXECUTION_OWNER_METADATA_KEY,
@@ -19,6 +21,7 @@ import type { RerunPlan } from './rerun';
 import { RERUN_REQUESTED_EVENT_TYPE } from './schemas/run-rerun';
 import { RUN_FAILED_METADATA_KEY } from './schemas/item-role';
 import { OPERATOR_PAUSE_METADATA_KEY } from './schemas/operator-pause';
+import { START_WAIT_METADATA_KEY } from './schemas/start-wait';
 import { STOP_REQUEST_METADATA_KEY } from './schemas/run-stop-request';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
@@ -27,9 +30,19 @@ import {
   type WorkflowEventInput,
 } from './store';
 
+/** The metadata a pending claim writes: this process as owner, `build`, and no start wait left. */
+export function claimMetadata(build: ArchonBuild): WorkflowRun['metadata'] {
+  return {
+    [START_WAIT_METADATA_KEY]: null,
+    [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
+    ...archonBuildsPatch({}, build, 'start'),
+  };
+}
+
 /**
  * Null patch values clear metadata; each adapter applies its native merge semantics.
- * The new claim and this process as its owner land in one update (`currentExecutionOwner`).
+ * The new claim and this process as its owner land in one update (`currentExecutionOwner`),
+ * with `build`, the Archon this process runs.
  *
  * A `cancelled` run here is a fan-out child being recovered. Each store decides which
  * cancelled runs may be (`FAN_OUT_CANCEL_REASONS`); this owns what changes once one is.
@@ -39,6 +52,7 @@ import {
  */
 export function resumeTransition(
   run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>,
+  build: ArchonBuild,
   rerun?: RerunPlan
 ): {
   metadataPatch: WorkflowRun['metadata'];
@@ -59,6 +73,7 @@ export function resumeTransition(
     [STOP_REQUEST_METADATA_KEY]: null,
     [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
     [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
+    ...archonBuildsPatch(run.metadata, build, 'resume'),
   };
   const events: WorkflowEventInput[] = [];
   const error =
@@ -88,6 +103,9 @@ export function resumeTransition(
     // The wait of a step that runs again asks from the new results, also when it was answered.
     // A loop group's wait names the group, and only a group of the run's own graph holds one.
     if (rerun.steps.some(({ node }) => node.id === wait?.nodeId)) metadataPatch.wait = null;
+    // Asking for steps again answers no other question, so that one is asked again as it was.
+    else if (wait?.kind === 'attention' && wait.answer === undefined)
+      metadataPatch.wait = { ...wait, staysOpen: true };
     events.push(...rerunEvents(run.id, rerun));
   }
   return { metadataPatch, events };

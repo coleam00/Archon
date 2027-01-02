@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
 import {
@@ -233,10 +234,16 @@ async function readSpilledOutput(
       { runId, stepName, spillPath, expectedBytes, actualBytes: spilledBytes },
       'db.workflow_dag_node_output_spill_stale'
     );
+    tellOperator(
+      `The full output of node '${stepName}' in run ${runId} was replaced since, so its shortened text is used.`
+    );
   } catch (spillErr) {
     getLog().warn(
       { err: spillErr as Error, runId, stepName, spillPath },
       'db.workflow_dag_node_output_spill_read_failed'
+    );
+    tellOperator(
+      `The full output of node '${stepName}' in run ${runId} could not be read, so its shortened text is used: ${(spillErr as Error).message}`
     );
   }
   return undefined;

@@ -1,12 +1,15 @@
 // @archon-test-isolated
-import { makeDeps, makePlatform } from './child-runs/test-utils';
-import { afterAll, describe, expect, test } from 'bun:test';
+import { makeDeps, makePlatform, makeProvider } from './child-runs/test-utils';
+import { settlingProvider } from './test-settling-provider';
+import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { IAgentProvider } from '@archon/provider-contract';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { foldDagResumeSnapshot } from './dag-resume-snapshot';
 import type { WorkflowResumeInput } from './engine-port';
+import type { WorkflowDeps } from './deps';
 import { createFileWorkflowStore } from './file-store';
 import { resolveWorkflow } from './graph-plan';
 import { InProcessWorkflowEngine } from './in-process-engine';
@@ -43,31 +46,30 @@ const asked = (...steps: string[]): RerunRequest => ({
   },
 });
 
+/** A bash step that writes its id to `file`, then runs `then`. */
+const noted = (file: string, id: string, depends_on: string[] = [], then = 'true') => ({
+  id,
+  depends_on,
+  bash: `echo ${id} >> '${file}'; ${then}`,
+});
+
 /**
- * A run that failed because its `checks` step read the world red and recorded so, in a world
- * that is green now. Each step writes its name to a file when it runs.
+ * A run of the steps `nodesOf` gives, started in a world that is red and green once it stopped.
+ * They write their names to `ran` (`noted`), and `world` is a file that exists when it is green.
  */
-async function failedOnRed() {
+async function stopped(
+  status: 'failed' | 'paused',
+  nodesOf: (files: { ran: string; world: string }) => unknown[],
+  deps: Partial<WorkflowDeps> = {}
+) {
   const cwd = roots(mkdtempSync(join(tmpdir(), 'rerun-')));
   process.env.ARCHON_HOME = join(cwd, 'home');
   mkdirSync(join(cwd, 'checkout'));
   const world = join(cwd, 'world');
   const ran = join(cwd, 'ran');
   const store = await createFileWorkflowStore({ root: join(cwd, 'store') });
-  const engine = new InProcessWorkflowEngine(makeDeps(store));
-  const workflow = workflowOf([
-    { id: 'before', bash: `echo before >> '${ran}'` },
-    {
-      id: 'checks',
-      depends_on: ['before'],
-      bash: `echo checks >> '${ran}'; if [ -f '${world}' ]; then echo green; else echo red; fi`,
-    },
-    {
-      id: 'verdict',
-      depends_on: ['checks'],
-      bash: `echo verdict >> '${ran}'; [ $checks.output = green ]`,
-    },
-  ]);
+  const engine = new InProcessWorkflowEngine({ ...makeDeps(store), ...deps });
+  const workflow = workflowOf(nodesOf({ ran, world }));
   const call = {
     platform: makePlatform(),
     conversationId: 'conv',
@@ -82,7 +84,7 @@ async function failedOnRed() {
     if (!run) throw new Error('Missing run');
     return run;
   };
-  expect((await read()).status).toBe('failed');
+  expect((await read()).status).toBe(status);
   writeFileSync(world, '');
   return {
     store,
@@ -101,6 +103,14 @@ async function failedOnRed() {
     },
   };
 }
+
+/** A run that failed because its `checks` step read the world red and recorded so. */
+const failedOnRed = () =>
+  stopped('failed', ({ ran, world }) => [
+    noted(ran, 'before'),
+    noted(ran, 'checks', ['before'], `[ -f '${world}' ] && echo green || echo red`),
+    noted(ran, 'verdict', ['checks'], '[ $checks.output = green ]'),
+  ]);
 
 test('a step that recorded an outdated red result runs again with what depends on it, and the run finishes', async () => {
   const { resume, ranSince, store, read } = await failedOnRed();
@@ -141,18 +151,18 @@ test('a refused request leaves the run as it was', async () => {
   expect(await store.listWorkflowEvents(before.id)).toEqual(events);
 });
 
-test('a loop group that runs again starts fresh: the unfinished steps of its body are forgotten', async () => {
+test('a loop that runs again starts fresh: the unfinished steps of its body are forgotten', async () => {
   const nodeOf = (node: object) => workflowOf([node]).nodes[0];
   const started = (path: string, node: DagNode, groups: string[]) => {
     const loopPath = groups.map(groupId => ({ groupId, iteration: 1 }));
     const invocation = newNodeInvocation(loopPath);
     return serializeNodeStateRecord(startNodeExecution({ runId: 'run', path, node, invocation }));
   };
-  const loop = { prompt: 'Write', until_bash: 'true', max_iterations: 2 };
+  const loop = { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'draft', prompt: 'Write' }] };
   const write = nodeOf({ id: 'write', loop });
   const group = nodeOf({
     id: 'prep',
-    loop_group: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'write', loop }] },
+    loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'write', loop }] },
   });
   const rows = [
     started('prep', group, []),
@@ -172,11 +182,54 @@ test('a loop group that runs again starts fresh: the unfinished steps of its bod
   ]);
 });
 
+test('a step that failed before the run paused runs again, and the open question stays open', async () => {
+  const { resume, ranSince, read } = await stopped('paused', ({ ran, world }) => [
+    noted(ran, 'checks', [], `[ -f '${world}' ]`),
+    { id: 'ask', wait: { attention: 'Which name?' } },
+    noted(ran, 'use', ['ask']),
+  ]);
+  expect(ranSince()).toEqual(['checks']);
+  const question = (await read()).metadata.wait;
+
+  expect(await resume({ rerun: asked('checks') })).toBe('paused');
+  expect(ranSince()).toEqual(['checks']);
+  expect((await read()).metadata.wait).toEqual(question);
+
+  // A resume that names no step goes on with an empty answer, as before.
+  expect(await resume()).toBe('completed');
+  expect(ranSince()).toEqual(['use']);
+});
+
+test('a later step continues the session of the agent step that ran again', async () => {
+  const continued: unknown[] = [];
+  const sendQuery = mock(function* (_prompt?: string, _cwd?: string, session?: string) {
+    continued.push(session);
+    yield { type: 'agent_message_chunk', text: 'done' };
+    const tokens = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 };
+    const sessionId = `session-${String(continued.length)}`;
+    yield { type: 'result', sessionId, tokens, resumed: session !== undefined };
+  });
+  const { resume } = await stopped(
+    'failed',
+    ({ world }) => [
+      { id: 'plan', prompt: 'Plan' },
+      { id: 'gate', depends_on: ['plan'], bash: `[ -f '${world}' ]` },
+      { id: 'build', depends_on: ['gate'], prompt: 'Build', context: { resume: 'plan' } },
+    ],
+    {
+      getAgentProvider: () =>
+        settlingProvider({ ...makeProvider(), sendQuery }) as unknown as IAgentProvider,
+    }
+  );
+  expect(await resume({ rerun: asked('plan') })).toBe('completed');
+  expect(continued).toEqual([undefined, undefined, 'session-2']);
+});
+
 describe('planRerun', () => {
   const body = (nodes: unknown[]) => ({ until_bash: 'exit 0', max_iterations: 2, nodes });
   const workflow = workflowOf([
     { id: 'build', bash: 'true' },
-    { id: 'polish', depends_on: ['build'], loop_group: body([{ id: 'fix', bash: 'true' }]) },
+    { id: 'polish', depends_on: ['build'], loop: body([{ id: 'fix', bash: 'true' }]) },
     { id: 'ask', depends_on: ['polish'], wait: { attention: 'Go on?' } },
     { id: 'notify', depends_on: ['ask', 'build'], bash: 'true' },
     { id: 'before-child', bash: 'true' },
@@ -189,7 +242,6 @@ describe('planRerun', () => {
       workflow: 'kid',
       fan_out: { items: '["a"]', as: 'ARGUMENTS' },
     },
-    { id: 'retry', loop: { prompt: 'Try', until_bash: 'true', max_iterations: 2 } },
   ]);
 
   test('takes the named steps once and everything after them, loops and waits included', () => {
@@ -207,8 +259,7 @@ describe('planRerun', () => {
     ['an unknown step', 'nope', 'deliver'],
     ['a step inside a loop', 'fix', 'polish'],
     ['a step inside a loop by its step name', 'polish.fix', 'polish'],
-    ['a loop group', 'polish', 'loop'],
-    ['a loop', 'retry', 'loop'],
+    ['a loop', 'polish', 'loop'],
     ['a wait', 'ask', 'wait'],
     ['a sub-run', 'child', 'sub-run'],
     ['a fan-out', 'list', 'fan-out'],

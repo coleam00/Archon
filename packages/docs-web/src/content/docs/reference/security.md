@@ -34,6 +34,12 @@ Three more doors to close:
 
 GitHub webhooks are checked against `WEBHOOK_SECRET`. A delivery with a wrong signature is dropped.
 
+The [webhook address](/deployment/public-url/#the-webhook-address) of the wake watcher is built to be open to the internet. A delivery there can only make Archon read GitHub. It is off until you set `ARCHON_WEBHOOK_PORT`.
+
+- Each source's signature is checked. That is the protection.
+- `ARCHON_WEBHOOK_KEY` in the path only keeps strangers cheap: without it, no body is read. Change it when it leaks.
+- With the key, a body may be 2 MiB and take 5 seconds, and 64 are read at once. One more ends the oldest. So someone who has the key can delay deliveries with a flood. Polling still finds the change.
+
 With `ARCHON_MCP_WEBHOOKS=true` the server also sends: whoever holds a token for `/mcp` can have it POST [attention events](/guides/mcp-connector/#by-webhook) to an address they choose. It sends only to public `https` addresses and follows no redirects.
 
 ## Requests from other websites
@@ -77,6 +83,8 @@ Without web login or `ARCHON_WEB_AUTH_HEADER`, the console acts as the operator,
 
 The assistant in chat has a full shell as the install's user. With web login on, or `ARCHON_WEB_AUTH_HEADER` set, its `archon` commands act as the person who writes, so a member's assistant is refused what the member may not do. **Without either, they act as the operator, whoever writes**, also from Slack and GitHub. Even the first is a guard, not a wall: a shell command can still open the database file. **Do not give chat to people you would not give that shell.**
 
+With a [GitHub App](/adapters/github-app-setup/), its `git` and `gh` get the access that a run of the same person on the chat's project gets, until the reply ends. A chat without a project gets none. Without an App, they use the login of the machine.
+
 ## Operator tokens
 
 A program that calls the HTTP API or `/mcp` uses a token. The token acts as the operator, under its own name:
@@ -92,14 +100,14 @@ Treat a token like the login itself: its holder may do everything the operator m
 ## Secrets
 
 - **Archon's own secrets** belong in `~/.archon/.env`. Keep a repository's `.archon/.env` out of Git.
-- **A project's secrets for its runs** belong in its Environment variables in the console. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
+- **A project's secrets for its runs** belong in its Environment variables in the console. They are stored as plain text in the database. On macOS and Linux, Archon lets only the owner read its SQLite file; on Windows, the rights of the home folder decide. Do not use `env:` in `.archon/config.yaml`, which is committed, nor a workflow input, which is stored and shown as plain text.
 - **Your app's `.env`** never reaches Archon, so a key in it cannot change which account a run bills. See [environment](/reference/environment/).
 - **Stored AI credentials** are encrypted, never shown again, and given only to the agent that uses them.
 - **Run output:** Archon hides the credentials it knows in logs and output. It cannot know others. A script that prints a secret stores it with the run, and every reader of runs can see it. An agent's reply is not masked in the terminal or in the run's transcript: if an agent repeats a secret, both show it, also one Archon knows. Give an agent only the secrets it needs, and read a transcript before you share it. The server log masks less than a chat does; treat it as sensitive.
 - **Replies on a public repository are public.** Archon masks the credentials it knows there, and any text in a common vendor's key format, also in what a workflow posts through `archon forge`, and shortens the paths of its own folders. Other paths and the rest of an error are posted as written.
 - **A backup** holds all of these.
 
-In [GitHub App mode](/adapters/github-app-setup/) a run's token reaches only its own project's repository. That limits mistakes. It does not stop hostile code on the same machine, since processes of one user can read each other's environment.
+In [GitHub App mode](/adapters/github-app-setup/) the token of a run or a chat reaches only its own project's repository, and the repositories you list for it. That limits mistakes. It does not stop hostile code on the same machine, since processes of one user can read each other's environment.
 
 ## Telemetry
 
@@ -111,7 +119,7 @@ Turn it off with `DO_NOT_TRACK=1` in `~/.archon/.env`. A repository can turn it 
 
 The CLI acts as the operator, who may use them all. In a chat it acts as the person who sent the message. `archon <command> --help` also shows what a command deletes and how it can refuse.
 
-- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
+- **Anyone who reaches the install:** `workflow attention`, `project list`, `validate workflows`, `isolation list`, `event list`, `workflow get`, `workflow runs`, `workflow limit-waits`, `item list`, `capacity list`, `hold list`, `credential list`, `operator whoami`.
 - **The run's starter or an admin:** `workflow answer`, `workflow withdraw`, `workflow claim`, `workflow release`, `workflow label`, `workflow signal`, `workflow cancel`, `workflow abandon`, `workflow pause`, `workflow resume`, `workflow end-turn`, `workflow restart`, `workflow release-container`, `workflow end-processes`.
 - **Anyone identified; continuing a run needs its starter or an admin:** `workflow run`.
 - **Whoever may reach the conversation:** `workflow reset-sessions`.

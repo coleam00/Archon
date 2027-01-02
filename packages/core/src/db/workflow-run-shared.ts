@@ -2,6 +2,7 @@
  * Internals shared by the workflow-run database modules. Siblings import these
  * directly; the `./workflows` entry does not re-export them.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import type { RunRecord } from '@archon/workflows/schemas/restart-from';
@@ -315,6 +316,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
       { err, metadataKeys: metadata ? Object.keys(metadata) : [] },
       'db.workflow_run_metadata_serialize_fallback'
     );
+    tellOperator(`Part of the run's metadata could not be stored: ${err.message}`);
     return '{}';
   }
   if (!json?.startsWith('{')) throw new Error('Workflow metadata must serialize to an object');

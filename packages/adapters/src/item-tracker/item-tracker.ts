@@ -25,7 +25,12 @@ import {
   type ForgeSubjectRef,
   type RepoRef,
 } from '@archon/forge';
-import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
+import {
+  checkForgeAccess,
+  dispatchForge,
+  type ForgeAccessCheck,
+  type GitHubAppForHost,
+} from '@archon/forge/dispatch';
 import { ForgeConfigError, keptForgeConfig } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
@@ -42,6 +47,7 @@ import {
   listTrackerLedger,
   listTrackerResultsOwed,
   runEndStageOwed,
+  settleTrackerRuns,
   TRACKER_RESULT_KEY,
   trackerAskKey,
   trackerRulingKey,
@@ -96,10 +102,18 @@ export interface TrackerUpsert {
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
  * installed plugins and, from a source checkout, the bundled GitHub plugin. The config is
  * kept (`keptForgeConfig`): a host whose check or write failed reads it again next time, so
- * a project's fixed config is picked up without a restart.
+ * a project's fixed config is picked up without a restart. On a machine with no `gh` login,
+ * comments are written as `githubApp`, the install's GitHub App.
  */
-export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
-  const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv: env });
+export function hostItemTrackerForge(
+  githubApp: GitHubAppForHost | undefined,
+  env: NodeJS.ProcessEnv = process.env
+): ItemTrackerForge {
+  const use = keptForgeConfig(env, {
+    readConfig: readForgeBlock,
+    credentialEnv: env,
+    githubApp,
+  });
   return {
     check: request => use(request.host, options => checkForgeAccess(request, options)),
     upsertComment: async request => {
@@ -371,9 +385,10 @@ export class ItemTracker {
     for (const run of candidates)
       if (!run.shown) owed.set(run.itemKey, [...(owed.get(run.itemKey) ?? []), run]);
     const owingComments = await listTrackerItemsOwingComments(projectKey, tracked.destination);
-    const owingResults = (await listTrackerResultsOwed(projectKey, tracked.destination)).map(
-      owing => owing.itemKey
-    );
+    const results = await listTrackerResultsOwed(projectKey, tracked.destination);
+    // Before this pass writes, so what it judges settled is what these reads saw.
+    await settleTrackerRuns(tracked.destination, candidates, results);
+    const owingResults = results.filter(owed => !owed.waits).map(owed => owed.itemKey);
     const live = candidates.filter(run => !run.terminal).map(run => run.itemKey);
     for (const itemKey of new Set([...owed.keys(), ...owingComments, ...owingResults, ...live])) {
       const subject = trackerSubject(tracked.project, repo, itemKey);
@@ -412,12 +427,12 @@ export class ItemTracker {
   }
 
   private async resultOwed(tracked: Tracked, itemKey: string): Promise<string | undefined> {
-    const [owed] = await listTrackerResultsOwed(
+    const results = await listTrackerResultsOwed(
       tracked.project.project,
       tracked.destination,
       itemKey
     );
-    return owed?.runId;
+    return results.find(owed => !owed.waits)?.runId;
   }
 
   /**

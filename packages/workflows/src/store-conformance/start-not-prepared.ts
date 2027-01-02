@@ -86,6 +86,34 @@ export function describeStartNotPreparedConformance(getHarness: () => WorkflowSt
       expect(await error()).toBeNull();
     });
 
+    test('waits for its time to be prepared again, and is listed once nobody did so in time', async () => {
+      const { start, owner, listed } = await accepted();
+      const minutes = (from: number) => new Date(Date.now() + from * 60_000).toISOString();
+      const retryIn = async () =>
+        (await store.getStartReceipt(start.receiptId))?.bindings[0]?.retry;
+      const putBackUntil = async (at: string) => {
+        const retry = { attempts: 2, at };
+        const put = { ...owner, problem: 'EBUSY', retry };
+        expect(await store.claimStartBindingPreparation(owner)).toBe(true);
+        expect(await store.resetStartBindingPreparation(put)).toBe(true);
+        expect(await retryIn()).toEqual(retry);
+      };
+
+      // Due, and long past its time with nobody having prepared it.
+      await putBackUntil(minutes(-1));
+      expect(await store.listStartsNotPrepared()).toEqual([]);
+      await putBackUntil(minutes(-60));
+      expect(await store.listStartsNotPrepared()).toEqual([listed('EBUSY')]);
+      // A put-back without a time lets the next claim take it at once.
+      expect(await store.claimStartBindingPreparation(owner)).toBe(true);
+      expect(await store.resetStartBindingPreparation(owner)).toBe(true);
+      expect(await retryIn()).toBeNull();
+
+      await putBackUntil(minutes(60));
+      expect(await store.claimStartBindingPreparation(owner)).toBe(false);
+      expect(await store.listStartsNotPrepared()).toEqual([]);
+    });
+
     test('is listed no more once it is withdrawn or refused', async () => {
       const [withdrawn, refused] = [await accepted(), await accepted()];
       for (const { putBack } of [withdrawn, refused]) await putBack('EBUSY');

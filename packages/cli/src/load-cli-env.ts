@@ -1,16 +1,14 @@
 import { loadArchonEnv } from '@archon/paths/env-loader';
-import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
+import { carriesRunGitHubIdentity, RUN_GITHUB_IDENTITY_KEYS } from '@archon/paths/github-token-env';
 
 /**
  * Load ~/.archon/.env and <cwd>/.archon/.env into the supplied environment, and
  * return the environment forge plugin processes run with.
  *
- * Inside a run, or when the engine hands a run's identity to a CLI it spawns before the
- * run exists, a token or stored-login redirect the engine set carries the run's
+ * Inside a run or a chat turn, or when the engine hands a run's identity to a CLI it spawns
+ * before the run exists, a token or stored-login redirect the engine set carries that
  * identity; neither Archon env file may replace or restore it. An absent key is no
- * opinion, so the env files still supply it (see github-token-policy). Imported only
- * for a workflow identity: CLI startup must not load workflow modules otherwise
- * (check:cli-import-boundary).
+ * opinion, so the env files still supply it (see github-token-policy).
  */
 export async function loadCliEnv(
   cwd: string,
@@ -18,9 +16,7 @@ export async function loadCliEnv(
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
   const runGithubCredentials = carriesRunGitHubIdentity(env)
-    ? (
-        await import('@archon/workflows/utils/github-token-policy')
-      ).RUN_GITHUB_IDENTITY_KEYS.flatMap(key => {
+    ? RUN_GITHUB_IDENTITY_KEYS.flatMap(key => {
         const value = env[key];
         return value === undefined ? [] : [[key, value] as const];
       })

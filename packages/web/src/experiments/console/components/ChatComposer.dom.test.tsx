@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, test } from 'bun:test';
-import { act } from 'react';
+import { act, useState, type ReactElement } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
+import { EMPTY_DRAFT } from '../lib/chat-drafts';
 import { MAX_FILE_BYTES } from '../primitives/file';
 
 const { dom, mount } = await installDom();
@@ -22,11 +23,18 @@ const zip = new File(['zip'], 'bundle.zip', { type: 'application/zip' });
 const big = new File(['a'], 'big.txt', { type: 'text/plain' });
 Object.defineProperty(big, 'size', { value: MAX_FILE_BYTES + 1 });
 
+function Composer({ disabled }: { disabled: boolean }): ReactElement {
+  const [draft, setDraft] = useState(EMPTY_DRAFT);
+  return (
+    <ChatComposer draft={draft} onDraftChange={setDraft} onSend={() => {}} disabled={disabled} />
+  );
+}
+
 let container: HTMLElement;
 let unmount: () => Promise<void>;
 
 async function open(disabled: boolean): Promise<void> {
-  ({ container, unmount } = await mount(<ChatComposer onSend={() => {}} disabled={disabled} />));
+  ({ container, unmount } = await mount(<Composer disabled={disabled} />));
 }
 beforeEach(() => open(false));
 afterEach(() => unmount());

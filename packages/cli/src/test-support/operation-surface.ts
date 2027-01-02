@@ -3,7 +3,7 @@
  * command a person or script types, through the CLI's own parse, dispatch, project gate and
  * argv check, to the operation over the deps given, and the outcome is read back from stdout
  * and the exit code, as a script would read them: 2 for a refusal, and for a result the code
- * the operation's text gives it (`OperationText.exitCode`), else 0. An input the
+ * the operation's text gives it (`OperationCallText.exitCode`), else 0. An input the
  * command's flags cannot spell (a key it does not take, a value no flag carries, such as a
  * fraction for a whole-number flag, no flag selecting the operation, or an input the CLI
  * answers with its usage: one that leaves a key out, or an empty one the operation refuses)
@@ -87,17 +87,17 @@ function spelled(cli: CliAddress, input: Record<string, unknown>): string[] | un
  */
 export function cliSurface<T extends OperationTable>(
   table: T,
+  texts: OperationTexts<T>,
   deps: OperationCommandDeps<T>,
   home: string,
   track: (path: string) => string,
-  texts: OperationTexts<T> = {},
   own: { readonly [N in keyof T]?: CliOperations<T>['run'] } = {}
 ): OperationSurface<keyof T & string> {
   const operations: CliOperations<T> = {
     declarations: table,
     run: (route, name) =>
       own[name]?.(route, name) ??
-      runOperationCommand(table, deps, name, route.values, route.json, process.env, texts),
+      runOperationCommand(table, texts, deps, name, route.values, route.json),
   };
   /**
    * Settles when the last call made has. Calls take turns because each one captures the
@@ -145,7 +145,7 @@ export function cliSurface<T extends OperationTable>(
     if (printed.ok === true) {
       const { ok: _ok, ...result } = printed;
       // The printed result is the operation's own, read back from the wire.
-      const exit = texts[name]?.exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
+      const exit = texts[name].exitCode?.(result as ResultOf<T[typeof name]>) ?? 0;
       if (status !== exit)
         throw new Error(`ok with exit ${String(status)}, not ${String(exit)}: ${stderr}`);
       return { ok: true, result };

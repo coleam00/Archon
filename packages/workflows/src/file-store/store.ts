@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import {
@@ -13,7 +14,7 @@ import {
   type ResourceCapacityOverride,
   resumeRefusal,
 } from '../resource-start-store';
-import { WorkflowResourceBusyError, pauseCursorMatches } from '../store';
+import { WorkflowResourceBusyError, pauseCursorMatches, takeDue } from '../store';
 import { createFileRunList, listedRuns } from './run-list';
 import { createFileStateDocumentStore } from './state-documents';
 import { fileStoreEventRetention } from './snapshot';
@@ -274,6 +275,9 @@ export async function createFileWorkflowStore(
       return kept;
     } catch (error) {
       log.warn({ err: error }, 'file_store.continuation_slots_unreadable');
+      tellOperator(
+        `Which runs wait for a free slot could not be read: ${(error as Error).message}`
+      );
       return new Set();
     }
   }
@@ -430,6 +434,9 @@ export async function createFileWorkflowStore(
         await write([id], view => view.releaseWritebackClaim(id));
       } catch (err) {
         log.warn({ err, runId: id }, 'file_store.writeback_release_failed');
+        tellOperator(
+          `The claim on applying the changes of run ${id} could not be released: ${(err as Error).message}`
+        );
       }
     },
     setToolCallAttention: async (id, streamId, calls) => {
@@ -451,6 +458,9 @@ export async function createFileWorkflowStore(
           { err, runId: input.workflow_run_id, eventType: input.event_type },
           'file_store.event_dropped'
         );
+        tellOperator(
+          `A '${input.event_type}' event of run ${input.workflow_run_id} was not recorded: ${(err as Error).message}`
+        );
       }
     },
     persistWorkflowEvent: input =>
@@ -463,7 +473,7 @@ export async function createFileWorkflowStore(
       query(ids, view => view.listEventsForRuns(ids, types, options), true),
     listMetricRecords: metricQuery =>
       query('all', view => view.listMetricRecords(metricQuery), true),
-    listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
+    listWaitStarts: waits => query('all', view => view.listWaitStarts(waits), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
     listUsageHistories: (ids, types) =>
@@ -572,6 +582,9 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
+    recordItemWaitReason: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // A scoped read opens only the named runs' files, so it costs what the scope does.
     listStoppedItemRuns: async scope =>
       scope?.runs.length === 0
@@ -584,10 +597,16 @@ export async function createFileWorkflowStore(
       const listed = listedRuns(root);
       return { ...result, runs: await Promise.all(result.runs.map(listed)) };
     },
-    listDueWorkflowContinuations: async (now, limit = 25) => {
+    // Its files are in this home.
+    canBeShared: () => false,
+    listDueWorkflowContinuations: async (now, limit = 25, takes) => {
       const due = await query('all', view => view.listDueWorkflowContinuations(now));
       const kept = await keptFromSlot(due);
-      return due.filter(run => !kept.has(run.id)).slice(0, limit);
+      return takeDue(
+        due.filter(run => !kept.has(run.id)),
+        limit,
+        takes
+      );
     },
     deferWorkflowContinuation: (id, retry, cursor, refused) =>
       write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),

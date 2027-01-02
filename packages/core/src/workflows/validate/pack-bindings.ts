@@ -1,10 +1,10 @@
 /**
  * `archon validate workflows`' static checks of each pack's `.pack/pack.yaml` bindings: the
  * refusals `archon pack bindings` gives, and the inputs a start of a binding would refuse. Also
- * the workflow files beside that declaration which it does not apply to.
+ * the workflow files directly in a pack's folder, which are not workflows of the pack.
  */
 import { stat } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import {
@@ -13,12 +13,20 @@ import {
   type PackBindingRefusal,
 } from '@archon/workflows/pack-binding-rule';
 import { nearestPackBindings, packStages, packWorkflowName } from '@archon/workflows/pack-graph';
-import { packBindingKind, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
+import { kindedPackBinding, type PackBinding } from '@archon/workflows/schemas/pack-bindings';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import type {
+  ResolvedWorkflow,
+  WorkflowLoadError,
+  WorkflowWithSource,
+} from '@archon/workflows/schemas/workflow';
 import { liveFiles } from '@archon/workflows/workflow-files';
-import { loosePackFiles, readScopePacks } from '@archon/workflows/pack-layout';
-import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '@archon/workflows/workflow-source';
+import { loosePackFiles, readScopePacks, type LoosePackFile } from '@archon/workflows/pack-layout';
+import {
+  DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  liveSourceRoots,
+  loadablePackFolder,
+} from '@archon/workflows/workflow-source';
 import { makeWorkflowResult } from '@archon/workflows/validator';
 import type { ValidationIssue, WorkflowValidationResult } from '@archon/workflows/validator';
 import { startedWorkflowInputProblems } from '../binding-workflow';
@@ -28,30 +36,39 @@ import { packWakeInputProblems } from '../declared-inputs';
  * Each pack whose `.pack/pack.yaml` breaks a rule of `packBindingRefusals` (a binding to a
  * workflow not listed as an entrypoint, in a pack with a manifest, or a run-ended self-start,
  * in any pack), with the refusal `archon pack bindings` gives. The packs checked are those of
- * `root`, the project or explicit source, and the pack folder at or above `pluginRoot` that
- * holds the nearest `archon-plugin.json` (a plugin kept in a repository subdirectory, which
- * discovery does not read). A pack under `root`'s workflow folder has as its stages the
- * workflows `workflowEntries` holds under its folder name (`packStages`, as `archon pack
- * bindings` reads them); `root` and the located
- * plugin folder have none, since without a manifest they are not packs to discovery. Each
- * directory is read once, so the result is the same from whatever directory of the project
- * validation runs in.
+ * `root`, the project or explicit source, and `manifestDir` (`nearestManifestDir`), which may
+ * be a plugin kept in a repository subdirectory, which discovery does not read. A pack under
+ * `root`'s workflow folder has as its stages the workflows `workflowEntries` holds under its
+ * folder name (`packStages`, as `archon pack bindings` reads them); `root` and `manifestDir`
+ * have none, since without a manifest they are not packs to discovery. A manifest that does
+ * not read is reported here only when none of `loadErrors`, the load errors this call reports,
+ * is of that file.
  */
 export async function packBindingResults(
   root: string,
-  pluginRoot: string | undefined,
-  workflowEntries: readonly WorkflowWithSource[]
+  manifestDir: string | undefined,
+  workflowEntries: readonly WorkflowWithSource[],
+  loadErrors: readonly WorkflowLoadError[]
 ): Promise<WorkflowValidationResult[]> {
   const dirs = new Map<string, string | undefined>();
   for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
-  const located = pluginRoot === undefined ? undefined : await nearestManifestDir(pluginRoot, root);
-  if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
+  if (manifestDir !== undefined && !dirs.has(manifestDir)) dirs.set(manifestDir, undefined);
+  // Discovery names a file of `root`'s own pack by its path in the pack, or in full.
+  const reported = new Set(
+    await Promise.all(
+      loadErrors
+        .filter(({ filename }) => basename(filename) === PLUGIN_MANIFEST_FILE)
+        .map(({ filename }) => canonicalPath(dirname(resolve(root, filename))))
+    )
+  );
   const results: WorkflowValidationResult[] = [];
   for (const [dir, key] of dirs) {
     const stages =
       key === undefined ? [] : packStages(workflowEntries, key).map(entry => entry.workflow.name);
     const found = await packBindingRefusals(dir, stages, key);
-    if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
+    if (found === undefined) continue;
+    if ('refusals' in found) results.push(...refusalResult(found.key, found.refusals));
+    else if (!reported.has(dir)) results.push(...refusalResult(found.key, [found.unreadable]));
   }
   return results;
 }
@@ -67,18 +84,20 @@ function refusalResult(
   return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
 }
 
+/** A pack with workflow files directly in its folder. */
+export interface LoosePack {
+  readonly key: string;
+  readonly files: readonly LoosePackFile[];
+}
+
 /**
  * Each pack of `root`, the project or explicit source, and with `includeHome` of the Archon
- * home, that has workflow files directly in its folder (`loosePackFiles`). A warning, not an
- * error: such a file still loads and runs, as a workflow of no pack.
+ * home, that has workflow files directly in its folder (`loosePackFiles`).
  */
-export async function loosePackFileResults(
-  root: string,
-  includeHome: boolean
-): Promise<WorkflowValidationResult[]> {
-  const packs = new Map<string, { dir: string; key: string }>();
-  for (const { dir, key } of await rootPackDirs(root))
-    if (key !== undefined) packs.set(await canonicalPath(dir), { dir, key });
+export async function loosePacks(root: string, includeHome: boolean): Promise<LoosePack[]> {
+  const dirs = new Map<string, { dir: string; key: string }>();
+  for (const { dir, key = (await loadablePackFolder(dir))?.name } of await rootPackDirs(root))
+    if (key !== undefined) dirs.set(await canonicalPath(dir), { dir, key });
   if (includeHome) {
     const home = await readScopePacks(
       liveFiles,
@@ -86,24 +105,43 @@ export async function loosePackFileResults(
     );
     // A project at the home's parent folder reads the same packs in both scopes.
     for (const { path: dir, name: key } of home.packs)
-      packs.set(await canonicalPath(dir), { dir, key });
+      dirs.set(await canonicalPath(dir), { dir, key });
   }
-  const results: WorkflowValidationResult[] = [];
-  for (const { dir, key } of packs.values()) {
-    const issues = (await loosePackFiles(liveFiles, dir, key)).map(
-      (file): ValidationIssue => ({ level: 'warning', field: 'pack_layout', ...file })
-    );
-    if (issues.length > 0)
-      results.push(makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues));
+  const packs: LoosePack[] = [];
+  for (const { dir, key } of dirs.values()) {
+    const files = await loosePackFiles(liveFiles, dir, key);
+    if (files.length > 0) packs.push({ key, files });
   }
-  return results;
+  return packs;
+}
+
+/**
+ * One result per pack of `loosePacks`. A warning, not an error: without a manifest the file
+ * still loads and runs, and with one it is known only by its shape, which must not fail a pack
+ * whose own workflows are fine.
+ */
+export function loosePackFileResults(packs: readonly LoosePack[]): WorkflowValidationResult[] {
+  return packs.map(({ key, files }) =>
+    makeWorkflowResult(
+      `${key}/`,
+      files.map(
+        ({ message, hint }): ValidationIssue => ({
+          level: 'warning',
+          field: 'pack_layout',
+          message,
+          hint,
+        })
+      )
+    )
+  );
 }
 
 /**
  * The nearest directory at or above `from`, up to `root`, holding an `archon-plugin.json`;
- * only `from` itself when it lies outside `root`. Canonical, as the root from git is.
+ * only `from` itself when it lies outside `root`. Canonical, as the root from git is. Every
+ * check of one call reads the manifest from here, so they answer alike from any folder of a pack.
  */
-async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
+export async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
   const top = await canonicalPath(root);
   let dir = await canonicalPath(from);
   const inside = !relative(top, dir).startsWith('..');
@@ -192,9 +230,12 @@ function packStartInputProblems(binding: PackBinding, workflow: ResolvedWorkflow
     else if (workflow.inputs !== undefined || !('repo' in input || 'binding' in input))
       mapped.push(name);
   }
+  const kinded = kindedPackBinding(binding);
+  if (kinded.kind === 'clock' && kinded.binding.clock.input !== undefined)
+    mapped.push(kinded.binding.clock.input);
   return startedWorkflowInputProblems(
     { workflow },
     literals,
-    packBindingKind(binding) === 'fire' ? 'at-fire' : { mapped }
+    kinded.kind === 'fire' ? 'at-fire' : { mapped }
   );
 }

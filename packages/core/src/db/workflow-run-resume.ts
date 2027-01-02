@@ -3,6 +3,7 @@
  * fan-out child recovery and paused-run slot release. Re-exported from the
  * `./workflows` entry.
  */
+import { archonBuild, type ArchonBuild } from '@archon/git/archon-build';
 import { CANCELLED_REASON_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { resumeTransition } from '@archon/workflows/resume-transition';
 import type { RerunPlan } from '@archon/workflows/rerun';
@@ -67,6 +68,7 @@ import { insertWorkflowEvent } from './workflow-events';
 import { closeRefusalsMovedOnBy, refusedItemOf } from './replaced-starts';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import { sqlInList } from './sql-in-list';
+import { takeItemTurnsOf } from './take-turn';
 import {
   isAutomaticClaim,
   liveUnknownOutcomes,
@@ -306,13 +308,21 @@ async function casResumeRun(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
+  build: ArchonBuild,
   from: ResumeClaimCursor | 'fan_out_cancel' | undefined,
   workingPath: string | null = null,
   rerun?: RerunPlan
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
-  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
-  const { metadataPatch, events } = resumeTransition({ id, status: prior.status, metadata }, rerun);
+  const { metadataPatch, events } = resumeTransition(
+    {
+      id,
+      status: prior.status,
+      metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
+    },
+    build,
+    rerun
+  );
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
   // The status the resume sets, and the one an ownerless resume claims the run in.
@@ -415,6 +425,8 @@ export async function resumeWorkflowRun(
   rerun?: RerunPlan
 ): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
+  // Before the transaction, which a first read of git would hold open.
+  const build = await archonBuild();
   let updateResult:
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
@@ -423,6 +435,7 @@ export async function resumeWorkflowRun(
   try {
     updateResult = await getDatabase().withTransaction(async query => {
       nameTransaction(query, 'admission.resume');
+      await takeItemTurnsOf(query, 'id = $1', [id]);
       const prior = await lockPriorRun(query, id);
       if (!prior) return { rowCount: 0 };
       // Refused before any admission write: its frozen source is gone. The row lock holds
@@ -439,7 +452,7 @@ export async function resumeWorkflowRun(
       if (refused) return { refused };
       const decided = await admitResume(query, id, prior, cursor, use);
       if (!('checkout' in decided)) return decided;
-      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath, rerun);
+      const admitted = await casResumeRun(query, id, prior, build, cursor, use.workingPath, rerun);
       return admitted ? { admitted: { ...admitted, ...decided.checkout } } : { rowCount: 0 };
     });
   } catch (error) {
@@ -495,6 +508,7 @@ export async function recoverCancelledFanOutRun(
   use?: CheckoutUse
 ): Promise<CheckoutClaimedRun> {
   const eventReason = getDialect().jsonText('data', 'reason');
+  const build = await archonBuild();
 
   try {
     return await getDatabase().withTransaction(async query => {
@@ -513,7 +527,7 @@ export async function recoverCancelledFanOutRun(
         runLimit: await runLimitFact(query, config, id),
       });
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
-      const recovered = prior && (await casResumeRun(query, id, prior, 'fan_out_cancel'));
+      const recovered = prior && (await casResumeRun(query, id, prior, build, 'fan_out_cancel'));
       if (!recovered) {
         const retired = prior && priorRetired(id, prior);
         if (retired) throw retired;

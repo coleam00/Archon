@@ -130,7 +130,7 @@ export async function workflowStatusCommand(
  * A start that is queued, or was sent back to be prepared again, is waited for too: first until a
  * drain admits it, then on its run, the two under one deadline.
  *
- * `runId` may be the short id printed by `workflow runs` (see readRunTarget).
+ * `runId` may be a short id, the start of a run's id (see readRunTarget).
  */
 export async function workflowWaitCommand(
   host: CliReaders,

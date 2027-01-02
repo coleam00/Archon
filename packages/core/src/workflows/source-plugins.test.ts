@@ -281,6 +281,42 @@ describe('webhook source plugin host', () => {
     await expect(host.receive('source-1', delivery())).rejects.toThrow('the store is away');
   });
 
+  test('a delivery that may only ring records and starts nothing, and no refusal tells of a source', async () => {
+    const reply = `export default ({ config }) => ({
+      receive: async ({ headers }) =>
+        headers.signed ? config.result : { status: 'rejected', reason: 'unauthenticated' },
+      observe: async () => ({}),
+      ...(config.rings && { bells: { remoteAliases: {} } }),
+    });\n`;
+    const acceptReceipt = mock(async () => ({ receiptId: 'unused', replay: false }));
+    const rung: unknown[] = [];
+    const load = async (rings: boolean) =>
+      loadTestSourceHost(
+        await sourceFiles(reply, {
+          observe: { everySeconds: 180 },
+          // A matched start, which `receive` would admit.
+          config: {
+            rings,
+            result: { status: 'received', acceptance: acceptance(), changes: [change] },
+          },
+        }),
+        deps({
+          acceptReceipt,
+          bells: { ring: async (...bell) => void rung.push(bell), recent: async () => [] },
+        })
+      );
+    const signed = { ...delivery(), headers: { signed: 'yes' } };
+    const host = await load(true);
+    expect(await host.ring('source-1', signed)).toBe('rung');
+    expect(rung).toEqual([['source-1', [change]]]);
+
+    expect(await host.ring('source-1', delivery())).toBe('refused');
+    expect(await host.ring('unknown', signed)).toBe('refused');
+    expect(await (await load(false)).ring('source-1', signed)).toBe('refused');
+    expect(rung).toHaveLength(1);
+    expect(acceptReceipt).not.toHaveBeenCalled();
+  });
+
   test('a source whose deliveries only ring is refused without observe, naming the fix', async () => {
     const load = async (observe?: { everySeconds: number }) =>
       loadTestSourceHost(
@@ -423,11 +459,13 @@ function waitStore(
         about: REVISION,
         subject: null,
         sinceCommit: null,
+        cannotEndReason: null,
         openedAt: '2026-01-01T00:00:00.000Z',
         deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
         closed: null,
         ...wait,
       })),
+    recordItemWaitReason: async () => undefined,
     getItem: (async () => ({ key: itemKey })) as never,
     getWorkflowRun: (async () => ({ codebase_id: 'codebase-1' })) as never,
     getCodebase: (async () => ({ repository_url: REMOTE, default_cwd: checkout })) as never,

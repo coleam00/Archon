@@ -19,6 +19,7 @@ import { continueThread } from './continue-thread';
 import { withDeliveredCredentialConfig, type CodexLogin, type ThreadParams } from './login';
 import { toolResponse, type buildCodexNativeTools } from './native-tools';
 import type { ServerNotification } from './protocol/ServerNotification';
+import { codexHomeOf, idAt, modelOf } from './response-fields';
 import { steered, type TurnIds } from './turn-messages';
 import type { McpServerStatusUpdatedNotification } from './protocol/v2/McpServerStatusUpdatedNotification';
 import type { RateLimitSnapshot } from './protocol/v2/RateLimitSnapshot';
@@ -239,26 +240,6 @@ function turnUsageOf(observation: TurnObservation): TokenUsage | undefined {
   );
 }
 
-/** A string at `value[key]`, or undefined: responses are read narrowly, not trusted whole. */
-function idAt(value: unknown, key: 'thread' | 'turn'): string | undefined {
-  const nested =
-    typeof value === 'object' && value !== null
-      ? (value as Record<string, unknown>)[key]
-      : undefined;
-  const id =
-    typeof nested === 'object' && nested !== null ? (nested as { id?: unknown }).id : undefined;
-  return typeof id === 'string' && id.length > 0 ? id : undefined;
-}
-
-/** The Codex home the app-server reports in its `initialize` response, for error messages. */
-function codexHomeOf(initializeResponse: unknown): string {
-  const home =
-    typeof initializeResponse === 'object' && initializeResponse !== null
-      ? (initializeResponse as { codexHome?: unknown }).codexHome
-      : undefined;
-  return typeof home === 'string' && home.length > 0 ? home : 'the Codex home';
-}
-
 export interface TurnRequest {
   abortSignal: AbortSignal | undefined;
   /** Engine texts to steer into the active turn (`SendQueryOptions.turnMessages`). */
@@ -291,6 +272,11 @@ export interface TurnRequest {
   onTurn: (turnId: string) => void;
   /** Receives the context window Codex reports for the turn's model. */
   onContextWindow: (tokens: number) => void;
+  /**
+   * Receives the model Codex names for the started turn, and again when Codex moves the turn
+   * to another; undefined when its answer for the thread names none.
+   */
+  onModel: (model: string | undefined) => void;
 }
 
 /** What the notifications of one turn have shown so far. */
@@ -370,7 +356,7 @@ async function readDeclaredMcpStatuses(
  */
 export async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageChunk> {
   const { connection } = request;
-  const threadId = await openThread(request);
+  const { threadId, model } = await openThread(request);
   yield { type: 'session', sessionId: threadId };
   const declared = Object.keys(declaredServers(request.threadParams.config ?? {}));
   yield* requireMcpConnections(
@@ -396,6 +382,8 @@ export async function* streamTurn(request: TurnRequest): AsyncGenerator<MessageC
     retries: 0,
   };
   const turnId = await startTurn(request, threadId, observation);
+  // Reported only now: a step refused before its turn started had no model answer it.
+  request.onModel(model);
   const ids = { threadId, turnId };
 
   for await (const next of steered(connection, ids, request.turnMessages)) {
@@ -494,7 +482,9 @@ function usageAfter(reported: TokenUsage | undefined, usage: TokenUsage): TokenU
  * Initialize the connection, log in, and start, continue or fork the thread with the
  * request's config, scoped to the node's plugins and MCP servers when it declares them.
  */
-async function openThread(request: TurnRequest): Promise<string> {
+async function openThread(
+  request: TurnRequest
+): Promise<{ threadId: string; model: string | undefined }> {
   const { connection, nodePlugins, login, tools } = request;
   const initialized = await connection.request('initialize', {
     clientInfo: { name: 'archon', title: 'Archon', version: BUNDLED_VERSION },
@@ -547,7 +537,7 @@ async function openThread(request: TurnRequest): Promise<string> {
     },
     'codex.thread_ready'
   );
-  return threadId;
+  return { threadId, model: modelOf(threadResponse) };
 }
 
 /** Serve host tool calls for the turn, then start it. */
@@ -595,6 +585,13 @@ async function* observeNotification(
       if (heldForLater(ids, observation, notification)) return;
       observeTokenUsage(request, ids, observation, notification.params);
       return;
+
+    case 'model/rerouted': {
+      // A subagent's reroute carries its own thread id.
+      const { threadId, turnId, toModel } = notification.params;
+      if (threadId === ids.threadId && turnId === ids.turnId) request.onModel(toModel);
+      return;
+    }
 
     case 'error':
       yield* observeError(observation, notification.params);

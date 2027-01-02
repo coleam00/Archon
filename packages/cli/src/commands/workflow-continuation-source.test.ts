@@ -175,7 +175,12 @@ for (const source of [
         store: {
           getWorkflowRun: getRun,
           readCheckoutRefusal: async () => undefined,
-          listDueWorkflowContinuations: async () => [run],
+          canBeShared: () => false,
+          listDueWorkflowContinuations: async (
+            _now: Date,
+            _limit: number,
+            takes: (due: WorkflowRun) => Promise<boolean>
+          ) => ((await takes(run)) ? [run] : []),
           deferWorkflowContinuation: defer,
         },
       },

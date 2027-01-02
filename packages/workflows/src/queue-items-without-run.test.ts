@@ -161,6 +161,7 @@ describe('trigger files that do not read', () => {
         getItem: async () => null,
         getItemPriority: async () => null,
         getProjectIdentity: async () => null,
+        canBeShared: () => false,
         readCheckoutRefusal: async () => undefined,
         getWorkflowRunsByIds: async () => [],
         listEventsForRuns: async () => new Map(),
@@ -326,6 +327,7 @@ describe("a refused restart on its run's stop", () => {
     getItem: async () => ({ id: 'item-1', projectKey: 'p', key: 'ITEM-1', title: null }),
     getItemPriority: async () => null,
     getProjectIdentity: async () => null,
+    canBeShared: () => false,
     readCheckoutRefusal: async () => undefined,
     getWorkflowRunsByIds: async () => [],
     listEventsForRuns: async () => new Map(),
@@ -461,6 +463,67 @@ describe('a refused start on an item that may end', () => {
   });
 });
 
+describe("a refused start's cause", () => {
+  const base: RefusedStart = {
+    startId: 'start-1',
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    itemKey: 'ITEM-1',
+    refusal: { reason: 'no_default_provider' },
+    refusedAt: '2026-12-14T10:00:00.000Z',
+    messages: null,
+    causedBy: null,
+    restartOf: null,
+    timer: false,
+    standsAlone: false,
+    laterRun: null,
+    retryable: true,
+    codebase: null,
+    item: null,
+  };
+  const limit = {
+    name: 'rounds',
+    starts: 2,
+    granted: 1,
+    used: 3,
+    bindingId: 'build',
+    workflow: 'build',
+  };
+  const messages = {
+    key: 'k',
+    source: 'pager',
+    count: 3,
+    kept: 3,
+    firstReceivedAt: '2026-12-14T09:00:00.000Z',
+    lastReceivedAt: '2026-12-14T10:00:00.000Z',
+  };
+  const cases: [string, Partial<RefusedStart>, string][] = [
+    ['a start at its limit', { refusal: { reason: 'start_limit', limit } }, 'rounds'],
+    [
+      'a start whose checkout was held',
+      {
+        refusal: {
+          reason: 'checkout_refused',
+          checkoutHeld: { runId: 'run-held', waitingFor: 'waits', itemKey: 'ITEM-2' },
+        },
+      },
+      'archon workflow runs --item ITEM-2',
+    ],
+    ['refused messages', { itemKey: null, messages }, '3 messages'],
+  ];
+  test.each(cases)('is the line its entry opens with: %s', async (_, refused, names) => {
+    const [item] = await refusedStartItems({
+      listRefusedStarts: async () => [{ ...base, ...refused }],
+      getItemPriority: async () => null,
+    });
+    if (item === undefined) throw new Error('The refused start is not listed.');
+    expect(item.cause).toBe(attentionItemWithoutRunLines(item)[0]);
+    expect(item.cause).toContain(names);
+  });
+});
+
 describe('whether a failed run can be resumed', () => {
   const track = trackTempRoots();
   const failedRun = (record: Partial<WorkflowRun>): WorkflowRun => ({
@@ -504,7 +567,7 @@ describe('whether a failed run can be resumed', () => {
       getHoldingItemEnd: async () => null,
       listItemLinks: async () => [],
       getItemMerge: async () => null,
-      listItemStarts: async () => [],
+      canBeShared: () => false,
       readCheckoutRefusal,
       getWorkflowRunsByIds: async () => [],
       getWorkflowRunItemIds: async () => [],
@@ -567,6 +630,24 @@ describe('whether a failed run can be resumed', () => {
     expect(await refusalOf(failedRun({ metadata: { error: 'boom', workflow_source } }))).toBe(
       'source_unavailable'
     );
+  });
+
+  test('one another home started says which host to resume it on, and how', async () => {
+    const workflow_source = {
+      version: 1,
+      root: '/elsewhere/workflow-source/runs/run-9',
+      origin: '/elsewhere',
+      captured_at: '2026-01-01T00:00:00.000Z',
+      digest: 'digest',
+      home_id: 'another-home',
+      file_count: 0,
+      byte_count: 0,
+    };
+    const execution_owner = { host: 'machine-a', pid: 1 };
+    const item = await itemOf(failedRun({ metadata: { workflow_source, execution_owner } }));
+    expect(item.failed).toMatchObject({ resumeRefusal: 'other_home', resumeHost: 'machine-a' });
+    const way = attentionItemWithoutRunLines(item).find(line => line.includes('machine-a'));
+    expect(way).toContain('archon workflow resume --run run-9');
   });
 
   test.skipIf(process.platform === 'win32')(
@@ -696,7 +777,7 @@ describe('a launch failure on a merged item', () => {
       getHoldingItemEnd: async () => null,
       listItemLinks: async () => [],
       getItemMerge,
-      listItemStarts: async () => [],
+      canBeShared: () => false,
       readCheckoutRefusal: async () => undefined,
       getWorkflowRunsByIds: async () => [],
       getWorkflowRunItemIds: async () => [],

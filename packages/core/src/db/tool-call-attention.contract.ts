@@ -75,6 +75,7 @@ export function toolCallAttentionContract(
       keep: 'value',
       execution_claim: expect.any(String),
       execution_owner: currentExecutionOwner(),
+      archon_builds: [expect.objectContaining({ on: 'resume' })],
     });
     await Promise.all([
       workflows.setToolCallAttention(runId, 'a', [call('a')]),
@@ -101,6 +102,7 @@ export function toolCallAttentionContract(
       keep: 'value',
       execution_claim: expect.any(String),
       execution_owner: currentExecutionOwner(),
+      archon_builds: [expect.objectContaining({ on: 'resume' })],
     });
   });
 }

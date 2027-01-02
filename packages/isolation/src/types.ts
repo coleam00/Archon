@@ -27,15 +27,32 @@ export type { ExecutionContext, WriteBackFinalizeResult, WriteBackApplySummary }
 export const ISOLATION_PROVIDER_TYPES = ['worktree', 'container', 'vm', 'remote'] as const;
 export type IsolationProviderType = (typeof ISOLATION_PROVIDER_TYPES)[number];
 
+/**
+ * The kinds a stored isolation record may carry. New records are only `task`; records older
+ * versions wrote carry the others and must stay readable.
+ */
 export const ISOLATION_WORKFLOW_TYPES = ['issue', 'pr', 'review', 'thread', 'task'] as const;
 export type IsolationWorkflowType = (typeof ISOLATION_WORKFLOW_TYPES)[number];
 
 export const ENVIRONMENT_STATUSES = ['active', 'destroyed'] as const;
 export type EnvironmentStatus = (typeof ENVIRONMENT_STATUSES)[number];
 
-// --- Isolation Request Types (Discriminated Union) ---
+// --- Isolation Request ---
 
-interface IsolationRequestBase {
+/**
+ * A pull request's head commit, and the ref in the repository's remote that the forge keeps
+ * at that head wherever the head branch lives, so fetching `ref` brings `commit` here.
+ */
+export interface PrHeadFetch {
+  commit: string;
+  ref: string;
+}
+
+export type TaskBranchSelection =
+  | { kind: 'new'; branch?: BranchName; fromBranch?: BranchName }
+  | { kind: 'existing'; branch: BranchName };
+
+export interface IsolationRequest {
   /** Database ID for the codebase */
   codebaseId: string;
 
@@ -103,50 +120,7 @@ interface IsolationRequestBase {
   remoteEnv?: NodeJS.ProcessEnv;
 
   description?: string;
-}
 
-export interface IssueIsolationRequest extends IsolationRequestBase {
-  workflowType: 'issue';
-  identifier: string;
-}
-
-/**
- * A pull request's head commit, and the ref in the repository's remote that the forge keeps
- * at that head wherever the head branch lives, so fetching `ref` brings `commit` here.
- */
-export interface PrHeadFetch {
-  commit: string;
-  ref: string;
-}
-
-export interface PRIsolationRequest extends IsolationRequestBase {
-  workflowType: 'pr';
-  identifier: string;
-  /** The actual branch name of the PR (required for PR workflows) */
-  prBranch: BranchName;
-  /** The head a fork PR is checked out at, as the forge reported it. Required for a fork PR. */
-  head?: PrHeadFetch;
-  /** True if PR is from a fork (affects branch strategy) */
-  isForkPR: boolean;
-}
-
-export interface ReviewIsolationRequest extends IsolationRequestBase {
-  workflowType: 'review';
-  identifier: string;
-}
-
-export interface ThreadIsolationRequest extends IsolationRequestBase {
-  workflowType: 'thread';
-  /** Thread ID (will be hashed for branch name) */
-  identifier: string;
-}
-
-export type TaskBranchSelection =
-  | { kind: 'new'; branch?: BranchName; fromBranch?: BranchName }
-  | { kind: 'existing'; branch: BranchName };
-
-export interface TaskIsolationRequest extends IsolationRequestBase {
-  workflowType: 'task';
   /** Task identifier (will be slugified for branch name unless a branch is specified). */
   identifier: string;
   /** Whether this task creates a branch or continues an exact existing branch. */
@@ -165,13 +139,6 @@ export interface TaskIsolationRequest extends IsolationRequestBase {
    */
   prHead?: PrHeadFetch;
 }
-
-export type IsolationRequest =
-  | IssueIsolationRequest
-  | PRIsolationRequest
-  | ReviewIsolationRequest
-  | ThreadIsolationRequest
-  | TaskIsolationRequest;
 
 // --- Isolated Environment Types ---
 
@@ -267,6 +234,19 @@ export function readWorktreeBaseBranch(metadata: Record<string, unknown>): strin
   return typeof base === 'string' && base ? base : undefined;
 }
 
+/**
+ * Metadata key for the commit a run's local branch was at when Archon removed the branch
+ * because other refs held its commits. Without it a missing branch reads as one that never
+ * held work.
+ */
+export const WORKTREE_BRANCH_REMOVED_AT = 'worktree_branch_removed_at';
+
+/** The commit to bring a removed branch back at; undefined when it was not removed this way. */
+export function readWorktreeBranchRemovedAt(metadata: Record<string, unknown>): string | undefined {
+  const commit = metadata[WORKTREE_BRANCH_REMOVED_AT];
+  return typeof commit === 'string' && commit ? commit : undefined;
+}
+
 /** Read the creation proof that worktreeRegistrationMetadata persisted. */
 export function readWorktreeCreationId(metadata: Record<string, unknown>): string | null {
   const id = (metadata as Partial<WorktreeRegistrationMetadata>).worktree_creation_id;
@@ -352,12 +332,6 @@ export interface IIsolationProvider {
   destroy(envId: string, options?: DestroyOptions | WorktreeDestroyOptions): Promise<DestroyResult>;
 
   healthCheck(envId: string): Promise<boolean>;
-}
-
-// --- Type Guards ---
-
-export function isPRIsolationRequest(request: IsolationRequest): request is PRIsolationRequest {
-  return request.workflowType === 'pr';
 }
 
 // --- Database Types ---

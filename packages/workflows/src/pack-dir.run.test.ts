@@ -238,7 +238,7 @@ name: beta-block
 description: a loop body and a nested include
 nodes:
   - id: loop
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: "true"
       nodes:
@@ -312,7 +312,7 @@ nodes:
 description: d
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       max_iterations: 2
       until_bash: test -f second || { touch second; false; }
       nodes:

@@ -305,7 +305,6 @@ mock.module('../utils/error', () => ({
 }));
 
 mock.module('../workflows/store-adapter', () => ({
-  registeredGitHubAppAuth: () => null,
   createWorkflowDeps: mock(() => ({
     providers: providerRegistry,
     store: {
@@ -393,6 +392,7 @@ mock.module('../db/messages', () => ({
 const {
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
@@ -400,7 +400,8 @@ const {
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
-  checkWorktreeStartable: mock(async () => undefined),
+  MissingLocalBaseError,
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
@@ -432,6 +433,7 @@ mock.module('../utils/workflow-source-root', () => ({
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),

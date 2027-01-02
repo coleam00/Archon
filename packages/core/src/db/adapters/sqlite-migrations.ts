@@ -4,21 +4,16 @@
  * columns must be added via ALTER TABLE for databases created before the columns
  * were added to createSchema().
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
 import { addOpenFailureIndexes } from './open-failures-index';
+import { addSettledEnds } from './settled-ends-columns';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
-
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('db.sqlite');
-  return cachedLog;
-}
 
 /**
  * One upgrade step. A `tolerated` step logs its failure and lets the database open,
@@ -59,7 +54,8 @@ export function migrateColumns(
       migration.apply(db, resourceSlotHoldersTable);
     } catch (e: unknown) {
       if (isSqliteBusy(e)) throw e;
-      getLog().warn({ err: e as Error }, migration.failureEvent);
+      createLogger('db.sqlite').warn({ err: e as Error }, migration.failureEvent);
+      tellOperator(`The database could not be brought up to date in full: ${(e as Error).message}`);
       allApplied = false;
     }
   }
@@ -227,6 +223,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_cannot_end_reason_column_failed',
+    apply: addItemWaitCannotEndReasonColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_item_change_columns_failed',
     apply: addItemChangeColumns,
   },
@@ -289,6 +291,8 @@ const sqliteMigrations: readonly Migration[] = [
   // Required: every admission reads the column.
   { kind: 'required', scope: 'schema', apply: addAwaitedPullRequestColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
+  // Required: the tracker, push notices and the attention listing name these indexes.
+  { kind: 'required', scope: 'schema', apply: addSettledEnds },
   // Last: its triggers name the columns earlier steps may have added.
   {
     kind: 'required',
@@ -664,9 +668,14 @@ function addReceiptBindingColumns(db: Database): void {
     'replaced_by',
     'start_id',
     'codebase_id',
+    'preparation_retry_at',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
+  if (!columns.has('preparation_attempts'))
+    db.run(
+      'ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN preparation_attempts INTEGER'
+    );
   // Set by the refusal's write, with the runs it saw; see migrations/000_combined.sql.
   if (!columns.has('runs_seen_recorded')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
@@ -967,6 +976,12 @@ function addItemWaitAboutKindColumn(db: Database): void {
 function addItemWaitSinceCommitColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
+}
+
+// Why an open wait cannot end at the moment; see migrations/000_combined.sql.
+function addItemWaitCannotEndReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('cannot_end_reason'))
+    db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN cannot_end_reason TEXT');
 }
 
 // The forge's number for an item's change, the change it belongs to, and the change that merged; see

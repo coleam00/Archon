@@ -1,6 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
 import { join } from 'path';
-import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
 import {
   readWorkflowSourceState,
   workflowSourceMetadataSchema,
@@ -14,11 +13,7 @@ import type {
 } from '../schemas/run-definitions';
 import type { PackSettingsSource } from '../pack-settings';
 import { assertRunFilesNotRetired, type WorkflowRun } from '../schemas/workflow-run';
-import {
-  sourceReadError,
-  WorkflowSourceGoneError,
-  WorkflowSourceIntegrityError,
-} from './integrity';
+import { sourceReadError, WorkflowSourceIntegrityError } from './integrity';
 import {
   digestEntries,
   entryKey,
@@ -113,14 +108,6 @@ export async function loadWorkflowSource(
         captureRoot
       );
     }
-  }
-  if (manifest.engine_version !== BUNDLED_VERSION) {
-    // Recorded, never enforced: the verified captured bytes remain authoritative across
-    // an upgrade; the version is provenance for diagnostics, not source identity.
-    getLog().warn(
-      { captureRoot, capturedBy: manifest.engine_version, runningOn: BUNDLED_VERSION },
-      'workflow.source_engine_version_changed'
-    );
   }
   return {
     verifiedFiles: new Set(entries.map(entry => join(captureRoot, entry.relPath))),
@@ -220,26 +207,6 @@ export async function resolveRunSourceCapture(
     );
   }
   return capture;
-}
-
-/**
- * Why a keyed run's stored source is gone, when its store entry or its link to it is missing;
- * undefined otherwise. A resume's admission asks only this, without loading the capture: any
- * other failure (an unreadable record, a replaced link, a changed capture) belongs to the full
- * read every continuing path still does ({@link resolveRunSourceCapture}), which reports it.
- */
-export async function recordedSourceGone(
-  metadata: Record<string, unknown> | undefined
-): Promise<WorkflowSourceGoneError | undefined> {
-  const state = readWorkflowSourceState(metadata);
-  if (state.kind !== 'recorded' || state.record.store_key === undefined) return undefined;
-  try {
-    await assertRecordedEntry(state.record.root, state.record.store_key);
-    return undefined;
-  } catch (error) {
-    if (error instanceof WorkflowSourceGoneError) return error;
-    return undefined;
-  }
 }
 
 /**

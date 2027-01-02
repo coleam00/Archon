@@ -57,7 +57,7 @@ itemTracker:
 
 Now item `issue-42` is issue 42. An item whose key matches no prefix gets no comments.
 
-**The text of questions, asks and rulings is posted as it is.** Everyone who can read the issue can read it. Local paths, logs, prompts and error text are not posted.
+**The text of questions, asks and rulings is posted as it is.** Everyone who can read the issue can read it. A file the question names is listed by its path inside the run's artifacts folder, without its content. Other local paths, logs, prompts and error text are not posted.
 
 - A reply on the issue is not read. Each question's comment has the command that answers it.
 - Things that happened before you turned it on are not posted.
@@ -148,7 +148,7 @@ nodes:
       Text, unchanged: $INPUTS.question
   - id: reply
     depends_on: [ask]
-    loop_group:
+    loop:
       max_iterations: 49          # now, then every half hour until a day has passed
       until_bash: 'answered=$look.output.answered; [ "$answered" = true ]'
       nodes:

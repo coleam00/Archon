@@ -2,6 +2,7 @@
  * The checkout keys a start or run holds, so admission keeps two starts off one checkout: the
  * in-place path, a reusable worktree's branch in its codebase, and the aliases between them.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { resolve } from 'node:path';
 import { createLogger } from '@archon/paths';
 import type { ResourceSlotOccupancy } from './resource-start-store';
@@ -134,6 +135,9 @@ function holderMayMutate(run: { id: string; launch?: PreparedWorkflowLaunch }): 
     createLogger('resource-start').error(
       { err: error, runId: run.id },
       'resource_start.invalid_holder_guard'
+    );
+    tellOperator(
+      `What run ${run.id} may change cannot be read, so it keeps its checkout to itself: ${error.message}`
     );
     return true;
   }

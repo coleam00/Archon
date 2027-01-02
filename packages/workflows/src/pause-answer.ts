@@ -5,12 +5,15 @@
  * `<runId>:<occurrence>` of the run that holds it (a sub-run's or fan-out child's own id),
  * with exactly the choices the pause accepts, and its full question and every choice are
  * listed by `workflow attention <runId>` of that run. A question with a deadline also says when
- * its run goes on without an answer. A surface adds headings and markup; it
+ * its run goes on without an answer, and one that names files lists them first, each with the
+ * command that reads it. A surface adds headings and markup; it
  * never builds an answer command, a choice list or that pointer itself.
  */
+import { shellWord } from '@archon/paths/shell-word';
 import { oneLine } from './one-line';
-import { spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand, type WorkflowCommandSurface } from './deps';
 import type { RunAttentionQueueItem } from './attention-queue';
+import type { QuestionArtifact } from './schemas/artifact-pointer';
 import { describeAttentionRecommendation, type RunAttention } from './schemas/run-attention';
 import {
   EXPIRED_ATTENTION_DECISION,
@@ -32,6 +35,7 @@ export type AnswerablePause = Pick<
   | 'options'
   | 'other'
   | 'recommendation'
+  | 'artifacts'
   | 'deadline'
 >;
 
@@ -48,6 +52,7 @@ export function queueItemPause(
     options: item.options,
     ...(item.other === true ? { other: true } : {}),
     ...(item.recommendation !== undefined ? { recommendation: item.recommendation } : {}),
+    ...(item.artifacts !== undefined ? { artifacts: item.artifacts } : {}),
     ...(item.deadline !== undefined ? { deadline: item.deadline } : {}),
   };
 }
@@ -128,11 +133,33 @@ export function pauseAnswerCommands(
  * How to answer a pause from one surface: the answer command by its ref, the command that
  * lists the full question and every choice, and each choice with its whole command. A
  * surface that cannot show every choice shows `command` and `see` and summarises the rest.
+ * `artifacts` holds a line for each file the question names (`questionArtifactLines`).
  */
 export interface PauseAnswer {
   command: string;
   see: string;
   choices: PauseAnswerChoice[];
+  artifacts?: string[];
+}
+
+const UNAVAILABLE_TEXT: Record<NonNullable<QuestionArtifact['unavailable']>, string> = {
+  missing: 'missing when the run paused',
+  empty: 'empty when the run paused',
+  unreadable: 'not a readable file when the run paused',
+};
+
+/**
+ * One line for each file a question names: the command that prints it, or why there was
+ * nothing to read. Always spelled for the CLI, because chat has no command that reads a file.
+ */
+export function questionArtifactLines(artifacts: readonly QuestionArtifact[]): string[] {
+  return artifacts.map(({ run_id, path, unavailable }) => {
+    const read =
+      unavailable === undefined
+        ? `\`${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `artifacts ${run_id} ${shellWord(path)}`)}\``
+        : UNAVAILABLE_TEXT[unavailable];
+    return `Read ${oneLine(path)}: ${read}`;
+  });
 }
 
 /** How to answer `pause`, every command spelled for `surface`. */
@@ -141,13 +168,15 @@ export function pauseAnswer(surface: WorkflowCommandSurface, pause: AnswerablePa
     command: spellWorkflowCommand(surface, `answer --ref ${pause.ref}`),
     see: spellWorkflowCommand(surface, `attention ${pause.runId}`),
     choices: pauseAnswerCommands(surface, pause),
+    ...(pause.artifacts !== undefined ? { artifacts: questionArtifactLines(pause.artifacts) } : {}),
   };
 }
 
 /**
  * Every way to answer `pause` as text lines, commands spelled for `surface`: what a choice
  * does on a line of its own, then its command, indented under it. A description has no
- * length bound and a surface may cut a long line, so a command never shares one. A question
+ * length bound and a surface may cut a long line, so a command never shares one. The files
+ * the question names come first, since they are read before choosing. A question
  * with a deadline ends with when its run goes on by itself.
  */
 export function pauseAnswerLines(
@@ -157,9 +186,10 @@ export function pauseAnswerLines(
   const choices = pauseAnswerCommands(surface, pause).flatMap(({ label, does, command }) =>
     does === undefined ? [`${label}: \`${command}\``] : [`${label}: ${does}`, `  \`${command}\``]
   );
-  if (pause.deadline === undefined) return choices;
+  const lines = [...questionArtifactLines(pause.artifacts ?? []), ...choices];
+  if (pause.deadline === undefined) return lines;
   return [
-    ...choices,
+    ...lines,
     `If nobody answers by ${pause.deadline}, the run goes on as \`${EXPIRED_ATTENTION_DECISION}\`.`,
   ];
 }

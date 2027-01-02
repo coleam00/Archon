@@ -81,7 +81,6 @@ function namedRefusal({ name, nodes }: ResolvedWorkflow, id: string): string | u
     case 'agent':
     case 'exec':
       return undefined;
-    case 'loop':
     case 'loop_group':
       return 'it is a loop. Name the step before it to run the loop again from its first round';
     case 'wait':

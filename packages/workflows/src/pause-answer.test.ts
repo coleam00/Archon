@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
+import { shellWord } from '@archon/paths/shell-word';
 import { checkoutInUseMessage } from './checkout-in-use-message';
 import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
@@ -170,6 +171,17 @@ describe('pauseAnswerChoices', () => {
       ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({})),
       `If nobody answers by ${deadline}, the run goes on as \`expired\`.`,
     ]);
+  });
+
+  test('a file the question names prints the command that reads it, and one that was not there prints none', () => {
+    const file = { type: 'archon_artifact' as const, run_id: 'r', path: 'my plan.md' };
+    const [read, missing] = pauseAnswer(
+      CLI_WORKFLOW_SURFACE,
+      wait({ artifacts: [file, { ...file, path: 'gone.md', unavailable: 'missing' }] })
+    ).artifacts as [string, string];
+    expect(read).toContain(`archon workflow artifacts r ${shellWord('my plan.md')}`);
+    expect(missing).toContain('gone.md');
+    expect(missing).not.toContain('archon workflow');
   });
 
   test('a recommendation can be accepted as it is', () => {

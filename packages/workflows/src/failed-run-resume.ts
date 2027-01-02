@@ -4,7 +4,9 @@
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
+import { capturedWorkflowLoadError } from './captured-workflow-load';
 import { failuresNoJoinTook } from './fan-out-failures';
 import { readNodeRow } from './node-record-reader';
 import { readTerminalRecord } from './run-failure-reason';
@@ -17,7 +19,7 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { ChildLimit, FailedResumeRefusal, WorkflowRun } from './schemas/workflow-run';
 import { recordedResumeRefusal } from './schemas/workflow-run';
 import { isRecoverableFanOutCancel, isResumeCheckoutMissing, type IWorkflowStore } from './store';
-import { recordedSourceGone } from './workflow-source';
+import { locateRunSource } from './workflow-source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -29,7 +31,7 @@ function getLog(): ReturnType<typeof createLogger> {
 /** The store reads the decision needs. */
 export type FailedResumeStore = Pick<
   IWorkflowStore,
-  'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
+  'canBeShared' | 'readCheckoutRefusal' | 'getWorkflowRunsByIds' | 'listEventsForRuns'
 >;
 
 /** The events of a failed run that `failed` on its attention entry is read from. */
@@ -59,10 +61,9 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 /**
  * The limit a plain resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
- * A run budget refuses on every pass, an unknown cost included. A `loop_group` that ran out of
- * rounds starts no other one, also inside another group, whose round runs again up to it. A plain
- * `loop` starts over from round one, so a resume of it works. So does a group when the resume does
- * a step before it again (`planRerun`).
+ * A run budget refuses on every pass, an unknown cost included. A loop that ran out of rounds
+ * starts no other one, also inside another loop, whose round runs again up to it,
+ * unless the resume does a step before it again (`planRerun`).
  */
 function usedUpLimit(
   run: WorkflowRun,
@@ -166,19 +167,27 @@ function childLimitsOf(run: WorkflowRun, limited: readonly LimitedChild[]): Chil
   return [...limits.values()];
 }
 
+/** Why a failed run cannot be resumed here; `resumeHost` is where it can, as its item says. */
+interface ResumeRefusalRead {
+  resumeRefusal: FailedResumeRefusal | null;
+  resumeHost?: string;
+}
+
 /**
  * Whether failed run `run` can be resumed, and the limits its children used up, which a resume
  * and a restart both meet again until they are raised. `events` are the run's
- * `FAILED_RUN_EVENT_TYPES`. A used-up limit is the first reason: a restart meets it too, unless
- * the workflow changes.
+ * `FAILED_RUN_EVENT_TYPES`. A workflow that no longer loads is the first reason, then a used-up
+ * limit: a restart meets both too, unless the workflow changes.
  */
 export async function readFailedResume(
   store: FailedResumeStore,
   run: WorkflowRun,
   events: readonly WorkflowEventRow[]
-): Promise<{ resumeRefusal: FailedResumeRefusal | null; childLimits?: ChildLimit[] }> {
+): Promise<ResumeRefusalRead & { childLimits?: ChildLimit[] }> {
   const { limited, cancelled } = await readChildFailures(store, run, events);
   const childLimits = limited.length === 0 ? {} : { childLimits: childLimitsOf(run, limited) };
+  if ((await capturedWorkflowLoadError(run)) !== undefined)
+    return { resumeRefusal: 'workflow_not_loadable', ...childLimits };
   const own = usedUpLimit(run, events);
   if (own !== undefined) return { resumeRefusal: own, ...childLimits };
   // Every resume takes installed packs from the parent's capture (`resolveChildInstalledPacks`),
@@ -187,7 +196,7 @@ export async function readFailedResume(
   // Before the checks of this host: `checkout_missing` sends the resume to another one, where it
   // would fail on the cancelled sub-run too.
   if (cancelled) return { resumeRefusal: 'child_cancelled', ...childLimits };
-  return { resumeRefusal: await readResumeRefusal(store, run), ...childLimits };
+  return { ...(await readResumeRefusal(store, run)), ...childLimits };
 }
 
 /**
@@ -200,17 +209,32 @@ export async function readFailedResume(
 async function readResumeRefusal(
   store: FailedResumeStore,
   run: WorkflowRun
-): Promise<FailedResumeRefusal | null> {
+): Promise<ResumeRefusalRead> {
   const recorded = recordedResumeRefusal(run);
-  if (recorded !== undefined) return recorded;
-  if (await store.readCheckoutRefusal(run.id)) return 'checkout_released';
-  if (await recordedSourceGone(run.metadata)) return 'source_unavailable';
+  if (recorded !== undefined) return { resumeRefusal: recorded };
+  if (await store.readCheckoutRefusal(run.id)) return { resumeRefusal: 'checkout_released' };
+  const source = await locateRunSource(store, run);
+  switch (source.kind) {
+    case 'gone':
+      return { resumeRefusal: 'source_unavailable' };
+    case 'other_home':
+      return {
+        resumeRefusal: 'other_home',
+        ...(source.host === undefined ? {} : { resumeHost: source.host }),
+      };
+    case 'home_unknown':
+      return { resumeRefusal: 'source_home_unknown' };
+    case 'here':
+  }
   try {
-    return isResumeCheckoutMissing(run) ? 'checkout_missing' : null;
+    return { resumeRefusal: isResumeCheckoutMissing(run) ? 'checkout_missing' : null };
   } catch (err) {
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.
     getLog().warn({ err, runId: run.id }, 'attention.failed_run_checkout_unreadable');
-    return null;
+    tellOperator(
+      `Whether the checkout of run ${run.id} still exists could not be checked: ${(err as Error).message}`
+    );
+    return { resumeRefusal: null };
   }
 }

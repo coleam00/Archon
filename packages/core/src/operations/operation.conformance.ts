@@ -57,6 +57,7 @@ import { runStartConformance } from './run-start.conformance';
 import { runGetConformance } from './run-get.conformance';
 import { runListConformance } from './run-list.conformance';
 import { runListEndedConformance } from './run-list-ended.conformance';
+import { runListLimitWaitsConformance } from './run-list-limit-waits.conformance';
 import { runCleanupConformance } from './run-cleanup.conformance';
 import { runEndTurnConformance } from './end-turn.conformance';
 import { runEndProcessesConformance } from './run-end-processes.conformance';
@@ -137,6 +138,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   runGetConformance,
   runListConformance,
   runListEndedConformance,
+  runListLimitWaitsConformance,
   runCleanupConformance,
   runEndTurnConformance,
   runEndProcessesConformance,
@@ -307,10 +309,12 @@ export function runOperatorConformance(
       const deps: OperatorDeps = {
         queue: operatorAttentionQueue(store, records.isolation, hostWaking),
         operations: createSqlWorkflowOperations(store, records),
+        turnGithub: createWorkflowDeps(),
         userOf: records.users.getUserById,
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,
+          isolation: records.isolation,
           moveProject: moveCodebase,
           deleteProject,
         },
@@ -400,7 +404,12 @@ export function runOperatorConformance(
             hostId: CONFORMANCE_HOST_ID,
             startAdmitted: async () => null,
           });
-          return { hostIds: [CONFORMANCE_HOST_ID], refusedStarts: [], failures: [] };
+          return {
+            hostIds: [CONFORMANCE_HOST_ID],
+            refusedStarts: [],
+            retryingStarts: [],
+            failures: [],
+          };
         },
         capacity: { store },
         events: { bundled: {}, codebases: records.codebases, store },

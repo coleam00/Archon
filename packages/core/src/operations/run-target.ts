@@ -351,7 +351,7 @@ async function selectTargetRuns(
 export const unknownRunMessage = (id: string): string =>
   `No run has id '${id}'. Give the run's full id, not a prefix: ` +
   `${operatorDeclarations.runList.name} lists each run with it ` +
-  '(on the CLI: `archon workflow runs --json`).';
+  '(on the CLI: `archon workflow runs`).';
 
 /**
  * The run `id` names. A start that still waits has an id and no run, so it is refused with what

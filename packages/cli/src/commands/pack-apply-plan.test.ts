@@ -5,8 +5,10 @@ import {
   type PackFile,
   planApply,
   type RegisteredFile,
+  removals,
   withEdits,
 } from './pack-apply-plan';
+import { editedFormerRefusals } from './pack-apply-former';
 import { eventBindingId, generatedDigest, generatedPart } from './pack-generated';
 
 const scope = { key: 'fixture', repository: 'git.example.com/acme/widgets' };
@@ -228,5 +230,19 @@ describe('planApply', () => {
         )
       ).toEqual({ replace: ['changed'], edited: ['edited', 'no-copy'] });
     });
+  });
+
+  it('writes the new file beside an edited one from before a rename, and refuses that one where it is active', () => {
+    const old = { ...read('old.json', { on: 9, pack: own('a') }), former: 'old.json' };
+    const plan = planApply(
+      [desired('new.json', { on: 1, pack: own('a') })],
+      [{ ...old, name: 'new.json', edited: true }],
+      scope,
+      true
+    );
+    expect(plan.add.map(item => item.name)).toEqual(['new.json']);
+    expect(removals(plan)).toEqual([]);
+    const command = () => 'archon trigger remove old';
+    expect(editedFormerRefusals(plan, command)).toHaveLength(1);
   });
 });

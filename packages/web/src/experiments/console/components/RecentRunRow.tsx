@@ -253,6 +253,13 @@ export function RecentRunRow({
           CLI
         </button>
       </span>
+
+      {/* The server's short error, whole and on a line of its own: cut off, it would not say why. */}
+      {run.launchError != null ? (
+        <p data-launch-error className="basis-full break-words text-console-12 text-error">
+          {run.launchError}
+        </p>
+      ) : null}
     </div>
   );
 }

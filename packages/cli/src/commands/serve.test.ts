@@ -219,12 +219,14 @@ describe('serveCommand in a source checkout', () => {
         '4321',
         '--web-dist',
         builtDist,
+        '--log-level',
+        'debug',
       ],
       {
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
-        env: { ...process.env, LOG_LEVEL: 'debug' },
+        env: { ...process.env },
       }
     );
     expect(fetchSpy).not.toHaveBeenCalled();
