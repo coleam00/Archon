@@ -1036,6 +1036,7 @@ describe('archon pack bindings --apply', () => {
   });
 
   it('registers every fire-only binding, and one takes orders only while it declares them', async () => {
+    await asKnownUser();
     const order = `    item: { field: ref }
     order:
       kind: issue
@@ -1241,6 +1242,29 @@ ${extra}`;
     expect(JSON.parse(await readFile(join(out, edited), 'utf8'))).toHaveProperty('pack');
   });
 
+  it.each([
+    [
+      'fire-only',
+      `bindings:
+  drain:
+    workflow: fixture-sweep
+    resource: drain
+    overlap: queue
+`,
+    ],
+    ['event', DECLARATION.replace(/  sweep:[\s\S]*?  opened:/, '  opened:')],
+  ])('refuses an unknown run-as user before writing %s bindings', async (_kind, declaration) => {
+    await writePack(declaration);
+    const target = options({ apply: true, repo: 'github.com/acme/widgets' });
+    await packCommand('bindings', ['fixture'], { ...target, dryRun: true });
+    await expect(packCommand('bindings', ['fixture'], target)).rejects.toThrow(
+      /unknown run-as user .* Fix: pass --run-as <user-id>/
+    );
+    expect(existsSync(out)).toBe(false);
+    expect(existsSync(triggers())).toBe(false);
+    expect(existsSync(join(root, 'home', 'events', 'bindings'))).toBe(false);
+  });
+
   it('previews run-ended files without opening the install database', async () => {
     await writePack(RUN_ENDED_DECLARATION);
     await packCommand('bindings', ['fixture'], options({ apply: true, dryRun: true }));
@@ -1255,7 +1279,7 @@ ${extra}`;
     await writePack(RUN_ENDED_DECLARATION);
     const run = (extra: Partial<PackBindingsOptions>) => () =>
       packCommand('bindings', ['fixture'], options({ apply: true, json: true, ...extra }));
-    expect((await appliedOf(run({ dryRun: true }))).unchecked).toEqual(['runChecks']);
+    expect((await appliedOf(run({ dryRun: true }))).unchecked).toEqual(['runAsUser', 'runChecks']);
     expect((await appliedOf(run({}))).unchecked).toEqual([]);
   });
 
@@ -2471,6 +2495,7 @@ describe('archon pack bindings --apply after the repository was renamed', () => 
 });
 
 describe('archon pack bindings --apply: clock rules', () => {
+  beforeEach(asKnownUser);
   const triggers = () => join(root, 'home', 'triggers');
   const report = (at: string, days: string, mode: string) => `bindings:
   report:

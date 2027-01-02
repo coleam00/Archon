@@ -31,6 +31,11 @@ import { problemsText } from '@archon/core/workflows/config-problems';
 import { type EventSourceEntry, eventFileIds } from '@archon/core/workflows/event-files';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { assertKnownRunAsUser } from '@archon/core/workflows/fire-binding';
+import {
+  bindingRefusal,
+  knownUserIn,
+  refusalText,
+} from '@archon/core/workflows/binding-acceptance';
 import { rememberFileHosts, type RecordedHostsStore } from '@archon/core/workflows/trigger-host';
 import { triggerConfigSchema, type TriggerConfig } from '@archon/workflows/schemas/resource-start';
 import { changeTriggerFiles } from '../triggers/add-trigger-file';
@@ -143,15 +148,15 @@ interface SetPlan {
 
 /**
  * A check a dry run leaves out, so its plan may show what the apply refuses: the run-as user
- * of a timer it installs, which needs the user store, and the run-ended and asks-settled
- * checks and the starts waiting under a rule it replaces, which read the install database.
+ * of the bindings, which needs the user store, and the run-ended and asks-settled checks and
+ * the starts waiting under a rule it replaces, which read the install database.
  */
 export type PackApplyUnchecked = 'runAsUser' | 'runChecks' | 'waitingStarts';
 
 /** How the text plan says each check was left out. */
 const UNCHECKED_LINES: Record<PackApplyUnchecked, string> = {
   runAsUser:
-    'run-as user not checked: a dry run opens no user store. The apply checks it before it changes any timer.',
+    'run-as user not checked: a dry run opens no user store. The apply checks it before it writes bindings.',
   runChecks:
     'run-ended and asks-settled checks skipped: they read the install database, which a dry run does not open. The apply runs them before it writes anything.',
   waitingStarts:
@@ -356,6 +361,7 @@ function planEdits(
 /** What `pack bindings --apply` was asked to do, beside the files it generated. */
 export interface ApplyRequest {
   generated: readonly Generated[];
+  runAsUserId: string;
   scope: ApplyScope;
   /** The checkout the bindings launch in. */
   cwd: string;
@@ -503,7 +509,7 @@ async function planPackApply(
     notes,
     waiting: [],
     unchecked: [
-      ...(assertKnownRunAsUser === undefined && installs.length > 0 ? ['runAsUser' as const] : []),
+      ...(assertKnownRunAsUser === undefined && generated.length > 0 ? ['runAsUser' as const] : []),
       ...(request.runChecksSkipped ? ['runChecks' as const] : []),
       ...(request.dryRun && formerRules(triggers).length > 0 ? ['waitingStarts' as const] : []),
     ],
@@ -578,8 +584,8 @@ async function executePackApply(
 
 /**
  * Plans the apply and, unless `dryRun`, carries it out (`executePackApply`). The user store,
- * which checks a timer's run-as user, is opened only when a timer is installed, and never in a
- * dry run: opening it can create the install's database.
+ * which checks the run-as user, is never opened in a dry run: opening it can create the
+ * install's database.
  */
 export async function applyPack(
   request: ApplyRequest,
@@ -590,6 +596,15 @@ export async function applyPack(
     assertKnownRunAsUser(await (host ??= createCliCommandHost()), config);
   const plan = await planPackApply(request, schedules, request.dryRun ? undefined : knownRunAsUser);
   if (request.dryRun) return plan;
+  if (request.generated.length > 0) {
+    const users = (await (host ??= createCliCommandHost())).records.users;
+    const refusal = await bindingRefusal({ runAsUserId: request.runAsUserId }, knownUserIn(users));
+    // Nothing is written yet, so the fix is the flag, not the binding's `runAsUserId`.
+    if (refusal !== null) {
+      const fix = 'pass --run-as <user-id>; `archon trigger whoami` prints yours';
+      throw new Error(refusalText({ ...refusal, fix }));
+    }
+  }
   // A rewrite changes no binding, and an old-format file has no `binding.launch` to compare with.
   const changed = writes({ ...plan.out.plan, rewrite: [] });
   await checkReplacedFiles(
