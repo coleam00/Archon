@@ -31,6 +31,9 @@ export type ListedRunRow = ListedWorkflowRun & {
   item_pull_request: ItemPullRequest | null;
 };
 
+/** How many rows a list of runs or limit waits gives: without `limit`, and at most. */
+export const RUN_LIST_LIMIT = { default: 20, max: 500 } as const;
+
 /** One listed run and its place; a run that could not be read keeps its place. */
 export interface ListedRunRead {
   position: RunPosition;

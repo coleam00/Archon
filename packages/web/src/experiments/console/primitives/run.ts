@@ -196,6 +196,11 @@ export interface Run {
    * resume of the run.
    */
   failureClosed?: DetailRun['failure_closed'];
+  /**
+   * The server's words for what is beside a failed run: what else stopped around then, and the run
+   * that caused it; undefined on a run not read from the run page.
+   */
+  stopFactsLines?: DetailRun['stop_facts_lines'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -446,6 +451,7 @@ export function toDetailRun(raw: DetailRun): Run {
     repair: raw.repair,
     refusedResume: raw.refused_resume,
     failureClosed: raw.failure_closed,
+    stopFactsLines: raw.stop_facts_lines,
     suppliedInputs: raw.supplied_inputs,
   };
 }

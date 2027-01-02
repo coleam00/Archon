@@ -83,13 +83,16 @@ function dashboardStatuses(
   return [...new Set(Array.isArray(status) ? status : [status])];
 }
 
-/** Whether run `r` ended at or after the time in parameter `$n`. */
-function endedSince(n: number): string {
-  // `datetime()` reads the parameter in the whole seconds SQLite stores an end in, so a run
-  // that ended in the second the window opens is in it.
-  const from =
-    getDatabaseType() === 'postgresql' ? `$${String(n)}::timestamptz` : `datetime($${String(n)})`;
-  return `${runEndedAt('r')} >= ${from}`;
+/**
+ * Whether `at`, a stored end or refusal, is in the window from `from` to `to`, ISO text each; both
+ * ends are in it. SQLite compares as text what it stores by the whole second or with `.SSS`, so the
+ * later end is spelled with its fraction and the earlier one without: each then takes in both forms.
+ */
+export function inWindow(at: string, from: string, to?: string): string {
+  const postgres = getDatabaseType() === 'postgresql';
+  const since = `${at} >= ${postgres ? `(${from})::timestamptz` : `datetime(${from})`}`;
+  if (to === undefined) return since;
+  return `${since} AND ${at} <= ${postgres ? `(${to})::timestamptz` : `strftime('%Y-%m-%d %H:%M:%f', ${to})`}`;
 }
 
 /**
@@ -147,7 +150,8 @@ function buildDashboardWhereClauses(
   }
   if (options.endedAfter) {
     whereClauses.push(`r.status IN (${sqlInList(values, TERMINAL_WORKFLOW_STATUSES)})`);
-    whereClauses.push(endedSince(values.push(options.endedAfter.toISOString())));
+    const after = `$${String(values.push(options.endedAfter.toISOString()))}`;
+    whereClauses.push(inWindow(runEndedAt('r'), after));
   }
 
   return whereClauses;
@@ -614,7 +618,7 @@ export async function listOpenRunCandidates({
  * index, which reads every completed run, so the reads force theirs (`indexedBy`): SQLite then
  * fails the query outright if the predicate and the index ever disagree.
  */
-const ENDED_AS = {
+export const ENDED_AS = {
   failed: {
     predicate: "(r.status = 'failed' OR (r.status = 'completed' AND r.outcome = 'failed'))",
     index: 'idx_workflow_runs_ended_failed',
@@ -629,20 +633,20 @@ const ENDED_AS = {
  * The three reads of `listEndedRuns`: the page, how many match, and the count of each named
  * outcome. Exported so a plan test asserts the SQL that ships.
  */
-export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuery): {
+export function endedRunsSql({ since, until, codebaseId, limit, ending }: EndedRunsQuery): {
   page: { sql: string; params: unknown[] };
   total: { sql: string; params: unknown[] };
   named: { sql: string; params: unknown[] };
 } {
   const endedAt = runEndedAt('r');
-  const params: unknown[] = [since.toISOString()];
-  let inWindow = endedSince(params.length);
-  if (codebaseId !== undefined)
-    inWindow += ` AND r.codebase_id = $${String(params.push(codebaseId))}`;
+  const params: unknown[] = [];
+  const bind = (value: unknown): string => `$${String(params.push(value))}`;
+  let ended = inWindow(endedAt, bind(since.toISOString()), until && bind(until.toISOString()));
+  if (codebaseId !== undefined) ended += ` AND r.codebase_id = ${bind(codebaseId)}`;
   const matching = [...params];
   const { predicate, index } = ENDED_AS[ending.kind];
   const indexed = getDialect().indexedBy(index);
-  let where = `${predicate} AND ${inWindow}`;
+  let where = `${predicate} AND ${ended}`;
   if (ending.kind === 'named')
     where += ` AND r.completed_outcome = $${String(matching.push(ending.outcome))}`;
   return {
@@ -660,7 +664,7 @@ export function endedRunsSql({ since, codebaseId, limit, ending }: EndedRunsQuer
     named: {
       sql: `SELECT r.completed_outcome AS outcome, COUNT(*) AS cnt
          FROM remote_agent_workflow_runs r${getDialect().indexedBy(ENDED_AS.named.index)}
-         WHERE ${ENDED_AS.named.predicate} AND ${inWindow}
+         WHERE ${ENDED_AS.named.predicate} AND ${ended}
          GROUP BY r.completed_outcome
          ORDER BY COUNT(*) DESC, r.completed_outcome`,
       params,

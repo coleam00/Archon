@@ -9,6 +9,7 @@ export * from './store/start-withdrawal';
 import type { IDrainReportStore } from './store/drain-reports';
 export * from './store/drain-reports';
 import type { IStartsWithoutRunStore } from './store/starts-without-run';
+import type { IStartRecordStore } from './store/stop-marks';
 export type * from './store/starts-without-run';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
@@ -537,6 +538,7 @@ export interface IResourceStartStore
   extends IHandOffStore,
     IDrainReportStore,
     IStartsWithoutRunStore,
+    IStartRecordStore,
     IHoldStore,
     IStartWithdrawalStore,
     IStartGrantStore,

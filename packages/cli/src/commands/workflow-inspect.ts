@@ -43,6 +43,7 @@ import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ownerLostMovesText, waitsOnLostText } from '@archon/workflows/owner-lost-text';
 import type { RunNeeds } from '@archon/workflows/run-needs';
 import { failedRunWayOnLines } from '@archon/workflows/run-failed-text';
+import { stopFactsLines } from '@archon/workflows/stop-facts-text';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import { waitedRunIdNeedsText, type RunNeedsReaders } from './workflow-run-needs';
@@ -501,6 +502,7 @@ export function runDetailLines(
     ...(stopped ? [`  Stopped: ${stopped}`] : []),
     ...(runError ? [`  Error:  ${runError}`] : []),
     ...failedNodeErrorLines(terminalRecord, runError),
+    ...besideLines(run, read.stopFacts),
     ...wayOnLines(run.id, read.wayOn),
     ...terminalRecordLines(terminalRecord),
     ...subRunLines(read.subRuns),
@@ -521,6 +523,12 @@ function verboseLines(run: WorkflowRun, events: RunRead['events']): string[] {
     ...verboseNodeLines(events),
     ...loopRoundLines(run, events),
   ];
+}
+
+/** What is beside a failed run, in the words attention uses. */
+function besideLines(run: WorkflowRun, facts: RunRead['stopFacts']): string[] {
+  const lines = stopFactsLines(facts ?? undefined, { project: { codebaseId: run.codebase_id } });
+  return lines.length === 0 ? [] : ['  Beside it:', ...lines.map(line => `    ${line}`)];
 }
 
 /** How a failed run goes on, in the words attention and the run's document use. */

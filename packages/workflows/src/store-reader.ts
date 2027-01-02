@@ -47,6 +47,7 @@ export type WorkflowStoreReadMethod =
   | 'listEndedRuns'
   | 'listEventsForRuns'
   | 'listFailedHostDrains'
+  | 'listFailedRunMarks'
   | 'listHeldItemStarts'
   | 'listHeldStarts'
   | 'listHolds'
@@ -65,6 +66,7 @@ export type WorkflowStoreReadMethod =
   | 'listPreparingStarts'
   | 'listProviderEvents'
   | 'listQueuedItemStarts'
+  | 'listRefusedStartMarks'
   | 'listRefusedStarts'
   | 'listResourceSlots'
   | 'listRunFailures'
@@ -92,6 +94,7 @@ export type WorkflowStoreReadMethod =
   | 'readFailureCarrier'
   | 'readItemStartLimits'
   | 'readRunRepair'
+  | 'readStartRecords'
   | 'readWorkflowEventsAfter'
   | 'subscribeAttention';
 

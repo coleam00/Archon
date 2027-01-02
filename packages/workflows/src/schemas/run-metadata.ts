@@ -244,7 +244,7 @@ export function readAsksResult(metadata: Record<string, unknown>): JsonValue | u
 export const ITEM_STOPPED_METADATA_KEY = 'item_stopped';
 
 /** The longest summary kept, so one line in attention stays one line. */
-const ITEM_STOPPED_SUMMARY_MAX = 500;
+export const ITEM_STOPPED_SUMMARY_MAX = 500;
 
 /**
  * The start limit that stopped an item: where it stood when admission refused the start

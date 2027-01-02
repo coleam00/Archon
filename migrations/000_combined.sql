@@ -1213,6 +1213,10 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS runs_se
 -- refused, 0 for none: only an end recorded after it takes the start off attention. NULL means an
 -- older binary recorded the refusal, and any later work on the item answers it, as that binary did.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS item_ends_seen BIGINT;
+-- When the start was refused. updated_at says so only until the refusal is withdrawn or replaced,
+-- and what stopped around a time lists those too. NULL on a start that was not refused, and on one
+-- an older binary refused, which is then placed by updated_at while it is still 'rejected'.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS refused_at TIMESTAMP WITH TIME ZONE;
 -- The runs a refused start saw on its items, copied in the transaction that records the refusal.
 CREATE TABLE IF NOT EXISTS remote_agent_refused_start_runs (
   receipt_id UUID NOT NULL,
@@ -2067,6 +2071,9 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
 -- rows are the index.
 CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn
   ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL;
+-- The starts refused in a time window (what stopped around a stop, and the ended-run list).
+CREATE INDEX IF NOT EXISTS idx_start_binding_refused
+  ON remote_agent_start_receipt_bindings(refused_at) WHERE refused_at IS NOT NULL;
 -- The start an id names.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_start_binding_start_id
   ON remote_agent_start_receipt_bindings(start_id) WHERE start_id IS NOT NULL;

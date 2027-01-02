@@ -16,6 +16,7 @@ import { ENGINE_RESOURCE_PREFIXES } from '../schemas/resource-name';
 import {
   preparedWorkflowLaunchSchema,
   readResourceStartOrigin,
+  startCause,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
 import {
@@ -49,6 +50,7 @@ import {
   type AdmissionQuery,
   type AdmissionWrite,
 } from './admission-receipts';
+import { handedOverInputs, startKey } from '../store/stop-marks';
 import { createHostDrainOperations } from './host-drains';
 import {
   RUN_HOLDS_KIND,
@@ -128,6 +130,7 @@ export function createFileAdmissionStore(
     await recoverBeforeRead(root);
     return call(transaction());
   };
+  const receiptOperations = createReceiptOperations(root, write, query);
   async function queueCandidate<S extends z.ZodType>(
     path: string,
     schema: S
@@ -303,6 +306,31 @@ export function createFileAdmissionStore(
     listPreparingStarts: async () => [],
     // The file store keeps no items, so no refused start is any item's step.
     listRefusedStarts: async () => [],
+    listRefusedStartMarks: async () => [],
+    readStartRecords: async starts => {
+      const wanted = new Set(starts.map(startKey));
+      const ids = [...new Set(starts.map(({ receiptId }) => receiptId))];
+      const receipts = await Promise.all(ids.map(id => receiptOperations.getStartReceipt(id)));
+      return receipts.flatMap(receipt =>
+        receipt === null
+          ? []
+          : receipt.bindings
+              .filter(binding => wanted.has(startKey(binding)))
+              .map(({ receiptId, bindingId, startId, intent, refusal = null }) => {
+                const cause = startCause(receipt);
+                return {
+                  receiptId,
+                  bindingId,
+                  startId,
+                  workflow: intent?.launch.workflowName ?? null,
+                  itemKey: null,
+                  cause,
+                  inputs: intent && handedOverInputs(cause, intent),
+                  refusal,
+                };
+              })
+      );
+    },
     // It lists no refused start, so nothing would read what a caller is owed.
     recordAnswerOwed: async () => undefined,
     refusedStartStanding: async () => null,
@@ -451,7 +479,7 @@ export function createFileAdmissionStore(
           .sort((a, b) => a.position - b.position)
           .map(({ position: _position, ...start }) => start);
       }),
-    ...createReceiptOperations(root, write, query),
+    ...receiptOperations,
     ...createHostDrainOperations(root, write, query),
   };
 }

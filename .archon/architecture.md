@@ -93,6 +93,7 @@ The allowed edges live in `PACKAGE_LAYERING` ([`scripts/check-package-edges.ts`]
   Other work on the item does not answer it, and neither does the engine's own end or a merge (a refusal an older binary wrote is read by that binary's rule, that any later work does).
   It reads only through the caller's query, so a start still in preparation, whose project only the filesystem says, holds nothing.
   The attention queue lists only outstanding ones, each once: on its item's listed stop, else as its own entry (`foldRefusedStartsOntoStops` in [`core/src/operations/attention-queue.ts`](../packages/core/src/operations/attention-queue.ts)), so a missing step shows while other work on the item goes on.
+  What is shown beside a stop, what else stopped in its project around then and the run that caused it, is read for all listed stops at once in that same reader (`withStopFacts` in [`workflows/src/stop-facts.ts`](../packages/workflows/src/stop-facts.ts)); it reports records and decides nothing.
   The store's `getHoldingItemEnd` ([`core/src/db/item-ends.ts`](../packages/core/src/db/item-ends.ts)) is the one reader: while it holds, the stopped-item queue skips the item and the item read reports it as `ended` and places the item ([`workflows/src/item-standing.ts`](../packages/workflows/src/item-standing.ts)):
   `done` for the engine's end, at rest (`resting`) for an operator's.
   Nothing ends an item by age.

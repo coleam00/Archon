@@ -76,6 +76,9 @@ nodes:
     bash: exit 1
 `;
 
+/** What `workflow get` says of the run itself: what stopped around it lists a replaced refusal too. */
+const ofItself = (view: string): string => view.split('Beside it:')[0] ?? '';
+
 describe('a start refused before launch', () => {
   test('stops its item on the run whose end caused it, in the item read and attention, until a run of the refused workflow on the item', async () => {
     const { fixture, cli, settle } = await noProviderFixture(track, 'no-provider');
@@ -253,7 +256,7 @@ describe('a start refused before launch', () => {
 
     await fixture.cli(route.run, [...runOf('repair'), '--item', 'issue-1']);
     await fixture.settle();
-    expect(await view()).not.toContain(refused?.start_id ?? 'a start');
+    expect(ofItself(await view())).not.toContain(refused?.start_id ?? 'a start');
   });
 
   test('at its limit after a failure shows once on the failed run and in attention, until a run of its workflow replaces it', async () => {
@@ -282,7 +285,7 @@ describe('a start refused before launch', () => {
 
     await fixture.cli(route.run, [...runOf('repair'), '--item', 'issue-1']);
     await fixture.settle();
-    expect(await view()).not.toContain(startId);
+    expect(ofItself(await view())).not.toContain(startId);
   });
 
   test('is recorded on a run that also left an ask, and stops its item once the ask is answered', async () => {
