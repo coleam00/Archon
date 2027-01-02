@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { SchemaVersionInfo } from '@archon/core';
 import { doctorLog, type CheckResult } from './doctor-check';
 
@@ -52,6 +53,7 @@ export async function checkDatabase(
       schemaInfo = await deps.getSchemaVersion();
     } catch (err) {
       doctorLog().warn({ err }, 'doctor.schema_version_read_failed');
+      tellOperator(`The database's schema version could not be read: ${(err as Error).message}`);
     }
 
     const reachable = `reachable (${dbType}); ${describeSchemaVersion(schemaInfo)}`;
@@ -63,6 +65,7 @@ export async function checkDatabase(
       missing = await deps.getMissingTables();
     } catch (err) {
       doctorLog().warn({ err }, 'doctor.missing_tables_read_failed');
+      tellOperator(`The database's tables could not be checked: ${(err as Error).message}`);
       return { label, status: 'pass', message: `${reachable}; table check could not run` };
     }
     if (missing.length === 0) return { label, status: 'pass', message: reachable };

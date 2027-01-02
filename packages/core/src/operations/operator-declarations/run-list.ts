@@ -1,9 +1,10 @@
 /**
  * What the two lists of `archon workflow runs` share, `runList` and `runListEnded`: which runs,
  * and how many. Help shows one row per flag for the whole command, so both spread these.
+ * `runListLimitWaits` takes the same scope and the same numbers.
  */
 
-/** How many runs either list gives: without `limit`, and at most. */
+/** How many rows each of the three lists gives: without `limit`, and at most. */
 export const RUN_LIST_LIMIT = { default: 20, max: 500 } as const;
 
 /** Why `--chat-project-id` does not apply to a run list. */

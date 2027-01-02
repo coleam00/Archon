@@ -248,6 +248,23 @@ describe('what each host loads', () => {
     expect(server.faults[0]?.reason).toContain('NO_SUCH_SECRET');
   });
 
+  test('a wake with a webhook address needs the secret of a source that observes, and of no other', async () => {
+    const wake = await install('wake');
+    const load = () =>
+      createEventSet({
+        host: 'wake',
+        bundled: {},
+        directory: wake.directory,
+        rings: true,
+      }).refresh();
+    await edit(wake.source, { config: { secret: 'NO_SUCH_SECRET' } });
+    expect((await load()).faults).toMatchObject([
+      { file: wake.source, reason: expect.stringContaining('NO_SUCH_SECRET') },
+    ]);
+    await edit(wake.source, { observe: undefined });
+    expect((await load()).faults).toEqual([]);
+  });
+
   test('an install with no event files has an empty set and no fault', async () => {
     const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-event-set-')));
     await mkdir(join(root, 'home'));

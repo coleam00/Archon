@@ -1,6 +1,7 @@
 /**
  * Database operations for codebases
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isAbsolute, resolve } from 'node:path';
 import {
   ActiveContainerEnvironmentsError,
@@ -469,6 +470,9 @@ async function releaseFollowed(id: string, cwd: string): Promise<void> {
         fix: `Run the same command again, or remove the git remote ${PREVIOUS_REMOTE}.`,
       },
       'db.codebase_follow_cleanup_failed'
+    );
+    tellOperator(
+      `The project follows its repository now, but the old remote could not be removed: ${(error as Error).message}. Run the same command again, or remove the git remote ${PREVIOUS_REMOTE} in ${cwd}.`
     );
   }
 }

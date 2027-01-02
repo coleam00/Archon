@@ -1074,8 +1074,9 @@ describe('GitHub source plugin observing open waits', () => {
     const { forge } = reader([], [{ ...review('300', 'APPROVED', revision), author: null }]);
     const observed = await observe({ labels: [], waits: [reviewWait], forge });
     expect(observed.acceptances).toEqual([]);
-    expect(observed.unserved).toHaveLength(1);
-    expect(observed.unserved[0]?.reason).toContain('review.author.login');
+    expect(observed.unserved).toEqual([]);
+    expect(observed.rejected).toHaveLength(1);
+    expect(observed.rejected?.[0]?.reason).toContain('review.author.login');
   });
 
   test('one unreadable commit does not stop the others', async () => {
@@ -1558,6 +1559,24 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     expect(observed.acceptances[0]?.bindings[0]?.eventInputs).toEqual({ head });
   });
 
+  test('a wait that one binding reads is not unserved for another binding that cannot', async () => {
+    const pinned = {
+      ...branchWake.selector,
+      repository: { host: 'github.com', path: 'acme/gone' },
+    };
+    const { observe } = await observer([
+      branchWake,
+      { ...branchWake, bindingId: 'pinned', selector: pinned },
+    ]);
+    const observed = await observe({
+      labels: [],
+      waits: [wait],
+      forge: branchForge([check('1', 'running')]).forge,
+      pinnedRead: async () => ({ kind: 'unserved', reason: 'no remote points there' }),
+    });
+    expect(observed.unserved).toEqual([]);
+  });
+
   test('one read of a green head wakes every wait on the branch, each once, whatever commit it is', async () => {
     const { observe } = await observer([branchWake]);
     const other = { ...wait, itemKey: 'pr-9', runId: 'run-9' };
@@ -1666,11 +1685,15 @@ describe('GitHub source plugin observing a wait about a branch', () => {
     ]);
 
     const text = { ...wait, about: 'dev' };
-    const crossed = await observe({ labels: [], waits: [wait, text], forge: refusingForge() });
-    expect(crossed.unserved.map(entry => entry.reason)).toEqual([
+    const crossed = async (only: Bound, about: ObservedItemWait) => {
+      const { observe: read } = await observer([only]);
+      const { unserved } = await read({ labels: [], waits: [about], forge: refusingForge() });
+      return unserved.map(entry => entry.reason);
+    };
+    expect(await crossed(checksWake, wait)).toEqual([
       'check.changed wakes about check.revision are not about a branch',
-      'the wait is about a commit, not a branch',
     ]);
+    expect(await crossed(branchWake, text)).toEqual(['the wait is about a commit, not a branch']);
   });
 });
 
@@ -1734,6 +1757,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
       record: unrecorded,
       sources,
       store: {
+        recordItemWaitReason: async () => undefined,
         listOpenItemWaits: async () => [
           {
             id: 'wait-1',
@@ -1745,6 +1769,7 @@ describe('GitHub source plugin settled checks, observed through the engine', () 
             about: revision,
             subject: null,
             sinceCommit: null,
+            cannotEndReason: null,
             openedAt: '2026-01-01T00:00:00.000Z',
             deadlineAt: new Date(Date.now() + 86_400_000).toISOString(),
             closed: null,
@@ -2286,6 +2311,7 @@ describe('GitHub source plugin label bindings, observed through the engine', () 
         sources,
         store: {
           listOpenItemWaits: async () => [],
+          recordItemWaitReason: async () => undefined,
           getItem: async () => null,
           getWorkflowRun: async () => null,
           getCodebase: async () => null,
@@ -2545,7 +2571,7 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
       wake: { workflow: 'host', wait: 'review', about: { field: 'review.commit' } },
     });
     const plugin = await source([labelled(['removed']), comments, wrongItem, settled], true);
-    const starts = '; it starts from its signed delivery';
+    const starts = '; it starts from its signed delivery to archon serve';
     expect(unserved(plugin)).toEqual([
       { bindingId: 'labelled', reason: `only an added label is observed${starts}` },
       { bindingId: 'comments', reason: `a comment.changed event is not observed${starts}` },
@@ -2556,8 +2582,10 @@ describe('GitHub source plugin leaving a delivery to the reads', () => {
     ]);
     expect(plugin.bells).toEqual({ remoteAliases: declaredAliases });
     expect((await source([comments], true)).bells).toBeUndefined();
-    // Without deliveries there is nothing to ring.
-    expect((await source([settled])).bells).toBeUndefined();
+    // Without a secret no delivery can ring, and it says what is missing.
+    const silent = await source([settled]);
+    expect(silent.bells).toBeUndefined();
+    expect(silent.noBells).toContain('webhookSecretEnv');
   });
 
   test('a host that only observes needs no webhook secret, and one that receives does', async () => {

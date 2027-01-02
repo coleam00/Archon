@@ -15,7 +15,7 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 import { createMockLogger } from '../../test/mocks/logger';
-import { GitFailure, removalWorkReason, toBranchName } from '@archon/git';
+import { GitFailure, landingBranchRef, removalWorkReason, toBranchName } from '@archon/git';
 import type {
   CheckoutRemoval,
   CheckoutRemovalLease,
@@ -34,6 +34,7 @@ import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CheckoutHolders } from '../../db/isolation-env-users';
 import type { Codebase, Conversation } from '../../types';
 import type * as Git from '@archon/git';
+import type * as ContentLanding from '@archon/git/content-landing';
 import type * as Isolation from '@archon/isolation';
 import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as ConversationDb from '../../db/conversations';
@@ -200,6 +201,7 @@ export const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
 export const mockChooseRemote = mock<typeof Git.chooseRemote>();
 export const mockIsBranchMerged = mock<typeof Git.isBranchMerged>();
 export const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
+export const mockReadContentLanding = mock<typeof ContentLanding.readContentLanding>();
 export const mockCommitOf = mock<typeof Git.commitOf>();
 export const mockLocalBranchExists = mock<typeof Git.localBranchExists>();
 export const mockGetLastCommitDate = mock<typeof Git.getLastCommitDate>();
@@ -214,6 +216,7 @@ mock.module('@archon/git', () => ({
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
   commitOf: mockCommitOf,
+  landingBranchRef,
   isAncestor: mock(async () => false),
   fetchWithRetry: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
@@ -248,6 +251,10 @@ mock.module('@archon/git', () => ({
   toWorktreePath: (p: string) => p,
 }));
 
+mock.module('@archon/git/content-landing', () => ({
+  readContentLanding: mockReadContentLanding,
+}));
+
 export const mockDestroy = mock<IIsolationProvider['destroy']>();
 /** What the host's forge plugins answer about a branch and its commits. */
 export const mockReadBranchPullRequests = mock<ReadBranchPullRequests>();
@@ -280,7 +287,7 @@ mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
   MissingLocalBaseError,
-  checkWorktreeStartable: mock(async () => undefined),
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
@@ -444,6 +451,16 @@ mock.module('./checkout-presence', () => ({
 export const branchUnmergedHeadAtTip: typeof Git.isPatchEquivalent = (_path, rev) =>
   Promise.resolve(rev === 'HEAD');
 
+/** The commits `ls-remote` advertises for the base branches these suites use. */
+export const MAIN_COMMIT = 'a'.repeat(40);
+export const DEV_COMMIT = 'd'.repeat(40);
+
+/** The advertised bases to `ls-remote`, and a commit to any other Git call. */
+export const gitAnswers: typeof Git.execFileAsync = async (_file, args) => {
+  const refs = `${MAIN_COMMIT}\trefs/heads/main\n${DEV_COMMIT}\trefs/heads/dev\n`;
+  return { stdout: args.includes('ls-remote') ? refs : MAIN_COMMIT, stderr: '' };
+};
+
 export function resetCleanupMocks(): void {
   setPlatformPolicies([
     ...ageBasedPolicies,
@@ -459,6 +476,7 @@ export function resetCleanupMocks(): void {
   mockIsWorktreeRegistered.mockReset().mockResolvedValue(true);
   mockIsBranchMerged.mockReset().mockResolvedValue(false);
   mockIsPatchEquivalent.mockReset().mockImplementation(branchUnmergedHeadAtTip);
+  mockReadContentLanding.mockReset().mockResolvedValue('not_landed');
   mockCommitOf.mockReset().mockResolvedValue('a'.repeat(40));
   mockLocalBranchExists.mockReset().mockResolvedValue(true);
   mockGetLastCommitDate.mockReset().mockResolvedValue(null);
@@ -471,7 +489,7 @@ export function resetCleanupMocks(): void {
     directoryClean: true,
     warnings: [],
   });
-  mockExecFileAsync.mockReset().mockResolvedValue({ stdout: 'a'.repeat(40), stderr: '' });
+  mockExecFileAsync.mockReset().mockImplementation(gitAnswers);
   mockReadBranchPullRequests.mockReset().mockResolvedValue(NO_PR);
   setBranchPullRequestSource(() => mockReadBranchPullRequests);
   mockContainerDestroy.mockReset().mockResolvedValue(undefined);

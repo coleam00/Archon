@@ -7,9 +7,8 @@ import { getCaptureSourceDir } from '@archon/paths/archon-paths';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import { ensureStoreId } from '@archon/paths/server-discovery';
 import { join } from 'path';
-import type { IWorkflowPlatform, WorkflowDeps } from './deps';
+import { sourceReleaseNotice, type IWorkflowPlatform, type WorkflowDeps } from './deps';
 import { releaseUnreadableRunSource } from './source-release';
-import { sourceReleaseNotice } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import { type RunPhase } from './executor-shared';
@@ -20,6 +19,7 @@ import {
   type WorkflowLoadError,
   type WorkflowExecutionResult,
   type WorkflowRun,
+  type ResolvedWorkflow,
   type WorkflowSourceMetadata,
   type WorkflowWithSource,
   type RunDefinitions,
@@ -32,6 +32,7 @@ import {
   WorkflowSourceIntegrityError,
   WorkflowSourceUnavailableError,
   captureWorkflowSource,
+  capturedPackRecord,
   capturedSourceRoots,
   isSourceReadFailure,
   publishCapture,
@@ -311,35 +312,33 @@ export async function disposeWorkflowSource(prepared: { captureRoot: string }): 
 export async function finalizeWorkflowSource(
   deps: WorkflowDeps,
   prepared: PreparedWorkflowSource,
-  opts: { cwd: string; codebaseId?: string }
+  { cwd, codebaseId }: { cwd: string; codebaseId?: string }
 ): Promise<PreparedWorkflowSource> {
-  const { workflowSourceDir } = await resolveProjectPaths(
-    deps,
-    opts.cwd,
-    prepared.runId,
-    opts.codebaseId
-  );
+  const { workflowSourceDir } = await resolveProjectPaths(deps, cwd, prepared.runId, codebaseId);
   const finalRoot =
     prepared.captureId === undefined
       ? workflowSourceDir
       : getCaptureSourceDir(workflowSourceDir, prepared.captureId);
-  if (finalRoot === prepared.anchor.root) return prepared;
-  const key = await publishCapture({
-    staging: prepared.anchor.root,
-    runRoot: finalRoot,
-  });
-  const anchor = { ...prepared.anchor, root: finalRoot, key };
-  return {
-    ...prepared,
-    anchor,
-    roots: capturedSourceRoots(anchor),
-  };
+  return await publishPrepared(prepared, finalRoot);
 }
 
-/** Build the durable source pointer for a capture this home moved to its final run path. */
+/** `prepared` with its capture at `finalRoot`, moved there unless it already is. */
+async function publishPrepared(
+  prepared: PreparedWorkflowSource,
+  finalRoot: string
+): Promise<PreparedWorkflowSource> {
+  if (finalRoot === prepared.anchor.root) return prepared;
+  const key = await publishCapture({ staging: prepared.anchor.root, runRoot: finalRoot });
+  const anchor = { ...prepared.anchor, root: finalRoot, key };
+  return { ...prepared, anchor, roots: capturedSourceRoots(anchor) };
+}
+
+/** Build the source pointer of a run of `workflow`, its capture moved by this home to its final path. */
 export function preparedWorkflowSourceRecord(
-  prepared: PreparedWorkflowSource
+  prepared: PreparedWorkflowSource,
+  workflow: Pick<ResolvedWorkflow, 'pack'>
 ): WorkflowSourceMetadata {
+  const installedPack = capturedPackRecord(prepared.manifest, workflow.pack);
   return {
     version: 1,
     root: prepared.anchor.root,
@@ -353,6 +352,7 @@ export function preparedWorkflowSourceRecord(
     byte_count: prepared.manifest.byte_count,
     ...(prepared.definitions !== undefined ? { definitions: prepared.definitions } : {}),
     ...(prepared.packSettings !== undefined ? { pack_settings: prepared.packSettings } : {}),
+    ...(installedPack !== undefined ? { installed_pack: installedPack } : {}),
   };
 }
 
@@ -445,6 +445,7 @@ export async function establishAdoptedRunSource(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
+  workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   workflowSourceDir: string,
   opts: Pick<
@@ -480,6 +481,7 @@ export async function establishAdoptedRunSource(
     deps,
     platform,
     conversationId,
+    workflow,
     workflowRun,
     workflowSourceDir,
     opts,
@@ -513,6 +515,7 @@ export async function establishRunSource(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
+  workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   workflowSourceDir: string,
   opts: Pick<
@@ -521,7 +524,7 @@ export async function establishRunSource(
   >,
   execution: RunExecutionMode
 ): Promise<RunPhase<WorkflowSourceRoots | undefined>> {
-  const run: SourceRun = { deps, platform, conversationId, workflowRun, execution };
+  const run: SourceRun = { deps, platform, conversationId, workflow, workflowRun, execution };
   const recordedSourceState = readWorkflowSourceState(workflowRun.metadata);
   if (recordedSourceState.kind === 'unreadable') {
     // The run recorded SOMETHING this build cannot parse. Not the legacy case: treating
@@ -561,6 +564,7 @@ interface SourceRun {
   deps: WorkflowDeps;
   platform: IWorkflowPlatform;
   conversationId: string;
+  workflow: ResolvedWorkflow;
   workflowRun: WorkflowRun;
   execution: RunExecutionMode;
 }
@@ -739,16 +743,10 @@ async function adoptPreparedSource(
   finalCaptureRoot: string,
   capturedSourceOwner: CapturedSourceOwner | undefined
 ): Promise<RunPhase<WorkflowSourceRoots>> {
-  const { deps, workflowRun } = run;
-  let sourceAnchor = preparedSource.anchor;
+  const { deps, workflow, workflowRun } = run;
+  let published: PreparedWorkflowSource;
   try {
-    if (preparedSource.anchor.root !== finalCaptureRoot) {
-      const key = await publishCapture({
-        staging: preparedSource.anchor.root,
-        runRoot: finalCaptureRoot,
-      });
-      sourceAnchor = { ...preparedSource.anchor, root: finalCaptureRoot, key };
-    }
+    published = await publishPrepared(preparedSource, finalCaptureRoot);
     // The staged capture is now at the run's own source path — the run owns the
     // bytes from this point on. Adopting here (not earlier, at the call site) is
     // what closes the race in #2690: a publish failure above returns without reaching
@@ -761,7 +759,7 @@ async function adoptPreparedSource(
       `Could not move this run's captured workflow source into place: ${(error as Error).message}`
     );
   }
-  const sourceRecord = preparedWorkflowSourceRecord({ ...preparedSource, anchor: sourceAnchor });
+  const sourceRecord = preparedWorkflowSourceRecord(published, workflow);
   // Mirror the record onto the IN-MEMORY run as well as the row. `workflowRun` is what
   // gets handed to child, fan-out, and `workflow:` dispatch, and those read the record
   // to find the parent's authoring origin — a stale in-memory copy sends them to the
@@ -796,5 +794,5 @@ async function adoptPreparedSource(
     },
     'workflow.source_captured'
   );
-  return { stopped: false, value: capturedSourceRoots(sourceAnchor) };
+  return { stopped: false, value: capturedSourceRoots(published.anchor) };
 }

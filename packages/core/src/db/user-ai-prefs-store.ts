@@ -12,6 +12,7 @@
  * (routes + CLI). Stored tier and alias shapes are validated again on read so
  * legacy or corrupt JSON cannot escape as typed preferences.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { isRegisteredProvider } from '@archon/providers';
@@ -180,7 +181,9 @@ async function readPrefsForSettings(userId: string): Promise<StoredUserAiPrefs> 
   const stored = await readStoredUserAiPrefs(userId);
   for (const column of ['tiers', 'aliases'] as const) {
     const err = stored.problems[column]?.error;
-    if (err) getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
+    if (err === undefined) continue;
+    getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
+    tellOperator(`Some of your stored ${column} are not valid and are left out: ${err.message}`);
   }
   return stored;
 }

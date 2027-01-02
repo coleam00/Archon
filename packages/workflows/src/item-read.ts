@@ -8,6 +8,7 @@
  * every read: where the item stands (`standing`), so each reader places the item the same
  * way, and a work order's, from its members (`work-order.ts`).
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import {
@@ -106,12 +107,6 @@ import { readItemUsage, type RunUsageReadStore } from './run-usage-read';
 // Parts of the item read's shape, owned where they are built.
 export type { ItemAnswer } from './item-answers';
 export type { ItemHeldBehind } from './item-held-behind';
-
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('workflow.item-read');
-  return cachedLog;
-}
 
 export const windowItemRunSchema = runFieldsSchema.extend({
   /** Whether this run observes its item rather than acting as one of its steps. */
@@ -230,6 +225,8 @@ export const itemOpenWaitSchema = z.object({
   waitingSince: z.string().datetime(),
   deadline: z.string().datetime(),
   overdue: z.boolean(),
+  /** Why the wait cannot end at the moment; absent when no source reported a reason. */
+  cannotEndReason: z.string().optional(),
 });
 
 /**
@@ -266,10 +263,11 @@ export const itemOpenWaitSchema = z.object({
  * `endId`). `workOrder`: see `WorkOrder`; null when nothing is `part_of` the item, and a member
  * part that could not be read is `member_unreadable`. `dependsOn`: see `ItemDependency`. `waits`
  * are what the item waits for outside Archon: the open waits completed runs left on it
- * (`returns.waits`), each with when it opened and fell due, and `overdue` once that time has
- * passed. An overdue set is also among `questions`. `startLimits` are the start limits bindings
- * counted on the item, each with its count (`startLimitStanding`) and the trigger files under it;
- * at `left: 0` the next start is refused, and the refusal is on its receipt (`start inspect`).
+ * (`returns.waits`), each with when it opened and fell due, `overdue` once that time has
+ * passed, and `cannotEndReason` while no event source can read or settle it. An overdue
+ * set is also among `questions`. `startLimits` are the start limits bindings counted on the item,
+ * each with its count (`startLimitStanding`) and the trigger files under it; at `left: 0` the next
+ * start is refused, and the refusal is on its receipt (`start inspect`).
  * `standing` is where the item stands: see `itemStandingSchema`.
  */
 export const windowItemSchema = z.object({
@@ -394,7 +392,11 @@ function readResult(
     };
   } catch (error) {
     // One unreadable record must not fail the whole item read.
-    getLog().warn({ err: error, workflowRunId: run.id }, 'item_read.terminal_record_unreadable');
+    createLogger('workflow.item-read').warn(
+      { err: error, workflowRunId: run.id },
+      'item_read.terminal_record_unreadable'
+    );
+    tellOperator(`How run ${run.id} ended could not be read: ${(error as Error).message}`);
     return { hasResult: false, resultCommit: null };
   }
 }
@@ -686,6 +688,7 @@ export async function placeItem(
     waitingSince: wait.openedAt,
     deadline: wait.deadlineAt,
     overdue: Date.parse(wait.deadlineAt) <= Date.now(),
+    ...(wait.cannotEndReason === null ? {} : { cannotEndReason: wait.cannotEndReason }),
   }));
   const { cut, parts } = await readParts(
     source.store,

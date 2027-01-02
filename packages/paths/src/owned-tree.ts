@@ -1,3 +1,4 @@
+import { tellOperator } from './operator-warning';
 import { type ChildProcess, spawn } from 'node:child_process';
 import { Socket } from 'node:net';
 import { isAbsolute, resolve } from 'node:path';
@@ -161,6 +162,7 @@ function leaderShell(env: NodeJS.ProcessEnv): readonly [string, ...string[]] {
   if (bash !== null) return [bash, '--posix'];
   // Without bash the command still runs, as it does for every other variable.
   createLogger('paths.owned-tree').warn({ names }, 'owned_tree.env_names_may_be_dropped');
+  tellOperator(`Without bash, the shell may drop these environment variables: ${names.join(', ')}`);
   return ['/bin/sh'];
 }
 

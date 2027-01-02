@@ -39,7 +39,7 @@ A repository's `.archon/.env` may not set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, 
 | `DATABASE_URL` | PostgreSQL instead of SQLite |
 | `ARCHON_USER_ID` | Your name on what you start and record. Default `$USER` |
 | `DEFAULT_AI_ASSISTANT` | The provider when no config file names one |
-| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`. Default `info` for the server, `warn` for other commands |
+| `LOG_LEVEL` | `error`, `warn`, `info`, `debug`. Default `info` for the server, and `warn` for a watch, for scheduled jobs and other background processes, and for `workflow signal` and `workflow wake` while they execute a run. Other commands write no log records without it or `--verbose` |
 | `ARCHON_BASH_PATH` | The `bash` for bash nodes. Set it on Windows when Git Bash is not in a usual place |
 | `ARCHON_TRIGGER_HOST` | The host name rules run under. Set a fixed one for containers whose home is not on a volume |
 | `STALE_THRESHOLD_DAYS` | Days until an idle worktree may be cleaned up. Default 14 |
@@ -69,6 +69,9 @@ A repository's `.archon/.env` may not set `ARCHON_HOME`, `ARCHON_INSTALL_HOME`, 
 | `HOST` | The address it listens on. Default `127.0.0.1`, or `0.0.0.0` when web login guards the API. **It decides who can reach the install** |
 | `ARCHON_PUBLIC_URL` | The [public `https` address](/deployment/public-url/) |
 | `ARCHON_MCP_WEBHOOKS` | `true` lets [MCP clients subscribe by webhook](/guides/mcp-connector/#by-webhook). Needs an `https` `ARCHON_PUBLIC_URL`. Default `false` |
+| `ARCHON_WEBHOOK_PORT` | Turns on the [webhook address](/deployment/public-url/#the-webhook-address) of `archon workflow wake --watch` and the wake job, on this port. Unset: off |
+| `ARCHON_WEBHOOK_KEY` | Required with it: the secret part of its path, 32 or more letters, digits, `-` or `_` |
+| `ARCHON_WEBHOOK_HOST` | Where it listens. Default `127.0.0.1`, whatever `HOST` says |
 | `ARCHON_BASE_PATH` | A path prefix your proxy strips, such as `/tools/archon` |
 | `WEB_UI_ORIGIN` | Other origins whose pages may call the API, comma-separated, such as `https://ui.example.com`. Not `*`. Default: only the console. [Which requests are refused](/reference/security/#requests-from-other-websites) |
 | `MAX_CONCURRENT_CONVERSATIONS` | Chats answered at once. Default 10 |

@@ -10,6 +10,7 @@
  * Nothing here is needed for correctness: the starts are durable, and a crash before this
  * leaves them for their host's next drain.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -47,6 +48,9 @@ export function drainAfterRunEnds<S extends TerminalWriters>(
       await afterRunEnded(runId, caused);
     } catch (error) {
       log.error({ err: error as Error, workflowRunId: runId }, 'run_end_drain.failed');
+      tellOperator(
+        `Run ${runId} has ended, but the starts waiting for it were not started: ${(error as Error).message}`
+      );
     }
   };
   return {

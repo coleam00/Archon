@@ -14,7 +14,7 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { saveEnvironment } from './test-fixtures/environment';
-import { clearLogger, git, mockLogger, repo } from './test-fixtures/git-harness';
+import { clearLogger, git, mockLogger, output, repo } from './test-fixtures/git-harness';
 
 const trackTempRoot = trackTempRoots();
 
@@ -429,6 +429,33 @@ describe('git utilities', () => {
         'add_safe_directory_failed'
       );
     });
+
+    // A checkout path that does not exist yet is probed with `git init` first.
+    test.each([
+      { check: 'checkout', checkoutExists: true, timesOut: 1 },
+      { check: 'repository', checkoutExists: true, timesOut: 2 },
+      { check: 'new checkout path', checkoutExists: false, timesOut: 1 },
+    ])(
+      'a timed-out $check ownership check reaches the caller before any config call',
+      async ({ checkoutExists, timesOut }) => {
+        const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'git-safe-timeout-')));
+        const checkout = join(root, 'checkout');
+        const repository = join(root, 'repository');
+        await realMkdir(repository);
+        if (checkoutExists) await realMkdir(checkout);
+        const timeout = new git.GitFailure('timeout', 'injected timeout');
+        let calls = 0;
+        execSpy.mockImplementation(async () => {
+          if (++calls === timesOut) throw timeout;
+          return output();
+        });
+
+        await expect(git.addSafeDirectory(repo(checkout), repo(repository))).rejects.toMatchObject({
+          cause: timeout,
+        });
+        expect(execSpy.mock.calls.filter(([, args]) => args.includes('config'))).toEqual([]);
+      }
+    );
   });
 
   describe('trustRegisteredPath', () => {

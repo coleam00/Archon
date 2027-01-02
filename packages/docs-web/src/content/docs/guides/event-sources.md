@@ -9,7 +9,7 @@ sidebar:
   order: 23
 ---
 
-An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can receive webhooks, or poll GitHub, which needs no public address.
+An event source brings events from outside into Archon, and an event binding, the file of one rule, says which workflow an event starts. Archon carries two kinds of source: GitHub, and any sender of [Standard Webhooks](https://www.standardwebhooks.com/). A source can poll GitHub, which needs no public address, and receive webhooks.
 
 If a pack declares its event rules, write no files: [register the pack](/guides/triggers/#register-a-packs-rules).
 
@@ -79,8 +79,8 @@ Polling runs inside a watcher, which is the same process as a [waker](/guides/st
 
 ### What a poll starts, and what it does not
 
-- Labels and issues that were already there when a binding is first read start nothing. Add the label after the first read. This also applies again after you change a binding's id, repository or label.
-- Each time someone adds the label counts once. Remove it and add it again to start again.
+- Labels and issues that were already there when a binding is first read start nothing. Add the label after the first read. The same applies after you change a binding's id, repository or label.
+- Each time someone adds the label counts once. To start again, remove and add it.
 - A label added and removed, or an issue opened and closed, between two reads is never seen.
 - Closed issues and pull requests are not read.
 
@@ -88,7 +88,9 @@ Polling runs inside a watcher, which is the same process as a [waker](/guides/st
 
 Webhooks are faster than polling, and some events arrive no other way.
 
-1. Give the server a [public address](/deployment/public-url/).
+There are two ways in. The [webhook address](/deployment/public-url/#the-webhook-address) of the watcher opens one narrow path and only makes a poll happen at once. Prefer it when the events you need are in the first four rows [below](#which-events-need-a-webhook). `archon serve` takes every event, but puts the server on the internet.
+
+1. For `archon serve`, give the server a [public address](/deployment/public-url/#1-add-a-login-first). For the webhook address, do step 2 and go on there.
 2. Put a secret in `~/.archon/.env`, for example as `WEBHOOK_SECRET`. Save `{ "version": 1, "host": "github.com", "webhookSecretEnv": "WEBHOOK_SECRET" }` as `github-config.json` and run `archon event source set github --config github-config.json`.
 3. Restart `archon serve`.
 4. In the repository's webhook settings on GitHub, use the URL `https://<your-host>/webhooks/sources/<sourceInstanceId>`, the content type `application/json` and the same secret.
@@ -130,15 +132,15 @@ This binding starts a review when a pull request is opened against `main`, whoev
 
 ### Which events need a webhook
 
-| Event | A poll can start it | A webhook alone can start it |
-|---|---|---|
-| A label is added (`label.changed`, `added`) | Yes | No |
-| An issue is opened (`issue.lifecycle`, `opened`) | Yes | No |
-| An item waits for a commit's or branch's checks (`checks.settled`, `branch.checks.settled`, `check.changed` with `wake`) | Yes | No |
-| An item waits for a review (`review.changed` with `wake`) | Yes | No |
-| Everything else: comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for | No | Yes |
+| Event | A poll can start it | The webhook address takes it | A webhook to `archon serve` alone can start it |
+|---|---|---|---|
+| A label is added (`label.changed`, `added`) | Yes | Yes | No |
+| An issue is opened (`issue.lifecycle`, `opened`) | Yes | Yes | No |
+| An item waits for a commit's or branch's checks (`checks.settled`, `branch.checks.settled`, `check.changed` with `wake`) | Yes | Yes | No |
+| An item waits for a review (`review.changed` with `wake`) | Yes | Yes | No |
+| Everything else: comments, pull requests opened, pushed to or closed, removed labels, reviews and checks no item waits for | No | No | Yes |
 
-The first four are always decided by reading GitHub. A webhook only makes that read happen at once. A source that receives webhooks and has such a binding must therefore poll too, or that binding does not load. A slow poll is enough, and it also finds what a lost delivery missed:
+Archon decides the first four by reading GitHub, so a source that receives webhooks and has such a binding must poll too, or that binding does not load. A slow poll is enough, and it also finds what a lost delivery missed:
 
 ```bash
 archon event source set github --every 180
@@ -200,9 +202,9 @@ Add both with `event source add` and `event add`, restart the server, and send t
 
 ## When a message does not fit its binding
 
-A message can lack a field that a binding maps, or hold a value its `item` cannot use. Nothing starts, and the sender does not know. `archon workflow attention` shows a `refused_start` in the project of the binding's `launch.cwd`. A GitHub event that a binding matches but cannot map shows the same way; if its item was mapped, it shows on that item instead.
+A message can lack a field that a binding maps, or hold a value its `item` cannot use. `archon workflow attention` shows a `refused_start` in the project of the binding's `launch.cwd`. A GitHub event that a binding matches but cannot map shows the same way; if its item was mapped, it shows on that item instead.
 
-Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the field, how many messages there are, and when the first and the last came. A message that lacks two fields names the first. No text from a message is shown.
+Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the field, how many messages there are, and when the first and the last came. A message that lacks two fields names the first.
 
 To start the messages:
 
@@ -230,16 +232,16 @@ A message that its sender sends again after the fix, with the same `webhook-id` 
 
 ### What Archon keeps of a refused message
 
-Archon keeps the body and the headers that its source needs to map it again. For a Standard Webhooks source, that is `webhook-id`. It keeps a message only after its signature was verified, and never keeps the signature.
+Archon keeps the body and the headers that its source needs to map it again, for Standard Webhooks `webhook-id`. It keeps a message only after its signature was verified, and never keeps the signature.
 
-- The content stays in Archon's database until, for every binding that refused the message, the message fits and Archon has recorded its start, or you have withdrawn it. Then it is deleted, also when that start is then refused or skipped: the start keeps the inputs that the binding mapped. There is no time limit.
+- The content stays in Archon's database until, for every binding that refused the message, the message fits and Archon has recorded its start, or you have withdrawn it. Then it is deleted, also when that start is then refused or skipped: the start keeps the inputs that the binding mapped.
 - A database backup made in the meantime contains it.
 - Attention, logs and `archon start inspect` do not show it.
-- The record of the delivery stays, so the same message is still recognised when it is sent again.
+- The record of the delivery stays.
 
 Archon keeps nothing of these, and their entry says so:
 
-- A message refused before you updated to a version that keeps them. Have the sender send it again. If it is refused again, it is kept from then on.
+- A message refused before you updated to a version that keeps them. Have the sender send it again.
 - A GitHub delivery. Redeliver it from the webhook's recent deliveries.
 - A message to a [source plugin](/contributing/writing-a-source-plugin/) that cannot map it again.
 
@@ -247,7 +249,7 @@ For the ids to send again, run `archon trigger list --limit 1000` and read `refu
 
 ### Close the entry without starting anything
 
-If nobody wants the messages, close the entry with the command it prints:
+Run the command the entry prints:
 
 ```bash
 archon start withdraw --start <start-id> --same-fault
@@ -256,7 +258,7 @@ archon start withdraw --start <start-id> --same-fault
 This withdraws every message in the entry up to the one it names. They start nothing, also when they are sent again, and what was kept of them is deleted. A later message with the same fault opens the entry again.
 
 - Neither a later message that fits nor removing the binding clears the entry.
-- Messages refused before Archon recorded the fault are only in `archon trigger list`, which needs `--limit` to go back further than 50 receipts. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
+- Messages refused before Archon recorded the fault are only in `archon trigger list`. So is an event whose [wait](/guides/items-and-stages/#wait-for-something-outside) Archon could not look up, when it names no item.
 
 ## Poll a system that cannot send webhooks
 
@@ -315,7 +317,7 @@ done < "$poll_dir/items.jsonl"
 exit "$failed"
 ```
 
-One order that fails does not stop the orders after it; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
+One failed order does not stop the next; the script then exits 1. An order whose start was refused, or whose run failed or was cancelled, fails on every tick until a [retry, restart or resume](/guides/triggers/#fire-a-delivery-again) of it runs without failing. An order whose start you withdrew, or that you started under another delivery id, keeps failing under its own id until the system stops listing it or the script leaves it out.
 
 Use absolute paths, and give the scheduled job `ARCHON_HOME` and a `PATH` that holds the tools your workflows run. Let the list reach far enough back to cover time the machine was off.
 
@@ -355,7 +357,7 @@ archon event remove widgets-intake
 
 ## Event text is untrusted
 
-A signature proves who sent an event, not that its text is safe. Titles, comments and mails reach your prompts and scripts as data that a stranger may have written. Map only the fields you need, and never a secret: inputs stay in the start's record. The sender can never choose the workflow, the folder or the user. Those come from your binding.
+A signature proves who sent an event, not that its text is safe. Titles, comments and mails reach your prompts and scripts as data that a stranger may have written. Map only the fields you need, and never a secret: inputs stay in the start's record. Your binding chooses the workflow, the folder and the user, never the sender.
 
 **The first agent that reads a stranger's message has no shell, no network and no login.** On Claude, set [`allowed_tools: []`](/guides/agent-nodes/#limit-the-tools) and no `mcp`, `skills`, `plugins` or `tools`. Do not use Codex there: its nodes always have network access. [Ask a person](/guides/asks/) before anything is sent.
 

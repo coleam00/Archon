@@ -401,7 +401,7 @@ mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
   MissingLocalBaseError,
-  checkWorktreeStartable: mock(async () => undefined),
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,

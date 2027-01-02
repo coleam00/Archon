@@ -17,6 +17,7 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
@@ -40,12 +41,14 @@ export interface RefusedStart {
 export type StartState =
   /**
    * A drain of its host still has to prepare it; `preparing` when a process does so now.
-   * `problem` is the fault that stopped its last try, null when none did.
+   * `problem` is the fault that stopped its last try, null when none did. `retry` is set when that
+   * try is repeated by itself: no drain prepares the start before its time.
    */
   | ({
       status: 'pending';
       preparing: boolean;
       problem: string | null;
+      retry: PreparationRetry | null;
     } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
@@ -105,6 +108,7 @@ export function startStateOf(
       bindingId,
       preparing: status === 'preparing',
       problem: binding.error,
+      retry: binding.retry,
     };
   if (binding.replaced) return { status: 'replaced', by: binding.replaced.by };
   if (binding.withdrawn) return { status: 'withdrawn' };
@@ -203,10 +207,13 @@ async function replacementOf(
 /** The receipt and binding that made a start; both null for one no receipt made. */
 export type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
 
-/** The start an id names, and where it stands now (`startNamed`). */
-export type NamedStart = {
+/**
+ * A start, and where it stands now (`startNamed`, `startMadeBy`). `startId` is null only for one
+ * an older binary recorded without an id, which no id names.
+ */
+export type NamedStart<Id extends string | null = string> = {
   /** The id it is printed by (`startIdOf`). */
-  startId: string;
+  startId: Id;
   start: StartState;
   /** Null when its record does not read. */
   workflow: string | null;
@@ -217,7 +224,8 @@ export type NamedStart = {
   request: ResourceStartRequestInspection | null;
 } & StartOrigin;
 
-type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getResourceStartRequest'>;
+type StartRecordReads = Pick<IWorkflowStore, 'getStartReceipt' | 'getResourceStartRequest'>;
+type StartReads = StartRecordReads & Pick<IWorkflowStore, 'findStart'>;
 
 /**
  * The start `id` names, or null: the one lookup of a start by id. A start keeps its id until its
@@ -229,8 +237,17 @@ type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getRes
 export async function startNamed(store: StartReads, id: string): Promise<NamedStart | null> {
   if (!isFullRunId(id)) return null;
   const origin = await store.findStart(id);
-  if (origin === null) return requestedStart(await store.getResourceStartRequest(id));
-  const { receiptId, bindingId } = origin;
+  return origin === null
+    ? requestedStart(await store.getResourceStartRequest(id))
+    : startMadeBy(store, origin, id);
+}
+
+/** The start the binding `origin` names made, and where it stands now; `id` when it records none. */
+export async function startMadeBy<Id extends string | null>(
+  store: StartRecordReads,
+  { receiptId, bindingId }: ResourceStartRunMetadata,
+  id: Id
+): Promise<NamedStart<string | Id>> {
   const receipt = await store.getStartReceipt(receiptId);
   const isIt = (binding: { bindingId: string }): boolean => binding.bindingId === bindingId;
   const binding = receipt?.bindings.find(isIt);
@@ -253,10 +270,9 @@ type EndedStart = Exclude<StartState, { status: 'pending' | 'queued' | 'admitted
 
 /** A start that waits to be prepared; `startId` is null for one an older binary recorded. */
 export type UnpreparedStart<Id extends string | null = string | null> = Pick<
-  NamedStart,
-  'workflow' | 'hostId' | 'codebaseId'
+  NamedStart<Id>,
+  'startId' | 'workflow' | 'hostId' | 'codebaseId'
 > & {
-  startId: Id;
   start: Extract<StartState, { status: 'pending' }>;
 };
 
@@ -267,6 +283,17 @@ export type UnpreparedStart<Id extends string | null = string | null> = Pick<
 export type StartInWait<Id extends string | null = string | null> =
   | { kind: 'queued'; request: ResourceStartRequestInspection; codebaseId: string | null }
   | ({ kind: 'pending' } & UnpreparedStart<Id>);
+
+/** `named` as a start that waits; null when it does not wait, or its queued request is gone. */
+export function startInWait<Id extends string | null>(
+  named: NamedStart<Id>
+): StartInWait<Id> | null {
+  const { start, request, codebaseId } = named;
+  if (start.status === 'pending') return { kind: 'pending', ...named, start };
+  return start.status === 'queued' && request !== null
+    ? { kind: 'queued', request, codebaseId }
+    : null;
+}
 
 /**
  * What a full id names: a run, a start that still waits, or no run, with how the start that had
@@ -290,18 +317,17 @@ export async function readNamedRun(store: NamedRunReads, id: string): Promise<Na
   if (run) return { kind: 'run', run };
   const named = await startNamed(store, id);
   if (named === null) return { kind: 'missing' };
-  const { request, receiptId, start, codebaseId } = named;
+  const { receiptId, start, codebaseId } = named;
   switch (start.status) {
+    case 'pending':
     case 'queued':
       // Null only when it left the queue between the reads, which the next read tells.
-      return request === null ? readNamedRun(store, id) : { kind: 'queued', request, codebaseId };
+      return startInWait(named) ?? readNamedRun(store, id);
     case 'admitted': {
       // Admitted between the two reads, or run by an older binary under an id of its own.
       const admitted = await store.getWorkflowRun(start.runId);
       return admitted ? { kind: 'run', run: admitted } : { kind: 'missing', codebaseId };
     }
-    case 'pending':
-      return { kind: 'pending', ...named, start };
     default:
       return { kind: 'missing', start: { state: start, receiptId }, codebaseId };
   }
@@ -367,7 +393,7 @@ export async function startTarget(
 }
 
 /** The start of a request no receipt made, by its own status. */
-function requestedStart(request: ResourceStartRequestInspection | null): NamedStart | null {
+export function requestedStart(request: ResourceStartRequestInspection | null): NamedStart | null {
   if (request === null) return null;
   const { id, status, hostId, launch } = request;
   return {

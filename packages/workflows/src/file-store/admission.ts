@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   queuedRequestSchema,
   requestSchema,
@@ -196,6 +197,7 @@ export function createFileAdmissionStore(
       const receipt = await queueCandidate(path, schema);
       if ('error' in receipt) {
         log.error({ document: path }, 'queued_start_receipt_invalid_attribution_unknown');
+        tellOperator(`${path} cannot be read, so the starts it holds are not found.`);
         continue;
       }
       if (receipt.data.bindings.some(binding => binding.requestIds.includes(id)))
@@ -288,6 +290,9 @@ export function createFileAdmissionStore(
       }),
     holdsKeeping: async () => [],
     listHeldStarts: async () => [],
+    listStartsWithoutRun: async () => {
+      throw new FileStoreUnsupportedError('a list of the starts without a run');
+    },
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listItemStarts: async () => [],

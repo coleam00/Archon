@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 /**
@@ -149,10 +150,9 @@ export async function getRunIdsByIsolationEnvId(envId: string): Promise<string[]
 }
 
 /**
- * Find runs in a codebase whose id starts with `idPrefix` (e.g. the 8-char
- * short id shown in listings), newest first. Returns every match, so a caller
- * can name the runs an ambiguous prefix matches and say how many. Scoped to `codebaseId` in the query, so it never crosses
- * projects. Run ids are UUIDs, so `idPrefix` is rejected unless it's within the
+ * Find runs in a codebase whose id starts with `idPrefix` (a short id), newest first. Returns every
+ * match, so a caller can name the runs an ambiguous prefix matches and say how many. Scoped to
+ * `codebaseId` in the query, so it never crosses projects. Run ids are UUIDs, so `idPrefix` is rejected unless it's within the
  * UUID charset — that keeps it out of LIKE-wildcard territory (`%` / `_`).
  */
 export async function findWorkflowRunsByIdPrefix(
@@ -238,6 +238,9 @@ export async function getPausedWorkflowRun(
   } catch (error) {
     const err = error as Error;
     getLog().error({ err, conversationId }, 'db.workflow_run_get_paused_failed');
+    tellOperator(
+      `Whether a run paused in this conversation could not be read, so the agent is not told of one: ${err.message}`
+    );
     return null;
   }
 }

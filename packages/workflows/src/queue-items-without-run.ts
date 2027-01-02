@@ -33,7 +33,7 @@ import {
   usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
-import { stopCause } from './attention-text';
+import { refusedStartCause, stopCause } from './attention-text';
 import { limitFields } from './attention-queue-item';
 import { refusedStartFields } from './refused-start';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
@@ -207,7 +207,11 @@ export async function waitQueueItem(
     labels: {},
     pausedAt: first.openedAt,
     waitingIn: { runId: first.runId, workflow: first.workflowName },
-    waits: set.map(({ event, about }) => ({ event, about })),
+    waits: set.map(({ event, about, cannotEndReason }) => ({
+      event,
+      about,
+      ...(cannotEndReason === null ? {} : { cannotEndReason }),
+    })),
     deadline: waitSetDeadline(set),
   };
 }
@@ -643,6 +647,10 @@ export async function refusedStartItems(
   const items: RefusedStartQueueItem[] = [];
   for (const start of await store.listRefusedStarts(itemKey)) {
     const { receiptId, bindingId, codebase, messages } = start;
+    const refused = {
+      start: refusedStartFields(start),
+      ...(messages === null ? {} : { messages: refusedMessagesSchema.parse(messages) }),
+    };
     items.push({
       kind: 'refused_start',
       ref:
@@ -655,8 +663,8 @@ export async function refusedStartItems(
       revision: 1,
       labels: {},
       pausedAt: start.refusedAt,
-      start: refusedStartFields(start),
-      ...(messages === null ? {} : { messages: refusedMessagesSchema.parse(messages) }),
+      ...refused,
+      cause: refusedStartCause(refused),
     });
   }
   return items;

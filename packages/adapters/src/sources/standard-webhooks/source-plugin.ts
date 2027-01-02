@@ -124,7 +124,8 @@ function describe({ bindingId, launch }: StandardWebhooksBinding): SourceBinding
     cwd: launch.cwd,
     reads: [],
     delivered: true,
-    unserved: 'a Standard Webhooks message is not observed; it starts from its signed delivery',
+    unserved:
+      'a Standard Webhooks message is not observed; it starts from its signed delivery to archon serve',
   };
 }
 

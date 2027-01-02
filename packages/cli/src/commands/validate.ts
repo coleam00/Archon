@@ -36,9 +36,9 @@ import {
  * `all` adds the bundled and installed ones (`checkWorkflows`).
  * Returns exit code: 0 = all valid, 1 = errors found.
  *
- * `pluginRoot` is the directory whose `archon-plugin.json` is checked: the directory
- * the operator ran from, before `cwd` was resolved to the project root, so a plugin in
- * a repository subdirectory is checked too. `source` is an explicit `--workflow-source`.
+ * `pluginRoot` is the directory the operator ran from, before `cwd` was resolved to the
+ * project root: the nearest `archon-plugin.json` at or above it is checked, so a plugin in a
+ * repository subdirectory is checked too. `source` is an explicit `--workflow-source`.
  */
 export async function validateWorkflowsCommand(
   cwd: string,
@@ -136,7 +136,7 @@ export async function validateCommandsCommand(
 
   const allScripts = await discoverAvailableScripts(cwd);
   const host = { cwd, envVars: config.envVars };
-  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, cwd, host)));
+  const scriptResults = await Promise.all(allScripts.map(s => validateScript(s.name, roots, host)));
 
   const totalCommandErrors = commandResults.filter(r => !r.valid).length;
   const totalScriptErrors = scriptResults.filter(r => !r.valid).length;

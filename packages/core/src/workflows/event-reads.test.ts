@@ -72,6 +72,7 @@ function install(
     sources: {
       hasSource: () => true,
       receive: async () => 'accepted',
+      ring: async () => 'rung',
       events: { current: set, refresh: async () => set },
       get observing() {
         return [forge];
@@ -86,7 +87,14 @@ function install(
           if (typeof about === 'string')
             await forge.commitChecks({ remote: remote ?? '', revision: about });
         for (const { label } of reads.labels) await forge.issuesWithLabel({ repo, label });
-        return { admitted: [], conflicts: 0, unserved: [], failures: [] };
+        return {
+          admitted: [],
+          conflicts: 0,
+          unserved: [],
+          rejected: [],
+          failedWaits: [],
+          failures: [],
+        };
       },
     },
     store: {
@@ -94,6 +102,7 @@ function install(
         queries += 1;
         return waits.filter(wait => wait.closed === null);
       },
+      recordItemWaitReason: async () => undefined,
       getItem: (async () => ({ key: 'pr-7' })) as never,
       getWorkflowRun: (async () => ({ codebase_id: 'project' })) as never,
       getCodebase: (async () => ({
@@ -140,6 +149,7 @@ function install(
         about: HEAD,
         subject: null,
         sinceCommit: null,
+        cannotEndReason: null,
         openedAt: '2026-01-01T00:00:00.000Z',
         deadlineAt: '2027-01-01T00:00:00.000Z',
         closed: null,

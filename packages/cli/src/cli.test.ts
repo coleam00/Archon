@@ -9,9 +9,11 @@
  * of one representative per contract.
  */
 import { receiptPath } from '@archon/plugin-manifest/store';
-import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+  RUN_GITHUB_IDENTITY_KEYS,
+} from '@archon/paths/github-token-env';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { describe, it, expect, beforeAll, afterAll, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -43,6 +45,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
+import { modeOf } from './accepted-flags';
+import { commandLogLevel } from './output-policy';
 import { shouldShowUpdateNotice } from './run-cli';
 import { COMMAND_FLAGS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
@@ -2559,6 +2563,67 @@ describe('number flag refusals', () => {
   }
 });
 
+describe('log level of an invocation', () => {
+  type Given = Partial<Pick<Parameters<typeof commandLogLevel>[0], 'explicit' | 'unattended'>>;
+  /** The level `line` logs at, its mode named by `modeOf` as for a real invocation. */
+  const level = (line: string, given: Given) => {
+    const words = line.split(' ');
+    const values = Object.fromEntries(
+      words.filter(word => word.startsWith('--')).map(word => [word.slice(2), true])
+    );
+    const path = modeOf(
+      words.filter(word => !word.startsWith('--')),
+      values
+    )?.path;
+    return commandLogLevel({ path, values, explicit: undefined, unattended: false, ...given });
+  };
+
+  it.each<[string, Given, ReturnType<typeof commandLogLevel>]>([
+    ['workflow list', {}, 'silent'],
+    ['workflow attention', {}, 'silent'],
+    ['workflow wake', {}, 'silent'],
+    ['workflow signal', {}, 'silent'],
+    ['serve', {}, 'info'],
+    ['serve --download-only', {}, 'silent'],
+    ['workflow attention --watch', {}, 'warn'],
+    ['workflow wake --watch', {}, 'warn'],
+    ['trigger fire', { unattended: true }, 'warn'],
+    ['workflow list --json', { explicit: 'debug' }, 'silent'],
+    ['workflow wake --watch --json', {}, 'silent'],
+    ['workflow logs', { explicit: 'debug' }, 'silent'],
+    ['workflow list --verbose', {}, 'debug'],
+    ['workflow list', { explicit: 'info' }, 'info'],
+    ['start execute', { explicit: 'error', unattended: true }, 'error'],
+    ['workflow list --quiet', {}, 'silent'],
+    ['workflow list --quiet', { explicit: 'info' }, 'warn'],
+    ['workflow list --quiet', { explicit: 'error' }, 'error'],
+    ['serve --quiet', {}, 'warn'],
+  ])('%s %j logs at %s', (line, given, expected) => {
+    expect(level(line, given)).toBe(expected);
+  });
+
+  it('a failed command prints its error alone, and its records with LOG_LEVEL', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-cli-failure-'));
+    try {
+      const fail = (logLevel: string) =>
+        captureCli(['ai', 'tier', 'set', 'small', 'claude', 'haiku', '--scope', 'install'], {
+          ARCHON_HOME: home,
+          LOG_LEVEL: logLevel,
+        });
+      // The command refuses to write a config that would not load.
+      writeFileSync(join(home, 'config.yaml'), 'assistants:\n  claude: 5\n');
+      const failed = await fail('');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr.trim()).not.toBe('');
+      expect(failed.stderr.trim().split('\n')).toHaveLength(1);
+      expect(failed.stderr).not.toContain('"level"');
+      expect((await fail('info')).stderr).toContain('"level":50');
+    } finally {
+      await removeTempTree(home);
+    }
+  });
+});
+
 describe('log output channel (#3444)', () => {
   // The contract is the split between the process's stdout and stderr, so the
   // CLI runs as a subprocess.
@@ -2568,7 +2633,7 @@ describe('log output channel (#3444)', () => {
       .filter(line => line.startsWith('{"level"'))
       .map(line => JSON.parse(line) as Record<string, unknown>);
 
-  it('keeps log records off stdout and records below warn out of a default listing', async () => {
+  it('prints a warning in place of its record, and the record with LOG_LEVEL', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-log-channel-'));
     const repo = join(root, 'repo');
     const workflows = join(repo, '.archon', 'workflows');
@@ -2585,13 +2650,13 @@ describe('log output channel (#3444)', () => {
       join(workflows, 'typo.yaml'),
       'name: typo\ndescription: Has a typo.\nnodes:\n  - id: b\n    bash: echo b\n    contxt: fresh\n'
     );
-    // A problem only the log reports: it must stay visible, on stderr.
+    // A problem no result carries: the operator must still hear of it, on stderr.
     writeFileSync(
       join(workflows, 'bad-tags.yaml'),
       'name: bad-tags\ndescription: Bad tags.\ntags: nope\nnodes:\n  - id: c\n    bash: echo c\n'
     );
-    const run = (args: string[]): { status: number | null; stdout: string; stderr: string } =>
-      spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+    const list = (logLevel: string): { status: number | null; stdout: string; stderr: string } =>
+      spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'list', 'listed', '--full'], {
         cwd: repo,
         encoding: 'utf8',
         env: {
@@ -2599,17 +2664,20 @@ describe('log output channel (#3444)', () => {
           ARCHON_HOME: join(root, 'home'),
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
-          LOG_LEVEL: '',
+          LOG_LEVEL: logLevel,
         },
       });
 
     try {
-      const listed = run(['workflow', 'list', 'listed', '--full']);
+      const listed = list('');
       expect(listed.status).toBe(0);
       expect(listed.stdout).toContain('The listed workflow.');
-      expect(logRecords(listed.stdout)).toEqual([]);
+      expect(logRecords(listed.stdout + listed.stderr)).toEqual([]);
+      expect(listed.stderr).toContain('bad-tags.yaml');
+      const logged = list('warn');
+      expect(logRecords(logged.stdout)).toEqual([]);
       // bad-tags.yaml warns; typo.yaml's unknown key logs only at debug.
-      const records = logRecords(listed.stderr);
+      const records = logRecords(logged.stderr);
       expect(records.length).toBeGreaterThan(0);
       expect(records.every(r => Number(r.level) >= 40)).toBe(true);
     } finally {

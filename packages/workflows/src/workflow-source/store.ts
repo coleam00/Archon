@@ -13,18 +13,27 @@
  * under it is synchronous and never reads an entry's files, so neither a large source nor a
  * holder busy with other work keeps other starts waiting.
  *
- * An entry is read-only from publication until it is withdrawn: every write bit is stripped
- * from its files and directories. Every run on an entry reaches it through its own link, so a
- * write through one link (a script writing beside itself, Python's bytecode cache) would
- * change the bytes every other run on that entry verifies, and fail them all. Sealed, the
- * write fails in the process that tried it. Root ignores the bits, and on Windows a read-only
- * directory still accepts new files; there the integrity check remains the only guard.
+ * An entry that fails its verification was changed after it was stored. The publication holds
+ * a good capture with the same key, so it takes the lock a second time and puts that capture's
+ * contents into the entry's directory. The directory itself stays: a running container's bind
+ * mount is fixed to the directory it started with, so renaming a good one into place would
+ * leave the container on the changed files while every check on the host passes.
+ *
+ * An entry is read-only from publication until it is withdrawn, except for the moment its
+ * contents are replaced: every write bit is stripped from its files and directories. Every run
+ * on an entry reaches it through its own link, so a write through one link (a script writing
+ * beside itself, Python's bytecode cache) would change the bytes every other run on that entry
+ * verifies, and fail them all. Sealed, the write fails in the process that tried it. Root
+ * ignores the bits, and on Windows a read-only directory still accepts new files; there the
+ * integrity check remains the only guard.
  */
 import { randomUUID } from 'crypto';
 import {
   chmodSync,
   constants,
   lstatSync,
+  mkdirSync,
+  readdirSync,
   renameSync,
   symlinkSync,
   utimesSync,
@@ -33,6 +42,7 @@ import {
 import { access, chmod, lstat, mkdir, readdir, readlink, realpath, rm } from 'fs/promises';
 import { basename, dirname, join, relative } from 'path';
 import { getWorkflowSourceStoreDirForRunDir } from '@archon/paths/archon-paths';
+import { retryWindowsHandlesSync } from '@archon/paths/windows-handles';
 import { restoreWrite } from '@archon/paths/writable-tree';
 import { withFileStoreLockSync } from '../file-store/lock';
 import {
@@ -43,12 +53,16 @@ import {
 } from './integrity';
 import { loadWorkflowSource } from './load';
 import { getLog } from './log';
-import { entryKey, readManifest, type WorkflowSourceManifest } from './manifest';
+import { MANIFEST_FILE, entryKey, readManifest, type WorkflowSourceManifest } from './manifest';
 
 /** An entry's name: a content key. */
 const ENTRY_NAME = /^[0-9a-f]{64}$/;
 /** An unreferenced entry moved out of the store under the lock, then removed outside it. */
 const WITHDRAWN_PREFIX = '.removing-';
+/** What an operator does about an entry a start can neither use nor replace. */
+const ENTRY_REMEDY =
+  'Move it out of the store; that needs write permission on it, which its owner or an ' +
+  'administrator can give. The next start of the same definitions then stores a good copy.';
 
 /**
  * Publish a staged capture as a run's source: store it once in the project store beside
@@ -58,13 +72,14 @@ const WITHDRAWN_PREFIX = '.removing-';
  * publication and resume address the same store even when the runs directory is a link.
  *
  * An existing entry is verified against the staged capture's digest and key after the run
- * links to it and outside the lock. A damaged entry refuses the run and takes its link back,
- * and nothing reads `runRoot` before this returns, so it never serves one. `runRoot` stays
- * the path every reader, container mount and run record uses; removing it (cleanup, a
- * released queued launch, an owner's reclaim) removes only the link. `staging` is consumed:
- * it becomes the entry, or is removed once an existing one is verified. Linking marks the
- * entry, so a sweep already reading the run links keeps it. A publication
- * that fails leaves `staging` writable, as it found it, for the caller to remove.
+ * links to it and outside the lock. A changed entry gets the staged capture's contents; when
+ * that fails, the run is refused and its link taken back. Nothing reads `runRoot` before this
+ * returns, so it never serves changed bytes. `runRoot` stays the path every reader, container
+ * mount and run record uses; removing it (cleanup, a released queued launch, an owner's
+ * reclaim) removes only the link. `staging` is consumed: it becomes the entry, or is removed
+ * once an existing one is verified or replaced, together with the changed files it took over.
+ * Linking marks the entry, so a sweep already reading the run links keeps it. A publication
+ * that fails leaves `staging` writable for the caller to remove.
  *
  * The capture's contents are sealed before it is keyed, so the key covers the read-only modes
  * every later load of the entry sees. Its root is sealed only once it is the entry: moving a
@@ -89,18 +104,18 @@ export async function publishCapture(opts: { staging: string; runRoot: string })
     const target = await linkTarget(runRoot, storeDir, key);
     moved = await withFileStoreLockSync(storeDir, () => {
       const absent = !isStoredEntry(entry);
-      if (absent) {
-        renameSync(staging, entry);
-        chmodSync(entry, withoutWrite(lstatSync(entry).mode));
-      }
+      if (absent) storeEntry(staging, entry);
       // Link, then mark. A sweep reads marks without the lock, before it reads the links: one
       // that already sees this mark must be sure to find this link.
       symlinkSync(target, runRoot, process.platform === 'win32' ? 'junction' : 'dir');
       markLinked(entry);
       return absent;
     });
-    if (!moved) await verifyLinked(runRoot, entry, manifest, key);
+    if (!moved) moved = await verifyOrReplace({ staging, runRoot, storeDir, entry, manifest, key });
   } catch (error) {
+    await rm(runRoot, { recursive: true, force: true }).catch((unlinkError: unknown) => {
+      getLog().warn({ runRoot, err: unlinkError }, 'workflow.source_refused_link_remove_failed');
+    });
     // Once moved, `staging` is gone and this is a no-op: the entry stays sealed.
     await restoreWrite(staging).catch((restoreError: unknown) => {
       getLog().warn({ staging, err: restoreError }, 'workflow.source_staging_unseal_failed');
@@ -108,27 +123,151 @@ export async function publishCapture(opts: { staging: string; runRoot: string })
     throw error;
   }
   if (!moved) {
-    await restoreWrite(staging);
-    await rm(staging, { recursive: true, force: true });
+    try {
+      await restoreWrite(staging);
+      await rm(staging, { recursive: true, force: true });
+    } catch (error) {
+      // The entry is good, so the run starts. What is left may be changed files another user
+      // owns; the sweep of staged sources tries again.
+      getLog().warn({ staging, err: error }, 'workflow.source_staging_remove_failed');
+    }
   }
   return key;
 }
 
-/** Verify the stored `entry` that `runRoot` now links to; a run it refuses keeps no link. */
-async function verifyLinked(
-  runRoot: string,
-  entry: string,
-  manifest: WorkflowSourceManifest,
-  key: string
-): Promise<void> {
-  try {
-    await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
-  } catch (error) {
-    await rm(runRoot, { recursive: true, force: true }).catch((unlinkError: unknown) => {
-      getLog().warn({ runRoot, err: unlinkError }, 'workflow.source_refused_link_remove_failed');
+/** Move `staging` into the store as `entry`, and seal its root. Called under the store lock. */
+function storeEntry(staging: string, entry: string): void {
+  renameSync(staging, entry);
+  chmodSync(entry, withoutWrite(lstatSync(entry).mode));
+}
+
+/**
+ * Verify the stored `entry` that `runRoot` now links to, and give a changed one the contents of
+ * `staging`. Returns whether `staging` itself became the entry, which it does when the entry
+ * was removed meanwhile.
+ *
+ * Every integrity failure counts as a change, an unreadable or missing file included: a
+ * publication leaves an entry complete and readable. Any other error, such as a failing disk,
+ * says nothing about the entry and leaves it alone.
+ */
+async function verifyOrReplace(opts: {
+  staging: string;
+  runRoot: string;
+  storeDir: string;
+  entry: string;
+  manifest: WorkflowSourceManifest;
+  key: string;
+}): Promise<boolean> {
+  const { staging, runRoot, storeDir, entry, manifest, key } = opts;
+  for (;;) {
+    const verified = contentsId(entry);
+    let change: WorkflowSourceIntegrityError;
+    try {
+      await loadWorkflowSource(entry, manifest.digest, manifest.source_config, key);
+      return false;
+    } catch (error) {
+      if (!(error instanceof WorkflowSourceIntegrityError)) throw error;
+      change = error;
+    }
+    const outcome = await withFileStoreLockSync(storeDir, () => {
+      if (!isStoredEntry(entry)) {
+        storeEntry(staging, entry);
+        markLinked(entry);
+        return 'stored';
+      }
+      if (contentsId(entry) !== verified) return 'replaced-by-another';
+      replaceContents(staging, entry);
+      return 'replaced';
     });
+    // Another start's contents are verified like any other. Each start replaces at most once,
+    // so this ends.
+    if (outcome === 'replaced-by-another') continue;
+    getLog().warn({ entry, runRoot, err: change }, 'workflow.source_entry_replaced');
+    return outcome === 'stored';
+  }
+}
+
+/**
+ * Which contents `entry` holds: its manifest's inode, or null when there is none to read. A
+ * replacement brings another manifest, and moves it in last, so a start that verified older
+ * contents, or ones half way through a replacement, can tell.
+ */
+function contentsId(entry: string): bigint | null {
+  try {
+    return lstatSync(join(entry, MANIFEST_FILE), { bigint: true }).ino;
+  } catch (error) {
+    if (isSystemError(error)) return null;
     throw error;
   }
+}
+
+/**
+ * Exchange what is directly inside `entry` for what is inside `staging`, leaving the changed
+ * files in `staging` for its removal. A failed exchange is undone and refuses the run. Called
+ * under the store lock; reads no file's contents.
+ */
+function replaceContents(staging: string, entry: string): void {
+  const undo: (() => void)[] = [];
+  const move = (from: string, to: string): void => {
+    moveSealed(from, to);
+    undo.push(() => {
+      moveSealed(to, from);
+    });
+  };
+  try {
+    const { mode, mtimeMs } = lstatSync(entry);
+    chmodSync(entry, mode | 0o700);
+    undo.push(() => {
+      chmodSync(entry, mode);
+      markLinked(entry, mtimeMs);
+    });
+    const fresh = readdirSync(staging).filter(name => name !== MANIFEST_FILE);
+    const changed = join(staging, '.changed');
+    mkdirSync(changed);
+    for (const name of readdirSync(entry)) move(join(entry, name), join(changed, name));
+    for (const name of [...fresh, MANIFEST_FILE]) move(join(staging, name), join(entry, name));
+    chmodSync(entry, withoutWrite(lstatSync(staging).mode));
+    markLinked(entry, mtimeMs);
+  } catch (error) {
+    try {
+      for (const step of undo.reverse()) step();
+    } catch (undoError) {
+      getLog().warn({ entry, err: undoError }, 'workflow.source_entry_undo_failed');
+    }
+    throw new WorkflowSourceIntegrityError(
+      `Workflow source store entry ${entry} was changed after it was stored, and could not be ` +
+        `replaced with a good copy: ${(error as Error).message}. ${ENTRY_REMEDY}`,
+      entry,
+      { cause: error }
+    );
+  }
+}
+
+/**
+ * Rename `from` to `to`, keeping its mode, which the entry's key covers. POSIX refuses to move
+ * a read-only directory to another parent, so a directory is writable for the move. Windows
+ * refuses to move one while a file in it is open, and other starts verify the entry without
+ * the lock, so the rename waits for them.
+ */
+function moveSealed(from: string, to: string): void {
+  const rename = (): void => {
+    retryWindowsHandlesSync('rename', to, () => {
+      renameSync(from, to);
+    });
+  };
+  const info = lstatSync(from);
+  if (!info.isDirectory()) {
+    rename();
+    return;
+  }
+  chmodSync(from, info.mode | 0o200);
+  try {
+    rename();
+  } catch (error) {
+    chmodSync(from, info.mode);
+    throw error;
+  }
+  chmodSync(to, info.mode);
 }
 
 /**
@@ -176,7 +315,7 @@ function isStoredEntry(entry: string): boolean {
   if (info.isSymbolicLink() || !info.isDirectory()) {
     throw new WorkflowSourceIntegrityError(
       `Workflow source store entry ${entry} is not a stored capture: it is a link or a file, ` +
-        'not a directory in the store.',
+        `not a directory in the store. ${ENTRY_REMEDY}`,
       entry
     );
   }
@@ -243,8 +382,8 @@ async function linkTarget(runRoot: string, storeDir: string, key: string): Promi
 }
 
 /**
- * When a run was last linked to `entry`: its directory's modification time, which nothing
- * else changes once the entry is stored. Null when the entry is gone.
+ * When a run was last linked to `entry`: its directory's modification time. Replacing the
+ * entry's contents also moves it, and only forward. Null when the entry is gone.
  */
 function entryMark(entry: string): bigint | null {
   try {
@@ -258,12 +397,21 @@ function entryMark(entry: string): bigint | null {
 /**
  * Move `entry`'s mark forward. A full second past the old one, not merely to now: two
  * publications in one clock tick, or on a filesystem that keeps whole seconds, must still
- * leave different marks. Called under the store lock.
+ * leave different marks. `last` is the old mark when the directory's own time no longer says
+ * it, as after renames in it. Called under the store lock.
  */
-function markLinked(entry: string): void {
-  const { mtimeMs } = lstatSync(entry, { bigint: true });
-  const mark = new Date(Math.max(Date.now(), Number(mtimeMs) + 1000));
-  utimesSync(entry, mark, mark);
+function markLinked(entry: string, last = lstatSync(entry).mtimeMs): void {
+  const mark = new Date(Math.max(Date.now(), last + 1000));
+  try {
+    utimesSync(entry, mark, mark);
+  } catch (error) {
+    throw new WorkflowSourceIntegrityError(
+      `Workflow source store entry ${entry} cannot be used: marking it as linked failed: ` +
+        `${(error as Error).message}. ${ENTRY_REMEDY}`,
+      entry,
+      { cause: error }
+    );
+  }
 }
 
 /**

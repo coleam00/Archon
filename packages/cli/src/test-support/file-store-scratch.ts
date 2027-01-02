@@ -291,7 +291,7 @@ export async function waitingForSlot(f: Fixture, workflowName: string): Promise<
   await Bun.sleep(1100);
 }
 /** A Claude environment with no login, so only project settings can supply one. */
-export function withoutClaudeLogin(claudeConfig: string): NodeJS.ProcessEnv {
+export function withoutClaudeLogin(claudeConfig: string): Record<string, string> {
   return {
     CLAUDE_CONFIG_DIR: claudeConfig,
     ANTHROPIC_API_KEY: '',

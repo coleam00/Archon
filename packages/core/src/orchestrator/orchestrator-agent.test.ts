@@ -1354,6 +1354,47 @@ describe("a member's turn credential", () => {
   });
 });
 
+// ─── The turn's GitHub access ───────────────────────────────────────────────
+
+describe("the turn's GitHub access", () => {
+  // The conversation's creator is someone else, whose login must never serve this turn.
+  test.each([
+    ['a member', { kind: 'user', userId: 'member-2' }, 'ghu_member-2'],
+    ['the operator', operator, 'ghu_install-operator'],
+    ['nobody identified', { kind: 'unidentified' }, ''],
+  ] as const)('is that of the sender: %s', async (_case, actor, token) => {
+    mockGetOrCreateConversation.mockReset();
+    mockGetOrCreateConversation.mockResolvedValue(
+      makeConversation({ user_id: 'creator-1', codebase_id: 'codebase-1' })
+    );
+    mockSendQuery.mockReset();
+    mockSendQuery.mockImplementation(async function* () {
+      yield { type: 'result', sessionId: 'session-1' };
+    });
+    await handleMessage(makePlatform(), 'conv-1', 'push it', {
+      operatorDeps: operatorDepsWith({
+        turnGithub: {
+          githubApp: () => ({
+            resolveInstallationToken: async () => 'ghs_app',
+            installCliShim: () => '/shim',
+            installCredentialHelper: () => '/helper',
+          }),
+          isPerUserGitHubEnabled: () => true,
+          getUserGithubToken: async userId => `ghu_${userId}`,
+          store: { getCodebase: async () => makeCodebase() },
+        },
+        runStart: depsWith<OperatorDeps['runStart']>(
+          { runAs: async () => 'install-operator' },
+          'start dep'
+        ),
+      }),
+      actor,
+    });
+    const options = mockSendQuery.mock.calls.at(-1)?.[3] as { env?: Record<string, string> };
+    expect(options.env?.GH_TOKEN).toBe(token);
+  });
+});
+
 // ─── Command routing, and failures before the turn ──────────────────────────
 
 describe('command routing and failures before the turn', () => {

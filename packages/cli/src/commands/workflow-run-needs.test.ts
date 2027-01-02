@@ -307,7 +307,7 @@ describe('a read that fails', () => {
       });
       expect(failure).toEqual(new Error('unreadable'));
       expect(text).toContain('Status: paused');
-      expect(text).toContain('Sub-run facts unavailable — see logs');
+      expect(text).toContain('Sub-run facts unavailable');
       expect(text).toContain('Terminal record:');
     } finally {
       spy.mockRestore();
