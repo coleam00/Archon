@@ -14,7 +14,12 @@ import { ENGINE_RESOURCE_PREFIXES } from '@archon/workflows/schemas/resource-nam
 import { loadAdmissionConfig, type AdmissionConfig } from '../config/concurrency-config';
 import { sqlInList } from './sql-in-list';
 import type { HostQueueDrain } from '@archon/workflows/host-start-decision';
-import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
+import {
+  decideBindingStart,
+  decideStart,
+  heldRequestStatus,
+  storedBlocker,
+} from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   IResourceStartStore,
@@ -148,19 +153,14 @@ async function admitResourceStartWithQuery(
   const facts = await readAdmissionFacts(query, config);
   const capacity = configuredAdmissionCapacity(facts.config, intent.resource, recorded.capacity);
   const slot = await resourceStartOccupancy(query, facts, intent.resource, capacity);
-  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start,
-  // with the exceptions `heldRequestStatus` makes.
-  // The run limit is read only when nothing else holds the start, as it decides only then:
-  // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
-  // resource would otherwise pay once each. Unreadable, it is reported only then too.
+  // The binding's caller checked the hold. `decideBindingStart` says how `overlap` acts.
+  // The run limit's `ahead` reads the host's queue on every resource, so a burst of starts onto a
+  // busy resource pays for it only when nothing else holds the start.
   const rank = await readStartRank(query, itemId, intent.resource);
   const resource = { slot, launch, hostId: intent.hostId, itemId, rank };
-  const held =
-    decideStart({ resource }) ??
-    decideStart({
-      resource,
-      runLimit: await newStartRunLimitFact(query, facts, intent, slot),
-    });
+  const held = await decideBindingStart(resource, intent.overlap, () =>
+    newStartRunLimitFact(query, facts, intent, slot)
+  );
   const blocker = storedBlocker(held);
   const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
   await query(

@@ -7,6 +7,7 @@ import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
 import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
 import {
+  decideBindingStart,
   decideStart,
   heldRequestStatus,
   resumeRunHolder,
@@ -229,8 +230,6 @@ test('the items limit holds only a start that would begin one item more', () => 
     itemsLimit: { limit: 1, inWork: 1 },
     runs: ['counted-run'],
   });
-  // An order is never dropped for the work of other items.
-  expect(held && heldRequestStatus(held, 'skip')).toBe('queued');
   expect(storedBlocker(held)).toEqual({ kind: 'run', id: 'counted-run' });
 
   expect(begin('other', 'priority')).toBeNull();
@@ -255,4 +254,45 @@ test('the items limit holds only a start that would begin one item more', () => 
   inWork.clear();
   expect(begin(null)).toMatchObject({ holds: 'turn', id: 'waiting' });
   expect(decideStart({ resume })).toMatchObject({ holds: 'slot', id: 'waiting' });
+});
+
+test('under skip, the items limit keeps a start queued only when nothing else would drop it', async () => {
+  const waiting = {
+    id: 'waiting',
+    hostId: 'host',
+    itemId: 'waiting-item',
+    rank: queueRankNumber('new'),
+    launch: launch('waiting', { kind: 'worktree' }),
+  };
+  const decide = async (overlap: 'queue' | 'skip', holders: { id: string }[], trees: string[]) => {
+    const slot: ResourceSlotOccupancy = {
+      capacity: 1,
+      reusableCheckouts: [],
+      holders,
+      waiters: [],
+      // Held by the items limit too, so the start does not wait its turn behind it.
+      queue: [waiting],
+      heldCheckouts: new Map(),
+      foreignHeldCheckouts: new Map(),
+      heldItems: new Map(),
+      usageLimits: NO_USAGE_LIMITS,
+      itemsInWork: { limit: 1, items: new Map([['counted', 'counted-run']]) },
+    };
+    const held = await decideBindingStart(
+      {
+        slot,
+        launch: launch('start', { kind: 'worktree' }),
+        hostId: 'host',
+        itemId: 'other',
+        rank: queueRankNumber('new'),
+      },
+      overlap,
+      async () => ({ limit: 1, trees })
+    );
+    return [held && heldRequestStatus(held, overlap), storedBlocker(held)?.id];
+  };
+  expect(await decide('skip', [], [])).toEqual(['queued', 'counted-run']);
+  expect(await decide('skip', [{ id: 'slot-run' }], [])).toEqual(['skipped', 'slot-run']);
+  expect(await decide('skip', [], ['tree'])).toEqual(['skipped', 'tree']);
+  expect(await decide('queue', [{ id: 'slot-run' }], [])).toEqual(['queued', 'counted-run']);
 });

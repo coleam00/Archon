@@ -196,6 +196,18 @@ export async function readWaitingStart<Id extends string | null>(
   return (await readWaits(store, [start]))(start);
 }
 
+/** Request `id` with what keeps it now, or null when it is not queued. */
+export async function readQueuedStart(
+  store: WaitingStartStore & Pick<IWorkflowStore, 'getResourceStartRequest'>,
+  id: string
+): Promise<({ kind: 'queued' } & QueuedStart) | null> {
+  const request = await store.getResourceStartRequest(id);
+  if (request?.status !== 'queued') return null;
+  const codebaseId = request.launch.run.codebase_id;
+  const read = await readWaitingStart(store, { kind: 'queued', request, codebaseId });
+  return read.kind === 'queued' ? read : null;
+}
+
 type DocumentOf<Status> = Extract<WaitingStartDocument, { status: Status }>;
 
 /** `id` is null only for a start an older binary recorded without one, which no id reads. */

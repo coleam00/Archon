@@ -80,7 +80,7 @@ An item counts from its first run on the resource until it ends, or until its pu
 
 An item that waits for an event, such as its checks, still counts. When resting items come back, more items than the number can be in work.
 
-A new item that waits shows `waits for the items limit` with the number, in `archon workflow get`, `archon item list` and the console; `archon start inspect` and `archon trigger list` give the number too. It waits in the queue also when its rule says `overlap: skip`. To make room, finish, hold or end an item that `capacity list` names. An item that rests with nothing recorded counts until you do: `archon item end`. A run's end starts the next item at once. After a hold, `archon item end` or a merge recorded by hand, the next server or wake pass does.
+A new item that waits shows `waits for the items limit` with the number, in `archon workflow get`, `archon item list` and the console; `archon start inspect` and `archon trigger list` give the number too. When its rule says `overlap: skip`, it waits in the queue only if nothing else holds it: one whose slot is also taken is skipped. To make room, finish, hold or end an item that `capacity list` names. An item that rests with nothing recorded counts until you do: `archon item end`. When a run's end brings the count below the number, the next item starts at once. After a hold, `archon item end` or a merge recorded by hand, the next server or wake pass does.
 
 ## Which start goes next
 

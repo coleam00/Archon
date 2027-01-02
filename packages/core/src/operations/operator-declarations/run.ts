@@ -113,7 +113,7 @@ export const runDeclarations = declareOperations({
       switches: {
         'no-follow':
           'Return once the start is admitted or queued, instead of following the run to its end',
-        'no-queue': 'Refuse the start rather than queue it behind the runs holding its slot',
+        'no-queue': 'Refuse the start rather than queue it, and say what it would wait for',
       },
     },
     http: {

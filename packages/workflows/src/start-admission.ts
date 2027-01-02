@@ -263,12 +263,35 @@ export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null 
 }
 
 /**
+ * What holds a binding's new start, as its request records it. `readRunLimit` is asked only when
+ * nothing else holds the start, as the run limit decides only then.
+ *
+ * `decideStart` reports the items limit ahead of a taken checkout or slot, and `skip` must still
+ * drop a start that overlaps a run. So under `skip` a start the items limit holds is decided again
+ * as one on no item, which that limit passes and whose item step is already behind it, and what
+ * drops it then is what holds it.
+ */
+export async function decideBindingStart(
+  resource: ResourceFacts,
+  overlap: ResourceStartIntent['overlap'],
+  readRunLimit: () => Promise<RunLimitFact | undefined>
+): Promise<StartHeldBy | null> {
+  const decide = async (start: ResourceFacts): Promise<StartHeldBy | null> =>
+    decideStart({ resource: start }) ??
+    decideStart({ resource: start, runLimit: await readRunLimit() });
+  const held = await decide(resource);
+  if (overlap !== 'skip' || held?.holds !== 'items-limit') return held;
+  const other = await decide({ ...resource, itemId: null });
+  return other && heldRequestStatus(other, overlap) === 'skipped' ? other : held;
+}
+
+/**
  * The status a held binding start's request records under its binding's `overlap`. `skip`
  * refuses the start, with two exceptions. A provider's usage limit clears by
  * itself at a recorded reset, so the request queues in its place and the first drain after the
  * reset decides it again, rather than waiting for a fire that may not come. Nor does the items
- * limit skip it: the start overlaps no run, and an order dropped for the work of other items
- * would be lost.
+ * limit skip it when nothing else would (`decideBindingStart`): the start overlaps no run, and an
+ * order dropped for the work of other items would be lost.
  */
 export function heldRequestStatus(
   held: StartHeldBy,

@@ -15,5 +15,9 @@ export function describeItemsLimit({ limit, inWork }: ItemsLimit, resource: stri
   return `the items limit of resource '${resource}' (${String(inWork)} of ${String(limit)} items in work)`;
 }
 
+/** When a start that `limit` holds begins: one end is not enough while more are in work. */
+export const itemsLimitOpens = ({ limit }: Pick<ItemsLimit, 'limit'>): string =>
+  `once the number in work is below ${String(limit)}`;
+
 /** What a store that keeps no items refuses the limit as. */
 export const ITEMS_LIMIT_FEATURE = 'concurrency.items (how many items may be in work)';

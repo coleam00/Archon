@@ -29,7 +29,7 @@ import {
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { observesItemMetadata } from './schemas/item-role';
-import { describeItemsLimit } from './schemas/items-limit';
+import { describeItemsLimit, itemsLimitOpens } from './schemas/items-limit';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
 import { runStopRequest } from './schemas/run-stop-request';
 import { START_WAIT_METADATA_KEY, type StartWait } from './schemas/start-wait';
@@ -137,7 +137,7 @@ export function runLimitHold(runLimit: RunLimit): StartHold {
 /** The hold of a start that would begin one item more than the items limit of `resource` allows. */
 function itemsLimitHold({ itemsLimit, resource }: ItemsLimitError): StartHold {
   return {
-    waiting: `${describeItemsLimit(itemsLimit, resource)}. The run starts when one of them ends or comes to rest.`,
+    waiting: `${describeItemsLimit(itemsLimit, resource)}. The run starts ${itemsLimitOpens(itemsLimit)}.`,
     wait: { kind: 'items_limit', itemsLimit },
     log: { resource, ...itemsLimit },
   };

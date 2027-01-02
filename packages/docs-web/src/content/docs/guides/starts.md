@@ -40,7 +40,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
 | Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. The reason names what failed. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
 | Pending, prepared again at a time | Its preparation failed without a known reason. The start says what failed, and when it is prepared again | Nothing: [Archon tries it again](#a-start-whose-preparation-failed) |
-| Queued for the items limit | As many items are in work on its resource as it allows | It starts when one ends or rests. `archon capacity list` [names them](/reference/capacity/#limit-the-items-in-work) |
+| Queued for the items limit | As many items are in work on its resource as it allows | It can start once the number in work is below the limit: items end, or come to rest. `archon capacity list` [names them](/reference/capacity/#limit-the-items-in-work) |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |
@@ -156,7 +156,7 @@ Three things can keep a start waiting while a slot is free:
 
 A run that pauses at a question, a time or an event gives its slot back and keeps its item and checkout. When it is ready again, it takes a slot before queued new starts. `archon capacity list` shows such runs as waiting to continue. A container run and a parent waiting for a sub-run ([useful around a question](/guides/waits/#keep-others-out-while-an-operator-decides)) keep their slot while they are paused, and so does a run you paused with `workflow pause`.
 
-`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that waits only for a provider's usage limit, or for the [items limit](/reference/capacity/#limit-the-items-in-work), is kept under both.
+`overlap` in a rule decides what happens when the slot is taken. `queue` keeps the start in order. `skip` drops it for good and records what was in the way. A start that nothing holds but a provider's usage limit or the [items limit](/reference/capacity/#limit-the-items-in-work) is kept under both.
 
 Queued starts on an item with priority go first, then those on an item that has already run on the resource, then the rest ([the full order](/reference/capacity/#which-start-goes-next)). None takes a slot from a running run. To give an item priority: `archon item priority-set --project <project> --item <key>`.
 
