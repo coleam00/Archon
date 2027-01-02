@@ -1,4 +1,5 @@
 /** The one read of which projects the install has; every listing of them serves it. */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isDeepStrictEqual } from 'node:util';
 import { createLogger } from '@archon/paths';
 import type { Codebase } from '../schemas/codebase';
@@ -52,6 +53,9 @@ async function standingProjects(
   } catch (error) {
     // Without the aliases remotes cannot be compared, so no project is called a duplicate.
     createLogger('project.list').warn({ err: error }, 'project_list.remote_aliases_unavailable');
+    tellOperator(
+      `Duplicate projects cannot be told apart now, because a forge plugin did not answer: ${(error as Error).message}`
+    );
     return new Map();
   }
   return remoteOwners(claims, await keptRemoteIdentities(claims, aliases));

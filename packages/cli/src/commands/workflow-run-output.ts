@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { formatDuration } from '@archon/paths/duration';
 import { eventWaitLine } from './event-wait-text';
 import { toolCallDisplayName } from '@archon/provider-contract';
@@ -365,6 +366,9 @@ export async function refusedStartLines(host: CliReaders, run: WorkflowRun): Pro
     lines = runStopRecordLines(run.id, await readRefusalsOf(host.deps.store, run));
   } catch (error) {
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_refused_starts_failed');
+    tellOperator(
+      `Could not read the refused starts that run ${run.id} caused: ${(error as Error).message}`
+    );
     lines = [
       'Whether a start this failure caused was refused could not be read; `archon workflow attention --all` lists it if so.',
     ];

@@ -5,7 +5,14 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './dispatch-guards';
+import {
+  availableWords,
+  isVersionRequest,
+  rejectFlags,
+  rejectInDryRun,
+  rejectVersionFlags,
+  rejectWords,
+} from './dispatch-guards';
 import { declaredCommand, MEMBER_OPEN_READS, modeOf, openToMember } from './accepted-flags';
 import type { CallerRefusal } from './help-table/command-refusals';
 import { CommandRefused, printRefusal } from './utils/print-refusal';
@@ -18,6 +25,8 @@ import {
   type RunFailedExit,
 } from './utils/exit-codes';
 import { trackerExit } from './utils/tracker-exit';
+import { writesBackgroundLog } from './utils/background-log';
+import { applyOutputPolicy } from './output-policy';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
@@ -47,19 +56,18 @@ import {
   type CliOperations,
 } from './routes/operator-operations';
 import {
-  setLogDestination,
   setLogLevel,
-  getLogLevel,
   checkForUpdate,
   takeCachedUpdateNotice,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   shutdownTelemetry,
   captureArchonStarted,
-  isVerboseBoot,
+  getArchonHome,
   refreshCompiledInstallManifest,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { envLogLevel } from '@archon/paths/logger';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 import { type CliCaller, OPERATOR_CALLER } from './utils/cli-caller';
 
@@ -87,18 +95,6 @@ function printUpdateNotice(): void {
   }
 }
 
-/**
- * Detect a request for version output. Treats `--version`, `-V`, and the
- * single-dash typo `-version` as version flags anywhere in argv. `-v` keeps
- * its role as the short alias for `--verbose`, except when used alone — then
- * it falls back to version output to match the convention used by node, npm,
- * bun, and most other CLIs.
- */
-function isVersionRequest(args: string[]): boolean {
-  if (args.length === 1 && args[0] === '-v') return true;
-  return args.some(arg => arg === '--version' || arg === '-V' || arg === '-version');
-}
-
 interface ParsedCliArgs {
   values: Record<string, unknown>;
   positionals: string[];
@@ -114,6 +110,8 @@ export async function runCli(
   env: CliEnv,
   operations: CliOperations = operatorCliOperations
 ): Promise<number> {
+  // Until the output policy knows the command, and for the answers below that never reach it.
+  setLogLevel(envLogLevel() ?? 'silent');
   // Anonymous startup event (self-gates on opt-out, sent once per day). Emitted
   // before any early return so every invocation — including bare `archon`,
   // `--help`, and `--version` — can count; `serve` and detached run owners are counted
@@ -126,7 +124,7 @@ export async function runCli(
 
   // Version flag aliases bypass option parsing and the git-repo check so
   // `archon --version` works the same as `archon version` from any directory.
-  if (isVersionRequest(args)) return await runVersionRequest(args.includes('--json'));
+  if (isVersionRequest(args)) return await runVersionRequest(args);
 
   const parsed = await parseCliArgs(args, operations);
   if (typeof parsed === 'number') return parsed;
@@ -141,11 +139,10 @@ async function printIndexHelp(): Promise<PlainExit> {
   return 0;
 }
 
-async function runVersionRequest(json: boolean): Promise<PlainExit> {
+async function runVersionRequest(args: readonly string[]): Promise<PlainExit> {
   try {
-    // These spellings never reach the flag check, so it is asked here for `archon version`.
-    const refusal = json ? rejectFlags(['version'], { json }) : undefined;
-    if (refusal !== undefined) return await fail(json, refusal);
+    const refusal = rejectVersionFlags(args);
+    if (refusal !== undefined) return await fail(args.includes('--json'), refusal);
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
     const { versionCommand } = await import('./commands/version');
     await versionCommand();
@@ -197,30 +194,6 @@ async function parseCliArgs(
 }
 
 /**
- * Commands default to warn: info records are engine internals that bury the
- * command's own output, even on stderr. `serve` is the exception: its logs are
- * its output, so they stay at info on stdout, as when the server runs directly.
- */
-function applyOutputPolicy(
-  values: Record<string, unknown>,
-  command: string | undefined,
-  subcommand: string | undefined
-): void {
-  const isServe = command === 'serve';
-  if (isServe) setLogDestination('stdout');
-  const suppressByDefault = !isServe && !values.verbose && !isVerboseBoot();
-  const rawTranscriptCommand = command === 'workflow' && subcommand === 'logs';
-  if (values.json || rawTranscriptCommand) {
-    setLogLevel('silent');
-  } else if (values.quiet || suppressByDefault) {
-    // Only ever quieter: an explicit LOG_LEVEL of error, fatal, or silent stays.
-    if (['trace', 'debug', 'info'].includes(getLogLevel())) setLogLevel('warn');
-  } else if (values.verbose) {
-    setLogLevel('debug');
-  }
-}
-
-/**
  * A compiled binary tells a human who starts or resumes a run that a newer release exists;
  * a source build, `--quiet` and `--json` output never carry the notice.
  */
@@ -255,7 +228,12 @@ async function runParsedCommand(
   const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
-  applyOutputPolicy(values, command, subcommand);
+  applyOutputPolicy({
+    path: modeOf(positionals, values, operations.declarations)?.path,
+    values,
+    explicit: envLogLevel(),
+    unattended: writesBackgroundLog(getArchonHome()),
+  });
   refreshInstallManifest(args);
 
   // Before help, so `--help` on a word that names no command does not answer as if it did.

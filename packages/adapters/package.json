@@ -43,6 +43,9 @@
       "src/test/no-archon-home-writes.test.ts"
     ],
     [
+      "src/forge/github/push.test.ts"
+    ],
+    [
       "src/forge/github/adapter.test.ts"
     ],
     [

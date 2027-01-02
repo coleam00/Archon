@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
@@ -296,6 +297,7 @@ async function resumeWithLiveOwner(
         releaseGuard?.();
         releasing = owner.close().catch((error: unknown) => {
           log.error({ err: error, runId: run.id }, 'workflow_continuation_owner_close_failed');
+          tellOperator(`Run ${run.id}'s owner did not close cleanly: ${(error as Error).message}`);
         });
       }
       return releasing;
@@ -678,6 +680,9 @@ async function stopOnUnknownOutcome(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_outcome_unknown_stop_failed');
+    tellOperator(
+      `That run ${run.id} ended with an unknown outcome could not be recorded, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -697,6 +702,9 @@ async function dropRefusedSchedule(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_schedule_drop_failed');
+    tellOperator(
+      `Run ${run.id}'s scheduled resume could not be dropped, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -738,6 +746,9 @@ async function recordGiveUp(
   } catch (error) {
     // The host still stops resuming it; only the record attention reads is missing.
     log.error({ err: error, runId }, 'workflow_continuation_give_up_record_failed');
+    tellOperator(
+      `That run ${runId} is no longer resumed by itself could not be recorded: ${(error as Error).message}`
+    );
   }
 }
 

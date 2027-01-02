@@ -1,4 +1,4 @@
-/** The CLI host's part in the run list (`workflow runs`): its scope, and how it reads as text. */
+/** The run list (`workflow runs`) on the CLI: how it reads as text, and the host's part, its scope. */
 import { formatAge } from '@archon/paths/duration';
 import type { runListOperationEntries } from '@archon/core/operations/run-list-operation';
 import type { RunSummary } from '@archon/workflows/run-summary';
@@ -136,5 +136,4 @@ export const runListHost = (
       );
     return scopedToCwdProject(host, cwd, input, runsProject);
   },
-  text: runListText,
 });

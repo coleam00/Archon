@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getHomeCommandsPath } from '@archon/paths';
 import type { DagNode } from '../schemas';
 import { isAgentNode, isLoopNode } from '../schemas';
@@ -28,6 +29,9 @@ export async function discoverAvailableCommands(roots: LiveWorkflowSourceRoots):
     getLog().warn(
       { err: unreadable.cause, path: getHomeCommandsPath() },
       'commands.home_discovery_failed'
+    );
+    tellOperator(
+      `The commands in ${getHomeCommandsPath()} could not be listed: ${(unreadable.cause as Error).message}`
     );
   }
   return commands.map(({ name }) => name).sort();

@@ -1,5 +1,10 @@
 // How the config layers combine: defaults, then global, then repo, then environment.
-import { knownMissingProviderMessage, missingProviderMessage } from '@archon/provider-contract';
+import { tellOperator } from '@archon/paths/operator-warning';
+import {
+  knownMissingProviderMessage,
+  missingProviderMessage,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { providerRegistry, getRegisteredProviders, isRegisteredProvider } from '@archon/providers';
 import {
   DEFAULT_STALL_MESSAGE_LIMIT,
@@ -216,7 +221,9 @@ function applyEnvAssistant(
     if (isRegisteredProvider(envAssistant)) {
       config.assistant = envAssistant;
     } else {
-      throw new Error(
+      throw new UnknownProviderError(
+        envAssistant,
+        getRegisteredProviderNames(),
         `DEFAULT_AI_ASSISTANT='${envAssistant}': ${missingProviderMessage(providerRegistry, envAssistant)}`
       );
     }
@@ -226,6 +233,9 @@ function applyEnvAssistant(
     getLog().warn(
       { envAssistant, available: getRegisteredProviderNames() },
       'config.env_assistant_unknown_ignored'
+    );
+    tellOperator(
+      `DEFAULT_AI_ASSISTANT='${envAssistant}' names no installed provider and is ignored; the config file sets the assistant.`
     );
   }
 }
@@ -389,6 +399,7 @@ function mergeRepoWorktreeSettings(result: MergedConfig, repo: RepoConfig): void
       result.docsPath = trimmed;
     } else {
       getLog().warn({ key: 'docs.path' }, 'config.docs_path_whitespace_ignored');
+      tellOperator("The config's docs.path is blank and is ignored.");
     }
   }
 }

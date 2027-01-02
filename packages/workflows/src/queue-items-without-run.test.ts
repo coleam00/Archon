@@ -463,6 +463,67 @@ describe('a refused start on an item that may end', () => {
   });
 });
 
+describe("a refused start's cause", () => {
+  const base: RefusedStart = {
+    startId: 'start-1',
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    itemKey: 'ITEM-1',
+    refusal: { reason: 'no_default_provider' },
+    refusedAt: '2026-12-14T10:00:00.000Z',
+    messages: null,
+    causedBy: null,
+    restartOf: null,
+    timer: false,
+    standsAlone: false,
+    laterRun: null,
+    retryable: true,
+    codebase: null,
+    item: null,
+  };
+  const limit = {
+    name: 'rounds',
+    starts: 2,
+    granted: 1,
+    used: 3,
+    bindingId: 'build',
+    workflow: 'build',
+  };
+  const messages = {
+    key: 'k',
+    source: 'pager',
+    count: 3,
+    kept: 3,
+    firstReceivedAt: '2026-12-14T09:00:00.000Z',
+    lastReceivedAt: '2026-12-14T10:00:00.000Z',
+  };
+  const cases: [string, Partial<RefusedStart>, string][] = [
+    ['a start at its limit', { refusal: { reason: 'start_limit', limit } }, 'rounds'],
+    [
+      'a start whose checkout was held',
+      {
+        refusal: {
+          reason: 'checkout_refused',
+          checkoutHeld: { runId: 'run-held', waitingFor: 'waits', itemKey: 'ITEM-2' },
+        },
+      },
+      'archon workflow runs --item ITEM-2',
+    ],
+    ['refused messages', { itemKey: null, messages }, '3 messages'],
+  ];
+  test.each(cases)('is the line its entry opens with: %s', async (_, refused, names) => {
+    const [item] = await refusedStartItems({
+      listRefusedStarts: async () => [{ ...base, ...refused }],
+      getItemPriority: async () => null,
+    });
+    if (item === undefined) throw new Error('The refused start is not listed.');
+    expect(item.cause).toBe(attentionItemWithoutRunLines(item)[0]);
+    expect(item.cause).toContain(names);
+  });
+});
+
 describe('whether a failed run can be resumed', () => {
   const track = trackTempRoots();
   const failedRun = (record: Partial<WorkflowRun>): WorkflowRun => ({

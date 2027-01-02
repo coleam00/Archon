@@ -21,7 +21,7 @@ import { resolveWorkflowName } from './router';
 import { validateWorkflowResources } from './validator';
 import { loadCommandPrompt } from './load-command-prompt';
 import { discoverScriptsForCwd } from './script-discovery';
-import { resolveContinuationWorkflow } from './run-source';
+import { preparedWorkflowSourceRecord, resolveContinuationWorkflow } from './run-source';
 import { resolveFanOutChildDefinition } from './dag/nodes/compose-fan-out/compose-fan-out';
 import { packCopies, packWorkflows } from './pack-graph';
 import { packSettingsKey } from './pack-key';
@@ -76,6 +76,7 @@ interface PackFixture {
   id: string;
   name: string;
   commit: string;
+  tag?: string;
   entrypoints: Record<string, string>;
   files: Record<string, string>;
   /** Keys a newer Archon would write into the manifest and the receipt. */
@@ -116,7 +117,7 @@ async function install(pack: PackFixture): Promise<void> {
       manifest,
       ...(pack.fromFolder
         ? { folder: { path: '/packs/kit', digest: pack.commit } }
-        : { commit: pack.commit }),
+        : { commit: pack.commit, ...(pack.tag !== undefined && { tag: pack.tag }) }),
       installedAt: new Date(0).toISOString(),
       ...(pack.newerKeys && { installedBy: '0.99.0' }),
     })
@@ -508,6 +509,37 @@ nodes:
       expect(child.manifest.installed_folder_packs).toEqual(recorded);
     }
   );
+
+  test('a run records the installed pack its workflow came from, and never a project folder of that name', async () => {
+    const kit = { ...reviewKit(), tag: 'v1.2.0' };
+    await install(kit);
+    // `acme.review-kit` is the installed pack's key too.
+    await cp(
+      packTreePath(join(home, 'plugins'), ID, COMMIT_A),
+      join(project, '.archon', 'workflows', 'acme.review-kit'),
+      { recursive: true }
+    );
+    const capture = await captureWorkflowSource({
+      sourceRoot: project,
+      captureRoot: join(home, 'runs', 'run-1'),
+    });
+    const roots = capturedSourceRoots(capture.anchor);
+    const { workflows } = await discoverWorkflowsWithConfig(project, loadConfig, roots);
+    const recorded = (name: string) => {
+      const workflow = workflows.find(entry => entry.workflow.name === name)?.workflow;
+      if (!workflow) throw new Error(`Missing workflow ${name}`);
+      expect(workflow.pack?.key).toBe('acme.review-kit');
+      return preparedWorkflowSourceRecord({ runId: 'run-1', ...capture, roots }, workflow)
+        .installed_pack;
+    };
+    expect(recorded(REVIEW)).toEqual({
+      key: 'acme.review-kit',
+      id: ID,
+      commit: COMMIT_A,
+      tag: 'v1.2.0',
+    });
+    expect(recorded('code-review')).toBeUndefined();
+  });
 
   test('a capture with no installed pack stays manifest version 1', async () => {
     const capture = await captureWorkflowSource({

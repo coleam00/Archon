@@ -53,7 +53,12 @@ export function webOnlyOperatorRoutes(
     serverOperatorDeps({
       platforms: new Map([['web', webAdapter]]),
       webAdapter,
-      drainQueuedStarts: async () => ({ hostIds: [], refusedStarts: [], failures: [] }),
+      drainQueuedStarts: async () => ({
+        hostIds: [],
+        refusedStarts: [],
+        retryingStarts: [],
+        failures: [],
+      }),
       // Nothing here drains, so a start recorded through these routes waits for its host.
       triggerHostId: 'web-only',
       drainedHostIds: [],

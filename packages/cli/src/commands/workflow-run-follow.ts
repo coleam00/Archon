@@ -16,6 +16,7 @@
  */
 import { join } from 'node:path';
 import { getArchonHome } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { refusedStartOf } from '@archon/core/workflows/refused-drain-start';
@@ -31,6 +32,7 @@ import {
   preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import { readContinuationRetryAt } from '@archon/workflows/schemas/continuation-retry';
 import { readCapacityWait } from '@archon/workflows/schemas/run-metadata';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
@@ -107,9 +109,11 @@ function sayProblems(): (state: StartState) => void {
   return state => {
     if (state.status !== 'pending' || state.problem === null || state.problem === said) return;
     said = state.problem;
-    console.error(
-      `The start did not begin; still following it until a drain of its host prepares it again. The cause: ${state.problem}`
-    );
+    const again =
+      state.retry === null
+        ? 'still following it until a drain of its host prepares it again'
+        : `it is ${preparationRetryText(state.retry)}, and this command still follows it`;
+    console.error(`The start did not begin; ${again}. The cause: ${state.problem}`);
   };
 }
 
@@ -324,8 +328,8 @@ async function printNextStages(host: Follow, run: WorkflowRun, signal: AbortSign
     waiting = await awaitCausedStarts(host, run, signal);
   } catch (error) {
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.workflow_caused_starts_failed');
-    console.error(
-      'Whether a start this failure caused still waits to be prepared could not be read.'
+    tellOperator(
+      `Could not read whether a start that the failure of run ${run.id} caused still waits to be prepared: ${(error as Error).message}`
     );
   }
   await printRefusedStart(host, run);

@@ -11,9 +11,10 @@ import { sep } from 'path';
 export class WorkflowSourceIntegrityError extends Error {
   constructor(
     message: string,
-    readonly path?: string
+    readonly path?: string,
+    options?: ErrorOptions
   ) {
-    super(message);
+    super(message, options);
     this.name = 'WorkflowSourceIntegrityError';
   }
 }
