@@ -193,7 +193,7 @@ archon hold set --project my-app --item issue-42 --until-pull-request https://gi
 
 The first ends by itself when `issue-41` has landed: its merge is recorded, or every part of a work order has landed. The second ends when the pull request has merged, in any repository and whoever merges it. A [waker](#who-starts-the-work) looks about once a minute and starts what the hold kept.
 
-To do another item first, put it in front and hold this one until it has landed:
+To do another item first and wait until it has landed:
 
 ```bash
 archon item priority-set --project my-app --item issue-41 --before issue-42
