@@ -41,7 +41,7 @@ describe('a stage on the checkout the asking run left, once that checkout is gon
     const receipts = await boundReceipts(fixture);
     expect(receipts).toHaveLength(1);
     expect(receipts[0]?.outcome).toBe('unmatched');
-    expect(receipts[0]?.reason).toContain(`Checkout: the worktree at '${worktree}'`);
+    expect(receipts[0]?.reason).toContain(`the worktree at '${worktree}'`);
     expect(receipts[0]?.reason).toContain('is gone');
     expect(runs(fixture).map(run => run.workflow_name)).toEqual(['ask-build']);
     // The settled asks' refused start stops the item on the run that left them.

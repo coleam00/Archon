@@ -253,8 +253,8 @@ async function runParsedCommand(
     return 0;
   }
 
-  // A flag the command does not read is refused before anything opens, as a parse error is,
-  // so a mistaken flag cannot start work with its value dropped.
+  // A flag or a word the command does not read is refused before anything opens, as a parse
+  // error is, so a mistaken one cannot start work with its value dropped.
   const refusal = rejectFlags(positionals, values, operations.declarations);
   if (refusal) {
     await fail(json, refusal);

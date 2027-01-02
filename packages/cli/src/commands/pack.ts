@@ -768,7 +768,7 @@ export async function packCommand(
 ): Promise<void> {
   const [packKey] = args;
   const graph = subcommand === 'graph';
-  if ((!graph && subcommand !== 'bindings') || !packKey || args.length !== 1) throw new WrongUse();
+  if ((!graph && subcommand !== 'bindings') || !packKey) throw new WrongUse();
   try {
     if (graph) await packGraph(packKey, options, schedules);
     else await packBindings(packKey, options, schedules);

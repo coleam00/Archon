@@ -344,7 +344,7 @@ nodes:
     expect(await store.signalWorkflowWait(paused.id, wait, { ready: true })).toEqual({
       signaled: true,
     });
-    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+    expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
     expect((await store.getWorkflowRun(paused.id))?.status).toBe('completed');
     expect(readFileSync(join(project, 'before-count'), 'utf8')).toBe('executed\n');
     expect(readFileSync(join(project, 'result.txt'), 'utf8')).toBe('finished\n');
@@ -458,7 +458,7 @@ test('wake continues a recorded reject to the cancel node and reports cancelled_
     expect((await host.deps.store.getWorkflowRun(runId))?.status).toBe('paused');
     stdout.mockClear();
     const { workflowContinuationCommand } = await import('./workflow-continuations');
-    expect(await workflowContinuationCommand(host, [], { json: true })).toBe(0);
+    expect(await workflowContinuationCommand(host, { json: true })).toBe(0);
     // The logger writes to stdout too, so the report is the line with `"action":"wake"`.
     const written: string[] = stdout.mock.calls.map((call: unknown[]) => String(call[0]));
     const wakeReport = written.find(line => line.includes('"action":"wake"'));

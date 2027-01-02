@@ -387,7 +387,7 @@ async function removeSource(id: string): Promise<EventOutcome> {
 
 /** The operation the words after `archon event` name, with its one argument. */
 async function run(words: readonly string[], options: EventOptions): Promise<EventOutcome> {
-  if (words[0] === 'move' && words.length === 1)
+  if (words[0] === 'move')
     return moveEventSources({ from: options.from, dryRun: options.dryRun === true });
   const [verb, argument] = [words.slice(0, -1).join(' '), words.at(-1) ?? ''];
   switch (verb) {
