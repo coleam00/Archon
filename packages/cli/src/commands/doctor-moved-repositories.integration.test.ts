@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Fetch } from '@archon/adapters/forge/github/api';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import {
   githubPluginMetadata,
   handleGithubOperation,
@@ -27,7 +27,10 @@ import { resolveBashPath, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { captureCli, captureCommand } from '../test-support/command';
 import { doctorCommand } from './doctor';
-import { checkMovedRepositories, type MovedRepositoriesDeps } from './doctor-moved-repositories';
+import {
+  checkMovedRepositories,
+  type MovedRepositoriesDeps,
+} from '@archon/core/doctor/moved-repositories';
 
 const OLD = 'Widinglabs/sasha-demo';
 const NEW = 'sasharec/sasha';
@@ -118,9 +121,10 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
   const dispatch = async (
     request: ForgeRequest,
     { credentialEnv }: { credentialEnv?: NodeJS.ProcessEnv }
-  ): Promise<{ response: ForgeResponse }> => {
+  ): Promise<{ response: ForgeResponse; plugin: null }> => {
     if (request.op === 'repo.identity' && request.repo.host === 'forge.example')
       return {
+        plugin: null,
         response: {
           operationId: request.operationId,
           ok: false,
@@ -128,6 +132,7 @@ function world({ github = named(NEW), token = TOKEN, ...options }: World) {
         },
       };
     return {
+      plugin: null,
       response: await handleGithubOperation(request, {
         token: credentialEnv?.GH_TOKEN,
         fetch: github,
@@ -188,9 +193,10 @@ test('the printed command makes the project follow its repository, and events re
   // Doctor only reads.
   expect(await codebases.getCodebase(before.id)).toEqual(before);
 
-  const ran = await captureCli([...pasted(command ?? ''), '--cwd', before.default_cwd]);
+  const ran = await captureCli([...pasted(command ?? ''), '--json', '--cwd', before.default_cwd]);
   expect(ran).toMatchObject({ status: 0 });
   expect(JSON.parse(ran.stdout)).toEqual({
+    ok: true,
     project: { id: before.id, name: NEW },
     repository: NEW,
     remotes: ['origin'],
@@ -218,7 +224,6 @@ test('the printed command makes the project follow its repository, and events re
       codebaseId: after.id,
       project: after,
       canonicalRepoPath: toRepoPath(after.default_cwd),
-      workflowType: 'task',
       identifier: 'after-follow',
     },
     createdByPlatform: 'test',

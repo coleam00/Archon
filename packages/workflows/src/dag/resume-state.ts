@@ -12,7 +12,7 @@ import type {
 } from '../schemas';
 import {
   definedOutputPaths,
-  isLoopGroupNode,
+  isLoopNode,
   isNodeContextResume,
   isNodeContextSame,
   persistScopeKey,
@@ -63,6 +63,34 @@ export function restoreRunState(
 }
 
 /**
+ * A completed node's output as a fresh pass would have exposed it, rebuilt from its stored
+ * result. `node` is undefined for a stored step the caller's node list does not hold, such as
+ * a loop body row in a resumed run.
+ *
+ * The loaded definition owns the declared field paths, as it does at load time (#2091), also
+ * over a row an older binary wrote with top-level fields only. The stored paths serve a step
+ * whose definition states none: a `workflow:` node's contract is the CHILD's (#2453), and a
+ * wait node's is fixed by the engine.
+ *
+ * `structuredOutput` is the stored logical value (#2637). A row without one keeps the
+ * text-parse fallback.
+ */
+export function restoredNodeOutput(
+  node: DagNode | undefined,
+  prior: PersistedNodeOutput
+): NodeOutput {
+  const declaredOutputPaths =
+    (node !== undefined ? definedOutputPaths(node) : undefined) ?? prior.declaredOutputPaths;
+  return {
+    state: 'completed',
+    output: prior.output,
+    ...(prior.structuredOutput !== undefined ? { structuredOutput: prior.structuredOutput } : {}),
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
+    ...(prior.execution !== undefined ? { execution: prior.execution } : {}),
+  };
+}
+
+/**
  * Pre-populate nodeOutputs from prior run so already-completed nodes are
  * treated as done for trigger-rule and $nodeId.output substitution purposes.
  * Nodes flagged `always_run: true` are excluded — they re-execute on resume
@@ -80,26 +108,7 @@ function priorNodeOutputs(
   for (const [nodeId, prior] of priorCompletedNodes) {
     const node = nodesById.get(nodeId);
     if (node?.always_run) continue;
-    // A local producer's loaded definition owns its contract, so its strict
-    // `$node.output.<path>` contract survives resume (#2091) and matches the load-time
-    // check, even when the row was written by an older binary that recorded only
-    // top-level fields. The persisted contract serves producers whose definition states
-    // none: a `workflow:` node's is the CHILD's (#2453), and a wait node's is fixed by
-    // the engine. A loop_group gets none: its output_format is ignored, but its
-    // persisted terminal payload (below) still rehydrates, matching fresh completion
-    // since #2637.
-    const declaredOutputPaths =
-      (node !== undefined ? definedOutputPaths(node) : undefined) ?? prior.declaredOutputPaths;
-    nodeOutputs.set(nodeId, {
-      state: 'completed',
-      output: prior.output,
-      // The persisted logical value (#2637): downstream whole-value and `.field`
-      // consumers observe exactly what fresh execution exposed. Absent for rows
-      // persisted before the key existed — those keep the text-parse fallback.
-      ...(prior.structuredOutput !== undefined ? { structuredOutput: prior.structuredOutput } : {}),
-      ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
-      ...(prior.execution !== undefined ? { execution: prior.execution } : {}),
-    });
+    nodeOutputs.set(nodeId, restoredNodeOutput(node, prior));
     prepopulatedCount++;
   }
   getLog().info(
@@ -157,7 +166,7 @@ function openScope(store: WorkflowDeps['store'], workflowName: string, key: stri
 }
 
 /**
- * True when some node, loop_group bodies included, declares `context: same`, or a
+ * True when some node, loop bodies included, declares `context: same`, or a
  * composed fan-out could, since its body resolves only when it runs.
  */
 function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
@@ -165,13 +174,13 @@ function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
     node =>
       node.kind === 'compose_fan_out' ||
       isNodeContextSame(node.context) ||
-      (isLoopGroupNode(node) && runMayContinueItemSessions(node.loop_group.nodes))
+      (isLoopNode(node) && runMayContinueItemSessions(node.loop.nodes))
   );
 }
 
 /**
- * Nodes whose completed provider session a `context: { resume }` node may fork, loop_group
- * bodies included: every named source, and every node that itself resumes one, since a
+ * Nodes whose completed provider session a `context: { resume }` node may fork, loop
+ * bodies included: every named source (a loop by its own id), and every node that itself resumes one, since a
  * later resumer of the same source continues it (#6470).
  */
 function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
@@ -182,7 +191,7 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
         forkable.add(node.context.resume);
         forkable.add(node.id);
       }
-      if (isLoopGroupNode(node)) collect(node.loop_group.nodes);
+      if (isLoopNode(node)) collect(node.loop.nodes);
     }
   };
   collect(nodes);
@@ -200,7 +209,7 @@ function restorableExports(
   const exports = new Map<string, string>();
   for (const node of nodes) {
     const invocationId = nodeOutputs.get(node.id)?.execution?.invocation.id;
-    if (!isLoopGroupNode(node) || invocationId === undefined) continue;
+    if (!isLoopNode(node) || invocationId === undefined) continue;
     for (const sourceId of exportableSources(node)) {
       exports.set(
         exportedSessionKey(node.id, sourceId),
@@ -212,5 +221,9 @@ function restorableExports(
 }
 
 function handleOf(row: WorkflowRunNodeSession): SequentialSessionCursor {
-  return { sessionId: row.provider_session_id, provider: row.provider };
+  return {
+    sessionId: row.provider_session_id,
+    provider: row.provider,
+    ...(row.provider_turn_id ? { turnId: row.provider_turn_id } : {}),
+  };
 }

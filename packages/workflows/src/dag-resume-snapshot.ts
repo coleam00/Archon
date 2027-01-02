@@ -1,3 +1,5 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
 import {
@@ -8,6 +10,7 @@ import {
   type DagUsageFold,
 } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
+import { loopBodyStepNamePrefix } from './graph-plan';
 import {
   decodeEventData,
   nodeInvocationKey,
@@ -189,10 +192,21 @@ function foldExecutedInvocation(
   else fold.completedExecutions.delete(record.path);
 }
 
+/**
+ * A replay row settles what an earlier pass left unfinished of its node. For a loop that
+ * includes its body: a loop that runs fresh must not pick up an inner loop's old checkpoint.
+ */
 function forgetReplayedInvocations(fold: ResumeFold, record: NodeRecord): void {
   if (!isReplayEvent(record.eventType)) return;
-  for (const [key, unfinished] of fold.unfinishedInvocations)
-    if (unfinished.path === record.path) fold.unfinishedInvocations.delete(key);
+  const { path, data } = record;
+  const groupId = data.node?.kind === STORED_LOOP_KIND ? data.node.id : undefined;
+  for (const [key, unfinished] of fold.unfinishedInvocations) {
+    // Node ids may contain dots, so the path alone does not show that a step is in the body.
+    const inBody =
+      unfinished.path.startsWith(loopBodyStepNamePrefix(path)) &&
+      unfinished.invocation.loopPath.some(frame => frame.groupId === groupId);
+    if (unfinished.path === path || inBody) fold.unfinishedInvocations.delete(key);
+  }
 }
 
 /**
@@ -221,10 +235,16 @@ async function readSpilledOutput(
       { runId, stepName, spillPath, expectedBytes, actualBytes: spilledBytes },
       'db.workflow_dag_node_output_spill_stale'
     );
+    tellOperator(
+      `The full output of node '${stepName}' in run ${runId} was replaced since, so its shortened text is used.`
+    );
   } catch (spillErr) {
     getLog().warn(
       { err: spillErr as Error, runId, stepName, spillPath },
       'db.workflow_dag_node_output_spill_read_failed'
+    );
+    tellOperator(
+      `The full output of node '${stepName}' in run ${runId} could not be read, so its shortened text is used: ${(spillErr as Error).message}`
     );
   }
   return undefined;
@@ -370,11 +390,11 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<NodeRowRead> {
  * - `node_skipped_prior_success` rows replay a node an earlier pass already counted, so
  *   counting them would multiply that node's usage by the number of resume passes.
  * - `total`-scope rows are derived from other rows already in this log — a
- *   `loop_group`'s roll-up restates the `cost_usd` its own `<groupId>.<nodeId>` body rows
- *   carry, so summing both counts that group twice (#2469).
+ *   loop's roll-up restates the `cost_usd` its own `<groupId>.<nodeId>` body rows
+ *   carry, so summing both counts that loop twice (#2469).
  *
  * Rows written before the `aggregate` marker existed carry no flag, so a run that
- * completed a loop_group under an older build and is resumed under this one can still
+ * completed a loop under an older build and is resumed under this one can still
  * double-count its cost. Bounded and self-clearing: only cost is affected (the roll-up
  * never carried `tokens`), and only until those runs reach a terminal state.
  *

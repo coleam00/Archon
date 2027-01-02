@@ -1,11 +1,12 @@
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
-import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
+import { isComposeFanOutNode, isIncludeDirective, isLoopNode } from '../schemas';
 import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';
 import type { NodeLoadProblem } from '../schemas/workflow';
+import { nodeProblemsText } from './node-problems';
 import { getLog } from './log';
 import { collectUnknownNodeKeys, nodeIdForMessages } from './parse-warnings';
 
@@ -43,8 +44,8 @@ function composedCheckoutError(
  */
 function authoredAsksPropertyError(node: AuthoredNode): string | undefined {
   if (isIncludeDirective(node)) return undefined;
-  if (isLoopGroupNode(node)) {
-    for (const body of node.loop_group.nodes) {
+  if (isLoopNode(node)) {
+    for (const body of node.loop.nodes) {
       const error = authoredAsksPropertyError(body);
       if (error !== undefined) return error;
     }
@@ -100,15 +101,15 @@ function withNodeWords(raw: unknown, index: number, label: string, warnings: str
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return raw;
   let node = raw as Record<string, unknown>;
   const id = nodeIdForMessages(raw, index);
-  const where = label === '' ? `Node '${id}'` : `${label} → loop_group node '${id}'`;
-  const group = node.loop_group;
-  if (group !== null && typeof group === 'object' && !Array.isArray(group)) {
-    const body = (group as Record<string, unknown>).nodes;
+  const where = label === '' ? `Node '${id}'` : `${label} → loop node '${id}'`;
+  const loop = node.loop;
+  if (loop !== null && typeof loop === 'object' && !Array.isArray(loop)) {
+    const body = (loop as Record<string, unknown>).nodes;
     if (Array.isArray(body))
       node = {
         ...node,
-        loop_group: {
-          ...group,
+        loop: {
+          ...loop,
           nodes: body.map((bodyNode: unknown, i) => withNodeWords(bodyNode, i, where, warnings)),
         },
       };
@@ -193,7 +194,7 @@ export function parseDagNodes(
   if (nodes.length !== rawNodes.length) {
     getLog().debug({ filename, validationErrors }, 'dag_node_validation_failed');
     return {
-      error: `DAG node validation failed: ${validationErrors.map(p => p.message).join('; ')}`,
+      error: `DAG node validation failed: ${nodeProblemsText(validationErrors)}`,
       problems: validationErrors,
     };
   }

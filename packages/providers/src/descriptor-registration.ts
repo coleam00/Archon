@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   InvalidProviderRunConfigError,
   isMaintainedProvider,
-  hasValidProviderCapabilities,
+  providerCapabilityProblem,
   type IAgentProvider,
   type ProviderRegistration,
   type ProviderDefaults,
@@ -28,9 +28,8 @@ export function descriptorRegistration(
   checkDescriptor?: (descriptor: ProviderPluginDescriptor) => void
 ): ProviderRegistration {
   const descriptor = providerPluginDescriptorSchema.parse(input);
-  if (!hasValidProviderCapabilities(descriptor.capabilities)) {
-    throw new Error(`Provider plugin ${descriptor.id}: sessionFork requires sessionResume`);
-  }
+  const problem = providerCapabilityProblem(descriptor.capabilities);
+  if (problem !== undefined) throw new Error(`Provider plugin ${descriptor.id}: ${problem}`);
   checkDescriptor?.(descriptor);
   const config = descriptor.config;
   const legacy = {

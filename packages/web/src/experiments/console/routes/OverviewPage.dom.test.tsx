@@ -24,7 +24,7 @@ afterEach(async () => {
   await unmount?.();
   unmount = undefined;
   // Once nothing subscribes, invalidating also clears the failed read's error.
-  for (const prefix of ['projects', 'board', 'pack-graph', 'runs']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'packs', 'runs', 'attention']) invalidate(prefix);
 });
 
 /** An item merged today, so the pack has something on its board. */
@@ -195,8 +195,7 @@ test('a project with no pack says it has no map, and still shows what waits in i
         itemKey: null,
         label: 'Owner gone',
         reason: 'The process that ran it is gone.',
-        command: null,
-        resumable: true,
+        moves: [],
       },
     ]);
   });

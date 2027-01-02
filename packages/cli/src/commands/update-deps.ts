@@ -25,7 +25,7 @@ import { INSTALL_HOLD_ID, type Hold } from '@archon/workflows/schemas/hold';
 import { cliActor } from '../utils/calling-node';
 import { OPERATOR_CALLER } from '../utils/cli-caller';
 import { installationOf } from '../utils/cli-program-arguments';
-import { engineFingerprint } from '../utils/engine-fingerprint';
+import { engineFingerprint } from '@archon/paths/engine-fingerprint';
 import { githubRelease } from '@archon/core/plugins/github-release';
 import type { QueuedStartDrain } from '@archon/core/operations/queued-start-drain';
 import { createCliStoreReader } from '../utils/command-host';
@@ -38,8 +38,8 @@ import type { InstallHold, Restart } from './update-report';
 import { readWakeJob } from './wake-schedule';
 import { listLiveRuns } from '@archon/core/workflows/live-runs';
 
-/** Who set the hold and when, as the report shows it. */
-const installHold = ({ setBy, setAt }: Hold): InstallHold => ({ setBy, setAt });
+/** Who set the hold, when, and which set of it this is, as the report shows it. */
+const installHold = ({ setBy, setAt, setId }: Hold): InstallHold => ({ setBy, setAt, setId });
 
 async function exec(
   argv: string[],
@@ -136,8 +136,9 @@ export async function connectUpdateDeps(
     };
     const actor = cliActor(undefined, OPERATOR_CALLER);
     // The withdrawal drains what the hold kept; `startHeld` reports what that drain left.
-    let drained: Pick<QueuedStartDrain, 'refusedStarts' | 'failures'> = {
+    let drained: Pick<QueuedStartDrain, 'refusedStarts' | 'retryingStarts' | 'failures'> = {
       refusedStarts: [],
+      retryingStarts: [],
       failures: [],
     };
     return {

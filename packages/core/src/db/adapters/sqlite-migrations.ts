@@ -4,21 +4,16 @@
  * columns must be added via ALTER TABLE for databases created before the columns
  * were added to createSchema().
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { Database } from 'bun:sqlite';
 import { createLogger } from '@archon/paths';
 import { LEGACY_VENDOR_ALIASES } from '@archon/providers/credential-catalog';
 import { ADOPT_USER_PROVIDER_KEYS_SQL, PENDING_ADOPTION_SQL } from '../credential-adoption';
 import { addOpenFailureIndexes } from './open-failures-index';
+import { addSettledEnds } from './settled-ends-columns';
 import { addAttentionSequence, hasPendingAttentionTriggers } from './attention-sequence-sql';
 import { isSqliteBusy } from './sqlite-busy';
 import { prepareAll, prepareGet } from './sqlite-statements';
-
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('db.sqlite');
-  return cachedLog;
-}
 
 /**
  * One upgrade step. A `tolerated` step logs its failure and lets the database open,
@@ -59,7 +54,8 @@ export function migrateColumns(
       migration.apply(db, resourceSlotHoldersTable);
     } catch (e: unknown) {
       if (isSqliteBusy(e)) throw e;
-      getLog().warn({ err: e as Error }, migration.failureEvent);
+      createLogger('db.sqlite').warn({ err: e as Error }, migration.failureEvent);
+      tellOperator(`The database could not be brought up to date in full: ${(e as Error).message}`);
       allApplied = false;
     }
   }
@@ -209,6 +205,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_run_node_session_turn_column_failed',
+    apply: addRunNodeSessionTurnColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_item_wait_subject_columns_failed',
     apply: addItemWaitSubjectColumns,
   },
@@ -223,6 +225,18 @@ const sqliteMigrations: readonly Migration[] = [
     scope: 'schema',
     failureEvent: 'db.sqlite_migration_item_wait_since_commit_column_failed',
     apply: addItemWaitSinceCommitColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_wait_cannot_end_reason_column_failed',
+    apply: addItemWaitCannotEndReasonColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_change_columns_failed',
+    apply: addItemChangeColumns,
   },
   {
     kind: 'tolerated',
@@ -283,6 +297,8 @@ const sqliteMigrations: readonly Migration[] = [
   // Required: every admission reads the column.
   { kind: 'required', scope: 'schema', apply: addAwaitedPullRequestColumn },
   { kind: 'required', scope: 'schema', apply: alignEventArchiveColumns },
+  // Required: the tracker, push notices and the attention listing name these indexes.
+  { kind: 'required', scope: 'schema', apply: addSettledEnds },
   // Last: its triggers name the columns earlier steps may have added.
   {
     kind: 'required',
@@ -392,17 +408,11 @@ function addWorkflowRunColumns(db: Database): void {
   // Durable output root (#2200). The resolved ~/.archon/workspaces/<project>/
   // directory this run's artifacts, logs, and state live under, written once
   // at run start so historical artifacts survive a codebase rename (#1192).
-  if (!wfColNames.has('output_root')) {
-    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN output_root TEXT');
-  }
-  // Run checkout baseline (#3305): JSON checkout observation written once when the
-  // run wins its execution claim. NULL means not recorded.
-  if (!wfColNames.has('checkout_baseline')) {
-    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN checkout_baseline TEXT');
-  }
-  if (!wfColNames.has('active_phase_started_at')) {
-    db.run('ALTER TABLE remote_agent_workflow_runs ADD COLUMN active_phase_started_at TEXT');
-  }
+  // `checkout_baseline` (#3305) is the JSON checkout observation written once when the run wins
+  // its execution claim. NULL means not recorded.
+  for (const column of ['output_root', 'checkout_baseline', 'active_phase_started_at'])
+    if (!wfColNames.has(column))
+      db.run(`ALTER TABLE remote_agent_workflow_runs ADD COLUMN ${column} TEXT`);
   if (!wfColNames.has('outcome')) {
     db.run(
       "ALTER TABLE remote_agent_workflow_runs ADD COLUMN outcome TEXT CHECK (outcome IN ('succeeded', 'failed'))"
@@ -421,14 +431,25 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_conv ON remote_agent_workflow_runs(parent_conversation_id)'
   );
-  // The dashboard lists one codebase's runs newest first and counts them by status: this pair
-  // turns the listing's scan into a search and lets the counts read one index alone.
+  // The dashboard lists one codebase's runs newest first, all of them or those in some statuses,
+  // and counts them by status: this pair turns each listing's scan into a search and lets the
+  // counts read one index alone. The second replaces the index on (codebase_id, status).
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_started ON remote_agent_workflow_runs(codebase_id, started_at)'
   );
   db.run(
-    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status_started ON remote_agent_workflow_runs(codebase_id, status, started_at)'
   );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_codebase_status');
+  // The run list (`listRunsSql`) pages every run, or those in one status, newest start first and
+  // then by id, across the whole install. The second replaces the index on (status).
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_started ON remote_agent_workflow_runs(started_at, id)'
+  );
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_workflow_runs_status_started ON remote_agent_workflow_runs(status, started_at, id)'
+  );
+  db.run('DROP INDEX IF EXISTS idx_workflow_runs_status');
   // Live runs only, so admission's reads inside its write transaction and the checkout rule's
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
@@ -649,15 +670,18 @@ function addReceiptBindingColumns(db: Database): void {
     'withdrawn_by_proof',
     'withdrawn_from_run_id',
     'withdrawn_from_node_path',
+    'replaced_at',
+    'replaced_by',
     'start_id',
     'codebase_id',
+    'preparation_retry_at',
   ])
     if (!columns.has(column))
       db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} TEXT`);
-  // Set once the refusal's write copied the runs it saw; see migrations/000_combined.sql.
-  if (!columns.has('runs_seen_recorded')) {
-    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN runs_seen_recorded INTEGER');
-  }
+  // How many preparations failed, and what the refusal's write saw; see migrations/000_combined.sql.
+  for (const column of ['preparation_attempts', 'runs_seen_recorded', 'item_ends_seen'])
+    if (!columns.has(column))
+      db.run(`ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN ${column} INTEGER`);
   // The starts withdrawn unprepared or refused; see migrations/000_combined.sql.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_start_binding_withdrawn ON remote_agent_start_receipt_bindings(withdrawn_at) WHERE withdrawn_at IS NOT NULL'
@@ -672,13 +696,15 @@ function addReceiptBindingColumns(db: Database): void {
   // leads with host_id, cannot serve any of them. The ordering column follows the status and the
   // binding id closes it, so `preparing` and `rejected` — the two single-status reads, both ordered
   // by `updated_at, binding_id` — neither scan nor sort. The held starts ask for two statuses and
-  // order by `created_at, binding_id`, so their rows are merged and sorted however they are
-  // indexed: one index serves them too, and a second on `created_at` would be write cost and
-  // schema surface for no read.
-  // See migrations/000_combined.sql.
+  // order by `created_at, binding_id`, so their rows are sorted however they are indexed: one
+  // index serves them too. See migrations/000_combined.sql.
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
        ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id)`
+  );
+  // The starts that name one item by the binding's own key; see migrations/000_combined.sql.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_binding_item_key ON remote_agent_start_receipt_bindings(item_key) WHERE item_key IS NOT NULL'
   );
   // The starts handed one run's checkout: the holder read's lookup, as for idx_workflow_runs_env.
   db.run(
@@ -721,6 +747,10 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipts').has('item_key')) {
     db.run('ALTER TABLE remote_agent_start_receipts ADD COLUMN item_key TEXT');
   }
+  // The starts that name one item by their receipt's key; see migrations/000_combined.sql.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_start_receipts_item_key ON remote_agent_start_receipts(item_key) WHERE item_key IS NOT NULL'
+  );
   if (!columnNames(db, 'remote_agent_resource_start_requests').has('item_id')) {
     db.run(
       'ALTER TABLE remote_agent_resource_start_requests ADD COLUMN item_id TEXT REFERENCES remote_agent_items(id)'
@@ -833,9 +863,13 @@ function addCompletedOutcomeColumn(db: Database): void {
   }
   // The ended-run list (`endedRunsSql`): the runs that failed and those that completed with a
   // named outcome, each by when it ended. SQLite uses them only while that query spells the
-  // expression and the predicate the same way. Here, after every column they read.
+  // expression and the predicate the same way. The first serves the run list's `endedAfter`,
+  // which takes every ending. Here, after every column they read.
   const endedAt =
     'COALESCE(completed_at, CASE WHEN active_phase_started_at > started_at THEN active_phase_started_at ELSE started_at END)';
+  db.run(
+    `CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended ON remote_agent_workflow_runs(${endedAt}, codebase_id)`
+  );
   db.run(
     `CREATE INDEX IF NOT EXISTS idx_workflow_runs_ended_failed ON remote_agent_workflow_runs(${endedAt}, codebase_id) WHERE (status = 'failed' OR (status = 'completed' AND outcome = 'failed'))`
   );
@@ -922,6 +956,13 @@ function addNodeSessionModelColumn(db: Database): void {
   }
 }
 
+// The turn a run's node session ended on (#6471); see migrations/000_combined.sql.
+function addRunNodeSessionTurnColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_workflow_run_node_sessions').has('provider_turn_id')) {
+    db.run('ALTER TABLE remote_agent_workflow_run_node_sessions ADD COLUMN provider_turn_id TEXT');
+  }
+}
+
 // The issue or pull request a wait names; see migrations/000_combined.sql.
 function addItemWaitSubjectColumns(db: Database): void {
   const columns = columnNames(db, 'remote_agent_item_waits');
@@ -944,6 +985,24 @@ function addItemWaitAboutKindColumn(db: Database): void {
 function addItemWaitSinceCommitColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_item_waits').has('since_commit'))
     db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN since_commit TEXT');
+}
+
+// Why an open wait cannot end at the moment; see migrations/000_combined.sql.
+function addItemWaitCannotEndReasonColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_waits').has('cannot_end_reason'))
+    db.run('ALTER TABLE remote_agent_item_waits ADD COLUMN cannot_end_reason TEXT');
+}
+
+// The forge's number for an item's change, the change it belongs to, and the change that merged; see
+// migrations/000_combined.sql.
+function addItemChangeColumns(db: Database): void {
+  const columns = columnNames(db, 'remote_agent_item_changes');
+  if (!columns.has('number'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN number INTEGER');
+  if (!columns.has('number_of'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN number_of TEXT');
+  if (!columns.has('merged_change'))
+    db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN merged_change TEXT');
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

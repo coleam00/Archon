@@ -6,7 +6,8 @@
 import { z } from 'zod';
 import type { RepoRef } from '@archon/forge';
 import { type CheckObservation, summarizeChecks } from '@archon/forge/operations';
-import { GitHubError, githubPages, githubRequest, location, type Fetch } from './api';
+import { GitHubError, githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
+import { githubPages, location } from './api';
 
 const ruleSchema = z.object({ type: z.string(), parameters: z.unknown().optional() });
 const statusParametersSchema = z.object({
@@ -47,8 +48,7 @@ const POLICY_READ_TIMEOUT_MS = 10_000;
  * `checks.state` its checks.
  */
 export type RequiredContextsRead =
-  | { contexts: string[]; reason: null }
-  | { contexts: null; reason: string };
+  { contexts: string[]; reason: null } | { contexts: null; reason: string };
 
 export async function readRequiredContexts(
   fetchImpl: Fetch,

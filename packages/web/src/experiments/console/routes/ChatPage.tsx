@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import { useParams } from 'react-router';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import { useNavigate, useParams } from 'react-router';
 import { ChatStream } from '../components/ChatStream';
 import { ChatComposer } from '../components/ChatComposer';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
@@ -9,12 +17,16 @@ import { EmptyState } from '../components/EmptyState';
 import { SELECT_CLASS_COMPACT, SelectShell } from '../components/SettingsFormPrimitives';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useConversationSSE } from '../lib/sse';
+import { EMPTY_DRAFT, useChatDrafts } from '../lib/chat-drafts';
 import { followTail } from '../lib/follow-tail';
 import { relativeTime } from '../lib/format';
+import { errorDetail } from '../lib/http';
+import { readPreference, writePreference } from '../lib/browser-preference';
 import { useEntity, invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import { ALL_SCOPE, K, type Scope } from '../store/keys';
 import * as skill from '../skills';
 import type { Project } from '../primitives/project';
+import { projectPath } from '../primitives/run';
 import type { Message } from '../primitives/message';
 import type { ConversationSummary } from '../primitives/conversation';
 
@@ -33,68 +45,91 @@ const MAX_WAIT_MS = 300_000;
 // — drives both auto-scroll stickiness and the jump-to-bottom button's visibility.
 const NEAR_BOTTOM_PX = 120;
 
-// The chat a person last had open in a project. Starting a run from the draft card
-// creates a web conversation of its own, so "the most recent web conversation" alone
-// would replace the person's chat with that run's after a reload.
-const chatKey = (projectId: string): string => `archon.console.chat.${projectId}`;
+// The chat a person last had open in a scope: a project, or none. Starting a run from the
+// draft card creates a web conversation of its own, so "the most recent web conversation"
+// alone would replace the person's chat with that run's after a reload.
+const chatKey = (scope: Scope): string => `archon.console.chat.${scope}`;
 
-function readStoredChat(projectId: string): string | null {
-  try {
-    return localStorage.getItem(chatKey(projectId));
-  } catch {
-    return null;
-  }
-}
+/**
+ * `/console/chat`, the chat that belongs to no project, and `/console/p/:projectId/chat`, a tab
+ * of its project. Going from one to another starts the page over instead of keeping the
+ * other's conversation, except when the open chat itself moved: then the page follows it to
+ * its new address and keeps what it holds, unsent text included.
+ */
+export function ChatPage(): ReactElement {
+  const { projectId } = useParams<{ projectId?: string }>();
+  const scope: Scope = projectId ?? ALL_SCOPE;
+  const navigate = useNavigate();
 
-function writeStoredChat(projectId: string, conversationId: string | null): void {
-  try {
-    if (conversationId === null) localStorage.removeItem(chatKey(projectId));
-    else localStorage.setItem(chatKey(projectId), conversationId);
-  } catch {
-    /* storage unavailable: the choice lasts for this page only */
+  // `visit` keys the chat; `movingTo` is the one scope change that does not start it over.
+  const [page, setPage] = useState<{ scope: Scope; visit: number; movingTo?: Scope }>({
+    scope,
+    visit: 0,
+  });
+  if (page.scope !== scope) {
+    setPage({ scope, visit: page.movingTo === scope ? page.visit : page.visit + 1 });
   }
+
+  const followChat = useCallback(
+    (chatId: string, to: string | null): void => {
+      const target: Scope = to ?? ALL_SCOPE;
+      writePreference(chatKey(target), chatId);
+      invalidate(K.conversations(scope));
+      invalidate(K.conversations(target));
+      setPage(current => ({ ...current, movingTo: target }));
+      // Replace: the address being left no longer shows this chat.
+      navigate(to === null ? '/console/chat' : projectPath(to, 'chat'), { replace: true });
+    },
+    [scope, navigate]
+  );
+
+  return <ScopedChat key={page.visit} projectId={projectId} onMoved={followChat} />;
 }
 
 /**
- * Project-scoped agent chat. A tab peer of the runs view under a project.
+ * The chat of one scope: a project, or none.
  *
  * Conversation model: one active conversation at a time, the one this browser last
- * had open in the project, else the most-recent web conversation, else created lazily
- * on first send. The header's picker switches between the project's web conversations
- * or starts a new one.
+ * had open in the scope, else the most-recent web conversation, else created lazily
+ * on first send. The header's picker switches between the scope's web conversations
+ * or starts a new one. When the open chat's project turns out to be another one,
+ * `onMoved` moves the page to it, and this component stays mounted with a new `projectId`.
  *
  * Data flow mirrors RunDetailPage: load messages via useEntity(K.messages),
  * keep live via useConversationSSE (invalidate → refetch), render with the
  * shared MessageItem/ToolCallItem cards inside a StreamContextProvider.
  */
-export function ChatPage(): ReactElement {
-  const { projectId } = useParams<{ projectId: string }>();
-
-  const { data: project } = useEntity<Project | null>(
-    projectId !== undefined ? K.project(projectId) : 'noop:no-project',
-    () => (projectId !== undefined ? skill.getProject(projectId) : Promise.resolve(null))
-  );
+function ScopedChat({
+  projectId,
+  onMoved,
+}: {
+  projectId: string | undefined;
+  onMoved: (chatId: string, projectId: string | null) => void;
+}): ReactElement {
+  const scope: Scope = projectId ?? ALL_SCOPE;
 
   const { data: conversations, error: conversationsError } = useEntity<ConversationSummary[]>(
-    projectId !== undefined ? K.conversations(projectId) : 'noop:no-project-convs',
-    () => (projectId !== undefined ? skill.listConversations(projectId) : Promise.resolve([]))
-  );
-
-  const webConversations = useMemo(
-    () => (conversations ?? []).filter(c => c.platformType === 'web'),
-    [conversations]
+    K.conversations(scope),
+    () => skill.listConversations(projectId)
   );
 
   // Active conversation: null until one is picked, created by the first send, or
   // while the person has asked for a new chat.
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [newChat, setNewChat] = useState(false);
+  // The chat that is open when a send's answer arrives, which need not be the one it was sent from.
+  const openChatRef = useRef(activeConvId);
+  openChatRef.current = activeConvId;
+  const { draftOf, update: updateDraft, giveBack, move: moveDraft } = useChatDrafts();
+  const draft = draftOf(activeConvId);
   useEffect(() => {
-    if (activeConvId !== null || newChat || projectId === undefined) return;
-    const stored = readStoredChat(projectId);
-    const pick = webConversations.find(c => c.id === stored) ?? webConversations[0];
-    if (pick !== undefined) setActiveConvId(pick.id);
-  }, [webConversations, activeConvId, newChat, projectId]);
+    if (activeConvId !== null || newChat) return;
+    const stored = readPreference(chatKey(scope));
+    const pick = conversations?.find(c => c.id === stored) ?? conversations?.[0];
+    if (pick === undefined) return;
+    setActiveConvId(pick.id);
+    moveDraft(null, pick.id);
+  }, [conversations, activeConvId, newChat, scope, moveDraft]);
 
   const { data: messages, error: messagesError } = useEntity<Message[]>(
     activeConvId !== null ? K.messages(activeConvId) : 'noop:no-conv',
@@ -102,35 +137,38 @@ export function ChatPage(): ReactElement {
   );
 
   // `busy` = a reply is pending → composer disabled (Stop shown) + recovery poll.
-  // Driven by message content and the send action, so it stays correct even when
-  // the per-conversation SSE drops or never connects (which it can, cross-origin
-  // in dev). When SSE is there, its lock events are authoritative: lock:true keeps
-  // the turn busy through message silence, lock:false ends it at once.
+  // The server's lock events are authoritative: lock:true keeps the turn busy through
+  // message silence, lock:false ends it at once, also when no reply was stored. While
+  // the server has not said (the per-conversation SSE can drop or never connect,
+  // cross-origin in dev), message content and the send action decide.
   const [busy, setBusy] = useState(false);
+  // Why a Stop failed. Why a send failed is in the draft of the chat it was sent from.
   const [error, setError] = useState<string | null>(null);
   // Non-error advisory (distinct channel from `error` so it doesn't read as a
-  // send failure) — e.g. files dropped from a first message.
+  // send failure) — files dropped from a first message, or the server's warning that
+  // a reply could not be saved. It never changes `busy`: a save can fail mid-turn.
   const [notice, setNotice] = useState<string | null>(null);
 
   // Turn-completion state. The settle timer (below) is the correctness floor — it
   // works even when SSE is absent. The SSE lock event is a fast-path on top of it.
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settleSigRef = useRef('');
-  // The server's own word that a turn is running (SSE conversation_lock:true). While it
-  // holds, message silence does not end the turn: a long tool call is quiet, and the
-  // Stop control must stay for as long as the reply can still be stopped.
-  const serverLockedRef = useRef(false);
+  // The server's own word on whether a turn is running (SSE conversation_lock). While
+  // `locked`, message silence does not end the turn: a long tool call is quiet, and the
+  // Stop control must stay for as long as the reply can still be stopped. While
+  // `unlocked`, a trailing user message does not start one: its reply was lost.
+  const serverTurnRef = useRef<'unknown' | 'locked' | 'unlocked'>('unknown');
   // The reply a Stop names: the turn the latest lock event said started, or the one this
   // page's send started. A stop names it so it never stops the reply queued after it.
   const turnIdRef = useRef<string | undefined>(undefined);
 
-  // SSE: invalidates the message cache on text/tool events. Via onLockChange,
+  // SSE: invalidates the message cache when the server stored messages. Via onLockChange,
   // conversation_lock:true holds `busy` against the settle timer and
   // conversation_lock:false clears it at once instead of waiting out SETTLE_MS. Must be
   // useCallback-stable — the hook's effect depends on it, so an inline lambda
   // would reconnect the EventSource on every render.
   const onLockChange = useCallback((locked: boolean, turnId: string | undefined): void => {
-    serverLockedRef.current = locked;
+    serverTurnRef.current = locked ? 'locked' : 'unlocked';
     if (locked) {
       if (turnId !== undefined) turnIdRef.current = turnId;
       setBusy(true);
@@ -146,13 +184,14 @@ export function ChatPage(): ReactElement {
   // A stream that closed for good reports no more locks, so the last one it reported
   // stops counting and the settle timer and cap decide again.
   const onStreamClosed = useCallback((): void => {
-    serverLockedRef.current = false;
+    serverTurnRef.current = 'unknown';
   }, []);
-  useConversationSSE(activeConvId, onLockChange, onStreamClosed);
+  useConversationSSE(activeConvId, onLockChange, onStreamClosed, setNotice);
 
   // Derive turn state from the trailing message: a user message means a reply
-  // is pending; once an assistant reply lands and stays stable for SETTLE_MS the
-  // turn is done. This also recovers a reload mid-turn (trailing user message).
+  // is pending, unless the server said that no turn is running; once an assistant
+  // reply lands and stays stable for SETTLE_MS the turn is done. This also recovers a
+  // reload mid-turn (trailing user message).
   useEffect(() => {
     const list = messages ?? [];
     const last = list[list.length - 1];
@@ -163,7 +202,7 @@ export function ChatPage(): ReactElement {
         clearTimeout(settleTimerRef.current);
         settleTimerRef.current = null;
       }
-      setBusy(true);
+      if (serverTurnRef.current !== 'unlocked') setBusy(true);
       return;
     }
     // Trailing message is an assistant/system reply. Arm the settle timer once;
@@ -174,7 +213,7 @@ export function ChatPage(): ReactElement {
     settleSigRef.current = sig;
     if (settleTimerRef.current !== null) clearTimeout(settleTimerRef.current);
     settleTimerRef.current = setTimeout(() => {
-      if (!serverLockedRef.current) setBusy(false);
+      if (serverTurnRef.current !== 'locked') setBusy(false);
     }, SETTLE_MS);
   }, [messages]);
   useEffect(
@@ -194,7 +233,7 @@ export function ChatPage(): ReactElement {
       // The cap guards against a turn nobody reports on. A lock the server holds is a
       // report: a reconnect's lock snapshot corrects a stale one, and a stream that
       // closed for good drops it (onStreamClosed).
-      if (Date.now() - busySinceRef.current > MAX_WAIT_MS && !serverLockedRef.current) {
+      if (Date.now() - busySinceRef.current > MAX_WAIT_MS && serverTurnRef.current !== 'locked') {
         setBusy(false);
         return;
       }
@@ -205,41 +244,80 @@ export function ChatPage(): ReactElement {
     };
   }, [busy, activeConvId]);
 
+  // A turn can change the chat's project (`/setproject`, `/detach-project`, a run started on
+  // another project), so read which one it has when it is opened and after each turn. Not
+  // through the cache: it serves a kept value first, and an old project would move the page.
+  useEffect(() => {
+    if (busy || activeConvId === null) return;
+    let outdated = false;
+    skill.getConversation(activeConvId).then(
+      chat => {
+        if (outdated || chat.projectId === (projectId ?? null)) return;
+        updateDraft(null, () => EMPTY_DRAFT); // the new chat's draft belongs to the scope being left
+        onMoved(activeConvId, chat.projectId);
+      },
+      (e: unknown) => {
+        if (outdated) return;
+        const failure = `Could not check which project this chat belongs to: ${errorDetail(e)}`;
+        setNotice(shown => shown ?? failure);
+      }
+    );
+    return (): void => {
+      outdated = true;
+    };
+  }, [busy, activeConvId, projectId, onMoved, updateDraft]);
+
   // Reveal the raw tool trace inline (toggled from the working indicator).
   const [showTools, setShowTools] = useState(false);
 
-  const onSend = (text: string, files?: File[]): void => {
-    if (projectId === undefined) return;
+  const onSend = (): void => {
+    const chat = activeConvId;
+    const sent = draft;
+    const text = sent.text.trim();
+    const files = sent.files.length > 0 ? sent.files.map(f => f.file) : undefined;
+    updateDraft(chat, () => EMPTY_DRAFT);
+    // A conversation list that loads during the send must not open another chat.
+    if (chat === null) setNewChat(true);
     setError(null);
     setNotice(null);
     setBusy(true); // optimistic: disable the composer immediately
+    // What the server said is about the time before this send. Forget it before the
+    // POST, because the new turn's lock event can arrive before the POST returns.
+    const turnBeforeSend = serverTurnRef.current;
+    serverTurnRef.current = 'unknown';
     void (async (): Promise<void> => {
       try {
-        if (activeConvId === null) {
+        if (chat === null) {
           const conv = await skill.createConversation(projectId, text);
           turnIdRef.current = conv.turnId;
           setActiveConvId(conv.conversationId);
+          moveDraft(null, conv.conversationId);
           setNewChat(false);
-          writeStoredChat(projectId, conv.conversationId);
-          invalidate(K.conversations(projectId));
+          writePreference(chatKey(scope), conv.conversationId);
+          invalidate(K.conversations(scope));
           invalidate(K.messages(conv.conversationId));
           // createConversation is JSON-only — files can't ride the first message.
           // Surface it as a non-error notice (not silently dropped); phrased so
           // it's actionable once the agent replies (the composer is locked while
           // `busy`), not "now".
-          if (files !== undefined && files.length > 0) {
+          if (files !== undefined) {
             setNotice(
               "Files aren't attached to the first message of a new chat — re-attach and send them once the chat has started."
             );
           }
         } else {
-          turnIdRef.current = await skill.sendMessage(activeConvId, text, files);
-          writeStoredChat(projectId, activeConvId);
-          invalidate(K.messages(activeConvId));
+          turnIdRef.current = await skill.sendMessage(chat, text, files);
+          writePreference(chatKey(scope), chat);
+          invalidate(K.messages(chat));
         }
       } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : 'Send failed.');
+        giveBack(chat, sent, e instanceof Error ? e.message : 'Send failed.');
+        // After a switch, the Stop error and turn state below are about the chat that is open now.
+        if (openChatRef.current !== chat) return;
+        setError(null); // a Stop that failed during the send must not hide why the send failed
         setBusy(false); // unblock so the user can retry
+        // No turn started, so the server's earlier word holds unless it has spoken since.
+        if (serverTurnRef.current === 'unknown') serverTurnRef.current = turnBeforeSend;
       }
       // On success `busy` stays true until the settle detector sees the reply.
     })();
@@ -260,13 +338,12 @@ export function ChatPage(): ReactElement {
   };
 
   const selectConversation = (conversationId: string | null): void => {
-    if (projectId === undefined) return;
     setActiveConvId(conversationId);
     setNewChat(conversationId === null);
-    writeStoredChat(projectId, conversationId);
+    writePreference(chatKey(scope), conversationId);
     setError(null);
     setNotice(null);
-    serverLockedRef.current = false;
+    serverTurnRef.current = 'unknown';
     turnIdRef.current = undefined;
     setBusy(false);
   };
@@ -305,10 +382,6 @@ export function ChatPage(): ReactElement {
     followTail(el, true);
   }, []);
 
-  if (projectId === undefined) {
-    return <EmptyState title="No project selected." />;
-  }
-
   const messageList = messages ?? [];
 
   // Surface a failed (re)load of the conversation list or message history — a
@@ -332,22 +405,13 @@ export function ChatPage(): ReactElement {
 
   return (
     <section className="flex h-full flex-col">
-      <header className="flex flex-col gap-3 border-b border-border px-6 py-4">
-        <div className="flex items-baseline justify-between gap-4">
-          <div className="min-w-0">
-            <h1 className="truncate text-base font-medium text-text-primary">
-              {project?.name ?? 'Project'}
-            </h1>
-            <p className="text-xs text-text-tertiary">{project?.path ?? 'Loading…'}</p>
-          </div>
-          <ConversationPicker
-            conversations={webConversations}
-            active={activeConvId}
-            onSelect={selectConversation}
-          />
-        </div>
-        <ProjectViewTabs projectId={projectId} active="chat" />
-      </header>
+      <ChatHeader projectId={projectId}>
+        <ConversationPicker
+          conversations={conversations ?? []}
+          active={activeConvId}
+          onSelect={selectConversation}
+        />
+      </ChatHeader>
 
       <div className="relative min-h-0 flex-1">
         <div
@@ -360,7 +424,11 @@ export function ChatPage(): ReactElement {
             {messageList.length === 0 && !busy ? (
               <EmptyState
                 title="No messages yet."
-                hint="Ask the agent about this project, or tell it what to run."
+                hint={
+                  projectId === undefined
+                    ? 'Ask what is running or what needs you in any project, or name a project and tell it what to run.'
+                    : 'Ask the agent about this project, or tell it what to run.'
+                }
               />
             ) : (
               <StreamContextProvider value={{ runStartedAt: null }}>
@@ -399,14 +467,49 @@ export function ChatPage(): ReactElement {
         </div>
       ) : null}
 
-      <ChatError error={error} loadError={loadError} />
+      <ChatError error={error ?? draft.sendError} loadError={loadError} />
 
       <ChatComposer
+        draft={draft}
+        onDraftChange={change => {
+          updateDraft(activeConvId, change);
+        }}
         onSend={onSend}
         disabled={busy}
         onStop={activeConvId !== null ? onStop : undefined}
       />
     </section>
+  );
+}
+
+/** Names the chat's scope: the project with its tabs, or all projects. */
+function ChatHeader({
+  projectId,
+  children,
+}: {
+  projectId: string | undefined;
+  children: ReactNode;
+}): ReactElement {
+  const { data: project } = useEntity<Project | null>(
+    projectId !== undefined ? K.project(projectId) : 'noop:scope-all',
+    () => (projectId !== undefined ? skill.getProject(projectId) : Promise.resolve(null))
+  );
+
+  return (
+    <header className="flex flex-col gap-3 border-b border-border px-6 py-4">
+      <div className="flex items-baseline justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="truncate text-base font-medium text-text-primary">
+            {projectId === undefined ? 'Chat' : (project?.name ?? 'Project')}
+          </h1>
+          <p className="text-xs text-text-tertiary">
+            {projectId === undefined ? 'All projects' : (project?.path ?? 'Loading…')}
+          </p>
+        </div>
+        {children}
+      </div>
+      {projectId === undefined ? null : <ProjectViewTabs projectId={projectId} active="chat" />}
+    </header>
   );
 }
 
@@ -424,7 +527,7 @@ function ChatError({
   ) : null;
 }
 
-/** Switches between the project's web conversations, or to a new one. */
+/** Switches between the web conversations of the chat's scope, or to a new one. */
 function ConversationPicker({
   conversations,
   active,

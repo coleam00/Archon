@@ -463,6 +463,24 @@ describe('dry-run outcomes and trace', () => {
     }
   );
 
+  test('a fan-out resolves its items from a run input', async () => {
+    const run = (inputs?: Record<string, string[]>) =>
+      dryRunWorkflow({
+        workflow: makeTestWorkflow({
+          name: 'parent',
+          inputs: { areas: {} },
+          nodes: [{ id: 'spread', workflow: 'other', fan_out: { items: '$INPUTS.areas' } }],
+        }),
+        stubs: { spread: ['first', 'second'] },
+        ...(inputs ? { inputs } : {}),
+      });
+    expect((await run({ areas: ['a', 'b'] })).trace[0]).toMatchObject({
+      state: 'stubbed',
+      output: '["first","second"]',
+    });
+    expect((await run()).trace[0]?.reason).toContain("'$INPUTS.areas' is declared");
+  });
+
   test.each(['broken', '{}', '$missing.output.items'])(
     'a fan-out resolves and validates items before accepting a stub (%s)',
     async items => {
@@ -531,12 +549,11 @@ describe('dry-run outcomes and trace', () => {
     ['command', { id: 'n', command: 'run' }],
     ['bash', { id: 'n', bash: 'echo' }],
     ['script', { id: 'n', runtime: 'bun', script: 'console.log(1)' }],
-    ['loop', { id: 'n', loop: { prompt: 'p', until_bash: 'true', max_iterations: 1 } }],
     [
       'loop_group',
       {
         id: 'n',
-        loop_group: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
+        loop: { until_bash: 'true', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
       },
     ],
     ['wait', { id: 'n', wait: { duration_ms: 1 } }],

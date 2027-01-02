@@ -50,7 +50,6 @@ These profiles exist in a clone. The downloaded compose file has only the app.
 | none | Only the app, with SQLite in its data volume |
 | `with-db` | PostgreSQL 17. Only used when `DATABASE_URL` is set too |
 | `cloud` | Caddy with HTTPS for `DOMAIN` |
-| `auth` | A login page, see below |
 
 Use the same profiles in every later `docker compose` command.
 
@@ -74,7 +73,7 @@ GH_TOKEN=ghp_...
 - **Codex with a ChatGPT subscription:** run `codex login` elsewhere and copy the values from `~/.codex/auth.json` into `ARCHON_CODEX_ID_TOKEN`, `ARCHON_CODEX_ACCESS_TOKEN`, `ARCHON_CODEX_REFRESH_TOKEN` and `ARCHON_CODEX_ACCOUNT_ID`. The container writes them into its Codex login at each start.
 - **The database host is `postgres`,** the service's name, not `localhost`.
 - `PORT` is 3000 by default. In a clone, `ARCHON_PUBLIC_URL` comes from `DOMAIN`. With the downloaded compose file, set it yourself when you add a proxy.
-- **GitHub settings, and the keys of a [GitHub App](/adapters/github-app-setup/), must be in this file.** The container's start script does not read `/.archon/.env`. `.env.example` has empty `GH_TOKEN=` and `GITHUB_TOKEN=` lines. Delete both if you use another GitHub login: an empty one blocks it.
+- **GitHub settings, and the keys of a [GitHub App](/adapters/github-app-setup/), must be in this file.** The container's start script does not read `/.archon/.env`. Delete empty `GH_TOKEN=` and `GITHUB_TOKEN=` lines, which an older `.env.example` had: one blocks the login of `gh`, and the App outside a run.
 - `ARCHON_HOME` has no effect. The home is always `/.archon`.
 - If `/.archon` is not on a volume, set `ARCHON_TRIGGER_HOST` to a fixed name. Otherwise work that waits is lost sight of when the container is recreated.
 
@@ -124,24 +123,7 @@ CADDY_BASIC_AUTH='basic_auth @protected {
 
 Keep the single quotes, so that the `$` signs in the hash survive.
 
-### Form login sidecar
-
-One shared password with a login page. Make a hash, then set it with every `$` written twice:
-
-```bash
-docker compose --profile auth run --rm auth-service \
-  node -e "require('bcryptjs').hash('YOUR_PASSWORD', 12).then(h => console.log(h))"
-```
-
-```ini
-AUTH_USERNAME=admin
-AUTH_PASSWORD_HASH=$$2b$$12$$REPLACE_WITH_YOUR_HASH
-COOKIE_SECRET=<openssl rand -hex 32>
-```
-
-In `Caddyfile`, uncomment the "Option A" block and comment out the "No auth" block. Start with `--profile auth` added.
-
-With both of these, everyone who knows the password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
+Everyone who knows this password is the operator. Webhooks, `/mcp` and the health check stay open on purpose: they check their own credentials.
 
 ## Work in the container
 
@@ -154,6 +136,8 @@ docker compose logs -f app
 ```
 
 There is no `archon` command. Always pass `-u appuser`, or files end up owned by root.
+
+An agent outside the container needs none of this for the health checks: `installHealth` [over MCP](/guides/mcp-connector/) or `GET /api/install/health` gives them as data.
 
 The image has Git, Bun, `gh`, `ripgrep`, `jq` and Chromium. It has no `uv`, Python or `docker`. To add tools, copy `deploy/Dockerfile.user.example` to `Dockerfile.user` (in a clone, the one in the root) and add this under `app:` in `docker-compose.override.yml`. Add it; do not replace the file, or you lose the closed port:
 
@@ -185,29 +169,39 @@ On a Mac, a mounted folder cannot be given to that user, and the container stops
 
 ## Update
 
-Let running work finish first: [updating by hand](/getting-started/updating/).
+Run `archon update` before and after you replace the image. The first call lets running work finish and makes a backup, the second checks the new image: [what each does](/getting-started/updating/#docker).
 
 ```bash
-docker compose pull && docker compose up -d      # the published image
+docker compose exec -u appuser app bun run cli update
+```
+
+With PostgreSQL, take a dump first and add `--database-backed-up` to this call.
+
+Then replace the image:
+
+```bash
+docker compose pull && docker compose up -d --wait      # the published image
 ```
 
 ```bash
-git pull                                         # built from the repository
-docker compose --profile with-db --profile cloud up -d --build
+git pull                                                # built from the repository
+docker compose --profile with-db --profile cloud up -d --build --wait
 ```
 
 **With a `Dockerfile.user`, use these instead.** The commands above can start the image without your tools.
 
 ```bash
-docker compose build --pull && docker compose up -d      # the published image
+docker compose build --pull && docker compose up -d --wait      # the published image
 ```
 
 ```bash
-git pull && docker build -t archon .                     # built from the repository
-docker compose --profile with-db --profile cloud up -d --build
+git pull && docker build -t archon .                            # built from the repository
+docker compose --profile with-db --profile cloud up -d --build --wait
 ```
 
-The database is upgraded at the start.
+Then run `archon update` again, as above. The database is upgraded at the start, and `--wait` waits for it.
+
+**The Slack plugin follows the image.** When `SLACK_BOT_TOKEN` is set, the start brings an older Slack plugin of Archon's up to the image's version, without network. A newer one, or one from another repository, stays. If the update fails, the log says `Slack was not updated`, and the server starts with the old plugin. If the container is stopped during the update, its next start puts the old plugin back and updates again. If a failed update cannot be undone, the start fails and names the files; the next start tries again.
 
 ## Images that runs build
 

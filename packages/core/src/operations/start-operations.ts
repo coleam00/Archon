@@ -15,6 +15,7 @@ import { recordedStart } from '@archon/workflows/recorded-starts';
 import {
   inspectStartCommand,
   refusalRetryCommand,
+  replacedStartText,
   retryStartCommand,
   startText,
 } from '@archon/workflows/start-commands';
@@ -120,7 +121,7 @@ export const startRetryRefusals = refusalSet({
     not_grantable: {
       kind: 'conflict',
       meaning:
-        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stops its item can be, once. Nothing was written; the message says why.',
+        'grant was asked for a start that cannot be granted one more. Only a start refused at a start limit that still stands on its item can be, once. Nothing was written; the message says why.',
     },
     ...notPermittedRefusals,
   },
@@ -149,7 +150,7 @@ export const startRetryInputSchema = z.union(
         .boolean()
         .optional()
         .describe(
-          'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stops its item, once per refusal'
+          'Allow this start one more time past the start limit that refused it, recording who granted it; only for a refusal at a start limit that still stands on its item, once per refusal'
         ),
     }),
     z.strictObject({
@@ -388,6 +389,8 @@ async function messageRead(
       return none(state.reason ?? 'its binding matched nothing to start');
     case 'withdrawn':
       return none('its start was withdrawn');
+    case 'replaced':
+      return none(`its start ${replacedStartText(state.by)}`);
     case 'skipped':
       return none(
         `its resource was full and its binding says \`overlap: skip\`, so its start is gone for good: neither attention nor the same message sent again brings it back. To run it, ${messageStartRoute()}`,
@@ -445,7 +448,7 @@ const startWithdrawRefusals = refusalSet({
     stops_item: {
       kind: 'conflict',
       meaning:
-        'The start was refused and stops its item, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
+        'The start was refused and is the newest thing on its item, with no later step and nothing open there, so it was not withdrawn. Retry it, or end the item. The message says how, and when the start cannot be retried.',
     },
     preparing: {
       kind: 'conflict',
@@ -498,7 +501,7 @@ const startWithdrawResultSchema = z.discriminatedUnion('source', [
 ]);
 export type StartWithdrawResult = z.infer<typeof startWithdrawResultSchema>;
 
-/** Withdraw a start that has not run: unprepared, queued, or refused on no item (`withdrawStart`). */
+/** Withdraw a start that has not run: unprepared, queued, or refused and stopping no item (`withdrawStart`). */
 const startWithdraw = repair(operatorDeclarations.startWithdraw, {
   input: z.strictObject({
     start: z.string().min(1).describe('The start to withdraw, by its id, or its receipt'),

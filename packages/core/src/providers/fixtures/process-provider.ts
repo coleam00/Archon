@@ -124,6 +124,20 @@ async function* prepareQueryProcess(
     yield { type: 'state_update', state: 'running' };
     await new Promise<void>(() => undefined);
   }
+  // The host dies with one child in its process group and one that left it.
+  if (mode === 'crash-with-children') {
+    const start = (detached: boolean) => {
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+        detached,
+      });
+      child.unref();
+      return child.pid;
+    };
+    writeFileSync(process.argv[3], JSON.stringify([start(false), start(true)]));
+    yield { type: 'state_update', state: 'running' };
+    process.exit(7);
+  }
   if (mode === 'crash') {
     yield { type: 'state_update', state: 'running' };
     process.stderr.write(`${prompt.split('\n')[0]}\n${process.env.REQUEST_AUTH ?? ''}\n`);
@@ -325,6 +339,7 @@ await serveProvider(
               container: process.env.PROCESS_CANARY,
               home: process.env.ARCHON_HOME,
               installHome: process.env.ARCHON_INSTALL_HOME,
+              gitCredential: process.env.ARCHON_GIT_CREDENTIAL,
             }),
           };
           yield { type: 'settled' };

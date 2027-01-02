@@ -11,9 +11,6 @@
 // Retry configuration
 export type { StepRetryConfig } from './retry';
 
-// Loop node configuration
-export { loopNodeConfigSchema } from './loop';
-
 // Hooks
 export { WORKFLOW_HOOK_EVENTS } from './hooks';
 export type { WorkflowNodeHooks } from './hooks';
@@ -91,8 +88,7 @@ export {
   agentDefinitionSchema,
 } from './dag-node';
 export { execNodeSchema } from './exec-node';
-export { loopNodeSchema } from './loop-node';
-export { waitConfigSchema, waitUntilTimestampSchema, waitCondition } from './wait-node';
+export { waitConfigSchema, waitCondition } from './wait-node';
 export { composeFanOutNodeSchema } from './include-node';
 export { workflowNodeSchema } from './workflow-node';
 export {
@@ -109,7 +105,6 @@ export {
   isHaltNode,
   isWaitNode,
   isLoopNode,
-  isLoopGroupNode,
   isWorkflowNode,
   isComposeFanOutNode,
   isIncludeDirective,
@@ -117,16 +112,18 @@ export {
 } from './node-guards';
 export {
   collectLoopBodyNodeIds,
-  loopGroupOutputNodes,
-  loopGroupSoleTerminalSink,
-} from './loop-group-body';
+  loopRoundOutputNodes,
+  loopSessionNode,
+  outputContractNode,
+  withOutputContractNode,
+  loopSoleTerminalSink,
+} from './loop-body';
 export {
   ignoredFieldsForNode,
   nodeIgnoresField,
   isOutputFormatEnforced,
   BASH_NODE_AI_FIELDS,
   LOOP_NODE_AI_FIELDS,
-  LOOP_GROUP_NODE_AI_FIELDS,
   INCLUDE_NODE_IGNORED_FIELDS,
   WAIT_NODE_IGNORED_FIELDS,
   WORKFLOW_NODE_IGNORED_FIELDS,
@@ -144,13 +141,13 @@ export type { TriggerRule, DagNodeBase, NodeContext } from './dag-node-base';
 export type {
   NodeMcp,
   NodeSkill,
-  LoopGroupNode,
-  LoopGroupNodeConfig,
+  LoopNode,
+  LoopNodeConfig,
   DagNode,
   AuthoredNode,
   AuthoredDagNode,
-  AuthoredLoopGroupNode,
-  AuthoredLoopGroupNodeConfig,
+  AuthoredLoopNode,
+  AuthoredLoopNodeConfig,
   SandboxSettings,
   AgentDefinition,
   PiNodeConfig,
@@ -163,7 +160,6 @@ export type {
 } from './node-bindings';
 export type { AgentNode } from './agent-node';
 export type { ExecNode } from './exec-node';
-export type { LoopNode } from './loop-node';
 export type { HaltNode } from './halt-node';
 export type { WaitConfig, WaitNode, WaitCondition, WorkflowWaitResult } from './wait-node';
 export type { IncludeDirective, ComposeFanOutNode } from './include-node';

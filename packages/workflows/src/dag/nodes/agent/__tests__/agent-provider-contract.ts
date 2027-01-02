@@ -368,76 +368,6 @@ export function registerCostTests() {
       expect(completeCalls.length).toBe(1);
       expect(completeCalls[0][2]).not.toHaveProperty('total_cost_usd');
     });
-
-    it('accumulates finite loop costs and ignores a later non-finite cost', async () => {
-      let callCount = 0;
-      mockSendQueryDag.mockImplementation(async function* () {
-        callCount++;
-        if (callCount < 4) {
-          yield { type: 'agent_message_chunk', text: 'Still working...' };
-          yield {
-            type: 'result',
-            sessionId: `loop-sid-${String(callCount)}`,
-            cost: callCount < 3 ? 0.001 : 0.002,
-          };
-        } else {
-          yield { type: 'agent_message_chunk', text: 'All done!' };
-          yield {
-            type: 'result',
-            sessionId: `loop-sid-${String(callCount)}`,
-            cost: Number.NaN,
-          };
-        }
-      });
-
-      const store = createMockStore();
-      const mockDeps = createMockDeps(store);
-      const platform = createMockPlatform();
-      const workflowRun = makeWorkflowRun();
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          cwd: testDir,
-          workflow: {
-            name: 'dag-loop-cost',
-            nodes: [
-              {
-                id: 'my-loop',
-                kind: 'loop',
-                loop: {
-                  fresh_context: false,
-                  prompt: 'Work.',
-                  // The cwd counts iterations; the fourth completes the loop.
-                  until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 4',
-                  max_iterations: 5,
-                },
-              },
-            ],
-          },
-          workflowRun,
-        })
-      );
-
-      // The final NaN is omitted without erasing the first three iterations.
-      expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.004 }]);
-
-      // The loop's own terminal row carries the cumulative total once, and its
-      // per-iteration rows carry duration only (#3508). Nothing on the path restates
-      // the total, so a reader summing the transcript lands on the run total.
-      const rows = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-      const terminal = rows.find(row => row.type === 'node_complete' && row.step === 'my-loop');
-      expect(terminal?.cost_usd).toBeCloseTo(0.004, 10);
-      const iterationRows = rows.filter(
-        row =>
-          row.type === 'node_complete' &&
-          typeof row.step === 'string' &&
-          row.step.startsWith('my-loop-iteration-')
-      );
-      expect(iterationRows.length).toBe(4);
-      for (const row of iterationRows) expect(row).not.toHaveProperty('cost_usd');
-    });
   });
 }
 
@@ -511,15 +441,17 @@ export function registerSessionRecordTests() {
                 },
                 {
                   id: 'work',
-                  kind: 'loop',
+                  kind: 'loop_group',
                   depends_on: ['plan'],
                   output_type: 'work',
                   loop: {
-                    prompt: 'work',
                     // The cwd counts iterations; the third completes the loop.
                     until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
                     max_iterations: 5,
                     fresh_context: true,
+                    nodes: [
+                      { id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'work' } },
+                    ],
                   },
                 },
               ],
@@ -539,8 +471,7 @@ export function registerSessionRecordTests() {
           .map(row => row.data?.session_id);
       expect(sessionIdsOf('node_failed', 'plan')).toEqual([failedAttempt]);
       expect(sessionIdsOf('node_completed', 'plan')).toEqual([completedAttempt]);
-      expect(sessionIdsOf('loop_iteration_completed', 'work')).toEqual(iterations);
-      expect(sessionIdsOf('node_completed', 'work')).toEqual([iterations[2]]);
+      expect(sessionIdsOf('node_completed', 'work.step')).toEqual(iterations);
 
       const allIds = [failedAttempt, completedAttempt, ...iterations];
       const transcript = await readFile(join(testDir, 'logs', `${workflowRun.id}.jsonl`), 'utf8');
@@ -558,65 +489,6 @@ export function registerSessionRecordTests() {
       }
       // The preview still reaches the stream.
       expect(stream).toContain(completedAttempt.slice(0, 8));
-    });
-
-    it("an iteration retried after a failed attempt records only the successful attempt's session", async () => {
-      const realSetTimeout = globalThis.setTimeout;
-      globalThis.setTimeout = ((fn: () => void) => realSetTimeout(fn, 1)) as typeof setTimeout;
-      let calls = 0;
-      mockSendQueryDag.mockImplementation(async function* () {
-        calls++;
-        if (calls === 2) {
-          // Iteration 2, attempt 1: names a session, then fails transiently.
-          yield {
-            type: 'result',
-            sessionId: 'failed-attempt-session',
-            isError: true,
-            errors: ['upstream overloaded'],
-            failure: { class: 'transient', evidence: 'upstream overloaded' },
-          };
-          return;
-        }
-        yield { type: 'agent_message_chunk', text: calls === 4 ? 'DONE' : 'working' };
-        // Iteration 2's successful retry (call 3) reports no session.
-        yield calls === 3
-          ? { type: 'result' }
-          : { type: 'result', sessionId: `iteration-session-${String(calls)}` };
-      });
-      const store = createMockStore();
-      try {
-        await executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(store),
-            cwd: testDir,
-            workflow: {
-              name: 'iteration-retry-session',
-              nodes: [
-                {
-                  id: 'work',
-                  kind: 'loop',
-                  loop: {
-                    prompt: 'work',
-                    // The cwd counts iterations; the third completes the loop.
-                    until_bash: 'echo >> iterations; test $(wc -l < iterations) -ge 3',
-                    max_iterations: 5,
-                    fresh_context: true,
-                  },
-                },
-              ],
-            },
-            workflowRun: makeWorkflowRun('iteration-retry-session-run'),
-          })
-        );
-      } finally {
-        globalThis.setTimeout = realSetTimeout;
-      }
-      expect(store.completeWorkflowRun).toHaveBeenCalled();
-      expect(
-        persistedEvents(store)
-          .filter(row => row.event_type === 'loop_iteration_completed')
-          .map(row => row.data?.session_id)
-      ).toEqual(['iteration-session-1', undefined, 'iteration-session-4']);
     });
   });
 }

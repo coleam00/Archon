@@ -60,14 +60,14 @@ describe('buildSDKHooksFromYAML', () => {
 });
 
 describe('parseWorkflow with hooks', () => {
-  test.each([0, 1, 2])('rejects unknown hook events at loop-group depth %i', depth => {
+  test.each([0, 1, 2])('rejects unknown hook events at loop depth %i', depth => {
     const knownHooks: WorkflowNodeHooks = { PreToolUse: [{ response: { decision: 'block' } }] };
     const wrap = (hooks: object): object => {
       let node: object = { id: 'gen', prompt: 'Generate code', hooks };
       for (let i = 0; i < depth; i++) {
         node = {
           id: `group-${i}`,
-          loop_group: { until_bash: 'true', max_iterations: 2, nodes: [node] },
+          loop: { until_bash: 'true', max_iterations: 2, nodes: [node] },
         };
       }
       return node;

@@ -41,18 +41,46 @@ test('reads runs, event rows and retention as the store does, under a held lock,
   });
   await store.cancelWorkflowRun(ended.id);
   const live = await store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+  const startId = crypto.randomUUID();
+  const receiptId = crypto.randomUUID();
+  await store.acceptStartReceipt({
+    receipt: {
+      id: receiptId,
+      sourceInstanceId: 'source',
+      deliveryId: null,
+      contentDigest: 'digest',
+      receivedAt: new Date().toISOString(),
+      occurredAt: null,
+      sourceActor: null,
+    },
+    outcome: 'matched',
+    startIds: { b: startId },
+    bindings: [
+      {
+        bindingId: 'b',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'r',
+        overlap: 'queue',
+        launch: { cwd: '/p', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
+      },
+    ],
+  });
   // No run was deleted, so the archive is empty; the snapshot must not create it.
   await rm(join(root, 'archived-runs'), { recursive: true, force: true });
 
   // Holding the commit lock: a snapshot that took it would wait here. The trees are read
   // inside the lock, whose own file changes the root.
-  const { snapshot, before, after } = await commit(root, [], async () => {
+  const { snapshot, start, before, after } = await commit(root, [], async () => {
     const before = await tree(root);
     const snapshot = await readFileStoreSnapshot(root, noCodebase);
-    return { result: { snapshot, before, after: await tree(root) }, changes: {} };
+    const start = snapshot === 'absent' ? null : await snapshot.starts.findStart(startId);
+    return { result: { snapshot, start, before, after: await tree(root) }, changes: {} };
   });
   if (snapshot === 'absent') throw new Error('store missing');
   expect(after).toEqual(before);
+  expect(start).toEqual({ receiptId, bindingId: 'b' });
 
   expect([...snapshot.runs.keys()].sort()).toEqual([ended.id, live.id].sort());
   for (const run of [ended, live])
@@ -86,7 +114,9 @@ test("counts a run's rows as the feed returns them before and after deletion, an
   expect(live.fed).toBeGreaterThan(history);
   expect(live.snapshot.events.get(run.id)).toBe(live.fed);
   await Bun.sleep(2);
-  expect((await store.deleteOldWorkflowRuns(0)).runs.map(deleted => deleted.id)).toEqual([run.id]);
+  expect(
+    (await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs.map(deleted => deleted.id)
+  ).toEqual([run.id]);
 
   const { snapshot, fed } = await read();
   expect(snapshot.events.get(run.id)).toBe(fed);

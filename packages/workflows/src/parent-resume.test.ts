@@ -7,7 +7,8 @@ import * as resume from './run-resume';
 import { WorkflowExecutionHandoffError } from './engine-port';
 import { resolveWorkflow } from './graph-plan';
 import { continueBlockedRun } from './parent-resume';
-import { liveSourceRoots } from './workflow-source';
+import { runAttention } from './schemas/run-attention';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 
 test('auto-resume propagates a published-pause error without failing the successor', async () => {
   const deps = createMockDeps();
@@ -23,7 +24,8 @@ test('auto-resume propagates a published-pause error without failing the success
   );
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
-    roots: liveSourceRoots('/project'),
+    source: 'project',
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
   });
@@ -66,7 +68,8 @@ test('auto-resume notifies the operator when parent hydration fails', async () =
   });
   const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
     workflow,
-    roots: liveSourceRoots('/project'),
+    source: 'project',
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
     workflows: [],
     errors: [],
   });
@@ -99,6 +102,56 @@ test('auto-resume notifies the operator when parent hydration fails', async () =
     expect(run.status).toBe('paused');
   } finally {
     execute.mockRestore();
+    hydrate.mockRestore();
+    resolve.mockRestore();
+  }
+});
+
+test('a parent whose user lacks a required connection stays paused, with the reason in attention', async () => {
+  const deps = createMockDeps();
+  deps.isPerUserGitHubEnabled = () => true;
+  deps.getUserGithubToken = async () => undefined;
+  const run = makeWorkflowRun('parent', {
+    status: 'paused',
+    working_path: '/project',
+    user_id: 'user-a',
+    metadata: { execution_claim: 'claim-1' },
+  });
+  const workflow = resolveWorkflow({
+    name: run.workflow_name,
+    description: 'Parent',
+    requires: ['github'],
+    nodes: [{ id: 'work', kind: 'agent', source: { kind: 'command', name: 'work' } }],
+  });
+  const resolve = spyOn(source, 'resolveContinuationWorkflow').mockResolvedValue({
+    workflow,
+    source: 'project',
+    roots: liveSourceRoots('/project', DEFAULT_WORKFLOW_SOURCE_CONFIG),
+    workflows: [],
+    errors: [],
+  });
+  const hydrate = spyOn(resume, 'hydrateResumableRun');
+  const update = spyOn(deps.store, 'updateWorkflowRun');
+  const notifyStuck = mock(async (_reason: string) => {});
+  try {
+    expect(
+      await continueBlockedRun(deps, createMockPlatform(), 'conversation', run, notifyStuck, {})
+    ).toBeUndefined();
+    expect(hydrate).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledTimes(1);
+    const [id, write] = update.mock.calls[0] ?? [];
+    expect(id).toBe(run.id);
+    expect(write?.status).toBeUndefined();
+    const attention = runAttention({
+      ...run,
+      metadata: { ...run.metadata, ...write?.metadata },
+    });
+    expect(attention).toMatchObject({ kind: 'unreadable', reason: 'requirement_unmet' });
+    const reason = attention?.kind === 'unreadable' ? attention.detail : '';
+    expect(reason).toContain("the user it runs as ('user-a')");
+    expect(notifyStuck.mock.calls).toEqual([[reason]]);
+  } finally {
+    update.mockRestore();
     hydrate.mockRestore();
     resolve.mockRestore();
   }

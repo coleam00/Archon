@@ -313,9 +313,10 @@ for (const [credential, helpers] of [
       ],
     ],
   ],
-  ...['ANTHROPIC_API_KEY', 'CLAUDE_API_KEY', 'ANTHROPIC_AUTH_TOKEN'].map(
-    key => [key, [['process.exit(1)', 'usable']]] as const
-  ),
+  ['ANTHROPIC_API_KEY', [['process.exit(1)', 'usable']]],
+  ['CLAUDE_API_KEY', [['process.exit(1)', 'usable']]],
+  // Nothing but a model request shows whether a token is still accepted.
+  ['ANTHROPIC_AUTH_TOKEN', [['process.exit(1)', 'not_checked']]],
 ] as const) {
   for (const [helper, expected] of helpers) {
     test(

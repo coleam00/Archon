@@ -1,7 +1,6 @@
 import { join } from 'path';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
-import type { WorkflowConfig } from '../deps';
 
 export const PROJECT_SCOPE_DIR = 'project';
 export const GLOBAL_SCOPE_DIR = 'global';
@@ -47,9 +46,23 @@ export interface WorkflowSourceAnchor {
   readonly key?: string;
 }
 
+/**
+ * The files of a source pack folder that a run of it copies. `path` is absolute; a directory
+ * is held when it is the folder itself or holds a copied file.
+ */
+export interface PackCopy {
+  holds(path: string): boolean;
+}
+
 export interface LiveWorkflowSourceRoots extends WorkflowSourceRootPaths {
   readonly kind: 'live';
   readonly config: WorkflowSourceConfig;
+  /**
+   * Set only by `explicitSourceRoots`, when the source is a pack folder: a reader of the
+   * pack's own workflows and scripts leaves out what this does not hold. It does not cover
+   * the folder's `.archon/`, which a run copies whole.
+   */
+  readonly packCopy?: PackCopy;
 }
 
 export interface CapturedWorkflowSourceRoots extends WorkflowSourceRootPaths {
@@ -71,15 +84,23 @@ export const DEFAULT_WORKFLOW_SOURCE_CONFIG: WorkflowSourceConfig = {
   load_default_commands: true,
 };
 
+/** What {@link workflowSourceConfigFrom} reads of a loaded config. */
+export interface ConfigWithSourceSettings {
+  defaults?: { loadDefaultWorkflows?: boolean; loadDefaultCommands?: boolean };
+  commands?: { folder?: string };
+  envVars?: Record<string, string>;
+}
+
 /**
- * Narrow an install's config down to the settings a capture must freeze.
+ * Narrow an install's config down to the settings that travel with the source roots, live
+ * or captured.
  *
- * Every caller that captures needs exactly this projection, and a second copy of it is
+ * Every caller that builds roots needs exactly this projection, and a second copy of it is
  * how one entry point ends up freezing a different set of directories than another:
  * a repo pointing `commands.folder` outside `.archon/commands` would have its commands
  * captured by `workflow run` and missed by `workflow test`.
  */
-export function workflowSourceConfigFrom(config: WorkflowConfig): WorkflowSourceConfig {
+export function workflowSourceConfigFrom(config: ConfigWithSourceSettings): WorkflowSourceConfig {
   return {
     load_default_workflows: config.defaults?.loadDefaultWorkflows ?? true,
     load_default_commands: config.defaults?.loadDefaultCommands ?? true,
@@ -88,10 +109,17 @@ export function workflowSourceConfigFrom(config: WorkflowConfig): WorkflowSource
   };
 }
 
-/** Roots for reading source live off disk, exactly as Archon always has. */
+/**
+ * Roots for reading source live off disk, exactly as Archon always has. A source an operator
+ * named explicitly is read through `explicitSourceRoots` instead.
+ *
+ * `config` has no default: the roots are the only carrier of the command folder and the
+ * bundled switches, so an omitted config would silently drop the project's settings. A
+ * caller that only wants the paths passes `DEFAULT_WORKFLOW_SOURCE_CONFIG` and says so.
+ */
 export function liveSourceRoots(
   project: string | null,
-  config: WorkflowSourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG,
+  config: WorkflowSourceConfig,
   installed: InstalledPacksRoot = {
     kind: 'receipts',
     pluginsDir: archonPaths.getPluginsPath(),

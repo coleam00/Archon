@@ -19,7 +19,7 @@ import type { RawSubprocessRejection } from '../../../subprocess';
 import { formatSubprocessFailure } from '../../../executor-shared';
 import type { RunLayersContext } from '../../run-context';
 import { prepareToolScript } from '../exec/script';
-import { runExecInvocation } from '../exec/exec-run';
+import { runExecInvocation } from '../exec/exec-attempt';
 import { ExecOutputContractError } from '../exec/exec-output';
 
 type ToolOutcome = { status: 'completed'; output: JsonValue } | { status: 'failed'; error: string };
@@ -52,7 +52,7 @@ export async function createScriptTools(
           return { status: 'failed', error: `Invalid input: ${validation.errors.join('; ')}` };
         try {
           const invocation = { ...prepared.invocation, input: JSON.stringify(input) };
-          const result = await runExecInvocation(ctx, script, invocation, prepared.env);
+          const result = await runExecInvocation(prepared.site, script, invocation, prepared.env);
           // A declared output is always certified; `null` is a valid certified value.
           const { structuredOutput, output } = result;
           return {

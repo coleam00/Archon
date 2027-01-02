@@ -8,6 +8,7 @@ import { isReleaseBinary, resolveInstallKind, type InstallKind } from './install
 import { BUNDLED_GIT_COMMIT, BUNDLED_IS_BINARY, BUNDLED_VERSION } from './bundled-build';
 import { isPluginId } from './plugin-id';
 import { readSourceCommit } from './source-commit';
+import { STORED_LOOP_KIND } from './stored-loop-kind';
 import { getTelemetryId } from './telemetry-consent';
 import type { WORKFLOW_SOURCES } from './workflow-source';
 
@@ -18,13 +19,12 @@ import type { WORKFLOW_SOURCES } from './workflow-source';
 export const TELEMETRY_SCHEMA_VERSION = 15;
 
 /**
- * Privacy invariants attached to EVERY telemetry event by the transport, not
- * registered as super-properties, so a super-property regression can never
- * silently leak the source IP or create a person profile.
+ * Privacy invariants the transport attaches to EVERY telemetry event: no source IP, no
+ * person profile.
  */
 export const PRIVACY_INVARIANTS = {
   $process_person_profile: false,
-  // Strip source IP at ingest. `disableGeoip: true` only prevents geo
+  // Strip source IP at ingest. `$geoip_disable` only prevents geo
   // enrichment; `$ip: ''` drops the IP from the event entirely.
   $ip: '',
 } as const;
@@ -52,8 +52,7 @@ function resolveGitCommit(): string | undefined {
 }
 
 /**
- * Stable machine/runtime context registered once as PostHog super-properties
- * (attached to every event from this client). Categorical only — no
+ * Stable machine/runtime context the transport attaches to every event. Categorical only — no
  * identifiers, no paths.
  */
 export function collectMachineProperties(): Record<string, string | boolean> {
@@ -72,7 +71,7 @@ export function collectMachineProperties(): Record<string, string | boolean> {
     is_ci: process.env.CI?.toLowerCase() === 'true',
     // `process.stderr.isTTY` is `undefined` at runtime when stderr is not a TTY
     // (servers, pipes, CI), so without coercion the field is silently omitted on
-    // the primary server path. bun-types incorrectly narrows it to `boolean`, so
+    // the primary server path. Bun's types incorrectly narrow it to `boolean`, so
     // the coercion looks redundant — it is not.
     is_tty: Boolean(process.stderr.isTTY),
   };
@@ -135,7 +134,6 @@ export interface WorkflowInvokedProperties {
   model?: string;
   nodeCount?: number;
   usesLoop?: boolean;
-  usesLoopGroup?: boolean;
   usesApproval?: boolean;
   usesScript?: boolean;
   usesBash?: boolean;
@@ -158,15 +156,15 @@ export type PromptCharsBucket = 'none' | 'lt_1k' | '1k_5k' | '5k_20k' | 'gte_20k
 
 /**
  * Categorical shape of a workflow: counts and buckets only, never ids, names or text.
- * Two scopes on purpose: the counts measure everything the workflow contains, loop_group
+ * Two scopes on purpose: the counts measure everything the workflow contains, loop
  * bodies included; depth and fan-out measure the run-level graph the engine schedules.
  */
 export interface WorkflowShapeProperties {
-  /** Nodes of each type, loop_group bodies included; a type with no nodes is absent. */
+  /** Nodes of each type, loop bodies included; a type with no nodes is absent. */
   nodeCounts: Partial<Record<WorkflowNodeType, number>>;
-  /** Number of dependency layers in the top-level graph (loop_group bodies excluded). */
+  /** Number of dependency layers in the top-level graph (loop bodies excluded). */
   graphDepth: number;
-  /** Most direct dependents of any one top-level node (loop_group bodies excluded). */
+  /** Most direct dependents of any one top-level node (loop bodies excluded). */
   maxFanOut: number;
   /** Distinct command names referenced by agent and loop nodes. */
   commandRefs: number;
@@ -309,7 +307,7 @@ export const WORKFLOW_NODE_TYPES = [
   'bash',
   'script',
   'loop',
-  'loop_group',
+  STORED_LOOP_KIND,
   'approval',
   'wait',
   'workflow',
@@ -384,7 +382,7 @@ export interface PluginInstalledProperties {
   /**
    * `owner/repo[/path]` on GitHub. The one identifier telemetry sends, and only because it
    * is already public: the caller reports only a plugin whose manifest was read without
-   * credentials (see `packages/cli/src/commands/plugin-telemetry.ts`).
+   * credentials (see `packages/core/src/plugins/telemetry.ts`).
    */
   pluginId: string;
   /** The manifest's `kind`. */
@@ -416,8 +414,7 @@ export function workflowInvokedEventProperties(props: WorkflowInvokedProperties)
     ...(props.provider ? { provider: props.provider } : {}),
     ...(model ? { model } : {}),
     ...(props.nodeCount !== undefined ? { node_count: props.nodeCount } : {}),
-    uses_loop: Boolean(props.usesLoop),
-    uses_loop_group: Boolean(props.usesLoopGroup),
+    uses_loop_group: Boolean(props.usesLoop),
     uses_approval: Boolean(props.usesApproval),
     uses_script: Boolean(props.usesScript),
     uses_bash: Boolean(props.usesBash),

@@ -6,14 +6,19 @@ import {
   selectTestSetFiles,
   TEST_SET_DIRECTIVES,
   testSetFlag,
+  testSetRefusal,
   type TestSet,
 } from './package-test-groups';
 import { junitDestination, parseTestArguments } from './package-test-requests';
 import {
   describeGroupOutcome,
   runReportedGroup,
+  runTestGroup,
   writeCombinedReport,
+  type TestReport,
 } from './package-test-reports';
+import { packageOwner, withTestResults, type TestResults } from './test-results';
+import { REPO_ROOT, type WorkspaceManifest, workspacePackages } from './type-check';
 
 /**
  * Runs the repository's tests, from the repository root.
@@ -24,13 +29,15 @@ import {
  * `bun run test <path>` ran the whole chain and then tacked the path onto its last step,
  * green even when the path was wrong.
  *
+ * Every form runs everything it selected, whatever failed before it. The exit code is the first
+ * failure's, and the output ends with one list of every failing test (`test-results.ts`).
+ *
  * With arguments, an argument that names a path inside a workspace package or inside a
  * root-owned test directory decides where `bun test` runs; every other argument (flags,
  * substring filters, flag values) is forwarded unchanged. Arguments that name several
- * owners run one owner at a time and stop at the first failure, because each owner needs
- * its own working directory and its own process. When nothing names an owner the run
- * fails: the root cannot guess a working directory, and answering with a full green suite
- * is what made a mistyped path look like a pass.
+ * owners run one owner at a time, because each owner needs its own working directory and its
+ * own process. When nothing names an owner the run fails: the root cannot guess a working
+ * directory, and answering with a full green suite is what made a mistyped path look like a pass.
  *
  * `--plan <shard>` walks only the plan steps of that shard. CI runs each shard on its own
  * runner so they finish side by side. A workspace shard too slow for one runner runs in
@@ -43,6 +50,10 @@ import {
  *
  * `--scheduled` runs only the files that carry `SCHEDULED_TEST_DIRECTIVE`, the same way. The
  * plan leaves those files out, and CI runs them in its daily scheduled run on `dev`.
+ *
+ * `--postgres` runs only the files that carry `POSTGRES_TEST_DIRECTIVE`, the same way, against
+ * the scratch server `POSTGRES_TEST_URL_ENV` names, and refuses to run without one. CI's
+ * `postgres-parity` job runs it. The plan runs those files too, without a server.
  */
 
 /**
@@ -75,31 +86,52 @@ const TEST_SHARDS: readonly TestShard[] = [
   ...new Set(ROOT_TEST_PLAN.map((step): TestShard => step.shard)),
 ];
 
-/**
- * The command one plan step runs. Each workspace runs its own `test` script, which owns that
- * package's group splitting and concurrency, and its scheduled-only files. A root step whose
- * directories hold scheduled-only files names every other file by its `./` path instead.
- */
-export function planStepCommand(step: RootTestStep, root = REPO_ROOT): string[] {
-  if (step.kind === 'workspace') return ['bun', '--filter', step.package, 'test'];
-  if (step.kind === 'root') {
-    const files = rootStepFiles(step, root);
-    const scheduled = new Set(selectTestSetFiles(root, files, 'scheduled'));
-    if (scheduled.size === 0) return bunTestCommand(step.selectors);
-    const kept = files.filter(file => !scheduled.has(file));
-    // `bun test` with no path would run every test under the repository root.
-    if (kept.length === 0)
-      throw new Error(`Every test under ${step.selectors.join(' ')} is scheduled-only`);
-    return bunTestCommand(kept.map(file => `./${file}`));
-  }
-  // A negated filter alone already leaves out the root package, so no `'*'` goes beside it.
-  const solo = ROOT_TEST_PLAN.flatMap((other: RootTestStep): string[] =>
-    other.kind === 'workspace' ? ['--filter', `!${other.package}`] : []
+type PackageTestStep = Exclude<RootTestStep, { kind: 'root' }>;
+type RootOwnedStep = Extract<RootTestStep, { kind: 'root' }>;
+
+/** The packages one plan step runs: the one it names, or every tested one no step names. */
+export function planStepPackages(step: PackageTestStep, root = REPO_ROOT): WorkspaceManifest[] {
+  const alone = ROOT_TEST_PLAN.flatMap((other: RootTestStep): string[] =>
+    other.kind === 'workspace' ? [other.package] : []
   );
-  return ['bun', ...(solo.length > 0 ? solo : ['--filter', '*']), '--parallel', 'test'];
+  const packages = workspacePackages(root).filter(({ name, scripts }) =>
+    step.kind === 'workspace'
+      ? name === step.package
+      : scripts?.test !== undefined && !alone.includes(name)
+  );
+  // With no `--filter`, the step's command would be a bare `bun test` over the whole repository.
+  if (packages.length === 0) throw new Error(`The ${step.shard} test step matches no package`);
+  return packages;
 }
 
-const REPO_ROOT = join(import.meta.dir, '..');
+/**
+ * The command that runs a step's packages. Each workspace runs its own `test` script, which owns
+ * that package's group splitting and concurrency, and its scheduled-only files. Without
+ * `--no-exit-on-error`, Bun interrupts every other package when one fails.
+ */
+export function planStepCommand(step: PackageTestStep, root = REPO_ROOT): string[] {
+  const filters = planStepPackages(step, root).flatMap(({ name }) => ['--filter', name]);
+  const together = step.kind === 'workspaces' ? ['--parallel', '--no-exit-on-error'] : [];
+  return ['bun', ...filters, ...together, 'test'];
+}
+
+/**
+ * What a root step passes to `bun test`. A step whose directories hold scheduled-only files
+ * names every other file by its `./` path instead, and prints how many it leaves out.
+ */
+export function rootStepSelectors(step: RootOwnedStep, root = REPO_ROOT): string[] {
+  const files = rootStepFiles(step, root);
+  const scheduled = new Set(selectTestSetFiles(root, files, 'scheduled'));
+  if (scheduled.size === 0) return [...step.selectors];
+  console.log(
+    `${step.selectors.join(' ')}: skipped ${String(scheduled.size)} scheduled-only test file${scheduled.size === 1 ? '' : 's'} (\`bun run test --scheduled\` runs the scheduled set)`
+  );
+  const kept = files.filter(file => !scheduled.has(file));
+  // `bun test` with no path would run every test under the repository root.
+  if (kept.length === 0)
+    throw new Error(`Every test under ${step.selectors.join(' ')} is scheduled-only`);
+  return kept.map(file => `./${file}`);
+}
 
 /** Directories the root tests directly. Every other test belongs to a workspace package. */
 const ROOT_OWNED_DIRECTORIES = ROOT_TEST_PLAN.flatMap((step: RootTestStep): string[] =>
@@ -115,6 +147,8 @@ export interface TestOwner {
   label: string;
   cwd: string;
 }
+
+const ROOT_OWNER: TestOwner = { label: 'the repository root', cwd: REPO_ROOT };
 
 /** One `bun test` invocation: the directory it runs in and the arguments it receives. */
 export interface RequestedRun {
@@ -152,7 +186,7 @@ function routeArgument(argument: string): RoutedArgument | undefined {
     const packageDirectory = join(REPO_ROOT, 'packages', packageName);
     return existsSync(join(packageDirectory, 'package.json'))
       ? {
-          owner: { label: `packages/${packageName}`, cwd: packageDirectory },
+          owner: { label: packageOwner(packageDirectory), cwd: packageDirectory },
           selector: packageMatch[2],
         }
       : undefined;
@@ -161,34 +195,90 @@ function routeArgument(argument: string): RoutedArgument | undefined {
   return ROOT_OWNED_DIRECTORIES.some(
     (directory): boolean => repoPath === directory || repoPath.startsWith(`${directory}/`)
   )
-    ? { owner: { label: 'the repository root', cwd: REPO_ROOT }, selector: `./${repoPath}` }
+    ? { owner: ROOT_OWNER, selector: `./${repoPath}` }
     : undefined;
 }
 
-async function run(command: string[], cwd: string): Promise<number> {
+/** `results` only for a child that is a runner itself; a `bun test` process gets none. */
+async function run(command: string[], cwd: string, results?: TestResults): Promise<number> {
   const child = Bun.spawn(command, {
     cwd,
-    env: bunTestEnv(process.env),
+    env: bunTestEnv(process.env, results),
     stdio: ['inherit', 'inherit', 'inherit'],
   });
   return await child.exited;
 }
 
-async function runPlan(shard?: TestShard): Promise<number> {
+/** Runs tests the root owns, and prints and records which of them failed. */
+async function runRootTests(
+  owner: TestOwner,
+  args: string[],
+  results: TestResults
+): ReturnType<typeof runTestGroup> {
+  results.start(owner.label);
+  const ended = await runTestGroup(args, groupArgs => run(bunTestCommand(groupArgs), owner.cwd));
+  const group = parseTestArguments(args).positionals[0]?.value ?? 'Test process';
+  const failures = describeGroupOutcome(ended.outcome, owner.label, group);
+  for (const line of failures) console.log(line);
+  results.addFailures(owner.label, failures);
+  results.finish(owner.label);
+  return ended;
+}
+
+/** Runs one package through its own runner, which prints and records which tests failed. */
+async function runPackageTests(
+  owner: TestOwner,
+  args: string[],
+  results: TestResults,
+  withReport: boolean
+): Promise<{ code: number; report?: TestReport }> {
+  results.start(owner.label);
+  const runPackage = (packageArgs: string[]) =>
+    run(['bun', 'run', 'test', ...packageArgs], owner.cwd, results);
+  return withReport ? await runReportedGroup(args, runPackage) : { code: await runPackage(args) };
+}
+
+/** Runs every owner, one at a time, and returns the first failure's code. */
+async function runOwners(
+  runs: readonly RequestedRun[],
+  results: TestResults,
+  destination?: string
+): Promise<number> {
+  const reports: TestReport[] = [];
+  let firstFailure = 0;
+  for (const { owner, args } of runs) {
+    const { code, report } =
+      owner.cwd === REPO_ROOT
+        ? await runRootTests(owner, args, results)
+        : await runPackageTests(owner, args, results, destination !== undefined);
+    if (destination !== undefined && report !== undefined) reports.push(report);
+    firstFailure ||= code;
+  }
+  if (destination !== undefined) writeCombinedReport(resolve(REPO_ROOT, destination), reports);
+  return firstFailure;
+}
+
+export async function runPlanStep(
+  step: RootTestStep,
+  results: TestResults,
+  root = REPO_ROOT
+): Promise<number> {
+  if (step.kind === 'root') {
+    const owner = { ...ROOT_OWNER, cwd: root };
+    return (await runRootTests(owner, rootStepSelectors(step, root), results)).code;
+  }
+  for (const { path } of planStepPackages(step, root)) results.start(packageOwner(path));
+  return await run(planStepCommand(step, root), root, results);
+}
+
+async function runPlan(results: TestResults, shard?: TestShard): Promise<number> {
+  let firstFailure = 0;
   for (const step of ROOT_TEST_PLAN) {
     if (shard !== undefined && step.shard !== shard) continue;
-    if (step.kind === 'root') {
-      const skipped = selectTestSetFiles(REPO_ROOT, rootStepFiles(step), 'scheduled').length;
-      if (skipped > 0) {
-        console.log(
-          `${step.selectors.join(' ')}: skipped ${String(skipped)} scheduled-only test file${skipped === 1 ? '' : 's'} (\`bun run test --scheduled\` runs the scheduled set)`
-        );
-      }
-    }
-    const code = await run(planStepCommand(step), REPO_ROOT);
-    if (code !== 0) return code;
+    const code = await runPlanStep(step, results);
+    firstFailure ||= code;
   }
-  return 0;
+  return firstFailure;
 }
 
 /**
@@ -232,24 +322,7 @@ export function planRequestedRuns(requested: string[]): RequestedRun[] {
   );
 }
 
-/**
- * Runs one owner with a JUnit report and, for a root owner, prints how it ended. A package
- * owner's own runner (package-tests.ts) has printed those lines for each of its groups;
- * printing them here too would repeat every failure.
- */
-async function runReportedOwner(
-  owner: TestOwner,
-  args: string[],
-  runOwner: (ownerArgs: string[]) => Promise<number>
-): ReturnType<typeof runReportedGroup> {
-  const result = await runReportedGroup(args, runOwner);
-  if (owner.cwd !== REPO_ROOT) return result;
-  const group = parseTestArguments(args).positionals[0]?.value ?? 'Test process';
-  for (const line of describeGroupOutcome(result.outcome, owner.label, group)) console.log(line);
-  return result;
-}
-
-async function runRequested(requested: string[]): Promise<number> {
+async function runRequested(requested: string[], results: TestResults): Promise<number> {
   const runs = planRequestedRuns(requested);
 
   if (runs.length === 0) {
@@ -277,26 +350,7 @@ async function runRequested(requested: string[]): Promise<number> {
     );
     return 1;
   }
-  const destination = junitDestination(optionTokens);
-  const reports = [];
-  let code = 0;
-  for (const { owner, args } of runs) {
-    const runOwner = (ownerArgs: string[]) =>
-      run(
-        owner.cwd === REPO_ROOT ? bunTestCommand(ownerArgs) : ['bun', 'run', 'test', ...ownerArgs],
-        owner.cwd
-      );
-    if (destination === undefined) {
-      code = await runOwner(args);
-    } else {
-      const result = await runReportedOwner(owner, args, runOwner);
-      reports.push(result.report);
-      code = result.code;
-    }
-    if (code !== 0) break;
-  }
-  if (destination !== undefined) writeCombinedReport(resolve(REPO_ROOT, destination), reports);
-  return code;
+  return await runOwners(runs, results, junitDestination(optionTokens));
 }
 
 /** The test files a root step's selectors collect, as sorted repository-relative paths. */
@@ -316,10 +370,10 @@ export function rootStepFiles(step: { selectors: readonly string[] }, root = REP
 }
 
 /**
- * Every test file that carries the set's directive, as a repository-relative path: the
- * workspace packages' discovered tests and the root-owned directories' tests.
+ * Every test file, as a sorted repository-relative path: the workspace packages' discovered
+ * tests and the root-owned directories' tests.
  */
-export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
+export function repositoryTestFiles(root = REPO_ROOT): string[] {
   const packageFiles = [...new Bun.Glob('packages/*/package.json').scanSync({ cwd: root })]
     .map(manifest => normalizePath(dirname(manifest)))
     .flatMap(packageDirectory =>
@@ -330,10 +384,15 @@ export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
   const rootFiles = ROOT_TEST_PLAN.flatMap((step: RootTestStep): string[] =>
     step.kind === 'root' ? rootStepFiles(step, root) : []
   );
-  return selectTestSetFiles(root, [...packageFiles, ...rootFiles], set).sort();
+  return [...packageFiles, ...rootFiles].sort();
 }
 
-/** The shared package test script: the one that reads `--windows` and `--scheduled`. */
+/** Every test file that carries the set's directive, as a repository-relative path. */
+export function testSetFiles(set: TestSet, root = REPO_ROOT): string[] {
+  return selectTestSetFiles(root, repositoryTestFiles(root), set);
+}
+
+/** The shared package test script: the one that reads `--<set>` for every `TestSet`. */
 export const PACKAGE_TEST_RUNNER = 'bun run ../../scripts/package-tests.ts';
 
 function assertSharedPackageRunner(packageDirectory: string, label: string, set: TestSet): void {
@@ -372,7 +431,7 @@ export function testSetRuns(
   for (const file of files) {
     const packageMatch = /^packages\/([^/]+)\//.exec(file);
     if (packageMatch !== null) {
-      const label = `packages/${packageMatch[1]}`;
+      const label = packageOwner(packageMatch[1]);
       if (runs.has(label)) continue;
       assertSharedPackageRunner(join(root, label), label, set);
       runs.set(label, { owner: { label, cwd: join(root, label) }, args: [`--${set}`] });
@@ -387,7 +446,12 @@ export function testSetRuns(
   return [...runs.values()];
 }
 
-async function runTestSet(set: TestSet): Promise<number> {
+async function runTestSet(set: TestSet, results: TestResults): Promise<number> {
+  const refusal = testSetRefusal(set);
+  if (refusal !== undefined) {
+    console.error(refusal);
+    return 1;
+  }
   const files = testSetFiles(set);
   if (files.length === 0) {
     // A green run that tested nothing would read as "the set passed".
@@ -397,7 +461,6 @@ async function runTestSet(set: TestSet): Promise<number> {
     return 1;
   }
   console.log(`The ${set} set: ${String(files.length)} files\n${files.join('\n')}`);
-  let firstFailure = 0;
   let runs: RequestedRun[];
   try {
     runs = testSetRuns(files, set);
@@ -405,18 +468,12 @@ async function runTestSet(set: TestSet): Promise<number> {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
-  for (const { owner, args } of runs) {
-    const command =
-      owner.cwd === REPO_ROOT ? bunTestCommand(args) : ['bun', 'run', 'test', ...args];
-    const code = await run(command, owner.cwd);
-    if (firstFailure === 0) firstFailure = code;
-  }
-  return firstFailure;
+  return await runOwners(runs, results);
 }
 
-async function main(requested: string[]): Promise<number> {
+async function main(requested: string[], results: TestResults): Promise<number> {
   const set = testSetFlag(requested);
-  if (set !== undefined) return await runTestSet(set);
+  if (set !== undefined) return await runTestSet(set, results);
   let shard: TestShard | undefined;
   try {
     shard = planShard(requested);
@@ -424,17 +481,16 @@ async function main(requested: string[]): Promise<number> {
     console.error(error instanceof Error ? error.message : String(error));
     return 1;
   }
-  if (shard !== undefined) return await runPlan(shard);
-  return requested.length > 0 ? await runRequested(requested) : await runPlan();
+  if (shard !== undefined) return await runPlan(results, shard);
+  return requested.length > 0 ? await runRequested(requested, results) : await runPlan(results);
 }
 
 if (import.meta.main) {
-  let code: number;
   try {
-    code = await main(Bun.argv.slice(2));
+    // Not `process.exit`: on a pipe it can cut off the list of failing tests written just before.
+    process.exitCode = await withTestResults(results => main(Bun.argv.slice(2), results));
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    code = 1;
+    process.exitCode = 1;
   }
-  process.exit(code);
 }

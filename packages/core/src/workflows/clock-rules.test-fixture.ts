@@ -1,4 +1,4 @@
-/** A clock rule's trigger file as an operator places it, for the tests that read or start one. */
+/** A clock or attention rule's trigger file as an operator places it, for the tests that read or start one. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ClockTrigger } from '@archon/workflows/schemas/clock-trigger';
@@ -19,6 +19,8 @@ export interface ClockFileOptions {
   hostId?: string;
   cwd?: string;
   clock?: unknown;
+  /** Makes it an attention rule, in place of `clock`. */
+  attention?: unknown;
 }
 
 /** The text of a clock rule's trigger file. */
@@ -28,7 +30,8 @@ export function clockFileText({
   sourceInstanceId = name,
   hostId = 'clock-host',
   cwd = '/conformance',
-  clock = DAILY_AT_EIGHT,
+  attention,
+  clock = attention === undefined ? DAILY_AT_EIGHT : undefined,
 }: ClockFileOptions): string {
   return JSON.stringify({
     version: 1,
@@ -43,6 +46,7 @@ export function clockFileText({
       launch: { cwd, workflowName: 'weekly', inputs: {}, isolation: { kind: 'in-place' } },
     },
     clock,
+    attention,
   });
 }
 

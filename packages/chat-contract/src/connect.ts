@@ -25,10 +25,14 @@ import {
   chatStartFailureSchema,
   chatInboundSchema,
   chatInboundResponseSchema,
+  chatReadFileSchema,
+  chatReadFileResponseSchema,
   chatSendSchema,
   chatResultFooterSchema,
   type ChatInbound,
   type ChatInboundResponse,
+  type ChatReadFile,
+  type ChatReadFileResponse,
   type ChatSend,
   type ChatResultFooter,
 } from './wire';
@@ -38,6 +42,7 @@ export interface ConnectedChat {
   readonly closed: Promise<void>;
   start(): Promise<void>;
   send(params: ChatSend): Promise<void>;
+  readFile(params: ChatReadFile): Promise<ChatReadFileResponse>;
   resultFooter(params: ChatResultFooter): Promise<void>;
   runEvent(event: ChatRunEvent): Promise<void>;
   attentionNotice(params: ChatAttentionNoticeRequest): Promise<ChatAttentionNoticeResponse>;
@@ -128,6 +133,13 @@ export async function connectChat(
     },
     async send(params): Promise<void> {
       rpc.parse(chatEmptySchema, await rpc.request('chat/send', chatSendSchema.parse(params)));
+    },
+    async readFile(params): Promise<ChatReadFileResponse> {
+      if (!descriptor.capabilities.files) throw rpc.error('files is not declared');
+      return rpc.parse(
+        chatReadFileResponseSchema,
+        await rpc.request('chat/read_file', chatReadFileSchema.parse(params))
+      );
     },
     async resultFooter(params): Promise<void> {
       if (!descriptor.capabilities.resultFooter) throw rpc.error('resultFooter is not declared');

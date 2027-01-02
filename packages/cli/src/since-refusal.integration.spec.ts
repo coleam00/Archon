@@ -46,9 +46,10 @@ for (const command of commands) {
             'since must be a duration such as 40m, 24h, 7d or 2w, or an ISO date or a time ' +
             'with an offset, such as 2026-10-01 or 2026-10-01T12:00:00Z; got ' +
             JSON.stringify(since);
-          if (json && command[0] === 'workflow') {
+          if (json) {
             expect(result.stderr).toBe('');
-            expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, error: message });
+            const error = command[0] === 'metrics' ? `Error: ${message}` : message;
+            expect(JSON.parse(result.stdout)).toMatchObject({ ok: false, error });
           } else {
             expect(result.stdout).toBe('');
             expect(result.stderr).toBe(`Error: ${message}\n`);

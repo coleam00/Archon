@@ -42,7 +42,7 @@ Codex takes `mcp`, `plugins` and `tools` from the first row. Pi takes `skills`, 
 
 An MCP file or a skill can be marked `optional: true`. The node then runs without it when the file or skill is missing or the provider cannot load it, and the run records why. `optional` does not cover a server that is configured but fails to connect.
 
-These fields belong on `prompt:` and `command:` nodes. A `loop:` node reads only `allowed_tools` and `denied_tools` of them; see [Loops](/guides/loop-nodes/).
+These fields belong on `prompt:` and `command:` nodes, also inside a [loop](/guides/loop-nodes/), not on the loop itself.
 
 ## Limit the tools
 
@@ -236,7 +236,7 @@ nodes:
 |---|---|
 | `effort` | How hard the model thinks: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`. A level the provider lacks becomes the nearest weaker one. Also a workflow field |
 | `systemPrompt` | Your system instructions. On Claude they replace the Claude Code prompt |
-| `settingSources` | Which Claude settings load: `[project, user]` by default. `[]` loads no `CLAUDE.md`, settings, hooks or installed skills, for a small and fast node |
+| `settingSources` | Which [Claude settings](/getting-started/agents/#settings) load: `[project, user, local]` by default. `[]` loads no `CLAUDE.md`, settings, hooks or installed skills, for a small and fast node |
 | `maxBudgetUsd` | Fails the node when it has cost this much. Claude only |
 | `sandbox` | Claude's own [sandbox settings](https://code.claude.com/docs/en/sandboxing), passed on as written. Archon does not catch a misspelled key in them. Also a workflow field |
 | `fallbackModel`, `betas` | Passed to Claude. Also workflow fields |

@@ -3,6 +3,8 @@ import {
   errno,
   execSpy,
   getCanonicalRepoPathSpy,
+  localBranchExistsSpy,
+  lstatOf,
   mockAccess,
   mockLstat,
   mockReadFile,
@@ -40,7 +42,7 @@ type Leftover = 'directory' | 'dangling link';
 /** Git removal leaves `entry` at the checkout path: `lstat` sees it, `access` follows a link to nothing. */
 const leaveAfterRemoval = (entry: Leftover): void => {
   if (entry === 'directory') mockAccess.mockResolvedValue(undefined);
-  mockLstat.mockResolvedValue({ isDirectory: () => entry === 'directory' });
+  mockLstat.mockResolvedValue(lstatOf(entry === 'directory' ? entry : 'link'));
 };
 
 /** The checkout is already gone from disk and from git. */
@@ -170,7 +172,7 @@ describe('ownership and removal', () => {
   });
 
   test('does not mistake a dangling symlink for an absent checkout', async () => {
-    mockLstat.mockResolvedValue({ isDirectory: () => false });
+    mockLstat.mockResolvedValue(lstatOf('link'));
     await expect(provider.destroy('/workspace/wt')).rejects.toThrow('creation proof');
     expect(execSpy).not.toHaveBeenCalled();
     expect(mockRm).not.toHaveBeenCalled();
@@ -389,9 +391,9 @@ describe('branch cleanup', () => {
       '-D',
       Object.assign(new Error('branch not found; remote ref does not exist'), {
         stderr: "couldn't find remote ref; did not match any branch",
-      }),
-      args => (args.includes('rev-parse') ? 'abc123\n' : '')
+      })
     );
+    localBranchExistsSpy.mockResolvedValue(true);
 
     const result = await destroyBranch();
 

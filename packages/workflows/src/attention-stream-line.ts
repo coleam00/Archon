@@ -8,6 +8,8 @@ import { projectRefSchema } from './project-ref';
 import { attentionDegradedBaseSchema } from './schemas/attention-degraded';
 import { nodeFailureKindSchema } from './schemas/node-execution';
 import { recordSurfaceSchema } from './schemas/record-surface';
+import { wayOutFields } from './schemas/run-move';
+import { runStopRequestSchema } from './schemas/run-stop-request';
 import {
   attentionAnswererProofSchema,
   attentionAnsweringRunSchema,
@@ -141,11 +143,28 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
     observedStatus: workflowRunStatusSchema,
     /** The key of the item the run holds (`holdsItem`), so starts on it wait; null for none. */
     item: z.string().nullable().optional(),
+    /** Absent when nobody asked the run to stop; when set, only abandon ends it as asked. */
+    stopRequested: runStopRequestSchema.optional(),
+    ...wayOutFields,
   }),
   z.object({ type: z.literal('ready'), cursor: cursorSchema }),
   /** Sent only after a read that reached the head, so a stream that cannot read stops sending them. */
   z.object({ type: z.literal('bookmark'), cursor: cursorSchema }),
-  attentionDegradedBaseSchema.extend({ cursor: cursorSchema }),
+  z.discriminatedUnion('reason', [
+    attentionDegradedBaseSchema.extend({ cursor: cursorSchema }),
+    /**
+     * The watch completed no read for a while, whether reads fail or hang. Sent once; `reading`
+     * follows when it has caught up. Nothing is lost in between.
+     */
+    z.object({
+      type: z.literal('degraded'),
+      reason: z.literal('not_reading'),
+      /** Absent when the watch has not yet read where the feed starts. */
+      cursor: cursorSchema.optional(),
+    }),
+  ]),
+  /** After `not_reading`: the watch reads again, and everything up to `cursor` was sent. */
+  z.object({ type: z.literal('reading'), cursor: cursorSchema }),
   /** The store cannot read the stream's cursor; the last line of the stream. */
   z.object({ type: z.literal('error'), error: z.literal('cursor_invalid') }),
 ]);

@@ -1,19 +1,22 @@
 import { describe, test, expect } from 'bun:test';
-import { projectPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
-import { detailFixture } from './run.test-fixtures';
-import { runStatusLabel } from '../lib/run-status';
-
-type Raw = Parameters<typeof toRun>[0];
-
-function raw(
-  over: Partial<Raw> & { id: string; workflow_name: string; status: Raw['status'] }
-): Raw {
-  return {
-    codebase_id: null,
-    started_at: '2026-06-05T10:00:00Z',
-    ...over,
-  };
-}
+import {
+  projectPath,
+  runDetailPath,
+  runMessageConversationId,
+  runPhaseStart,
+  toDetailRun,
+  toListedRun,
+  type Run,
+} from './run';
+import {
+  costReport,
+  detailFixture,
+  detailRun,
+  listedRun,
+  type ListedRun,
+  withTokens,
+} from './run.test-fixtures';
+import { operatorPauseHint, runStatusLabel } from '../lib/run-status';
 
 describe('runDetailPath', () => {
   test('uses the projectless route for unassigned runs, encoding the run id', () => {
@@ -31,10 +34,10 @@ test('projectPath builds the project root and its views, encoding the project id
   expect(projectPath('a/b', 'board')).toBe('/console/p/a%2Fb/board');
 });
 
-describe('toRun — provenance', () => {
+describe('a run read from the server — provenance', () => {
   test('preserves the assigned project for project-scoped routing', () => {
-    const run = toRun(
-      raw({
+    const run = toListedRun(
+      listedRun({
         id: 'run-1',
         workflow_name: 'implement',
         status: 'running',
@@ -47,8 +50,8 @@ describe('toRun — provenance', () => {
   });
 
   test('keeps every parallel active node', () => {
-    const parallel = toRun(
-      raw({
+    const parallel = toListedRun(
+      listedRun({
         id: 'r-parallel',
         workflow_name: 'implement',
         status: 'running',
@@ -59,78 +62,52 @@ describe('toRun — provenance', () => {
     expect(parallel.activeNodes).toEqual(['parallel-a', 'parallel-b']);
   });
 
-  test('detail responses without active_nodes normalize to empty active state', () => {
-    const detail = toRun(raw({ id: 'r-detail', workflow_name: 'plan', status: 'running' }));
+  test('the run page, which sends no active nodes, has an empty active state', () => {
+    const detail = toDetailRun(detailRun({ status: 'running' }));
 
     expect(detail.activeNodes).toEqual([]);
   });
 
-  test('shows the outcome a run completed with, in either form', () => {
-    const named = toRun(
-      raw({ id: 'r0', workflow_name: 'build', status: 'completed', completed_outcome: 'built' })
-    );
-    const boolean = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'review',
-        status: 'completed',
-        outcome: 'failed',
-        completed_outcome: 'failed',
-      })
-    );
+  test('shows the outcome the server says to show, whatever the stored ones are', () => {
+    const stored = { outcome: 'succeeded', completed_outcome: 'failed' } as const;
+    const run = toListedRun(listedRun({ ...stored, displayed_outcome: 'built' }));
+    const none = toListedRun(listedRun({ ...stored, displayed_outcome: null }));
 
-    expect(named.outcome).toBe('built');
-    expect(boolean.outcome).toBe('failed');
+    expect(run.outcome).toBe('built');
+    expect(none.outcome).toBeNull();
   });
 
-  test("shows an older binary's outcome only on a completed run", () => {
-    const completed = toRun(
-      raw({ id: 'r0', workflow_name: 'review', status: 'completed', outcome: 'succeeded' })
-    );
-    const paused = toRun(
-      raw({ id: 'r1', workflow_name: 'review', status: 'paused', outcome: 'succeeded' })
-    );
-
-    expect(completed.outcome).toBe('succeeded');
-    expect(paused.outcome).toBeNull();
-  });
-
-  test('normalizes an absent authored outcome to null', () => {
-    const r = toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'completed' }));
-    expect(r.outcome).toBeNull();
-  });
-
-  test('userMessage passes through, and is empty when absent', () => {
-    const r = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'running', user_message: 'summarise PRs' })
-    );
+  test('userMessage passes through', () => {
+    const r = toListedRun(listedRun({ user_message: 'summarise PRs' }));
     expect(r.userMessage).toBe('summarise PRs');
-    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).userMessage).toBe('');
   });
 
   test('origin is the recorded platform_type, or null when none was recorded', () => {
-    const r = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'matrix' })
+    const r = toListedRun(
+      listedRun({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'matrix' })
     );
     expect(r.origin).toBe('matrix');
-    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).origin).toBeNull();
+    expect(
+      toListedRun(listedRun({ id: 'r2', workflow_name: 'plan', status: 'running' })).origin
+    ).toBeNull();
   });
 
   test("normalizes the transient 'pending' status to running", () => {
-    const r = toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'pending' }));
+    const r = toListedRun(listedRun({ id: 'r1', workflow_name: 'plan', status: 'pending' }));
     expect(r.status).toBe('running');
   });
 });
 
 describe('runPhaseStart', () => {
   test('a resumed run is measured from its resume, a first-phase run from its creation', () => {
-    const first = toRun(raw({ id: 'r', workflow_name: 'w', status: 'failed' }));
+    const first = toListedRun(listedRun({ status: 'failed', started_at: '2026-06-05T10:00:00Z' }));
     expect(runPhaseStart(first)).toBe('2026-06-05T10:00:00Z');
-    const resumed = toRun(
-      raw({
+    const resumed = toListedRun(
+      listedRun({
         id: 'r',
         workflow_name: 'w',
         status: 'failed',
+        started_at: '2026-06-05T10:00:00Z',
         active_phase_started_at: '2026-06-05T10:20:00Z',
       })
     );
@@ -140,8 +117,8 @@ describe('runPhaseStart', () => {
 
 describe('runMessageConversationId', () => {
   test('CLI run: uses conversationPlatformId (unchanged behavior)', () => {
-    const r = toRun(
-      raw({
+    const r = toDetailRun(
+      detailRun({
         id: 'r1',
         workflow_name: 'plan',
         status: 'completed',
@@ -152,8 +129,8 @@ describe('runMessageConversationId', () => {
   });
 
   test('chat-dispatched run: falls back to the worker conversation (#2048)', () => {
-    const r = toRun(
-      raw({
+    const r = toDetailRun(
+      detailRun({
         id: 'r1',
         workflow_name: 'plan',
         status: 'completed',
@@ -165,8 +142,8 @@ describe('runMessageConversationId', () => {
   });
 
   test('prefers conversationPlatformId when both are present', () => {
-    const r = toRun(
-      raw({
+    const r = toDetailRun(
+      detailRun({
         id: 'r1',
         workflow_name: 'plan',
         status: 'completed',
@@ -178,7 +155,7 @@ describe('runMessageConversationId', () => {
   });
 
   test('list-sourced row (neither field) → null, message fetching stays off', () => {
-    const r = toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'running' }));
+    const r = toListedRun(listedRun({ id: 'r1', workflow_name: 'plan', status: 'running' }));
     expect(runMessageConversationId(r)).toBeNull();
   });
 
@@ -187,49 +164,154 @@ describe('runMessageConversationId', () => {
   });
 });
 
-describe('toRun — cost', () => {
-  test('reads a positive total_cost_usd from metadata', () => {
-    const r = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'plan',
-        status: 'completed',
-        metadata: { total_cost_usd: 1.5 },
-      })
-    );
-    expect(r.costUsd).toBe(1.5);
+describe('a run read from the server — cost', () => {
+  /** A run that was resumed, with the total it stored when it last stopped. */
+  const row = (status: ListedRun['status'], totalCost: unknown) => {
+    const metadata: ListedRun['metadata'] = {};
+    Object.assign(metadata, { total_cost_usd: totalCost });
+    return {
+      id: 'r1',
+      workflow_name: 'plan',
+      status,
+      metadata,
+      active_phase_started_at: '2026-06-05T10:05:00Z',
+    };
+  };
+
+  test.each([
+    ['completed', 1.5],
+    ['completed', 0],
+    ['failed', 1.5],
+    ['cancelled', 1.5],
+    ['paused', 1.5],
+  ] as const)('a %s list row has its stored total of %p', (status, usd) => {
+    expect(toListedRun(listedRun(row(status, usd))).cost).toEqual({
+      usd,
+      certainty: 'may_be_partial',
+    });
   });
 
-  test('preserves a reported zero cost', () => {
-    const zero = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'completed', metadata: { total_cost_usd: 0 } })
-    );
-    expect(zero.costUsd).toBe(0);
-  });
+  test.each(['running', 'pending'] as const)(
+    'a %s list row has no cost: its stored total is from an earlier stop',
+    status => {
+      expect(toListedRun(listedRun(row(status, 1))).cost).toBeNull();
+    }
+  );
 
   test.each(['free', null, -1, Number.NaN, Infinity])(
     'cost is null for missing or invalid total_cost_usd %s',
     totalCost => {
-      const metadata: NonNullable<Raw['metadata']> = {};
-      Object.assign(metadata, { total_cost_usd: totalCost });
+      expect(toListedRun(listedRun(row('completed', totalCost))).cost).toBeNull();
+    }
+  );
+
+  test.each([
+    {
+      name: 'a resumed run that still runs',
+      status: 'running',
+      usd: 3,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'run_not_ended' }],
+      cost: { usd: 3, certainty: 'not_final' },
+    },
+    {
+      name: 'an ended run whose steps all recorded a cost',
+      status: 'completed',
+      usd: 3,
+      state: 'complete',
+      gaps: [],
+      cost: { usd: 3, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run with no AI step',
+      status: 'completed',
+      usd: 0,
+      state: 'not_applicable',
+      gaps: [],
+      cost: { usd: 0, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run with a step that recorded no cost',
+      status: 'completed',
+      usd: 3,
+      state: 'partial',
+      gaps: [{ path: 'review', reason: 'not_reported' }],
+      cost: { usd: 3, certainty: 'may_be_partial' },
+    },
+    {
+      name: 'a run whose report knows no cost',
+      status: 'completed',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'total_unavailable' }],
+      cost: 'not_reported',
+    },
+    {
+      name: 'a run cancelled before any step ran',
+      status: 'cancelled',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'history_absent' }, { reason: 'total_unavailable' }],
+      cost: null,
+    },
+    {
+      name: 'a run that still runs and has no cost yet',
+      status: 'running',
+      usd: null,
+      state: 'unknown',
+      gaps: [{ reason: 'run_not_ended' }],
+      cost: null,
+    },
+  ] as const)(
+    'the detail of $name shows its report, not its stored total',
+    ({ status, usd, state, gaps, cost }) => {
       expect(
-        toRun(
-          raw({
-            id: 'r1',
-            workflow_name: 'plan',
-            status: 'completed',
-            metadata,
-          })
-        ).costUsd
-      ).toBeNull();
+        toDetailRun(detailRun({ ...row(status, 1), usage: costReport(usd, state, gaps) })).cost
+      ).toEqual(cost);
     }
   );
 });
 
-describe('toRun — operator pause', () => {
+describe('a run read from the server — tokens', () => {
+  const noCost = costReport(null, 'unknown', [{ path: 'plan', reason: 'unsupported' }]);
+  const counts = { input: 1_200_000, output: 30_000 };
+  const notEnded = [{ reason: 'run_not_ended' }] as const;
+
+  test.each([
+    {
+      name: 'an ended run that knows its tokens and no cost',
+      status: 'completed',
+      usage: withTokens(noCost, counts, 'complete'),
+      cost: 'not_reported',
+      tokens: { ...counts, certainty: 'complete' },
+    },
+    {
+      name: 'an ended run without a token total',
+      status: 'completed',
+      usage: withTokens(noCost, null, 'unknown', [{ path: 'plan', reason: 'incomplete' }]),
+      cost: 'not_reported',
+      tokens: 'not_reported',
+    },
+    {
+      name: 'a run that still runs and has no figures yet',
+      status: 'running',
+      usage: withTokens(costReport(null, 'unknown', notEnded), null, 'unknown', notEnded),
+      cost: null,
+      tokens: null,
+    },
+  ] as const)('$name', ({ status, usage, cost, tokens }) => {
+    expect(toDetailRun(detailRun({ status, usage }))).toMatchObject({ cost, tokens });
+  });
+
+  test('a list row has none, and says nothing of a cost it does not store', () => {
+    expect(toListedRun(listedRun())).toMatchObject({ cost: null, tokens: null });
+  });
+});
+
+describe('a run read from the server — operator pause', () => {
   test('a wait left beside an operator pause does not show', () => {
-    const r = toRun(
-      raw({
+    const r = toListedRun(
+      listedRun({
         id: 'r1',
         workflow_name: 'review',
         status: 'paused',
@@ -243,6 +325,7 @@ describe('toRun — operator pause', () => {
             fromRun: null,
           },
           pausedAt: '2026-10-05T10:01:00Z',
+          who: 'cli',
         },
         metadata: {
           wait: {
@@ -259,9 +342,9 @@ describe('toRun — operator pause', () => {
   });
 });
 
-describe('toRun — durable wait', () => {
-  type RawWait = NonNullable<NonNullable<Raw['metadata']>['wait']>;
-  type NormalizedWait = NonNullable<ReturnType<typeof toRun>['wait']>;
+describe('a run read from the server — durable wait', () => {
+  type RawWait = NonNullable<ListedRun['metadata']['wait']>;
+  type NormalizedWait = NonNullable<Run['wait']>;
 
   const waitingSince = '2026-08-25T09:00:00.000Z';
   const resumeAt = '2026-08-25T10:00:00.000Z';
@@ -269,7 +352,7 @@ describe('toRun — durable wait', () => {
     name: string;
     wait: RawWait;
     expected: NormalizedWait;
-    attention?: Raw['attention'];
+    attention?: ListedRun['attention'];
     label: string;
   }> = [
     {
@@ -346,7 +429,7 @@ describe('toRun — durable wait', () => {
         message: 'Re-run CI, then resume.',
         answer: { decision: 'a', text: '' },
       },
-      label: 'Answered, continuing',
+      label: 'Answered',
     },
     {
       // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
@@ -405,7 +488,7 @@ describe('toRun — durable wait', () => {
       label: 'Waiting on sub-runs',
     },
     {
-      name: 'loop-group attention',
+      name: 'loop attention',
       wait: {
         owner: 'loop_group',
         nodeId: 'recover-ci',
@@ -419,6 +502,7 @@ describe('toRun — durable wait', () => {
       },
       expected: {
         nodeId: 'recover-ci.pause',
+        loopPath: [{ groupId: 'recover-ci', iteration: 14 }],
         kind: 'attention',
         waitingSince,
         message: 'Re-run CI, then resume.',
@@ -439,8 +523,8 @@ describe('toRun — durable wait', () => {
 
   for (const waitCase of cases) {
     test(`normalizes ${waitCase.name} from the generated wait contract`, () => {
-      const r = toRun(
-        raw({
+      const r = toListedRun(
+        listedRun({
           id: 'r1',
           workflow_name: 'durable-wait',
           status: 'paused',
@@ -463,26 +547,59 @@ test('an operator pause reads as one, not as a wait for approval', () => {
     at: '2026-08-25T09:00:00.000Z',
     fromRun: null,
   };
-  const r = toRun(
-    raw({
+  const r = toListedRun(
+    listedRun({
       id: 'r1',
       workflow_name: 'durable-wait',
       status: 'paused',
-      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      operator_pause: {
+        state: 'paused',
+        requested,
+        who: 'cli',
+        pausedAt: '2026-08-25T09:01:00.000Z',
+      },
       attention: null,
     })
   );
   expect(runStatusLabel(r)).toBe('Paused by operator');
 });
 
+test('an operator pause names who the server says asked, and how to resume once paused', () => {
+  const hint = (state: 'requested' | 'paused'): string | null =>
+    operatorPauseHint(
+      toListedRun(
+        listedRun({
+          id: 'r1',
+          workflow_name: 'deliver',
+          status: state === 'paused' ? 'paused' : 'running',
+          operator_pause: {
+            state,
+            requested: {
+              by: { declared: 'alice' },
+              byProof: 'token',
+              via: 'cli',
+              at: '2026-08-25T09:00:00.000Z',
+              fromRun: null,
+            },
+            pausedAt: state === 'paused' ? '2026-08-25T09:01:00.000Z' : null,
+            who: 'the served name',
+          },
+        })
+      )
+    );
+  const resume = 'archon workflow resume --run r1';
+  expect(hint('requested')).toContain('the served name');
+  expect(hint('requested')).not.toContain(resume);
+  expect(hint('paused')).toContain('the served name');
+  expect(hint('paused')).toContain(resume);
+});
+
 describe('stop reason', () => {
   // Typed against the generated metadata contract, so a test cannot assert on a stop
   // reason the API could never return.
-  const interrupted = (
-    stopReason: NonNullable<Raw['metadata']>['stop_reason']
-  ): ReturnType<typeof toRun> =>
-    toRun(
-      raw({
+  const interrupted = (stopReason: ListedRun['metadata']['stop_reason']): Run =>
+    toListedRun(
+      listedRun({
         id: 'r1',
         workflow_name: 'implement',
         status: 'failed',
@@ -509,8 +626,8 @@ describe('stop reason', () => {
 });
 
 describe('a cancelled run', () => {
-  const cancelled = (metadata: NonNullable<Raw['metadata']>): ReturnType<typeof toRun> =>
-    toRun(raw({ id: 'r1', workflow_name: 'implement', status: 'cancelled', metadata }));
+  const cancelled = (metadata: ListedRun['metadata']): Run =>
+    toListedRun(listedRun({ id: 'r1', workflow_name: 'implement', status: 'cancelled', metadata }));
   const endedByStop = { cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship' } };
 
   test('ended by its own cancel node carries the node and its reason; one the operator cancelled carries none', () => {
@@ -530,22 +647,11 @@ describe('a cancelled run', () => {
   });
 });
 
-describe('toRun — terminal record', () => {
+describe('a run read from the server — terminal record', () => {
   test('preserves the full record and authored value without flattening', () => {
-    expect(toRun(detailFixture.run)).toHaveProperty(
+    expect(toDetailRun(detailFixture.run)).toHaveProperty(
       'terminalRecord',
       detailFixture.run.terminal_record
-    );
-  });
-
-  test('normalizes missing and null records to null', () => {
-    expect(toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'completed' }))).toHaveProperty(
-      'terminalRecord',
-      null
-    );
-    expect(toRun({ ...detailFixture.run, terminal_record: null })).toHaveProperty(
-      'terminalRecord',
-      null
     );
   });
 });
@@ -564,7 +670,9 @@ test('running advisories are normalized through API metadata and disappear for t
     thresholdMs: 1800000,
   };
   const metadata = { tool_call_attention: [call] };
-  const live = toRun(raw({ id: 'live', workflow_name: 'work', status: 'running', metadata }));
+  const live = toListedRun(
+    listedRun({ id: 'live', workflow_name: 'work', status: 'running', metadata })
+  );
   expect(live.toolCallAttention).toEqual([call]);
   expect(runStatusLabel(live)).toBe('Running · stalled');
   // Other activity of the run does not undo a stall: the attention list still holds it.
@@ -588,11 +696,11 @@ test('running advisories are normalized through API metadata and disappear for t
     runStatusLabel({
       ...live,
       ownerObservation: 'unreachable',
-      operatorPause: { state: 'requested', requested, pausedAt: null },
+      operatorPause: { state: 'requested', requested, who: 'cli', pausedAt: null },
     })
   ).toBe('Running · owner not answering');
   expect(
-    toRun(raw({ id: 'done', workflow_name: 'work', status: 'completed', metadata }))
+    toListedRun(listedRun({ id: 'done', workflow_name: 'work', status: 'completed', metadata }))
       .toolCallAttention
   ).toEqual([]);
 });
@@ -601,24 +709,40 @@ describe('a run waiting to start', () => {
   // A pending run is kept with the active runs, and says it has not started rather than Running.
   test('reads Waiting to start, in a waiting tone, and is not live', async () => {
     const { isRunLive, runTone } = await import('../lib/run-status');
-    const run = toRun(raw({ id: 'p', workflow_name: 'build', status: 'pending' }));
+    const run = toListedRun(listedRun({ id: 'p', workflow_name: 'build', status: 'pending' }));
     expect(run.status).toBe('running');
     expect(runStatusLabel(run)).toBe('Waiting to start');
     expect(runTone(run)).toBe('paused');
     expect(isRunLive(run)).toBe(false);
-    const started = toRun(raw({ id: 'r', workflow_name: 'build', status: 'running' }));
+    const started = toListedRun(listedRun({ id: 'r', workflow_name: 'build', status: 'running' }));
     expect(runStatusLabel(started)).toBe('Running');
   });
+
+  // A setup that has begun has its own words, and is still not running work.
+  test.each(['starting', 'unknown', 'unowned'] as const)(
+    'with an executor the server finds %s, it is never live',
+    async state => {
+      const { isBeingSetUp, isRunLive, statusLabel } = await import('../lib/run-status');
+      const awaiting_execution = { requestId: 'p', hostId: 'mini', state, executor: null };
+      const run = toListedRun(
+        listedRun({ id: 'p', workflow_name: 'build', status: 'pending', awaiting_execution })
+      );
+      expect(isBeingSetUp(run)).toBe(state !== 'unowned');
+      expect(runStatusLabel(run) === statusLabel.pending).toBe(state === 'unowned');
+      expect(isRunLive(run)).toBe(false);
+    }
+  );
 
   // A cancelled or failed start may keep the record; only a pending run's counts.
   test('reads what it waits for only while it is pending', () => {
     const startWait = { kind: 'checkout' as const, heldBy: 'h', since: '2026-12-07T00:00:00.000Z' };
     const metadata = { start_wait: startWait };
     expect(
-      toRun(raw({ id: 'p', workflow_name: 'b', status: 'pending', metadata })).startWait
+      toListedRun(listedRun({ id: 'p', workflow_name: 'b', status: 'pending', metadata })).startWait
     ).toEqual(startWait);
     expect(
-      toRun(raw({ id: 'c', workflow_name: 'b', status: 'cancelled', metadata })).startWait
+      toListedRun(listedRun({ id: 'c', workflow_name: 'b', status: 'cancelled', metadata }))
+        .startWait
     ).toBeNull();
   });
 });

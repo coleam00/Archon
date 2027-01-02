@@ -1,10 +1,29 @@
 import type { paths } from '@/lib/api.generated';
-import type { ListRunsOptions, RunsAttention } from '../primitives/run';
+import type {
+  ListRunsOptions,
+  RunList,
+  RunsAttention,
+  RunsTab,
+  RunsTabQuery,
+} from '../primitives/run';
 export type { ListRunsOptions, RunsAttention } from '../primitives/run';
+import { NO_STARTS, type ListedStarts } from '../primitives/start';
 import { requestJson, buildApiUrl, failedResponse } from '../lib/http';
-import { isItemAsk, toAttentionEntries, toStuckRuns, toRun, type Run } from '../primitives/run';
-import { toRunEvent, type RunEvent, type RunNodeState } from '../primitives/event';
+import {
+  ACTIVE_STATUSES,
+  isItemAsk,
+  storedStatuses,
+  toAttentionEntries,
+  toAttentionRun,
+  toDetailRun,
+  toListedRun,
+  toStuckRuns,
+  type Run,
+} from '../primitives/run';
+import { toRunEvent, type LoopRound, type RunEvent, type RunNodeState } from '../primitives/event';
+import type { WorkflowGraphNode } from '../primitives/workflow-graph';
 import type { KnownPath } from '../lib/run-paths';
+import type { ArtifactContent } from '../primitives/artifact';
 import type { components } from '@/lib/api.generated';
 
 type DashboardRunsResponse = components['schemas']['DashboardRunsResponse'];
@@ -13,36 +32,98 @@ export type EndTurnStalls = NonNullable<
   paths['/api/run/end-turn']['post']['requestBody']['content']['application/json']['stalls']
 >;
 
-function normalizeCounts(c: Partial<RunCounts>): RunCounts {
-  return {
-    all: c.all ?? 0,
-    running: c.running ?? 0,
-    paused: c.paused ?? 0,
-    failed: c.failed ?? 0,
-    completed: c.completed ?? 0,
-    cancelled: c.cancelled ?? 0,
-    pending: c.pending ?? 0,
-  };
-}
-
-export async function listRuns(
-  opts: ListRunsOptions = {}
-): Promise<{ askedAt: number; runs: Run[]; counts: RunCounts; total: number }> {
+export async function listRuns(opts: ListRunsOptions = {}): Promise<RunList> {
   const askedAt = performance.now();
   const res = await requestJson('/api/dashboard/runs', 'get', {
     query: {
       codebaseId: opts.codebaseId,
-      status: opts.status,
+      status: opts.status?.flatMap(storedStatuses).join(','),
+      search: opts.search,
+      endedAfter:
+        opts.endedAfter === undefined ? undefined : new Date(opts.endedAfter).toISOString(),
       limit: opts.limit,
       offset: opts.offset,
     },
   });
   return {
     askedAt,
-    runs: res.runs.map(toRun),
-    counts: normalizeCounts(res.counts),
+    runs: res.runs.map(toListedRun),
+    counts: res.counts,
     total: res.total,
   };
+}
+
+/** How many runs a page of a runs tab holds. */
+export const RUNS_PAGE = 50;
+
+/**
+ * The starts with no run that a runs tab shows. The waiting ones go above the active runs on the
+ * first page of Running and All. The refused ones are open until someone retries or withdraws
+ * them, so Failed and All page through them; Running shows those refused since the page opened.
+ */
+async function listTabStarts(
+  codebaseId: string | undefined,
+  { filter, search, offset, refusedOffset, watchingSince }: RunsTabQuery
+): Promise<ListedStarts> {
+  if (filter !== 'running' && filter !== 'failed' && filter !== 'all') return NO_STARTS;
+  const starts = await requestJson('/api/dashboard/starts', 'get', {
+    query: {
+      codebaseId,
+      search: search === '' ? undefined : search,
+      refusedAfter: filter === 'running' ? new Date(watchingSince).toISOString() : undefined,
+      limit: RUNS_PAGE,
+      offset: refusedOffset,
+    },
+  });
+  return filter === 'failed' || offset > 0 ? { ...starts, waiting: [] } : starts;
+}
+
+/**
+ * One page of a runs tab. The Running tab also reads the runs that finished since the page
+ * opened, because a short run can finish before the first read: without them, starting one
+ * leaves the tab empty and the only sign of it is a counter on another tab.
+ *
+ * The starts are read before the runs: a start moves forward into its run, so one that does so
+ * between the two reads is in both, where the run is shown, and never in neither.
+ */
+export async function listRunsTab(
+  codebaseId: string | undefined,
+  query: RunsTabQuery
+): Promise<RunsTab> {
+  const { filter, search, offset, finishedOffset, watchingSince } = query;
+  const listed = await listTabStarts(codebaseId, query);
+  const matching = { codebaseId, search: search === '' ? undefined : search, limit: RUNS_PAGE };
+  const [tab, finished] = await Promise.all([
+    listRuns({ ...matching, status: filter === 'all' ? undefined : [filter], offset }),
+    filter === 'running'
+      ? listRuns({ ...matching, endedAfter: watchingSince, offset: finishedOffset })
+      : null,
+  ]);
+  const isRun = new Set([...tab.runs, ...(finished?.runs ?? [])].map(run => run.id));
+  const starts = {
+    ...listed,
+    waiting: listed.waiting.filter(({ id }) => id === null || !isRun.has(id)),
+  };
+  if (finished === null) return { ...tab, finished, starts };
+  // A run that ended between the two reads is in both.
+  const ended = new Set(finished.runs.map(run => run.id));
+  return { ...tab, runs: tab.runs.filter(run => !ended.has(run.id)), finished, starts };
+}
+
+/** Every run of a project, or of the install, that has not ended. */
+export async function listActiveRuns(
+  codebaseId?: string
+): Promise<Pick<RunList, 'askedAt' | 'runs'>> {
+  const askedAt = performance.now();
+  const runs = new Map<string, Run>();
+  let offset = 0;
+  let page: RunList;
+  do {
+    page = await listRuns({ codebaseId, status: ACTIVE_STATUSES, offset });
+    for (const run of page.runs) runs.set(run.id, run);
+    offset += page.runs.length;
+  } while (page.runs.length > 0 && offset < page.total);
+  return { askedAt, runs: [...runs.values()] };
 }
 
 /**
@@ -67,7 +148,7 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
     runs: res.runs
       .filter(raw => !isStuck.has(raw.id))
       .map(raw => {
-        const run = toRun(raw);
+        const run = toAttentionRun(raw);
         return { ...run, itemKey: itemKeys.get(run.id) ?? run.itemKey };
       }),
     stuck,
@@ -80,16 +161,35 @@ export async function listRunsNeedingAttention(project?: string): Promise<RunsAt
   };
 }
 
-export async function getRun(
-  id: string
-): Promise<{ run: Run; events: RunEvent[]; nodes: RunNodeState[]; knownPaths: KnownPath[] }> {
+/** A run that another run started. */
+export type SubRun = components['schemas']['SubRun'];
+
+export async function getRun(id: string): Promise<{
+  run: Run;
+  events: RunEvent[];
+  nodes: RunNodeState[];
+  loopRounds: LoopRound[];
+  knownPaths: KnownPath[];
+  /** Every run this one started directly; null when the server could not read them. */
+  subRuns: SubRun[] | null;
+}> {
   const res = await requestJson('/api/workflows/runs/{runId}', 'get', { params: { runId: id } });
   return {
-    run: toRun(res.run),
+    run: toDetailRun(res.run),
     events: res.events.map(toRunEvent),
     nodes: res.run.nodes,
+    loopRounds: res.run.loop_rounds ?? [],
     knownPaths: res.run.known_paths,
+    subRuns: res.run.sub_runs,
   };
+}
+
+/** The nodes of the workflow the run ran, those inside its loops too, from the source it recorded. */
+export async function getRunGraph(runId: string): Promise<WorkflowGraphNode[]> {
+  const { nodes } = await requestJson('/api/workflows/runs/{runId}/graph', 'get', {
+    params: { runId },
+  });
+  return nodes;
 }
 
 /** The fields in which a cancel or an abandon answers what it left behind. */
@@ -158,13 +258,14 @@ export async function endTurnRequest(id: string, stalls: EndTurnStalls): Promise
 /**
  * Answer an attention item by its ref, through the answer operation the CLI's
  * `workflow answer --ref` uses: a gate, an attention wait, or an ask a completed run left.
+ * For a run, the reply says who continues it.
  */
 export async function answerAttentionItem(
   ref: string,
   choose: string[],
   text?: string
-): Promise<void> {
-  await requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
+): Promise<components['schemas']['AttentionAnswerResult']> {
+  return requestJson('/api/attention/answer', 'post', { body: { ref, choose, text } });
 }
 
 /** Asks the server to resume a run; resolves once it continues, to what the console tells the operator. */
@@ -204,17 +305,23 @@ export async function abandonRun(id: string): Promise<string | null> {
  */
 export type ArtifactFile = components['schemas']['ArtifactFile'];
 
-export async function listRunArtifacts(runId: string): Promise<ArtifactFile[]> {
-  const res = await requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
-  return res.files;
+/** A run's artifact files, and the paths the server could not read. */
+export type RunArtifacts = components['schemas']['ListArtifactsResponse'];
+
+export function listRunArtifacts(runId: string): Promise<RunArtifacts> {
+  return requestJson('/api/runs/{runId}/artifacts', 'get', { params: { runId } });
 }
 
-/** Fetch a single artifact file as text (markdown or plain). */
-export async function fetchArtifact(runId: string, path: string): Promise<string> {
+/** Reads one artifact file. The server says which are not text; their bytes are not read here. */
+export async function fetchArtifact(runId: string, path: string): Promise<ArtifactContent> {
   const url = buildApiUrl('/api/artifacts/{runId}/{filename}', 'get', {
     params: { runId, filename: path },
   });
   const res = await fetch(url);
   if (!res.ok) throw await failedResponse(res, url);
-  return res.text();
+  if (res.headers.get('content-type') === 'application/octet-stream') {
+    await res.body?.cancel();
+    return { kind: 'binary' };
+  }
+  return { kind: 'text', text: await res.text() };
 }

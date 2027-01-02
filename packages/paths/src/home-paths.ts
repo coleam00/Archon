@@ -91,6 +91,13 @@ export function agentArchonHomeEnv(env: NodeJS.ProcessEnv = process.env): AgentH
 export const AGENT_HOME_ENV_KEYS = ['ARCHON_HOME', 'ARCHON_INSTALL_HOME', 'ARCHON_DOCKER'] as const;
 export type AgentHomeEnv = Record<(typeof AGENT_HOME_ENV_KEYS)[number], string>;
 
+/** The agent home handoff keys `env` carries, and nothing else from it. */
+export function agentHomeHandoff(env: Record<string, string> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    AGENT_HOME_ENV_KEYS.flatMap(key => (env?.[key] === undefined ? [] : [[key, env[key]]]))
+  );
+}
+
 /**
  * Get the workspaces directory (where repos are cloned)
  */
@@ -152,8 +159,9 @@ function trimTrailingSep(p: string, pathApi: PathSemantics): string {
 }
 
 /**
- * True when `candidate` is inside this host's Archon workspaces root, the tree
- * Archon clones into and manages. The one answer to "is this path Archon-managed".
+ * True when `candidate` is inside this host's Archon workspaces root. It says where a path is,
+ * not whose it is: an operator can register a directory of their own there. Whether Archon
+ * cloned a project's checkout is `managedCheckoutPath`.
  */
 export function isInsideArchonWorkspaces(candidate: string): boolean {
   return isPathInside(getArchonWorkspacesPath(), candidate);

@@ -16,7 +16,12 @@ import type {
   RunFailedEntry,
   StoppedEntry,
 } from '../primitives/run';
-import { abandonAnswer, detailFixture } from '../primitives/run.test-fixtures';
+import {
+  abandonAnswer,
+  detailFixture,
+  detailRun,
+  type DetailRun,
+} from '../primitives/run.test-fixtures';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -46,7 +51,8 @@ let unmount: (() => Promise<void>) | undefined;
 afterEach(async () => {
   await unmount?.();
   unmount = undefined;
-  for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);
+  for (const prefix of ['projects', 'board', 'runs', 'attention', 'forge-titles'])
+    invalidate(prefix);
 });
 
 async function mount(
@@ -70,7 +76,7 @@ async function mount(
   };
   set(K.projectAttention('web'), listed);
   // The install's page, here with one project's items.
-  set(K.runsAttention, listed);
+  set(K.attention, listed);
   set(K.projects, []);
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
@@ -329,7 +335,7 @@ const failed = stopped(
   'stage-build',
   [
     'stage-build failed: provider stream ended before settled',
-    'it cannot be resumed: its worktree was removed or is being removed',
+    'it cannot be resumed: its worktree or container was removed or is being removed',
     'to clear this, start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-1',
   ],
   true
@@ -391,7 +397,7 @@ test("a failed run prints the server's lines, links the run and offers what the 
   const resumable = runFailed('run-6', 'inspect', true, [
     "inspect failed: Bash node 'review' failed: the provider refused the request",
     'no stop on the item shows this failure; a later step on it that completes clears it',
-    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-6',
+    'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, one you name with --rerun <step> because what it recorded is out of date, or the steps of a loop round that did not finish: archon workflow resume --run run-6',
     'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-6',
   ]);
   // A run on a pull request's head: its restart is from its binding, which no button takes.
@@ -543,7 +549,7 @@ const STALLED_ENTRIES = STALLED_CALLS.map(
   })
 );
 /** Answers a read of the stalled run as `run` has it, and keeps the body of each end-turn request. */
-function serveStalledRun(run: object): { bodies: string[]; restore: () => void } {
+function serveStalledRun(run: Partial<DetailRun>): { bodies: string[]; restore: () => void } {
   const bodies: string[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -556,7 +562,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
         });
       }
       return Response.json({
-        run: {
+        run: detailRun({
           id: 'run-9',
           workflow_name: 'review',
           codebase_id: 'web',
@@ -564,9 +570,7 @@ function serveStalledRun(run: object): { bodies: string[]; restore: () => void }
           started_at: minutesAgo(60),
           metadata: { tool_call_attention: STALLED_CALLS },
           ...run,
-          nodes: [],
-          known_paths: [],
-        },
+        }),
         events: [],
       });
     },
@@ -617,7 +621,7 @@ test("each stalled stream is a card with its open calls, and its action ends all
   }
 });
 
-test.each([
+test.each<[string, Partial<DetailRun>, RegExp]>([
   ['cleared', { metadata: { tool_call_attention: [] } }, /cleared/],
   ['was left by an owner that is gone', { owner_observation: 'unreachable' }, /owner is gone/],
 ])(
@@ -713,10 +717,14 @@ const queuedRestart = {
   ],
 };
 
-/** Serve the restart route with `answer` and each attention read with what `listed` then is. */
+/**
+ * Serve the restart route with `answer`, each attention read with what `listed` then is, and the
+ * read at the click with a failed run that has what `found` says.
+ */
 function serveRestart(
   answer: Response | Promise<Response>,
-  listed: object = listedStop
+  listed: object = listedStop,
+  found: Partial<DetailRun> = {}
 ): { posted: unknown[]; listed: object | Promise<object>; restore: () => void } {
   const originalFetch = globalThis.fetch;
   const posted: unknown[] = [];
@@ -735,6 +743,8 @@ function serveRestart(
         return answer;
       }
       if (path.startsWith('/api/runs/attention')) return Response.json(await server.listed);
+      if (path.startsWith('/api/workflows/runs/'))
+        return Response.json({ run: detailRun({ status: 'failed', ...found }), events: [] });
       return Response.json({});
     },
     { preconnect: originalFetch.preconnect }
@@ -836,6 +846,66 @@ test.each([
   }
 );
 
+const workDone = 'nothing is left to do for this failure';
+
+test.each([
+  ['a superseding run does its work', { repair: { by: 'run', runId: 'run-3' } }, 'run-3'],
+  [
+    'a superseding start waits to do its work',
+    {
+      repair: {
+        by: 'start',
+        start: {
+          startId: 'run-3',
+          receiptId: 'receipt-1',
+          status: 'queued',
+          runId: 'run-3',
+          withdrawCommand: 'archon start withdraw --start run-3',
+        },
+      },
+    },
+    'run-3',
+  ],
+  ['its work was finished elsewhere', { failure_closed: workDone }, workDone],
+] satisfies [string, Partial<DetailRun>, string][])(
+  'Restart on a card drawn before %s starts nothing and says why once the card closes',
+  async (_case, found, says) => {
+    const server = serveRestart(Response.json(admittedRestart), nothingListed, found);
+    try {
+      const root = await mount('/console/needs-you', [], [observed]);
+      await restartOnlyCard(root);
+      expect(server.posted).toEqual([]);
+      expect(root.querySelector('[data-attention-entry]')).toBeNull();
+      expect(root.querySelector('[data-action-result]')?.textContent).toContain(says);
+    } finally {
+      server.restore();
+    }
+  }
+);
+
+test("Restart on a run whose own restart is open shows the server's answer, that restart", async () => {
+  const server = serveRestart(Response.json(admittedRestart), nothingListed, {
+    repair: {
+      by: 'restart',
+      of: 'run-1',
+      restart: {
+        startId: 'run-new-1',
+        receiptId: 'receipt-1',
+        status: 'admitted',
+        runId: 'run-new-1',
+      },
+    },
+  });
+  try {
+    const root = await mount('/console/needs-you', [], [observed]);
+    await restartOnlyCard(root);
+    expect(server.posted).toEqual([{ run: 'run-1' }]);
+    expect(root.querySelector('[data-action-result]')?.textContent).toContain('Restarted as');
+  } finally {
+    server.restore();
+  }
+});
+
 test('a restart answered after its card closed still shows its result', async () => {
   const answer = Promise.withResolvers<Response>();
   const server = serveRestart(answer.promise, nothingListed);
@@ -843,7 +913,7 @@ test('a restart answered after its card closed still shows its result', async ()
     const root = await mount('/console/needs-you', [], [failed]);
     await press(restartButton(root));
     // The attention stream announces the change before the restart request returns.
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     await listRead();
     expect(root.querySelector('[data-attention-entry]')).toBeNull();
     answer.resolve(Response.json(admittedRestart));
@@ -889,7 +959,7 @@ test.each([
       expect(root.querySelector('[data-attention-entry]')?.textContent).toContain(says);
 
       server.listed = nothingListed;
-      invalidate(K.runsAttention);
+      invalidate(K.attention);
       await listRead();
       expect(root.querySelector('[data-attention-entry]')).toBeNull();
       expect(root.querySelector('[data-action-result]')).toBeNull();
@@ -905,7 +975,7 @@ test('a list read sent before the restart was answered does not lose its result'
   server.listed = early.promise;
   try {
     const root = await mount('/console/needs-you', [], [observed]);
-    invalidate(K.runsAttention);
+    invalidate(K.attention);
     server.listed = nothingListed;
     await pressIn(root.querySelector('[data-attention-entry]') ?? undefined, 'Restart');
     early.resolve(listedFailure);
@@ -939,7 +1009,7 @@ test('a stopped card whose run can be resumed offers Resume before Restart, and 
     'stage-build',
     [
       'stage-build failed: exit 1',
-      'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, or the steps of a loop_group round that did not finish: archon workflow resume --run run-9',
+      'to clear this, fix what its error names, then resume it; a resume keeps its own workflow files and any installed pack as they were at its start, so a fix in those needs a new start; its completed steps are kept and not repeated, except an always_run step, one whose input changed, one you name with --rerun <step> because what it recorded is out of date, or the steps of a loop round that did not finish: archon workflow resume --run run-9',
       'or start it again from its record, which runs every step again, the completed ones too, and closes this once it completes: archon workflow restart --run run-9',
     ],
     true,
@@ -968,6 +1038,17 @@ test('a stopped card whose run can be resumed offers Resume before Restart, and 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("a stopped card of a run on a pull request's head offers Resume where it can, and never Restart", async () => {
+  const lines = ['stage-build failed: exit 1'];
+  const resumable = stopped('run-7', 'pr-7', 'stage-build', lines, false, true);
+  const refused = stopped('run-8', 'pr-8', 'stage-build', lines);
+  const root = await mount('/console/p/web/needs-you', [], [resumable, refused]);
+  const buttons = ({ ref }: StoppedEntry) =>
+    [...root.querySelectorAll(`[data-attention-entry="${ref}"] button`)].map(b => b.textContent);
+  expect(buttons(resumable)).toEqual(['Resume']);
+  expect(buttons(refused)).toEqual([]);
 });
 
 test('a stopped card whose run can be resumed no longer offers Resume once its restart is queued', async () => {

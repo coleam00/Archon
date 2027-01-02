@@ -1,7 +1,7 @@
 /**
  * What an attention queue item says first, on one line: the lead the CLI's list and single read
- * print over how to act on it (`attention-text.ts`), and all a list of items says of it beside
- * its ref (`item-list.ts`).
+ * print over how to act on it (`run-needs-text.ts`), and all that a list of items (`item-list.ts`)
+ * and the CLI's watch say of it beside its ref.
  */
 import {
   isHeldByRun,
@@ -9,17 +9,25 @@ import {
   type RunAttentionQueueItem,
 } from './attention-queue';
 import { usageLimitName } from './attention-queue-item';
-import { attentionItemWithoutRunLines, stalledLines, unreadableRunLines } from './attention-text';
-import { CLI_WORKFLOW_SURFACE } from './deps';
+import { attentionItemWithoutRunLines, stalledLines } from './attention-text';
+import { oneLine } from './one-line';
 import { ownerElsewhereLines } from './owner-elsewhere-text';
+import { ownerLostReason } from './owner-lost-text';
+import { unreadableLead } from './stuck-run';
 
 const BRIEF_LENGTH = 200;
 
-/** The first line of a message that says anything, cut to a length a block can carry. */
+/**
+ * The first line of a message that says anything, cut to a length one line can carry. It ends in
+ * `…` whenever it leaves something out: the rest of that line, or lines after it.
+ */
 export function briefLine(message: string): string {
-  const line = message.split('\n').find(candidate => candidate.trim() !== '') ?? '';
-  const text = line.trim();
-  return text.length > BRIEF_LENGTH ? `${text.slice(0, BRIEF_LENGTH - 1)}…` : text;
+  const [first = '', ...rest] = message
+    .split('\n')
+    .map(oneLine)
+    .filter(line => line !== '');
+  if (first.length > BRIEF_LENGTH) return `${first.slice(0, BRIEF_LENGTH - 1)}…`;
+  return rest.length > 0 ? `${first} …` : first;
 }
 
 /**
@@ -45,20 +53,13 @@ export function heldItemLead(item: RunAttentionQueueItem): string {
     case 'owner_elsewhere':
       return ownerElsewhereLines(item)[0] ?? '';
     case 'unreadable':
-      return unreadableRunLines(CLI_WORKFLOW_SURFACE, { ...item, runId: item.run.id })[0] ?? '';
+      return unreadableLead(item);
     case 'stopping':
       return `stopping since ${item.stopRequested.at}; its executor records it cancelled, nobody has to act`;
     case 'owner_lost': {
       // It still holds what it took: its item, and the slot of a resource it runs under.
       const holding = item.item === undefined ? '' : `, holding item ${item.item.key}`;
-      if (item.start !== undefined)
-        return `admitted but not started, and no process runs it${holding}`;
-      // The executor that would record the cancel is gone: only abandon ends the run.
-      if (item.stopRequested !== undefined)
-        return `stop requested at ${item.stopRequested.at}, but no live owner carries it out${holding}`;
-      return item.observedStatus === 'pending'
-        ? `never started, and the process that made it is gone${holding}`
-        : `${item.observedStatus} but its owner is gone${holding}`;
+      return `${ownerLostReason({ ...item, status: item.observedStatus })}${holding}`;
     }
   }
 }

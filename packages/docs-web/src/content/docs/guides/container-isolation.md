@@ -70,9 +70,17 @@ nodes:
 
 The choice made at the start wins over the workflow, and the workflow over the config.
 
+## When the run fails
+
+A run that fails, also at a usage limit, stops its container and keeps it with every change so far. `archon workflow resume --run <run-id>` starts it again and goes on from the files of the completed nodes.
+
+- The kept container uses no memory or CPU, but its changes take disk space until the run is completed or you run `archon workflow abandon --run <run-id>`, which deletes both.
+- A `restart` is a new run in a new container. It does not delete the old one.
+- If the container and its volume were removed by hand, the first `resume` finds that out and says so. Only a `restart` or a new run goes on then.
+
 ## When applying fails
 
-If writing stops halfway, the live folder may hold **part** of the changes. Archon does not try again by itself. The run fails and keeps the container and its volume. Compare the live folder with the listed changes, make the missing ones by hand, then run `archon workflow abandon --run <run-id>`, which throws the kept changes away.
+If writing stops halfway, the live folder may hold **part** of the changes. Archon does not try again by itself. The run fails and keeps the stopped container and its volume. Compare the live folder with the listed changes, make the missing ones by hand, then run `archon workflow abandon --run <run-id>`, which throws the kept changes away.
 
 With `write_back: auto`, resuming the run applies them again.
 
@@ -89,6 +97,8 @@ With `write_back: auto`, resuming the run applies them again.
 
 This keeps a well-behaved agent's changes out of the live folder. **It is not always a sandbox against a hostile one.** On a standard Docker install, Archon usually has to give the container a privilege (`CAP_SYS_ADMIN`) that lets root inside it write to the live folder. Only rootless Docker, or one that remaps user ids, avoids that.
 
+On a Mac, a container can reach the services on your machine under `host.docker.internal`, also those that listen only on `127.0.0.1`. An Archon server without web login takes such a request for the operator's. Stop the server while the run works, or turn on web login. The login helps only if it guards the API (`ARCHON_WEB_AUTH_REQUIRED` is not `false`) and `ARCHON_WEB_AUTH_HEADER` is not set, because the container can send that header itself. With `network: none` the container reaches nothing, but then Claude cannot work in it either.
+
 Credentials are also visible for a moment in the host's process list. Read [`SECURITY.md`](https://github.com/coleam00/Archon/blob/dev/packages/isolation/docker/SECURITY.md) before you run work you do not trust.
 
 ## When it does not start, or stays behind
@@ -96,4 +106,4 @@ Credentials are also visible for a moment in the host's process list. Read [`SEC
 - `container_unavailable`: Docker cannot be reached, or the image is missing. The run never falls back to the host.
 - A missing `/dev/fuse`, or an image from an older Archon, also stops the start. Build the image again.
 - `archon workflow attention` lists a `container_leaked` item when Archon could not remove a container. `archon workflow release-container --run <run-id>` tries again.
-- `archon isolation list` shows the containers, and `archon isolation cleanup --days <n>` removes old ones that no run can still use. A failed run keeps its container until you abandon it.
+- `archon isolation list` shows the containers, and `archon isolation cleanup --days <n>` removes old ones that no run can still use. The container of a [failed run](#when-the-run-fails) is not one of them.

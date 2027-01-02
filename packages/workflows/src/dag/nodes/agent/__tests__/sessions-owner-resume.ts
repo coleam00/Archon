@@ -20,16 +20,16 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
   it('restores same-body ancestry across terminal duration waits in both iterations', async () => {
     fixture.mockSameBodySessions();
     const nodes = fixture.sameBodyWorkflow();
-    const group = nodes[0];
-    if (group?.kind !== 'loop_group') throw new Error('missing group');
+    const loop = nodes[0];
+    if (loop?.kind !== 'loop_group') throw new Error('missing loop');
     const pause = makeTestResolvedNode({
       id: 'pause',
       depends_on: ['b'],
       wait: { duration_ms: 3600000 },
     });
     nodes[0] = {
-      ...group,
-      loop_group: { ...group.loop_group, nodes: [...group.loop_group.nodes, pause] },
+      ...loop,
+      loop: { ...loop.loop, nodes: [...loop.loop.nodes, pause] },
     };
     let store = createEscalationStore('addressable-run');
     const history: WorkflowEventRow[] = [];
@@ -139,8 +139,8 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
 
   it('keeps separate parallel owner branches and preserves a cursor across a skipped turn', async () => {
     const nodes = fixture.ownerWorkflow();
-    const group = nodes[1];
-    if (group?.kind !== 'loop_group') throw new Error('missing group');
+    const loop = nodes[1];
+    if (loop?.kind !== 'loop_group') throw new Error('missing loop');
     const body = [
       makeTestResolvedNode({
         id: 'a',
@@ -163,9 +163,9 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       }),
     ];
     nodes[1] = {
-      ...group,
-      loop_group: {
-        ...group.loop_group,
+      ...loop,
+      loop: {
+        ...loop.loop,
         until_bash: 'test $review.output.done = true',
         nodes: body,
       },
@@ -228,7 +228,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     });
     const outer = makeTestResolvedNode({
       id: 'outer',
-      loop_group: {
+      loop: {
         max_iterations: 2,
         fresh_context: true,
         until_bash: 'test $local.output.round = 2',
@@ -245,7 +245,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
           {
             id: 'inner',
             depends_on: ['local'],
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'test $review.output.done = true',
               nodes: [
@@ -296,9 +296,9 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
 
   it("re-forks a Pi owner's last completed turn for every structured-output pass", async () => {
     const nodes = fixture.ownerWorkflow('pi');
-    const group = nodes[1];
-    if (group?.kind !== 'loop_group') throw new Error('missing group');
-    const owner = group.loop_group.nodes[0];
+    const loop = nodes[1];
+    if (loop?.kind !== 'loop_group') throw new Error('missing loop');
+    const owner = loop.loop.nodes[0];
     if (owner?.kind !== 'agent') throw new Error('missing owner');
     owner.output_format = {
       type: 'object',

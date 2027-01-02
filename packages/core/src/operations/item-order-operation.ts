@@ -157,7 +157,7 @@ type Refused = { ok: false; refusal: Refusal };
 /**
  * The item when it is in work, else null. A start that waits to be prepared has no item row
  * when its checkout gave no project as it was accepted, or an older Archon accepted it, so
- * those are read across the install, and before the item: that is the order a start
+ * those are read by its key, and before the item: that is the order a start
  * moves through, so one that moves on between two reads is seen twice, never missed.
  */
 async function openItem(
@@ -165,12 +165,11 @@ async function openItem(
   projectKey: string,
   key: string
 ): Promise<OpenItem | null> {
-  const held = (await source.store.listAllHeldItemStarts()).find(
-    start => start.projectKey === projectKey && start.itemKey === key
+  const held = (await source.store.listAllHeldItemStarts(key)).find(
+    start => start.projectKey === projectKey
   );
-  const preparing = (await source.store.listPreparingStarts()).find(
-    ({ codebase, itemKey }) =>
-      itemKey === key && codebase !== null && storageKeyToRecord(codebase) === projectKey
+  const preparing = (await source.store.listPreparingStarts(key)).find(
+    ({ codebase }) => codebase !== null && storageKeyToRecord(codebase) === projectKey
   );
   const read = await readItem(source, projectKey, key);
   const waiting = held ?? preparing;
@@ -227,11 +226,10 @@ async function resolveOrder(
 }
 
 /** The refusal of an order for an item that is in work. */
-function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Refusal {
-  const { cwd } = binding.config.binding.launch;
+function itemOpenRefusal({ item, project }: Order, open: OpenItem): Refusal {
   return {
     code: 'item_open',
-    message: itemOpenMessage({ item, project, cwd }, open),
+    message: itemOpenMessage({ item, project }, open),
     item,
     standing: open.read?.standing ?? null,
     ...(open.waiting === undefined

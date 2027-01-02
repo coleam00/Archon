@@ -21,19 +21,39 @@
  * Semantics (identical on every surface): a workflow that declares NO `inputs:` keeps
  * Phase-1 passthrough (the caller's map is forwarded verbatim). One that declares
  * `inputs:` applies each spec's `default` for an omitted name, rejects an unsupplied
- * `required` input, and rejects a caller key the workflow does not declare.
+ * `required` input, and rejects a caller key the workflow does not declare. On every surface,
+ * a name that is also a setting of the callee's pack takes only a value of the setting's type
+ * (pack-setting-value.ts).
  *
  * One input may take its value from the start's message (`from: message`). The message of a
  * top-level start or a `workflow:` child reaches it through {@link suppliedWithMessage}. An
  * included workflow has no message of its own: its includer fills the input through `with:`.
  */
 import type { WorkflowDefinition, WorkflowInputSpec } from './schemas/workflow';
-import { INPUT_NAME_PATTERN } from './schemas/node-bindings';
-import type { JsonValue } from './output-ref';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE } from './schemas/node-bindings';
+import type { InputDeclaration, JsonValue } from './output-ref';
 import { packSettingsKey } from './pack-key';
+import { checkSettingInputs, settingProblemsText } from './pack-setting-value';
 
 /** A workflow's declared `inputs:` block, or undefined when it declares none. */
 export type DeclaredInputs = WorkflowDefinition['inputs'];
+
+/** The input names a workflow declares: its own `inputs:` and its pack's settings. */
+export function declaredInputNames(
+  workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>
+): string[] {
+  return [...Object.keys(workflow.inputs ?? {}), ...Object.keys(workflow.pack?.settings ?? {})];
+}
+
+/** Which `$INPUTS` names a workflow declares, and whether it accepts any other. */
+export function inputDeclaration(
+  workflow: Pick<WorkflowDefinition, 'inputs' | 'pack'>
+): InputDeclaration {
+  return {
+    names: [...new Set(declaredInputNames(workflow))],
+    open: workflow.inputs === undefined,
+  };
+}
 
 export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {
   return new Set(
@@ -43,13 +63,17 @@ export function sessionInputNames(inputs: DeclaredInputs): ReadonlySet<string> {
   );
 }
 
+/** A workflow with a session input runs only when another workflow includes it. */
+export function isIncludeOnly(inputs: DeclaredInputs): boolean {
+  return sessionInputNames(inputs).size > 0;
+}
+
 export function includeOnlyRefusal(inputs: DeclaredInputs, context: string): void {
+  if (!isIncludeOnly(inputs)) return;
   const names = [...sessionInputNames(inputs)];
-  if (names.length > 0) {
-    throw new WorkflowInputContractError(
-      `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
-    );
-  }
+  throw new WorkflowInputContractError(
+    `${context}: the workflow declares session input${names.length === 1 ? '' : 's'} ${quoteNames(names)} and must be included by another workflow.`
+  );
 }
 
 /** The input the start's message fills, when the workflow declares one. */
@@ -70,6 +94,11 @@ export interface StartMessage {
   readonly implied: boolean;
 }
 
+/** The text a start's message gives; undefined when it has none, or only blank text. */
+export function messageText(message: StartMessage | undefined): string | undefined {
+  return message === undefined || message.text.trim() === '' ? undefined : message.text;
+}
+
 /**
  * The caller's map with the start's message in the input that takes it. Blank text is no
  * value for that input, however it is given, so a `default` still applies and a required
@@ -87,7 +116,7 @@ export function suppliedWithMessage(
   if (name === undefined) return { ...supplied };
   const { [name]: value, ...others } = supplied;
   const given = value !== undefined && !(typeof value === 'string' && value.trim() === '');
-  const text = message === undefined || message.text.trim() === '' ? undefined : message.text;
+  const text = messageText(message);
   if (given) {
     if (text !== undefined && message?.implied === false)
       throw new WorkflowInputContractError(
@@ -125,24 +154,31 @@ export function missingInputsText(
 /**
  * Thrown when a caller's supplied map violates the callee's declared contract.
  *
- * `undeclared` and `missingRequired` carry the offending names as data so a caller can
- * re-shape the remediation for its own surface — a direct run must say
+ * `undeclared`, `missingRequired` and `mistypedSettings` (a value its pack setting's type
+ * refuses) carry the offending names as data so a caller can re-shape the remediation for its
+ * own surface — a direct run must say
  * `--input name=value`, not "pass it through `with:`" — without parsing the message
- * string. Exactly one is non-empty for a contract violation; both are empty for the
- * grammar errors raised by {@link parseInputAssignments}.
+ * string. Exactly one is non-empty for a contract violation; all are empty for the
+ * malformed name {@link assertInputNames} refuses.
  */
 export class WorkflowInputContractError extends Error {
   readonly undeclared: readonly string[];
   readonly missingRequired: readonly string[];
+  readonly mistypedSettings: readonly string[];
 
   constructor(
     message: string,
-    details?: { undeclared?: readonly string[]; missingRequired?: readonly string[] }
+    details?: {
+      undeclared?: readonly string[];
+      missingRequired?: readonly string[];
+      mistypedSettings?: readonly string[];
+    }
   ) {
     super(message);
     this.name = 'WorkflowInputContractError';
     this.undeclared = details?.undeclared ?? [];
     this.missingRequired = details?.missingRequired ?? [];
+    this.mistypedSettings = details?.mistypedSettings ?? [];
   }
 }
 
@@ -222,13 +258,16 @@ export function resolveDeclaredInputs(
  *
  * The child is a run of its own and reads its own pack's settings, which only that run's
  * invocation (`--input`, a trigger) may set, checked against the setting's type. So the
- * parent's `with:` may not set one; a name the child also declares as its own input is
- * that input, and stays settable. The refusal holds whether or not the child declares
- * `inputs:`, so the passthrough of an undeclared child cannot smuggle one in either.
+ * parent's `with:` may not set one; a name the child also declares as its own input stays
+ * settable, to a value of the setting's type. The refusal holds whether or not the child
+ * declares `inputs:`, so the passthrough of an undeclared child cannot smuggle one in either.
  *
  * `message` is the child's own message: the node's `input:`, or its fan-out item.
+ * `isKnown` leaves the type of a value unchecked ({@link checkSettingInputs}): one that only
+ * the run knows, or any value of a child that resumes, which settled its own at its start.
  *
- * @throws WorkflowInputContractError on a pack-setting name, then as
+ * @returns the child's `inputs`, and the names of those the parent `given`, without the defaults.
+ * @throws WorkflowInputContractError on a pack-setting name or a value of the wrong type, then as
  *   {@link suppliedWithMessage} and {@link resolveDeclaredInputs}.
  */
 export function resolveCallerInputs(
@@ -236,8 +275,9 @@ export function resolveCallerInputs(
   callee: Pick<WorkflowDefinition, 'name' | 'inputs' | 'pack'>,
   context: string,
   calleeLabel: string,
-  message: StartMessage | undefined
-): Record<string, JsonValue> {
+  message: StartMessage | undefined,
+  isKnown?: (value: JsonValue, name: string) => boolean
+): { inputs: Record<string, JsonValue>; given: string[] } {
   includeOnlyRefusal(callee.inputs, `${context}: ${calleeLabel}`);
   const settings = callee.pack?.settings ?? {};
   const setsSetting = Object.keys(supplied).filter(
@@ -250,8 +290,15 @@ export function resolveCallerInputs(
     );
   }
   const filled = suppliedWithMessage(supplied, callee.inputs, message, context);
+  const { values, problems } = checkSettingInputs(filled, callee, isKnown);
+  if (problems.length > 0)
+    throw new WorkflowInputContractError(
+      `${context}: ${calleeLabel} reads settings of its pack: ${settingProblemsText(problems)}.`,
+      { mistypedSettings: problems.map(({ name }) => name) }
+    );
   try {
-    return resolveDeclaredInputs(filled, callee.inputs, context, calleeLabel);
+    const inputs = resolveDeclaredInputs(values, callee.inputs, context, calleeLabel);
+    return { inputs, given: Object.keys(filled) };
   } catch (error) {
     if (!(error instanceof WorkflowInputContractError) || error.missingRequired.length === 0)
       throw error;
@@ -282,52 +329,14 @@ export function defaultRunInputs(declared: DeclaredInputs): Record<string, JsonV
 }
 
 /**
- * Parse `name=value` assignments into a supplied-input map (#2554) — the grammar the
- * CLI's repeatable `--input` flag speaks, kept here so every surface that ever accepts
- * a textual assignment speaks exactly the same one.
+ * Refuse a supplied name that no workflow can declare ({@link INPUT_NAME_PATTERN}): the check
+ * every surface makes before it records a start. Which names one workflow declares is
+ * {@link resolveDeclaredInputs}'s to say. The message names the name, never its value.
  *
- * The split is on the FIRST `=` only: the value is the literal remainder, so
- * `msg=a=b` yields `a=b`. An empty value (`name=`) is a legitimate empty string. A
- * duplicate name is rejected rather than silently last-wins — a repeated assignment is
- * far more likely a mistake than an intent, and quietly picking one is the kind of
- * behaviour the fail-fast rule exists to prevent.
- *
- * Names are validated against the shared {@link INPUT_NAME_PATTERN} rather than a local
- * copy of the grammar; that constant's docblock explains why a second copy drifts
- * silently in the dangerous direction.
- *
- * `valueLabel` names what follows `=` in the missing-`=` message: `--input-file` speaks
- * the same grammar with a path in place of the value.
- *
- * @throws WorkflowInputContractError on a missing `=`, an invalid name, or a duplicate.
+ * @throws WorkflowInputContractError on the first such name.
  */
-export function parseInputAssignments(
-  assignments: readonly string[],
-  valueLabel: 'value' | 'path' = 'value'
-): Record<string, string> {
-  const parsed: Record<string, string> = {};
-  for (const [index, assignment] of assignments.entries()) {
-    const eq = assignment.indexOf('=');
-    if (eq === -1) {
-      throw new WorkflowInputContractError(
-        `Invalid input assignment at position ${index + 1}: expected 'name=${valueLabel}'.`
-      );
-    }
-    const name = assignment.slice(0, eq);
-    if (!INPUT_NAME_PATTERN.test(name)) {
-      // Names the offending NAME, never the whole assignment — the value after `=` is
-      // user content (often a secret) and the name alone identifies which flag to fix.
-      throw new WorkflowInputContractError(
-        `Invalid input name '${name}': a name must start with a letter or ` +
-          'underscore and contain only letters, digits, underscores, and hyphens.'
-      );
-    }
-    if (Object.hasOwn(parsed, name)) {
-      throw new WorkflowInputContractError(
-        `Duplicate input '${name}': supply each input at most once.`
-      );
-    }
-    parsed[name] = assignment.slice(eq + 1);
-  }
-  return parsed;
+export function assertInputNames(names: Iterable<string>): void {
+  for (const name of names)
+    if (!INPUT_NAME_PATTERN.test(name))
+      throw new WorkflowInputContractError(`Invalid input name '${name}': ${INPUT_NAME_RULE}.`);
 }

@@ -8,25 +8,6 @@ import {
   WorktreeRemovalInProgressError,
 } from '@archon/isolation/types';
 
-export const mockFolderBackendPrepare = mock(
-  async (): Promise<import('@archon/isolation').PreparedEnv> => ({
-    cwd: '/test/path',
-    execContext: { kind: 'host' },
-    envId: 'container-env-1',
-    overlayMode: 'fuse',
-  })
-);
-export const mockFolderBackendDestroy = mock(() => Promise.resolve());
-export const mockFolderBackendReleaseImages = mock(
-  async (_runId: string, _envId: string) => undefined
-);
-export const mockResolveFolderBackend = mock(() => ({
-  prepare: mockFolderBackendPrepare,
-  resumeEnv: mockFolderBackendPrepare,
-  destroy: mockFolderBackendDestroy,
-  releaseVerificationImages: mockFolderBackendReleaseImages,
-}));
-
 export const mockRefuseUnappliedStartPoint = mock(
   async (_worktreePath: string, _branch: string, _fromBranch: string) => undefined
 );
@@ -36,16 +17,16 @@ const {
   worktreeRegistrationMetadata,
   generatedTaskBranch,
   IsolationFailure,
+  MissingLocalBaseError,
   validateWorktreeConfig,
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  releaseRunVerificationImages: realReleaseRunVerificationImages,
 } = await import('@archon/isolation');
-export { realReleaseRunVerificationImages };
 mock.module('@archon/isolation', () => ({
   baseBranchFix: mock(() => ''),
   IsolationFailure,
-  checkWorktreeStartable: mock(async () => undefined),
+  MissingLocalBaseError,
+  refuseMissingStartPoint: mock(async () => undefined),
   dockerPreflight: mock(async () => undefined),
   readWorktreeBaseBranch: () => undefined,
   generatedTaskBranch,
@@ -53,9 +34,6 @@ mock.module('@archon/isolation', () => ({
   resolveWorktreeBase: mock(async () => {
     throw new Error('resolveWorktreeBase is not mocked here');
   }),
-  getPrsForCommit: mock<typeof import('@archon/isolation').getPrsForCommit>(async () => ({
-    state: 'NONE',
-  })),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
   releaseRunVerificationImages: mock(async () => undefined),
@@ -88,7 +66,9 @@ mock.module('@archon/isolation', () => ({
     ),
     healthCheck: mock(() => Promise.resolve(true)),
   })),
-  resolveFolderBackend: mockResolveFolderBackend,
+  resolveFolderBackend: mock(() => {
+    throw new Error('resolveFolderBackend is not mocked here');
+  }),
   refuseUnappliedStartPoint: mockRefuseUnappliedStartPoint,
 }));
 
@@ -108,8 +88,11 @@ export const mockGetCurrentBranchStrict = mock(
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
   removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mock(async () => undefined),
@@ -129,5 +112,5 @@ mock.module('@archon/git', () => ({
   toBranchName: mock((branch: string) => branch),
   getDefaultBranch: mock(() => Promise.resolve('dev')),
   getDefaultRemote: mock(() => Promise.resolve('origin')),
-  isAncestorOf: mock(() => Promise.resolve(true)),
+  isAncestor: mock(() => Promise.resolve(true)),
 }));

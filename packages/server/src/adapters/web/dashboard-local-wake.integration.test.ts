@@ -77,16 +77,16 @@ test("a server run's event reaches the dashboard once, woken by its emit after i
     await Promise.all(drains);
     await Bun.sleep(0);
 
-    // Exactly one frame per stored row: the loop iteration is one `dag_node` named by its
-    // step, never also an emitter-mapped `workflow_step`.
+    // Exactly one frame per stored row: the loop iteration is one `workflow_step`
+    // from its row, never a second one mapped from the emit.
     expect(frames).toEqual([
       expect.objectContaining({ type: 'workflow_status', runId: run.id, status: 'running' }),
       expect.objectContaining({
-        type: 'dag_node',
+        type: 'workflow_step',
         runId: run.id,
         nodeId: 'implement',
-        name: 'implement',
         status: 'running',
+        iteration: 1,
       }),
     ]);
   } finally {

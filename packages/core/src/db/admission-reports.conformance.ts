@@ -107,6 +107,14 @@ export function describeSqlAdmissionReportConformance(
       );
       const idle = await store.getRunLimit();
       expect(idle).toEqual({ limit: 1, live: 1, waiting: [waiting.launch.run.id] });
+      expect(await store.listRunHeldStarts()).toEqual([
+        {
+          requestId: waiting.launch.run.id,
+          resource: 'resource',
+          holds: 'run-limit',
+          runs: [live.launch.run.id],
+        },
+      ]);
       const slots = await store.listResourceSlots();
       const holds = await store.listHolds();
 
@@ -149,6 +157,26 @@ export function describeSqlAdmissionReportConformance(
         { holders: [{ runId: holder.launch.run.id }], waiters: [{ runId: id }] },
       ]);
       expect(await readWhileAdmissionHeld(harness, () => store.listResourceSlots())).toEqual(slots);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the report of starts that wait for a run reads without waiting on admission', async () => {
+    const harness = await makeHarness();
+    const { store } = harness;
+    try {
+      const [holder, queued] = [start(), start()];
+      await store.admitResourceStart(holder);
+      await store.admitResourceStart(queued);
+      expect(await readWhileAdmissionHeld(harness, () => store.listRunHeldStarts())).toEqual([
+        {
+          requestId: queued.launch.run.id,
+          resource: 'resource',
+          holds: 'slot',
+          runs: [holder.launch.run.id],
+        },
+      ]);
     } finally {
       await harness.close();
     }

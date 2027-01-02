@@ -11,8 +11,8 @@
 import type { WorkflowHost, WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
-import type { ReadPullRequest } from '@archon/workflows/pull-request-read';
-import type { ProjectCredentialEnv } from '@archon/adapters/project-forge-access';
+import type { ReadBranchPullRequests, ReadPullRequest } from '@archon/workflows/pull-request-read';
+import type { ProjectCredentialEnv } from '@archon/core/services/project-forge-access';
 import { cliHostWriters, type CliHostWriters } from './cli-host-writers';
 import { readCallingSimulation } from './calling-node';
 
@@ -33,7 +33,6 @@ type EngineCallback =
 export interface CliReaders {
   deps: Omit<WorkflowHost['deps'], 'store' | EngineCallback> & { store: WorkflowStoreReader };
   records: WorkflowHostRecordsReader;
-  operations: Pick<WorkflowHost['operations'], 'getWorkflowStatus'>;
   engine: Pick<WorkflowHost['engine'], 'watchAttention'>;
 }
 
@@ -94,7 +93,7 @@ export async function createCliGithubDeps(): Promise<WorkflowGithubDeps> {
 export async function createProjectCredentialEnv(): Promise<ProjectCredentialEnv> {
   const [deps, { projectCredentialEnv }] = await Promise.all([
     createCliGithubDeps(),
-    import('@archon/adapters/project-forge-access'),
+    import('@archon/core/services/project-forge-access'),
   ]);
   return projectCredentialEnv(() => deps);
 }
@@ -110,6 +109,24 @@ export function cliPullRequestReader(forgeTrustedEnv: NodeJS.ProcessEnv): ReadPu
       url,
       codebaseId
     );
+  };
+}
+
+/**
+ * How a worktree cleanup reads the pull requests of a branch, as the project
+ * (`hostBranchPullRequestReads`); loaded on the first read, as `cliPullRequestReader` is. One
+ * call opens one set of reads, so `archon chat` finds the plugins again for each cleanup.
+ */
+export function cliBranchPullRequestReads(
+  forgeTrustedEnv: NodeJS.ProcessEnv
+): () => ReadBranchPullRequests {
+  return () => {
+    let opened: Promise<ReadBranchPullRequests> | undefined;
+    const open = async (): Promise<ReadBranchPullRequests> => {
+      const { hostBranchPullRequestReads } = await import('@archon/adapters/pull-request-reader');
+      return hostBranchPullRequestReads(createCliGithubDeps, forgeTrustedEnv, process.env)();
+    };
+    return async (...read) => (await (opened ??= open()))(...read);
   };
 }
 

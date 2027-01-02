@@ -18,8 +18,7 @@ import {
 import { isRecord } from '@archon/paths/record';
 
 type StringFieldClassification =
-  | { kind: 'template'; slots: readonly TemplateSlotName[] }
-  | { kind: 'literal'; reason: string };
+  { kind: 'template'; slots: readonly TemplateSlotName[] } | { kind: 'literal'; reason: string };
 
 const HOOK_MATCHER_REASON = 'Hook matcher is an SDK regex, not execution template text';
 const HOOK_RESPONSE_REASON = 'Hook response is static provider configuration';
@@ -139,21 +138,10 @@ const STRING_FIELD_CLASSIFICATIONS = {
   prompt: { kind: 'template', slots: ['agent.prompt'] },
   bash: { kind: 'template', slots: ['exec.bash'] },
   'loop.until_bash': { kind: 'template', slots: ['loop.until_bash'] },
-  'loop.prompt': { kind: 'template', slots: ['loop.prompt'] },
-  'loop.command': { kind: 'literal', reason: 'Loop command is a resource identifier' },
-  'loop.until_field': {
-    kind: 'literal',
-    reason: 'Loop completion field names an output-schema property',
-  },
   'loop.on_exhausted': {
     kind: 'literal',
     reason: 'Loop exhaustion policy is an enum the executor reads',
   },
-  'loop_group.on_exhausted': {
-    kind: 'literal',
-    reason: 'Loop-group exhaustion policy is an enum the executor reads',
-  },
-  'loop_group.until_bash': { kind: 'template', slots: ['loop_group.until_bash'] },
   'wait.until': { kind: 'template', slots: ['wait.until'] },
   'wait.event': { kind: 'template', slots: ['wait.event'] },
   'wait.attention': { kind: 'template', slots: ['wait.attention'] },
@@ -185,6 +173,7 @@ const STRING_FIELD_CLASSIFICATIONS = {
     kind: 'literal',
     reason: 'Recommendation confidence is a display enum',
   },
+  'wait.artifacts': { kind: 'template', slots: ['wait.artifacts', 'wait.artifacts.*'] },
   'wait.labels.*': { kind: 'template', slots: ['wait.labels.*'] },
   cancel: { kind: 'template', slots: ['cancel.reason'] },
   include: { kind: 'literal', reason: 'Include target is a workflow resource identifier' },
@@ -214,7 +203,6 @@ const STRING_FIELD_CLASSIFICATIONS = {
 } satisfies Record<string, StringFieldClassification>;
 
 const ENGINE_PRIVATE_SLOT_REASONS = {
-  'loop.compiled_prompt': 'Loaded loop commands are compiled after authoring validation',
   'composed.inputs.*': 'Materialized include inputs live only in engine metadata',
 } satisfies Partial<Record<TemplateSlotName, string>>;
 
@@ -382,7 +370,7 @@ function collectStringFields(
 }
 
 function normalizeRecursiveNodePath(path: string): string {
-  const recursivePrefix = 'loop_group.nodes.*.';
+  const recursivePrefix = 'loop.nodes.*.';
   let normalized = path;
   while (normalized.startsWith(recursivePrefix)) {
     normalized = normalized.slice(recursivePrefix.length);
@@ -463,7 +451,7 @@ test('the authored string-field classifications and template slot catalogue are 
   expect(inventory.stringFields).toContain('agents.*.prompt');
   expect(inventory.stringFields).toContain('with.*');
   expect(inventory.stringFields).toContain('with.*.from');
-  expect(inventory.followedReferences).toContain('loop_group.nodes.*');
+  expect(inventory.followedReferences).toContain('loop.nodes.*');
 });
 
 test('a new authored string field stays unclassified until its template policy is explicit', () => {
@@ -540,7 +528,7 @@ test('walks dynamic template slots without mutating the source node', () => {
     kind: 'loop_group',
     systemPrompt: '$setup.output',
     agents: { reviewer: { prompt: '$setup.output', description: '$setup.output' } },
-    loop_group: {
+    loop: {
       until_bash: 'test $setup.output',
       nodes: [
         {
@@ -567,33 +555,33 @@ test('walks dynamic template slots without mutating the source node', () => {
     'systemPrompt:prompt',
     'agents.reviewer.prompt:prompt',
     'agents.reviewer.description:prompt',
-    'loop_group.until_bash:shell',
-    'loop_group.nodes.0.script:script',
-    'loop_group.nodes.0.with.value:value',
-    'loop_group.nodes.0.with.required.from:binding_from',
-    'loop_group.nodes.0.with.required.if_skipped:binding_default',
+    'loop.until_bash:shell',
+    'loop.nodes.0.script:script',
+    'loop.nodes.0.with.value:value',
+    'loop.nodes.0.with.required.from:binding_from',
+    'loop.nodes.0.with.required.if_skipped:binding_default',
   ]);
   expect(bindings).toEqual([
-    'run:loop_group.nodes.0.with.value:value',
-    'run:loop_group.nodes.0.with.required:required',
-    'run:loop_group.nodes.0.with.literal:literal',
+    'run:loop.nodes.0.with.value:value',
+    'run:loop.nodes.0.with.required:required',
+    'run:loop.nodes.0.with.literal:literal',
   ]);
 
   const mapped = mapNodeTemplateSlots(node, slot => slot.value.replace('$setup', '$renamed'));
   expect(mapped).not.toBe(node);
   expect(JSON.stringify(node)).toContain('$setup.output');
   expect(JSON.stringify(mapped)).toContain('$renamed.output');
-  if (mapped.kind !== 'loop_group') throw new Error('expected loop group');
-  expect(mapped.loop_group.nodes[0]).toMatchObject({
+  if (mapped.kind !== 'loop_group') throw new Error('expected loop');
+  expect(mapped.loop.nodes[0]).toMatchObject({
     with: { literal: true },
   });
 
   const values = mapNodeTemplateValueSlots(node, slot =>
     slot.value === '$setup.output' ? { forwarded: true } : slot.value
   );
-  if (values.kind !== 'loop_group' || values.loop_group.nodes[0]?.kind !== 'exec')
-    throw new Error('expected loop group exec node');
-  expect(values.loop_group.nodes[0].with).toMatchObject({
+  if (values.kind !== 'loop_group' || values.loop.nodes[0]?.kind !== 'exec')
+    throw new Error('expected loop exec node');
+  expect(values.loop.nodes[0].with).toMatchObject({
     value: { forwarded: true },
     required: { from: '$setup.output', if_skipped: { forwarded: true } },
     literal: true,

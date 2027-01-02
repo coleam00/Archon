@@ -83,3 +83,22 @@ export function resolvedModule(
     .resolvedModule?.resolvedFileName;
   return target === undefined ? undefined : repositoryPath(root, target);
 }
+
+/** A module's own top-level declaration, not a member, a parameter or the module itself. */
+function isModuleLevel(declaration: ts.Declaration): boolean {
+  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+  return !ts.isSourceFile(statement) && ts.isSourceFile(statement.parent);
+}
+
+/** The module-level value `symbol` resolves to, through imports and barrels, and the module declaring it. */
+export function moduleLevelValue(
+  root: string,
+  checker: ts.TypeChecker,
+  symbol: ts.Symbol | undefined
+): { module: string; name: string } | undefined {
+  const target =
+    symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const declaration = target && target.flags & ts.SymbolFlags.Value && target.declarations?.[0];
+  if (!target || !declaration || !isModuleLevel(declaration)) return undefined;
+  return { module: repositoryPath(root, declaration.getSourceFile().fileName), name: target.name };
+}

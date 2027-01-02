@@ -2,17 +2,29 @@
  * Internals shared by the workflow-run database modules. Siblings import these
  * directly; the `./workflows` entry does not re-export them.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
-import { SUBRUN_METADATA_KEYS } from '@archon/workflows/schemas/run-metadata';
+import type { RunRecord } from '@archon/workflows/schemas/restart-from';
+import {
+  CONTAINER_ISOLATION_MARKER,
+  ISOLATION_ENV_ID_METADATA_KEY,
+  SUBRUN_METADATA_KEYS,
+} from '@archon/workflows/schemas/run-metadata';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
-import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
+import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
+import {
+  ResumeCheckoutHeldError,
+  ResumeCheckoutReleasedError,
+  RunLimitError,
+  WorkflowRunStateError,
+} from '@archon/workflows/store';
 import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { normalizeMetadata } from './workflow-run-normalization';
 export { normalizeMetadata };
-import { readWorkflowRunStatus } from './workflow-run-status';
+import { WorkflowStatusReadError, readWorkflowRunStatus } from './workflow-run-status';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -22,8 +34,69 @@ export function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
+ * A strict event read met a row whose data is not JSON. Its message is fixed: the parser's own
+ * message quotes the text it choked on, and event data can hold what a person or an agent
+ * wrote, so neither the log line nor this error carries it. The run and row ids locate it.
+ */
+export class UnreadableEventDataError extends Error {
+  override name = 'UnreadableEventDataError';
+  constructor(runId: string, eventId: string) {
+    super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
+  }
+}
+
+/**
+ * The errors that say what a run or event store call found, not that the database failed. A
+ * caller acts on their type, so every call lets them through unchanged. `ConcurrencyConfigError`
+ * is not one: operators read it behind the message of the call that failed.
+ */
+const PASSED_ERRORS = [
+  WorkflowStatusReadError,
+  UnreadableEventDataError,
+  WorkflowRunStateError,
+  RunLimitError,
+  RunFilesRetiredError,
+  ResumeCheckoutHeldError,
+  ResumeCheckoutReleasedError,
+] as const;
+
+/** Whether a failed store call lets `error` through unchanged (`PASSED_ERRORS`). */
+export function isPassedStoreError(
+  error: unknown
+): error is InstanceType<(typeof PASSED_ERRORS)[number]> {
+  return PASSED_ERRORS.some(passed => error instanceof passed);
+}
+
+/**
+ * The error callers see for `error`, which a run or event store call caught: `error` itself when
+ * it is a passed one (`isPassedStoreError`), otherwise `message` with the error's own text and
+ * the error as its cause, logged once under `event`.
+ */
+export function storeFailure(
+  error: unknown,
+  event: string,
+  message: string,
+  /** Logged beside the error. */
+  fields: Record<string, unknown> = {},
+  {
+    log = getLog(),
+    withholdError = false,
+  }: {
+    log?: ReturnType<typeof createLogger>;
+    /** Log only the error's name: a parser's message can quote stored data. */
+    withholdError?: boolean;
+  } = {}
+): Error {
+  if (isPassedStoreError(error)) return error;
+  const err = error as Error;
+  log.error({ ...(withholdError ? { errorName: err.name } : { err }), ...fields }, event);
+  return new Error(`${message}: ${err.message}`, { cause: error });
+}
+
+/**
  * Read one run row for a read-merge-write of its metadata, normalized as a run read
  * normalizes it. SQLite holds its write lock from BEGIN, so the merge acts on the row it read.
+ * A status this version does not know throws `WorkflowStatusReadError`.
  */
 export async function lockedRunRow(
   query: TransactionQuery,
@@ -69,12 +142,34 @@ export function claimCheckoutReleased(): string {
 }
 
 /**
- * How the checkout the run starts from is released, as text, or NULL when it is not: `gone`
- * when it has worktree records and none is active, so no removal claim can still clear and
- * leave it in place; `removing` while `withCheckoutRemoval` holds its claim on an active one.
- * A checkout with no records is not released.
+ * How the checkout the run starts from is released, as text, or NULL when it is not. For a
+ * worktree: `gone` when it has records and none is active, so no removal claim can still clear
+ * and leave it in place; `removing` while `withCheckoutRemoval` holds its claim on an active
+ * one. A container run works in its own container, so it is `gone` when that environment, found
+ * by id because every run of a folder project shares the path, is not active. A checkout with
+ * no records is not released.
  */
 function checkoutRelease(): string {
+  return `COALESCE(${worktreeRelease()}, ${containerRelease()})`;
+}
+
+/** The CASE looks an environment up only for a container run. */
+function containerRelease(): string {
+  const run = (key: string): string =>
+    validJson(
+      'remote_agent_workflow_runs.metadata',
+      getDialect().jsonText('remote_agent_workflow_runs.metadata', key)
+    );
+  return `(CASE WHEN ${run(CONTAINER_ISOLATION_MARKER.key)} = '${CONTAINER_ISOLATION_MARKER.value}' THEN
+             (SELECT 'gone'
+                FROM remote_agent_isolation_environments c
+               WHERE c.provider = 'container'
+                 AND CAST(c.id AS TEXT) = ${run(ISOLATION_ENV_ID_METADATA_KEY)}
+                 AND c.status <> 'active')
+           END)`;
+}
+
+function worktreeRelease(): string {
   const claimed = getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER);
   return `(SELECT CASE
               WHEN SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0 THEN 'gone'
@@ -153,21 +248,40 @@ export async function checkoutRefusal(
 ): Promise<ResumeCheckoutReleasedError | undefined> {
   const { rows } = await query<{
     status: string;
+    workflow_name: string;
+    codebase_id: string | null;
     parent_run_id: string | null;
+    metadata: unknown;
     released: 'gone' | 'removing' | null;
   }>(
-    `SELECT status, parent_run_id, ${checkoutRelease()} AS released
+    `SELECT status, workflow_name, codebase_id, parent_run_id, metadata, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, fallbackPath]
   );
   const row = rows[0];
   if (!row?.released) return undefined;
   return new ResumeCheckoutReleasedError(
-    id,
-    readWorkflowRunStatus(id, row.status),
-    row.released === 'gone',
-    row.parent_run_id
+    {
+      id,
+      status: readWorkflowRunStatus(id, row.status),
+      workflow_name: row.workflow_name,
+      codebase_id: row.codebase_id,
+      parent_run_id: row.parent_run_id,
+      metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+    },
+    row.parent_run_id === null ? undefined : await readRunRecord(query, row.parent_run_id),
+    row.released === 'gone'
   );
+}
+
+/** The record of run `id`, read without a lock: it only words a refusal. */
+async function readRunRecord(query: TransactionQuery, id: string): Promise<RunRecord | undefined> {
+  const { rows } = await query<Omit<RunRecord, 'metadata'> & { metadata: unknown }>(
+    'SELECT id, workflow_name, codebase_id, parent_run_id, metadata FROM remote_agent_workflow_runs WHERE id = $1',
+    [id]
+  );
+  const row = rows[0];
+  return row && { ...row, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) };
 }
 
 /**
@@ -180,18 +294,13 @@ export async function checkoutRefusal(
  * accept it, and a NULL `active_phase_started_at` falls to `started_at`. The file store's
  * `endedAt` states the same rule in TypeScript; the store conformance case 'cleanup ages %s runs
  * by when they ended, and older writers by their latest start' holds the two together on SQLite,
- * PostgreSQL and the file store. `idx_workflow_runs_ended_failed` and `_ended_named` index this
- * expression, so it cannot change without them (sqlite-migrations.test.ts).
+ * PostgreSQL and the file store. `idx_workflow_runs_ended`, `_ended_failed` and `_ended_named` index
+ * this expression, so it cannot change without them (sqlite-migrations.test.ts).
  */
 export function runEndedAt(alias?: string): string {
   const column = (name: string): string => (alias === undefined ? name : `${alias}.${name}`);
   const [resumed, started] = [column('active_phase_started_at'), column('started_at')];
   return `COALESCE(${column('completed_at')}, CASE WHEN ${resumed} > ${started} THEN ${resumed} ELSE ${started} END)`;
-}
-
-/** SQL fragment reading an integer from a JSON column at a dotted key path. */
-export function jsonIntExtract(col: string, path: string): string {
-  return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;
 }
 
 /**
@@ -215,8 +324,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
     // Losing launch policy or child provenance changes execution or checkout release safety.
     if (
       metadata &&
-      ('github_context' in metadata ||
-        RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
+      (RUN_AI_CONFIGURATION_METADATA_KEY in metadata ||
         SUBRUN_METADATA_KEYS.parentNodeId in metadata)
     ) {
       getLog().error(
@@ -225,7 +333,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
       );
       throw new Error(
         `Failed to serialize workflow metadata: ${err.message}. ` +
-          'Metadata contains required workflow context, AI configuration or child provenance.'
+          'Metadata contains required AI configuration or child provenance.'
       );
     }
 
@@ -234,6 +342,7 @@ export function serializeRunMetadata(metadata: Record<string, unknown> | undefin
       { err, metadataKeys: metadata ? Object.keys(metadata) : [] },
       'db.workflow_run_metadata_serialize_fallback'
     );
+    tellOperator(`Part of the run's metadata could not be stored: ${err.message}`);
     return '{}';
   }
   if (!json?.startsWith('{')) throw new Error('Workflow metadata must serialize to an object');

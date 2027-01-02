@@ -5,17 +5,19 @@
  */
 import type { OffHostQueuedStart } from '@archon/workflows/resource-start-store';
 import { getDatabase } from './connection';
-import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { queueRankCtes, queueOrderSql } from './item-priorities';
 import { sqlInList } from './sql-in-list';
 import { toIsoTimestamp } from './timestamps';
 
 /** See `IResourceStartStore.listQueuedStartsOffHosts`. */
 export async function listQueuedStartsOffHosts(
-  hostIds: readonly string[]
+  hostIds: readonly string[],
+  itemId?: string
 ): Promise<OffHostQueuedStart[]> {
   const params: unknown[] = [];
   const offHosts =
     hostIds.length === 0 ? '' : `AND r.host_id NOT IN (${sqlInList(params, hostIds)})`;
+  const onItem = itemId === undefined ? '' : `AND r.item_id = $${String(params.push(itemId))}`;
   const result = await getDatabase().query<{
     id: string;
     resource_key: string;
@@ -24,11 +26,11 @@ export async function listQueuedStartsOffHosts(
     blocker_run_id: string | null;
     created_at: string | Date;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key, r.host_id, r.item_id, r.created_at,
             CASE WHEN r.blocker_kind = 'run' THEN r.blocker_run_id END AS blocker_run_id
        FROM remote_agent_resource_start_requests r
-      WHERE r.status = 'queued' ${offHosts}
+      WHERE r.status = 'queued' ${offHosts} ${onItem}
       ORDER BY ${queueOrderSql('r')}`,
     params
   );

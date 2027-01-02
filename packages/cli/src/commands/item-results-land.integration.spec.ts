@@ -22,7 +22,7 @@ test('a land stage merges only the commit its approval holds at', async () => {
   expect(refused).toContain(`no completed run of \`review\` holds at ${y.slice(0, 12)}`);
   expect(refused).toContain(`holds at ${x.slice(0, 12)}`);
   const lastLand = (await itemRuns(fixture)).at(-1);
-  expect((await detail(fixture, lastLand?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, lastLand?.id)).result.value).toEqual({
     landed: null,
     message: `the latest review holds at ${x}, the change is now at ${y}`,
   });

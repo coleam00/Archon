@@ -8,7 +8,10 @@ import {
 } from '../script-runtime';
 import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
 import { isInlineScript } from '../executor-shared';
+import type { LiveWorkflowSourceRoots } from '../workflow-source';
+import { packagedScriptNotFound } from '../workflow-discovery/named-scripts';
 import type { ResourceValidation } from './context';
+import { reportMissing } from './missing';
 import type { ScriptValidationResult, ValidationIssue } from './types';
 
 /** A script node's named script exists and its runtime is found for a host run. */
@@ -26,15 +29,14 @@ export async function validateScriptNode(
   // disagrees with is an error, and a duplicate name the node does not use is not.
   if (!isInlineScript(script)) {
     const resolved = resolveNamedScript(
-      await discoverScriptsForCwd(validation.sourceRoot, undefined, new Set([script])),
+      await discoverScriptsForCwd(validation.cwd, validation.sourceRoots, new Set([script])),
       script,
       node
     );
     if (!resolved.ok && resolved.reason === 'runtime_mismatch') {
       issues.push({ level: 'error', nodeId: node.id, field: 'script', message: resolved.message });
     } else if (!resolved.ok) {
-      issues.push({
-        level: 'error',
+      reportMissing(validation, script, {
         nodeId: node.id,
         field: 'script',
         message: `Named script '${script}' not found in .archon/scripts/ or ~/.archon/scripts/`,
@@ -80,30 +82,35 @@ export async function discoverAvailableScripts(
 }
 
 /**
- * Validate a single named script, read from `cwd`: the file exists and its runtime is found
+ * Validate a single named script, read from `roots`: the file exists and its runtime is found
  * for a run on `host` (its working directory and the project's `env:`).
  */
 export async function validateScript(
   scriptName: string,
-  cwd: string,
+  roots: LiveWorkflowSourceRoots,
   host: ScriptRuntimeHost
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 
   // Look up across repo + home scopes (repo wins), asking only for this name as the run
   // does. discoverScriptsForCwd handles both 1-depth subfolders and the precedence.
-  const scripts = await discoverScriptsForCwd(cwd, undefined, new Set([scriptName]));
+  const scripts = await discoverScriptsForCwd(host.cwd, roots, new Set([scriptName]));
   const entry = scripts.get(scriptName);
 
   const foundPath = entry?.path ?? null;
   const detectedRuntime = entry?.runtime ?? null;
 
   if (!foundPath || !detectedRuntime) {
+    const packaged = await packagedScriptNotFound(scriptName, host.cwd, roots);
     issues.push({
       level: 'error',
       field: 'file',
-      message: `Script '${scriptName}' not found in .archon/scripts/ or ~/.archon/scripts/`,
-      hint: `Create .archon/scripts/${scriptName}.ts (bun) or .archon/scripts/${scriptName}.py (uv). Place at ~/.archon/scripts/ to share across repos.`,
+      ...(packaged !== undefined
+        ? { message: packaged }
+        : {
+            message: `Script '${scriptName}' not found in .archon/scripts/ or ~/.archon/scripts/`,
+            hint: `Create .archon/scripts/${scriptName}.ts (bun) or .archon/scripts/${scriptName}.py (uv). Place at ~/.archon/scripts/ to share across repos.`,
+          }),
     });
     return { scriptName, valid: false, issues };
   }
@@ -130,12 +137,14 @@ async function validateToolScripts(validation: ResourceValidation, node: DagNode
   for (const [name, tool] of Object.entries(node.tools ?? {})) {
     const { issues } = await validateScript(
       tool.script,
-      validation.sourceRoot,
+      validation.sourceRoots,
       runtimeHost(validation)
     );
-    validation.issues.push(
-      ...issues.map(issue => ({ ...issue, nodeId: node.id, field: `tools.${name}.script` }))
-    );
+    for (const issue of issues) {
+      const { level, ...located } = { ...issue, nodeId: node.id, field: `tools.${name}.script` };
+      if (issue.field === 'file') reportMissing(validation, tool.script, located);
+      else validation.issues.push({ level, ...located });
+    }
   }
 }
 

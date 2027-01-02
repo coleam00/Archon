@@ -35,14 +35,17 @@ on:
       - packages/cli/src/commands/trigger-fire-flags.ts
       - packages/cli/src/commands/workflow-detach*
       - packages/cli/src/utils/run-job-escape*
+      - packages/paths/src/windows-desktop-handoff*
+      - packages/paths/src/run-job-broker*
       - packages/cli/src/utils/spawn-admitted*
       - packages/cli/src/utils/detached-run-control*
       - packages/cli/src/utils/workflow-host*
       - packages/cli/src/utils/cli-program-arguments*
+      - packages/paths/src/cli-command*
       - packages/core/src/services/windows-run-job*
 
 env:
-  BUN_VERSION: '1.4.5'
+  BUN_VERSION: '1.5.0'
 
 # Called from test.yml, `github.workflow` and `github.ref` are the caller's, so the caller's own
 # group would match and GitHub would cancel the call as a deadlock; the prefix keeps them apart.

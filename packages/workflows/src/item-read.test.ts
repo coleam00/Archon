@@ -277,6 +277,7 @@ const source: ItemReadSource = {
     listOpenItemWaits: async () => [],
     listItemRulings: async id => (id === item.id ? rulings : []),
     getItemMerge: async id => (id === item.id ? merge : null),
+    listItemPullRequests: async () => new Map(),
     getItemLanding: async id => (id === item.id ? landing : null),
     getItemRunConfig: async () => null,
     getItemPriority: async () => null,
@@ -291,10 +292,10 @@ const source: ItemReadSource = {
     listResourceSlots: async () => [],
     holdsKeeping: async () => [],
     getRunLimit: async () => null,
+    listItemsLimitedStarts: async () => [],
     listHeldItemStarts: async () => [],
     listAllHeldItemStarts: async () => [],
     listPreparingStarts: async () => [],
-    listItemStarts: async () => [],
     getStartReceipt: async id =>
       id === SECOND_RECEIPT
         ? {
@@ -338,6 +339,7 @@ describe('reading an item', () => {
       source: 'start' as const,
       holders: [{ runId: 'holder', workflowName: 'plan' }],
       waiters: [{ runId: 'waiting', workflowName: 'plan', since: '2026-11-01T09:02:00.000Z' }],
+      items: null,
       queued: [],
     };
     const slots = mock(async () => [slot]);
@@ -738,7 +740,11 @@ describe('reading an item', () => {
       // The stop rule lists the failed run, which fails the item, until an end holds.
       itemsWithoutRun: async () => {
         const stop = await stoppedQueueItem(
-          { ...source.store, readCheckoutRefusal: async () => undefined },
+          {
+            ...source.store,
+            canBeShared: () => false,
+            readCheckoutRefusal: async () => undefined,
+          },
           failed
         );
         return stop === null || holding !== null ? [] : [stop];
@@ -758,7 +764,7 @@ describe('reading an item', () => {
     expect(read?.ended).toEqual(end);
   });
 
-  test('an end the store holds reads as ended until a held trigger start waits on the item', async () => {
+  test('an end the store holds reads as ended', async () => {
     const end: ItemEnd = {
       kind: 'ended',
       id: 'end-1',
@@ -774,25 +780,6 @@ describe('reading an item', () => {
       store: { ...source.store, getHoldingItemEnd: async id => (id === item.id ? end : null) },
     };
     expect((await readItem(ended, item.projectKey, item.key))?.ended).toEqual(end);
-    // A start waiting on the item opens the end when it will run a step, not an observer.
-    const waiting = (role: 'step' | 'observer'): ItemReadSource => ({
-      ...ended,
-      store: {
-        ...ended.store,
-        listItemStarts: async () => [
-          {
-            phase: 'queued',
-            requestId: 'request-1',
-            workflow: 'build',
-            receivedAt: null,
-            cause: null,
-            role,
-          },
-        ],
-      },
-    });
-    expect((await readItem(waiting('observer'), item.projectKey, item.key))?.ended).toEqual(end);
-    expect((await readItem(waiting('step'), item.projectKey, item.key))?.ended).toBeNull();
   });
 
   test('a held start naming its key that no project could place is reported, not left out', async () => {
@@ -801,6 +788,8 @@ describe('reading an item', () => {
       hostId: null,
       workflow: 'deliver',
       receivedAt: '2026-11-01T09:00:00.000Z',
+      problem: null,
+      retry: null,
     };
     const unplaced: ItemReadSource = {
       ...source,
@@ -894,12 +883,15 @@ describe('reading an item', () => {
 
   test('an unknown key reads as null, an item with no runs as empty but for its rulings', async () => {
     expect(await readItem(source, item.projectKey, 'issue-8')).toBeNull();
+    // What the store reads for an item with this merge and no recorded change.
+    const pullRequest = { url: merge.change, number: null, merged: true };
     const empty: ItemReadSource = {
       ...source,
       store: {
         ...source.store,
         getItemRuns: async () => ({ item, runs: [], descendantIds: [] }),
         listItemLinks: async () => [],
+        listItemPullRequests: async () => new Map([[item.id, pullRequest]]),
       },
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
@@ -920,6 +912,7 @@ describe('reading an item', () => {
       questions: [],
       answers: rulings,
       merged: merge,
+      pullRequest,
       landing: { branch: 'feat/order-1', from: { kind: 'own' } },
       runConfig: null,
       priority: null,
@@ -1264,6 +1257,21 @@ describe('reading an item', () => {
     expect(read?.skipped.map(start => [start.requestId, start.heldBehind])).toEqual([
       ['skipped-deliver', behindSecond],
     ]);
+    // Asked to stop, the holder says so: only abandon then ends it as asked.
+    const stopRequested = { at: '2026-11-01T13:00:00.000Z', by: 'ana' };
+    const stopping = { ...second, metadata: { ...second.metadata, stop_requested: stopRequested } };
+    const asked = await readItem(
+      {
+        ...held,
+        store: {
+          ...held.store,
+          getItemRuns: async () => ({ item, runs: [first, stopping, waiting], descendantIds: [] }),
+        },
+      },
+      item.projectKey,
+      item.key
+    );
+    expect(asked?.runs.at(-1)?.heldBehind).toEqual({ ...behindSecond, stopRequested });
     // The lost owner is also the item's open question, as attention lists it, and the item
     // stands stopped at that run rather than running.
     expect(read?.questions).toMatchObject([{ kind: 'owner_lost', run: { id: 'second' } }]);
@@ -1347,24 +1355,6 @@ describe('reading a work order', () => {
         { item: b, state: 'merged' },
       ],
     });
-  });
-
-  test('an ended member whose end no longer holds makes the order open again', async () => {
-    // A step queued on the member reopens it; the store's newer-run rule is `getHoldingItemEnd`'s.
-    const queued = {
-      phase: 'queued',
-      requestId: 'request-a',
-      workflow: 'build',
-      receivedAt: null,
-      cause: null,
-      role: 'step',
-    } as const;
-    const read = await readOrder({
-      links: [partOf(a, order)],
-      ended: [a.id],
-      store: { listItemStarts: async id => (id === a.id ? [queued] : []) },
-    });
-    expect(read.workOrder?.state).toBe('open');
   });
 
   test('an unreadable member merge reads unknown, never done, and is reported with its member', async () => {

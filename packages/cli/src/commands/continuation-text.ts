@@ -11,6 +11,7 @@ import {
   spellRunCommand,
   spellWorkflowCommand,
 } from '@archon/workflows/deps';
+import { needsOperator } from '@archon/workflows/schemas/continuation-refusal';
 import { wakerCommandsText } from '@archon/workflows/no-waker-item';
 
 /** Whether a continuation did what a wake pass asks of it; a refusal a later pass retries does. */
@@ -21,6 +22,8 @@ export function successful(outcome: SettledOutcome): boolean {
       outcome.kind === 'waiting_for_capacity' ||
       outcome.kind === 'resource_busy' ||
       outcome.kind === 'run_limit_full' ||
+      needsOperator(outcome) ||
+      outcome.kind === 'other_home' ||
       (outcome.kind === 'accepted' && outcome.status !== 'failed'))
   );
 }
@@ -28,7 +31,7 @@ export function successful(outcome: SettledOutcome): boolean {
 export function describeOutcome(outcome: SettledOutcome): string {
   const observed =
     'observedStatus' in outcome ? `, observed ${outcome.observedStatus ?? 'run removed'}` : '';
-  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
+  return `${outcome.runId}: ${outcome.kind}${'status' in outcome ? ` (${outcome.status}${observed})` : ''}${'reason' in outcome ? `: ${outcome.reason}` : ''}${'blocker' in outcome ? `: blocked by ${outcome.blocker.kind} ${outcome.blocker.id}` : ''}${needsOperator(outcome) || outcome.kind === 'other_home' ? `: ${outcome.message}` : ''}${'error' in outcome ? `: ${outcome.error}` : ''}${outcome.deferError ? `; deferral failed: ${outcome.deferError}` : ''}`;
 }
 
 /** Who continues an answered or signalled run, and what to do when no waker is known to. */
@@ -42,6 +45,8 @@ export function runContinuationText(continuation: RunContinuation): string {
       return `Whether a waker continues the run cannot be known here. If it stays paused, continue it with ${continuation.resumeCommand}, or start a waker with ${wakerCommandsText(continuation.wakeWith)}.`;
     case 'not_continuable':
       return `Continue it with ${continuation.resumeCommand}.`;
+    case 'other_home':
+      return continuation.message;
   }
 }
 

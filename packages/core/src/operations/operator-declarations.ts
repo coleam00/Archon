@@ -25,6 +25,7 @@ import { databaseDeclarations } from './operator-declarations/database';
 import { credentialDeclarations } from './operator-declarations/credential';
 import { eventDeclarations } from './operator-declarations/event';
 import { holdDeclarations } from './operator-declarations/hold';
+import { installDeclarations } from './operator-declarations/install';
 import { isolationDeclarations } from './operator-declarations/isolation';
 import { itemDeclarations } from './operator-declarations/item';
 import { landingDeclarations } from './operator-declarations/landing';
@@ -40,11 +41,13 @@ import { startDeclarations } from './operator-declarations/start';
 import { trackerDeclarations } from './operator-declarations/tracker';
 import { triggerDeclarations } from './operator-declarations/trigger';
 import { waitDeclarations } from './operator-declarations/wait';
+import { workflowDeclarations } from './operator-declarations/workflow';
 
 export const operatorDeclarations = joinDeclarations(
   attentionDeclarations,
   waitDeclarations,
   projectDeclarations,
+  workflowDeclarations,
   isolationDeclarations,
   startDeclarations,
   triggerDeclarations,
@@ -59,6 +62,7 @@ export const operatorDeclarations = joinDeclarations(
   trackerDeclarations,
   backupDeclarations,
   databaseDeclarations,
+  installDeclarations,
   holdDeclarations,
   credentialDeclarations,
   operatorIdentityDeclarations,

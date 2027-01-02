@@ -53,14 +53,14 @@ Archon checks the output against the schema on every provider, before another no
 
 | Node | How the schema is applied | After a miss |
 |---|---|---|
-| Agent on Claude | Enforced while the model writes | Claude itself tries again |
+| Agent on Claude | Enforced while the model writes | When the output does not fit the schema, Claude itself tries again. When it breaks a rule that only Archon checks, for [asks](/guides/asks/) or [metric records](/guides/metrics/), Archon asks up to 3 times more, in the same session |
 | Agent on Codex | Enforced while the model writes | Archon asks up to 3 times more, in the same session, so the agent keeps its work |
 | Agent on Pi | Only asked for: the model is told to call a tool that takes the schema. The schema needs `type: object` at its root; validation does not check that | Archon asks up to 3 times more, in a new session with the prompt and the errors |
 | `bash`, `script` | Not at all: you print it | None, also with `retry:`. The script is wrong |
 
-Enforced is not a promise: a refusal or a cut-off reply can still miss the schema. Asking again does not use up a round of a loop, and its tokens count for the node.
+Enforced is not a promise: a refusal or a cut-off reply can still miss the schema. Asking again does not use up a round of a loop, and its tokens count for the node. With `maxBudgetUsd`, each question gets only what is left of it. A Claude agent that ends without an answer, or whose own tries ran out, is not asked again in the session.
 
-After that the node fails. An agent node can try again from the start with `retry: { max_attempts: 1, on_error: schema_unmet }`. A reply cut off at the provider's output limit fails without another question, even when it is valid JSON: return less, or write a file.
+After that an agent node starts again once, with the files it changed still there. If that output does not fit either, the node fails. For more tries, set `retry: { max_attempts: 3, on_error: schema_unmet }`. For none, when what the node does outside the run must not happen twice, set `retry: { max_attempts: 2, on_error: transient }`. See [when a node fails](/guides/failure-and-resume/#retry-a-node). A reply cut off at the provider's output limit fails without another question or try, even when it is valid JSON: return less, or write a file.
 
 A `bash` or `script` node must print exactly one JSON document on stdout. Send anything else to stderr:
 
@@ -86,7 +86,7 @@ A schema cannot tell whether an answer is true. When it matters, let the agent q
 - A field that the schema does not declare is an error, when the workflow loads or at the latest when the node runs.
 - A declared field that the output leaves out reads as empty text.
 - Without an `output_format`, Archon reads the output as JSON when you ask for a field, and fails the reader if it is not JSON or lacks the field.
-- A `loop_group` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. An `outcome` cannot come from it. For that, add a `script` node after it.
+- A `loop:` gives the output of its last node in the last round, with its fields: `$rounds.output.ready`. When one node ends the round, the loop has that node's `output_format`, so an `outcome` can come from the loop too.
 
 ## Give the workflow a result
 
@@ -105,7 +105,7 @@ For a workflow that a rule of its pack starts, validation warns that an outcome 
 
 The outcome and the run's status are separate. A run that worked through all its nodes is `completed`, also when its outcome is `decline` or `failed`. A run that failed, was cancelled or is paused has no outcome. To make a bad result fail the run, end a script with an error.
 
-`archon workflow get <run-id> --json` has both: `completed_outcome`, and the result under `terminal_record.returns`. How a workflow that calls another reads its result is in [composition](/guides/composition/). The other keys of `returns` are for [items and stages](/guides/items-and-stages/).
+`archon workflow get <run-id> --json` has both: `outcome`, and the result under `result.value`. How a workflow that calls another reads its result is in [composition](/guides/composition/). The other keys of `returns` are for [items and stages](/guides/items-and-stages/).
 
 ## Return a large file
 

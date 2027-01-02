@@ -1,13 +1,27 @@
 // @archon-test-isolated
 import { describe, expect, it, mock, spyOn } from 'bun:test';
 import * as git from '@archon/git';
-import { runAttemptsWithRetry, runNodeRetryLoop } from './retry';
-import { assertCheckoutUntouched } from './checkout-guard';
+import {
+  runAttemptsWithRetry,
+  runNodeRetryLoop,
+  runRetryBoundary,
+  type RetryableFailure,
+} from './retry';
+import { assertCheckoutUntouched, recordCheckoutViolation } from './checkout-guard';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../node-record-serialization';
 import { createMockDeps, createMockPlatform, createMockStore, makeWorkflowRun } from './test-utils';
 
 const node = { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } } as const;
+const boundary = (store: ReturnType<typeof createMockStore>) =>
+  runRetryBoundary({
+    node,
+    platform: createMockPlatform(),
+    conversationId: 'conv',
+    workflowRun: makeWorkflowRun('retry'),
+    store,
+    stepName: node.id,
+  });
 const unpriced: NodeExecutionResult = {
   state: 'failed',
   output: '',
@@ -33,13 +47,9 @@ describe('retry usage completeness', () => {
       );
       const result = await runNodeRetryLoop(
         node,
-        createMockPlatform(),
-        'conv',
-        makeWorkflowRun('retry'),
-        store,
-        node.id,
         { maxRetries: 1, delayMs: 0, onError: 'all' },
-        run
+        run,
+        boundary(store)
       );
       expect(run).toHaveBeenCalledTimes(2);
       expect(result.costUsd).toBe(0.03);
@@ -57,13 +67,9 @@ describe('retry usage completeness', () => {
     );
     const result = await runNodeRetryLoop(
       node,
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      createMockStore(),
-      node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(createMockStore())
     );
     expect(result.costUsd).toBe(0.03);
   });
@@ -74,13 +80,9 @@ describe('retry usage completeness', () => {
     const run = mock(async () => ({ ...unpriced, costUsd: 0.01 }));
     const result = await runNodeRetryLoop(
       node,
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      store,
-      node.id,
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(store)
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({
@@ -100,13 +102,9 @@ describe('retry usage completeness', () => {
     );
     const result = await runNodeRetryLoop(
       { id: 'exec', kind: 'exec', runtime: 'sh', script: 'work' },
-      createMockPlatform(),
-      'conv',
-      makeWorkflowRun('retry'),
-      createMockStore(),
-      'exec',
       { maxRetries: 1, delayMs: 0, onError: 'all' },
-      run
+      run,
+      boundary(createMockStore())
     );
     expect(run).toHaveBeenCalledTimes(2);
     expect(result.costUsd).toBeUndefined();
@@ -128,9 +126,11 @@ describe('retry usage completeness', () => {
     const status = spyOn(git, 'execFileAsync').mockResolvedValue({ stdout: '', stderr: '' });
     try {
       const deps = createMockDeps();
+      const ctx = { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' };
+      const guarded = { ...node, mutates_checkout: false as const };
       const result = await assertCheckoutUntouched(
-        { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' },
-        { ...node, mutates_checkout: false },
+        ctx,
+        guarded,
         [],
         {
           paths: new Map([
@@ -146,7 +146,8 @@ describe('retry usage completeness', () => {
           head: undefined,
           absence: undefined,
         },
-        { ...serializeNodeOutput(execution), costPartial: true }
+        { ...serializeNodeOutput(execution), costPartial: true },
+        (violation, completed) => recordCheckoutViolation(ctx, guarded, violation, completed)
       );
       expect(result).toMatchObject({
         state: 'failed',
@@ -162,6 +163,30 @@ describe('retry usage completeness', () => {
 });
 
 describe('runAttemptsWithRetry', () => {
+  const miss = { failureKind: 'schema_unmet', error: 'Missed' } as const;
+  const cutOff = { ...miss, stopReason: 'max_tokens' } as const;
+  const dropped = { failureKind: 'transient', error: 'Dropped' } as const;
+
+  it.each([
+    ['one miss', 2, undefined, [miss], 2],
+    ['two misses', 2, undefined, [miss, miss], 2],
+    ['a miss after every transient retry', 2, undefined, [dropped, dropped, miss, miss], 4],
+    ['transient failures after a miss', 2, undefined, [miss, dropped, dropped, dropped], 4],
+    ['a miss under on_error: transient', 2, 'transient', [miss], 1],
+    ['a cut-off reply', 2, undefined, [cutOff], 1],
+    ['a cut-off reply under on_error: schema_unmet', 1, 'schema_unmet', [cutOff], 2],
+  ] as const)('%s', async (_, maxRetries, onError, failures, calls) => {
+    const run = mock(async (): Promise<RetryableFailure | undefined> => {
+      return failures[run.mock.calls.length - 1];
+    });
+    await runAttemptsWithRetry(
+      { maxRetries, delayMs: 0, onError },
+      { run, failure: result => result },
+      async () => undefined
+    );
+    expect(run).toHaveBeenCalledTimes(calls);
+  });
+
   it('runs a failure that opts out of retry once, under any on_error', async () => {
     const store = createMockStore();
     const run = mock(async () => ({
@@ -170,17 +195,9 @@ describe('runAttemptsWithRetry', () => {
       retryable: false as const,
     }));
     const retried = await runAttemptsWithRetry(
-      {
-        node,
-        platform: createMockPlatform(),
-        conversationId: 'conv',
-        workflowRun: makeWorkflowRun('retry'),
-        store,
-        stepName: node.id,
-      },
       { maxRetries: 2, delayMs: 0, onError: 'all' },
       { run, failure: result => result },
-      1
+      boundary(store)
     );
     expect(run).toHaveBeenCalledTimes(1);
     expect(retried.kind).toBe('done');

@@ -5,11 +5,11 @@
  * checkout path, and no entry that could itself be one.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isAbsolute } from 'path';
 
 import { readLocalWork } from '@archon/git';
 import type { LocalWork, RepoPath } from '@archon/git';
-import { isInsideArchonWorkspaces } from '@archon/paths';
 import type { CopyProblem } from '../../worktree-copy';
 import type { LinkProblem } from '../../worktree-link';
 import { getLog } from './shared';
@@ -51,12 +51,14 @@ export function copyWarning(problem: CopyProblem, copyFiles: readonly string[]):
  * cut from the remote, so nobody else would see it. A failed read must not fail the start.
  */
 export async function localWorkWarnings(repoPath: RepoPath): Promise<string[]> {
-  if (!isInsideArchonWorkspaces(repoPath)) return [];
   try {
     const warning = localWorkWarning(await readLocalWork(repoPath));
     return warning === undefined ? [] : [warning];
   } catch (err) {
     getLog().warn({ err: err as Error, repoPath }, 'worktree.local_work_read_failed');
+    tellOperator(
+      `Whether ${repoPath} holds unpushed work could not be checked: ${(err as Error).message}`
+    );
     return [];
   }
 }

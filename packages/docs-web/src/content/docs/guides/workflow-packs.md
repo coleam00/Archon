@@ -33,6 +33,7 @@ Archon ships `sdlc-reference`, a small pack to learn from; `archon plugin copy s
     └── fix.yaml
 ```
 
+- Every workflow has its own folder. A workflow file directly in the pack's folder is not a workflow of the pack. `archon validate workflows` warns about it and gives the path it belongs at, when the pack has a `pack.yaml` or an `archon-plugin.json`. Without an `archon-plugin.json` the file still runs, but `pack.yaml` does not apply to it. With one, as in a copy of an installed pack, the file is not loaded at all. Other YAML directly in such a pack's folder, such as `docker-compose.yaml`, gets no message.
 - A `command:` or `script:` name is looked up in the workflow's own folder, then in `.shared/`, and **nowhere else**. A pack never uses files from `.archon/commands` or from another pack.
 - A node reads a document of the pack through `$PACK_DIR`: `$PACK_DIR/.shared/policy/style.md`.
 - Workflows call each other by the `name:` in the YAML, not by the file name.
@@ -60,7 +61,7 @@ archon workflow run --workflow acme/review-kit:review --project my-app --input c
 
 - Only the entrypoints of a pack can be run. Its other workflows are internal.
 - A pack in a folder on this machine installs too: `archon plugin add ../review-kit`. Its manifest must name its [`owner`](/guides/publishing-plugins/#the-manifest). `archon plugin update <id>` then installs the folder as it is now. Both leave out the files Git ignores. If an older Archon uses the same home, it still runs your other packs, but it cannot read this one and adds no new plugin until you remove it. Do not update the pack with that Archon: it would look for it on GitHub.
-- An installed pack is read-only. `archon plugin update <id>` takes a newer version; a run in progress keeps the one it started with.
+- An installed pack is read-only. `archon plugin update <id>` takes a newer version; a run in progress keeps the one it started with. `archon workflow get <run-id>` prints the pack's commit and tag that a run used, or the digest of a pack installed from a folder.
 - To change it, `archon plugin copy <id>` makes a copy in this project's `.archon/workflows/`. The copy runs under plain names, and updates no longer reach it.
 - If the pack ships a skill for your agent, `archon skill add --pack <id>` adds it to a project.
 - A pack's scripts and prompts run as you. Read them before you install.
@@ -93,7 +94,7 @@ inputs:
     default: docs/style.md
 ```
 
-Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here and in the project's file: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. (Archon 0.21 and earlier refuse a number without quotes, so quote a `default:` in a pack that must load there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
+Every workflow of the pack reads it like an input: `$INPUTS.check_command`, or `INPUTS_CHECK_COMMAND` in a script. Values are text, and a number is taken as you wrote it, here, in the project's file and in a workflow's own `default:` for a setting: `5` arrives as `5`, and `1.10` as `1.10`, not `1.1`. In `with:`, quote it. (Archon 0.21 and earlier refuse a number without quotes here, and change it in a workflow's default, so quote both in a pack that must work there.) A `list` is comma-separated text, and a `bool` is `true` or `false`. `required: true` refuses a run that has no value. `file: true` refuses a run when the file does not exist, if the workflow reads the setting. `section:` groups settings for display.
 
 The project gives its values in `.archon/packs/<pack>.yaml`:
 
@@ -121,13 +122,20 @@ settings:
 
 A block included from the **same** pack reads the settings by itself. A block from **another** pack gets none: pass each one with `with: { strict: $INPUTS.strict }`. A `workflow:` child reads its own pack's settings, and its parent cannot set them.
 
+Every value is held to the setting's type, wherever it comes from:
+
+- A name that is both a workflow's own input and a setting of its pack follows the setting's type, also for a value from `--input`, a rule or `with:`.
+- A wrong `default:` in a workflow is refused by `archon validate workflows` and at a start.
+- A wrong value in `with:`, on `include:` or `workflow:`, is refused too. Quote a number there: `with: { version: "1.10" }`. Without quotes it is refused, because `1.10` would arrive as `1.1`.
+- A value that only the run knows, such as `with: { tracker: $plan.output }`, is checked before the block's steps or the child run start. A wrong one fails there. So does a number from a step's structured output: declare that field `type: string` in the step's `output_format`.
+
 Use a setting for a value that must be exact. An opinion, such as how strict a review is, works better as a document the agent reads.
 
 ## Rules: what starts what
 
 A rule says "when X happens, start workflow Y on item Z". A pack declares its rules as `bindings:` in `pack.yaml`. Declaring them **starts nothing**: an operator registers them for one repository.
 
-This is one rule of each kind, for a pack with the workflows `review-change` and `fix-change`:
+This is one rule of each kind, for a pack with the workflows `review-change`, `fix-change`, `sweep-changes` and `report-changes`:
 
 ```yaml
 bindings:
@@ -181,6 +189,12 @@ bindings:
     overlap: skip
     schedule: { interval_seconds: 604800 }
 
+  morning-report:                  # a time of day
+    workflow: report-changes
+    resource: report
+    overlap: queue
+    clock: { at: "08:00", days: weekdays, input: scheduled_for }
+
   review-by-hand:                  # only when a script or an operator fires it
     workflow: review-change
     resource: review
@@ -196,7 +210,45 @@ bindings:
 
 **Anyone who can add the label can start paid work.** Pass `--labellers <login,...>` when you register the rules, and only those people can.
 
-[Triggers](/guides/triggers/) explains timers, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
+[Triggers](/guides/triggers/) explains timers, times of day, rules after a run and how a script [fires a rule by name](/guides/triggers/#fire-a-rule-of-your-own-pack-by-name), [Event sources](/guides/event-sources/) explains events, [Items and stages](/guides/items-and-stages/) explains outcomes and waits, and [Asks](/guides/asks/) explains questions.
+
+### Start at a time of day
+
+**A pack with `clock:` needs Archon 0.22 or later.** An older Archon refuses the whole pack, so none of its workflows load. Say so in `archon-plugin.json`, which is checked at install: `"compatibility": { "archon": ">=0.22.0" }`.
+
+`at` and `days` are required:
+
+```yaml
+clock: { at: "08:00", days: weekdays }
+clock: { at: ["07:00", "13:30"], days: daily }
+clock: { at: "07:00", days: [monday] }
+clock: { at: "18:00", days: { month_day: last } }   # or 1 to 28
+```
+
+The pack names no time zone: the install adds it, and its operator can [change the time](#set-the-time-of-a-rule). `input` is optional. It names the input that receives the time the start is for, such as `2026-12-29T08:00:00+01:00`.
+
+**Days off are the workflow's to decide.** Let its first node look the day up, and the others depend on the answer. On a holiday the run completes and asks nobody anything:
+
+```yaml
+# report-changes.yaml
+inputs:
+  scheduled_for: { required: true }
+nodes:
+  - id: day
+    bash: |
+      if grep -qx "${INPUTS_SCHEDULED_FOR%%T*}" "$PACK_DIR/.shared/holidays.txt"
+      then echo '{"off":true}'; else echo '{"off":false}'; fi
+    output_format:
+      type: object
+      properties: { off: { type: boolean } }
+      required: [off]
+  - id: report
+    depends_on: [day]
+    when: $day.output.off == 'false'
+    prompt: Report what changed since the last working day before $INPUTS.scheduled_for.
+```
+
+`holidays.txt` holds one date per line, such as `2026-12-25`.
 
 ### Register them
 
@@ -206,11 +258,26 @@ archon pack bindings review-kit --repo github.com/acme/app --run-as <user-id> --
 archon pack bindings review-kit --repo github.com/acme/app --apply --schedule
 ```
 
-The second command prints the plan and changes nothing. The third registers the rules, and `--schedule` also installs the timers. For an installed pack, write `acme.review-kit`. [Register a pack's rules](/guides/triggers/#register-a-packs-rules) says what must run before they start work, and what a later `--apply` keeps.
+The second command prints the plan and changes nothing. The third registers the rules, and `--schedule` also installs the timers. It prints the next time of each rule with a `clock`. For an installed pack, write `acme.review-kit`. [Register a pack's rules](/guides/triggers/#register-a-packs-rules) says what must run before they start work, and what a later `--apply` keeps.
 
 - **Validation does not catch every wrong rule, and neither does the dry run.** The dry run skips the checks of rules that follow a run or an answer, so a wrong outcome passes it. `--apply` checks every rule before it writes anything.
 - To check every rule and register nothing, leave `--apply` out. The command then only writes the files. Do this after each change to the rules.
-- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here.
+- `archon pack graph review-kit` draws which workflow leads to which, and which rules are active here. It also says which provider and model each `@alias` runs on for the rules that start its stage, and what set it: a run config, your own settings, the project, the install or a default tier.
+
+### Set the time of a rule
+
+A pack declares the time and the days of a `clock:` rule, and your install adds the time zone: this machine's, often UTC in a container, or the one you pass to `pack bindings` as `--time-zone`. Each `--apply` prints the next time, the zone and the binding id of every such rule. Change one with:
+
+```bash
+archon trigger set <binding-id> --at 07:30
+archon trigger set <binding-id> --at 07:00,13:30 --days monday,thursday --time-zone Europe/Stockholm
+```
+
+- `--days` takes `daily`, `weekdays`, names of weekdays, or a day of the month: `1` to `28` or `last`.
+- **Your choice stays at every later `--apply`**, while the rest of the rule follows the pack. It also stays when you remove the rule and add it again from its copy in the `--out` folder. Both files keep it under `settings`, beside `clock`.
+- It works on a rule you wrote too. There, `trigger add` replaces the whole file, so set the time again.
+- `--apply` registers a rule that the pack moved from a timer to a time of day, also when you never installed that timer. It removes the old timer, and in the other direction the old rule. If you edited the rule's file by hand, a move in either direction refuses the apply, which prints the steps to take.
+- **The time starts nothing by itself.** `archon serve` or the wake job must run: see [who starts the work](/guides/starts/#who-starts-the-work).
 
 ## What the pack needs from the forge
 

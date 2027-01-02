@@ -16,6 +16,7 @@ import {
   trackedFiles,
   workspaceTestInputs,
 } from './should-run-test-suite';
+import { packageOwner, withTestResults, type TestResults } from './test-results';
 import {
   REPO_ROOT,
   ROOT_TSC_PROJECTS,
@@ -41,6 +42,11 @@ import { VALIDATE_CHECKS } from './validate';
  * to date from cache), each package's own `test` script, the lint checks `scripts/lint.ts` lists
  * (see `lintPlan`), and the `validate.ts` checks by id for the ratchet, the type-check and the
  * root script tests.
+ *
+ * `--static` runs only lint and the ratchet, for a machine where the tests are left to CI.
+ *
+ * A failed type-check ends the run before the slow tests. After it every step runs, whatever
+ * failed before, and the output ends with the steps and the tests that failed.
  */
 
 /** The root manifest as a graph node: its devDependencies name workspace packages. */
@@ -317,22 +323,28 @@ export function changedFiles(
   return { mergeBase, files: [...files].sort() };
 }
 
-export function parseArguments(argv: readonly string[]): { base: string; list: boolean } {
+export function parseArguments(argv: readonly string[]): {
+  base: string;
+  list: boolean;
+  staticOnly: boolean;
+} {
   let base = 'origin/dev';
   let list = false;
+  let staticOnly = false;
   for (let index = 0; index < argv.length; index++) {
     const argument = argv[index];
     if (argument === '--list') list = true;
+    else if (argument === '--static') staticOnly = true;
     else if (argument === '--base' && argv[index + 1] !== undefined) base = argv[++index];
     else if (argument.startsWith('--base=') && argument.length > '--base='.length) {
       base = argument.slice('--base='.length);
     } else {
       throw new Error(
-        `unsupported argument: ${argument}\nUsage: bun run check:changed [--base <ref>] [--list]`
+        `unsupported argument: ${argument}\nUsage: bun run check:changed [--base <ref>] [--static] [--list]`
       );
     }
   }
-  return { base, list };
+  return { base, list, staticOnly };
 }
 
 const LEFT_TO_CI =
@@ -376,7 +388,12 @@ function printScope(scope: ChangeScope, graph: WorkspaceGraph, lint: LintPlan): 
   printLint(lint);
 }
 
-type Step = { label: string; run: (env: NodeJS.ProcessEnv) => Promise<number> };
+export interface Step {
+  label: string;
+  /** Whether a failure ends the run before the steps after this one. */
+  gate?: true;
+  run: (env: NodeJS.ProcessEnv, results: TestResults) => Promise<number>;
+}
 
 function command(label: string, args: readonly string[], cwd = REPO_ROOT): Step {
   return {
@@ -405,9 +422,26 @@ export function scopedTypeChecks(
   );
 }
 
+/** One package's tests. A package whose runner dies is reported because it was started here. */
+function packageTestStep(manifest: WorkspaceManifest): Step {
+  const tests = command(
+    `tests: ${manifest.name}`,
+    ['bun', 'run', 'test'],
+    join(REPO_ROOT, manifest.path)
+  );
+  return {
+    ...tests,
+    run: (env, results) => {
+      results.start(packageOwner(manifest.path));
+      return tests.run(env, results);
+    },
+  };
+}
+
 function typeCheckStep(tasks: TypeCheckTask[]): Step {
   return {
     label: 'type-check',
+    gate: true,
     run: async env => {
       console.log('\n=== type-check ===');
       return reportTypeChecks(await runTypeChecks(tasks, env), tasks.length);
@@ -422,8 +456,9 @@ function validateSteps(id: string, label: string, extra: readonly string[] = [])
   return check.commands.map(args => command(label, [...args, ...extra]));
 }
 
-function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
-  const tail = [
+/** Lint for the change's scope, then the ratchet: all that `--static` runs. */
+export function staticSteps(lint: LintPlan, base: string): Step[] {
+  return [
     ...lint.steps
       .filter(step => step.run !== 'skipped')
       .map(step =>
@@ -431,9 +466,15 @@ function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
       ),
     ...validateSteps('ratchet', `ratchet against ${base}`, ['--base', base]),
   ];
+}
+
+function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
+  const tail = staticSteps(lint, base);
   if (scope.kind === 'everything') {
     return [
-      ...validateSteps('type-check', 'type-check (every project)'),
+      ...validateSteps('type-check', 'type-check (every project)').map(
+        (step): Step => ({ ...step, gate: true })
+      ),
       // The root test runner owns the whole plan, so there is no list of test checks to repeat.
       command('tests (every package and root project)', ['bun', 'run', 'test']),
       ...tail,
@@ -443,30 +484,36 @@ function steps(scope: ChangeScope, lint: LintPlan, base: string): Step[] {
   const tasks = scopedTypeChecks(scope, packages);
   // One package's test groups at a time keeps peak memory near a single package's.
   const tests = [
-    ...packages
-      .filter(manifest => manifest.scripts?.test !== undefined)
-      .map(manifest =>
-        command(`tests: ${manifest.name}`, ['bun', 'run', 'test'], join(REPO_ROOT, manifest.path))
-      ),
+    ...packages.filter(manifest => manifest.scripts?.test !== undefined).map(packageTestStep),
     ...(scope.rootScripts ? validateSteps('script-tests', 'tests: scripts/') : []),
   ];
   return [...(tasks.length > 0 ? [typeCheckStep(tasks)] : []), ...tests, ...tail];
 }
 
-/** Runs the steps in order up to the first that fails, and returns its exit code. */
-async function runSteps(steps: readonly Step[], env: NodeJS.ProcessEnv): Promise<number> {
+/**
+ * Runs the steps in order, up to a gate that fails, then names every step that failed. Returns
+ * the first failure's code.
+ */
+export async function runSteps(
+  steps: readonly Step[],
+  env: NodeJS.ProcessEnv,
+  results: TestResults
+): Promise<number> {
+  const failed: string[] = [];
+  let firstFailure = 0;
   for (const step of steps) {
-    const code = await step.run(env);
-    if (code !== 0) {
-      console.error(`\ncheck:changed failed at: ${step.label} (exit ${String(code)})`);
-      return code;
-    }
+    const code = await step.run({ ...env, ...results.env }, results);
+    if (code === 0) continue;
+    failed.push(`check:changed failed at: ${step.label} (exit ${String(code)})`);
+    firstFailure ||= code;
+    if (step.gate) break;
   }
-  return 0;
+  if (failed.length > 0) console.error(`\n${failed.join('\n')}`);
+  return firstFailure;
 }
 
 async function main(argv: readonly string[]): Promise<number> {
-  const { base, list } = parseArguments(argv);
+  const { base, list, staticOnly } = parseArguments(argv);
   const { mergeBase, files } = changedFiles(base);
   console.log(
     `Scoped check against ${base} (merge base ${mergeBase.slice(0, 10)}). This is not a full pass; CI runs the full validation.`
@@ -487,8 +534,16 @@ async function main(argv: readonly string[]): Promise<number> {
   console.log(LEFT_TO_CI);
   if (list) return 0;
 
-  const code = await withScratchArchonHome(env => runSteps(steps(scope, lint, base), env));
+  const code = await withScratchArchonHome(env =>
+    withTestResults(results =>
+      runSteps(staticOnly ? staticSteps(lint, base) : steps(scope, lint, base), env, results)
+    )
+  );
   if (code !== 0) return code;
+  if (staticOnly) {
+    console.log('\nlint and the ratchet passed. No type-check and no test ran.');
+    return 0;
+  }
   const checked =
     scope.kind === 'everything'
       ? 'every package and root project'

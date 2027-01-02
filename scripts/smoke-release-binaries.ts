@@ -19,7 +19,7 @@
  *                      alias and a package.json imports entry
  *   provider plugins   each mode of packages/core/src/test/provider-plugin-smoke.ts: initialize,
  *                      Claude Code missing and installed (not on Windows), Pi Bedrock, Pi
- *                      OAuth, Pi OAuth doctor, Pi image
+ *                      OAuth, Pi OAuth doctor, Pi extension, Pi image
  *
  * CI only: the last smoke deletes photon's wasm from node_modules, so a local checkout would
  * need `bun install` again afterwards.
@@ -112,7 +112,7 @@ function childEnv(
 function capture(
   command: string[],
   options: { cwd?: string; env?: Record<string, string | undefined> } = {}
-): { exitCode: number; output: string } {
+): { exitCode: number | null; output: string } {
   const result = Bun.spawnSync(command, {
     cwd: options.cwd,
     env: options.env ?? childEnv(),
@@ -373,6 +373,10 @@ const smokes: { name: string; run: () => void | Promise<void> }[] = [
   {
     name: 'Pi OAuth doctor',
     run: () => smokeCli([providerSmoke, 'pi-oauth-doctor', cli, pi]),
+  },
+  {
+    name: 'Pi extension',
+    run: () => smokeCli([providerSmoke, 'pi-extension', pi]),
   },
   {
     // The compiled plugin also finds photon's wasm at the node_modules path baked in at build

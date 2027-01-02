@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { RunStream } from './RunStream';
 import type { ProviderEventRecord, RunProviderEvents } from '../lib/provider-events';
 import { mergeProviderEventRecords } from '../lib/provider-events';
@@ -36,7 +37,10 @@ function renderLog(input: Partial<RunLogInput>, view: View = {}): string {
     messages: [],
     events: [],
     nodes: [],
+    subRuns: [],
     providerEvents: new Map(),
+    loopRounds: [],
+    round: null,
     selectedNodeId: null,
     waitingNodeId: null,
     ...input,
@@ -45,16 +49,19 @@ function renderLog(input: Partial<RunLogInput>, view: View = {}): string {
     filter,
   });
   return renderToStaticMarkup(
-    <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
-      <RunStream
-        entries={log.entries}
-        filter={filter}
-        showSystem={showSystem}
-        fullPaths={view.fullPaths ?? false}
-        knownPaths={knownPaths}
-        live
-      />
-    </StreamContextProvider>
+    <MemoryRouter>
+      <StreamContextProvider value={{ runStartedAt: '2026-10-02T09:59:00.000Z' }}>
+        <RunStream
+          entries={log.entries}
+          filter={filter}
+          showSystem={showSystem}
+          fullPaths={view.fullPaths ?? false}
+          knownPaths={knownPaths}
+          projectId="project-1"
+          live
+        />
+      </StreamContextProvider>
+    </MemoryRouter>
   );
 }
 
@@ -67,8 +74,11 @@ const nodeStarted: NodeTransitionEvent = {
   nodeName: 'implement',
   transition: 'started',
   durationMs: null,
+  attemptId: null,
+  loopPath: [],
   skipReason: null,
   skipExpr: null,
+  binding: null,
   costUsd: null,
   costPartial: false,
   costScope: null,
@@ -94,6 +104,7 @@ const message: Message = {
   timestamp: '2026-10-02T10:00:00.000Z',
   toolCalls: [{ name: 'InlineOnly', input: {} }],
   error: null,
+  files: [],
   category: null,
   dispatch: null,
   workflowResult: null,
@@ -463,12 +474,18 @@ describe('RunStream turns and rows', () => {
     expect(live).not.toContain('Show 2 more');
   });
 
-  test('shows the node header: status, duration, cost, turns, tokens, calls and result chips', () => {
+  test('shows the node header: status, duration, cost, model, turns, tokens, calls and result chips', () => {
     const html = renderLog({
       events: [
         nodeStarted,
         completed({
           durationMs: 11370,
+          binding: {
+            provider: 'claude',
+            model: 'sonnet',
+            effort: 'high',
+            resolvedModel: 'claude-haiku-5-5',
+          },
           costUsd: 0.04,
           numTurns: 3,
           tokens: { input: 12000, output: 300 },
@@ -481,6 +498,9 @@ describe('RunStream turns and rows', () => {
     expect(html).toContain('completed');
     expect(html).toContain('· 00:11');
     expect(html).toContain('· $0.04');
+    expect(html).toContain('claude/sonnet');
+    expect(html).toContain('high effort');
+    expect(html).toContain('ran claude-haiku-5-5');
     expect(html).toContain('· 3t');
     expect(html).toContain('tokens 12K in / 300 out');
     expect(html).toContain('· 2 tool calls');
@@ -590,3 +610,15 @@ test.each([
     expect(html).toContain(`· ${scope === 'total' ? 'total ' : ''}at least $${formatted}`);
   }
 );
+
+test('a sub-run that completed is a link to its page, under the step that started it', () => {
+  const html = renderLog({
+    events: [nodeStarted, completed()],
+    nodes: [{ node_id: 'implement', state: 'completed' }],
+    subRuns: [
+      { id: 'part-run', workflow: 'part', status: 'completed', nodeId: 'implement', index: 0 },
+    ],
+  });
+  expect(html).toContain('href="/console/p/project-1/r/part-run"');
+  expect(html).toContain('Completed');
+});

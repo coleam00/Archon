@@ -1,9 +1,10 @@
 /**
  * The list of a project's items by where they stand now (the `itemList` operation, `archon
  * item list`): every item of the project, run or not, placed by `placeItem` (so by
- * `itemStanding`) and kept by its state. Each entry is short: the item, its standing, the run it
- * stands at and what it waits on. One item's whole history is the item read's (`item-read.ts`),
- * and the items with a run in a window are the window read's (`item-window.ts`).
+ * `itemStanding`) and kept by its state. Each entry is short: the item, its priority, its
+ * standing, the run it stands at and what it waits on. One item's whole history is the item read's
+ * (`item-read.ts`), and the items with a run in a window are the window read's
+ * (`item-window.ts`).
  */
 import { z } from 'zod';
 import { attentionQueueItemVariants, type AttentionQueueItem } from './attention-queue-item';
@@ -16,6 +17,8 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { eventWaitRef } from './run-queue-items';
 import { attentionDegradedSchema } from './schemas/attention-degraded';
 import { holdSchema } from './schemas/hold';
+import { itemPrioritySchema } from './schemas/item-priority';
+import { itemPullRequestSchema } from './schemas/item-pull-request';
 import { observesItemRecorded, startMovesItem } from './schemas/item-role';
 import { operatorPause } from './schemas/operator-pause';
 import { runStopRequest } from './schemas/run-stop-request';
@@ -24,6 +27,7 @@ import { pendingScheduledResume, pendingWorkflowWaitDeadline } from './schemas/r
 import { readStartWait, startWaitSchema } from './schemas/start-wait';
 import { workflowItemSchema, type WorkflowRun } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
+import { itemsLimitOf } from './store/drain-reports';
 
 const attentionKinds = Object.keys(attentionQueueItemVariants) as AttentionQueueItem['kind'][];
 
@@ -46,7 +50,7 @@ export const itemWaitsOnSchema = z.discriminatedUnion('on', [
    * A start on it that has not begun: `held` until its host prepares it, `preparing`, `queued`
    * for a slot with `ahead` starts before it, or `admitted` as a run that waits to begin. `id`
    * is the start's, which its run has too, or its receipt's when an older version recorded none.
-   * `waitsFor` is what it is known to wait for.
+   * `waitsFor` is what it is known to wait for, with the number when that is an items limit.
    */
   z.object({
     on: z.literal('start'),
@@ -55,6 +59,7 @@ export const itemWaitsOnSchema = z.discriminatedUnion('on', [
     workflow: z.string().nullable(),
     ahead: z.number().int().optional(),
     waitsFor: startWaitSchema.shape.kind.optional(),
+    itemsLimit: startWaitSchema.shape.itemsLimit,
   }),
   /** A hold that keeps its waiting start; `until` says what a condition waits for. */
   holdSchema.pick({ id: true, target: true, until: true }).extend({ on: z.literal('hold') }),
@@ -78,12 +83,15 @@ export type ItemWaitsOn = z.infer<typeof itemWaitsOnSchema>;
 export const itemListEntrySchema = z
   .object({
     item: workflowItemSchema,
+    /** Its own or through the items it is `part_of`; null when it has none. */
+    priority: itemPrioritySchema.nullable(),
     standing: itemStandingSchema,
     /**
      * The run `standing.runId` names: its live step, else its last. The stage it is at is
      * `pack.workflow`, or `workflow` for a run of no pack. Null when no step has a run.
      */
     run: runFieldsSchema.nullable(),
+    pullRequest: itemPullRequestSchema,
     waitsOn: z.array(itemWaitsOnSchema),
     /** Its runs that could not be read, so its standing is without them. */
     degraded: z.array(attentionDegradedSchema),
@@ -112,9 +120,18 @@ type Place = Awaited<ReturnType<typeof placeItems>>['kept'][number];
 function runWaitsOn(run: WorkflowRun): ItemWaitsOn[] {
   const runId = run.id;
   if (run.status === 'pending') {
-    const waitsFor = readStartWait(run)?.kind;
+    const { kind: waitsFor, itemsLimit } = readStartWait(run) ?? {};
     const workflow = run.workflow_name;
-    return [{ on: 'start', state: 'admitted', id: runId, workflow, ...(waitsFor && { waitsFor }) }];
+    return [
+      {
+        on: 'start',
+        state: 'admitted',
+        id: runId,
+        workflow,
+        ...(waitsFor && { waitsFor }),
+        ...(itemsLimit && { itemsLimit }),
+      },
+    ];
   }
   // Asked to stop: its executor ends it, whatever it was paused on.
   if (runStopRequest(run) !== undefined) return [];
@@ -132,10 +149,22 @@ function runWaitsOn(run: WorkflowRun): ItemWaitsOn[] {
     : [];
 }
 
+type WaitLimits = Pick<Awaited<ReturnType<typeof readInstallFacts>>, 'runLimit' | 'itemsLimited'>;
+
+/** The limit that holds queued start `requestId`, when one does. */
+function queuedFor(
+  requestId: string,
+  { runLimit, itemsLimited }: WaitLimits
+): Pick<Extract<ItemWaitsOn, { on: 'start' }>, 'waitsFor' | 'itemsLimit'> {
+  if (runLimit?.waiting.includes(requestId)) return { waitsFor: 'run_limit' };
+  const itemsLimit = itemsLimitOf(itemsLimited, requestId);
+  return itemsLimit === null ? {} : { waitsFor: 'items_limit', itemsLimit };
+}
+
 /** What is open on the item, from what placed it: no rule of its own about where it stands. */
 export function itemWaitsOn(
   place: Pick<Place, 'own' | 'run' | 'standing'> & { facts: Omit<Place['facts'], 'item'> },
-  waitingForRunLimit: readonly string[]
+  limits: WaitLimits
 ): ItemWaitsOn[] {
   const { facts, own, run: at, standing } = place;
   // An ended run waits on nothing unless it is the one the item stands at (a scheduled resume).
@@ -159,7 +188,7 @@ export function itemWaitsOn(
       id: requestId,
       workflow,
       ahead,
-      ...(waitingForRunLimit.includes(requestId) ? { waitsFor: 'run_limit' as const } : {}),
+      ...queuedFor(requestId, limits),
     })),
   ];
   return [
@@ -194,7 +223,7 @@ export function itemWaitsOn(
 }
 
 export interface ItemListSource extends ItemReadSource {
-  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems'>;
+  store: ItemReadSource['store'] & Pick<IWorkflowStore, 'listProjectItems' | 'listItemPriorities'>;
 }
 
 /** Every item of the project, run or not, standing in one of `states`, unpaged. */
@@ -208,13 +237,20 @@ export async function readItemList(
     source.store.listProjectItems({ projectKey, ...page })
   );
   const { kept, totals } = await placeItems(source, candidates, { states }, install);
+  const itemIds = kept.map(place => place.facts.item.id);
+  const [pullRequests, priorities] = await Promise.all([
+    source.store.listItemPullRequests(itemIds),
+    source.store.listItemPriorities(itemIds),
+  ]);
   return {
     states: [...states],
     items: kept.map(place => ({
       item: place.facts.item,
+      priority: priorities.get(place.facts.item.id) ?? null,
       standing: place.standing,
       run: place.run === undefined ? null : runFields(place.run),
-      waitsOn: itemWaitsOn(place, install.runLimit?.waiting ?? []),
+      pullRequest: pullRequests.get(place.facts.item.id) ?? null,
+      waitsOn: itemWaitsOn(place, install),
       degraded: place.facts.degraded,
     })),
     totals,

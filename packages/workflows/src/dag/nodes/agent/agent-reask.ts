@@ -1,6 +1,6 @@
 import type { ProviderFailure, TokenUsage } from '@archon/provider-contract';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
-import { validateStructuredOutput } from '../../../structured-output';
+import { validateNodeOutput } from '../../../structured-output';
 import { canonicalValueText } from '../../../output-ref';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
@@ -10,11 +10,14 @@ import type { RetryableFailure } from '../../retry';
 import {
   cutOffClause,
   formatWatchdogResetDiagnostic,
+  stoppedAtOutputLimit,
   structuredOutputCorrectionBlock,
   structuredOutputMaxReasks,
   structuredOutputPass,
   unsettledTurnError,
   NodeFailure,
+  type StructuredOutputPass,
+  type TurnSession,
 } from '../../ai-turn';
 import {
   runStreamPass,
@@ -34,25 +37,18 @@ export interface TurnFailure extends RetryableFailure {
  * How a turn ended.
  * - `accepted`: `structured` is set when the node declared `output_format`: the schema-valid
  *   payload and its canonical text, which is the node's output.
- * - `failed`: the turn did not finish: a stream error, a cancellation, an unsettled or empty turn.
- * - `rejected`: the turn finished, and its output gate refused it: no schema-valid payload,
- *   an uncompilable schema, an unserialisable payload or an unaddressable artifact pointer.
- * Retry reads both failures alike; a loop records them differently, as its own records did.
+ * - `failed`: the turn did not finish (a stream error, a cancellation, an unsettled or empty
+ *   turn), or its output gate refused it: no schema-valid payload, an uncompilable schema, an
+ *   unserialisable payload or an unaddressable artifact pointer.
  */
 export type TurnVerdict =
   | { kind: 'accepted'; structured?: { payload: unknown; text: string } }
-  | { kind: 'failed'; failure: TurnFailure }
-  | { kind: 'rejected'; failure: TurnFailure };
+  | { kind: 'failed'; failure: TurnFailure };
 
 type FailedTurn = Extract<TurnVerdict, { kind: 'failed' }>;
-type RejectedTurn = Extract<TurnVerdict, { kind: 'rejected' }>;
 
 function failedTurn(failureKind: NodeFailureKind, error: string): FailedTurn {
   return { kind: 'failed', failure: { failureKind, error } };
-}
-
-function rejectedTurn(failureKind: NodeFailureKind, error: string): RejectedTurn {
-  return { kind: 'rejected', failure: { failureKind, error } };
 }
 
 /** The attempt's usage summed over every pass. */
@@ -70,7 +66,7 @@ interface StructuredOutputMiss {
 
 /**
  * Runs one attempt's provider turn and decides how it ended. The one owner of what follows
- * the stream, for an agent node and a `loop:` iteration alike: the structured-output reask
+ * the stream: the structured-output reask
  * loop and schema gate, cancellation, an unsettled or empty turn, and the artifact pointers
  * a structured payload names. It never throws for the turn's own failures; the caller
  * records the verdict and its retry loop reads the failure kind.
@@ -79,17 +75,11 @@ export async function runAgentTurn(
   pc: AgentPassContext,
   state: AgentAttemptState,
   prompt: string,
-  session: { resumeSessionId: string | undefined; forksNamedSource: boolean }
+  session: TurnSession
 ): Promise<TurnVerdict> {
   let structured: TurnVerdict | undefined;
   try {
-    structured = await runUntilStructuredOutputValid(
-      pc,
-      state,
-      prompt,
-      session.resumeSessionId,
-      session.forksNamedSource
-    );
+    structured = await runUntilStructuredOutputValid(pc, state, prompt, session);
   } catch (error) {
     structured = thrownTurn(pc, state, error as Error);
   }
@@ -102,7 +92,13 @@ export async function runAgentTurn(
     );
     return failedTurn('cancelled', 'Cancelled by user');
   }
-  if (structured !== undefined && structured.kind !== 'accepted') return structured;
+  if (structured !== undefined && structured.kind !== 'accepted') {
+    const { failure } = structured;
+    if (pc.earlierMiss && failure.failureKind === 'schema_unmet')
+      failure.error +=
+        '\nThis was a fresh attempt: the answer of an earlier one did not fit the format.';
+    return structured;
+  }
   return (
     unsettledFailure(pc, state) ??
     emptyOutputFailure(pc, state) ??
@@ -134,12 +130,12 @@ function thrownTurn(pc: AgentPassContext, state: AgentAttemptState, err: Error):
 async function rejectedArtifactPointerTurn(
   pc: AgentPassContext,
   state: AgentAttemptState
-): Promise<RejectedTurn | undefined> {
+): Promise<FailedTurn | undefined> {
   if (state.structuredOutput === undefined) return undefined;
   const badPointer = await rejectedArtifactPointer(pc.ctx.workflowRun, state.structuredOutput);
   return badPointer === null
     ? undefined
-    : rejectedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
+    : failedTurn('output_contract', `${turnSubject(pc)}: ${badPointer}.`);
 }
 
 /** Cancelled by the run, not cut off by an idle timeout or an operator's end-turn request. */
@@ -192,14 +188,16 @@ function emptyOutputFailure(
 
 /**
  * Runs the attempt's stream passes. A provider that declares `structuredOutputCorrection` gets a
- * bounded validate-and-reask loop: a structured output that is missing or fails its schema is
+ * bounded validate-and-reask loop: a structured output that is missing or not accepted is
  * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi)
  * re-runs the original prompt plus the errors in a throwaway session; 'same-session'
- * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
- * A named `context: resume` never continues a rejected pass: every pass forks the node's fixed
+ * (Codex, Claude) sends only the errors into the thread the failed answer ended in, so its
+ * work is kept.
+ * A named `context: resume` never continues a rejected pass: every reask forks the node's fixed
  * starting point with the original prompt plus the errors, so the session a later resumer
- * continues holds no rejected answer (#6470). Other providers and nodes without output_format
- * run exactly once.
+ * continues holds no rejected answer (#6470). Every pass gets what is left of the node's
+ * `maxBudgetUsd`, and none starts when nothing is left. Other providers and nodes without
+ * output_format run exactly once.
  *
  * Returns the structured verdict, or `undefined` when there is none to give: no
  * `output_format`, or a turn that is not a settled answer (other than an idle timeout before
@@ -209,26 +207,19 @@ async function runUntilStructuredOutputValid(
   pc: AgentPassContext,
   state: AgentAttemptState,
   finalPrompt: string,
-  resumeSessionId: string | undefined,
-  forksNamedSource: boolean
+  session: TurnSession
 ): Promise<TurnVerdict | undefined> {
+  const { namedSource } = session;
   const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
   const total: AttemptUsage = { costUsd: undefined, tokens: undefined, numTurns: undefined };
   let reaskAttempt = 0;
   let reaskPrompt = finalPrompt;
   while (true) {
     try {
-      await runStreamPass(
-        pc,
-        state,
-        reaskPrompt,
-        structuredOutputPass(
-          reaskAttempt,
-          resumeSessionId,
-          forksNamedSource,
-          correctionThreadId(pc, state, forksNamedSource)
-        )
-      );
+      await runStreamPass(pc, state, reaskPrompt, {
+        ...structuredOutputPass(reaskAttempt, session, correctionThreadId(pc, state, namedSource)),
+        ...remainingBudget(pc, state),
+      });
     } finally {
       foldPassUsage(pc.node.id, state, total);
     }
@@ -239,12 +230,12 @@ async function runUntilStructuredOutputValid(
     if (gate.kind === 'valid') {
       return { kind: 'accepted', structured: { payload: gate.payload, text: gate.text } };
     }
-    if (gate.kind === 'rejected') return gate;
-    if (reaskAttempt >= maxReasks || !canReask(pc, state, forksNamedSource)) {
-      return { kind: 'rejected', failure: structuredOutputFailure(pc, state, gate) };
+    if (gate.kind === 'failed') return gate;
+    if (reaskAttempt >= maxReasks || !canReask(pc, state, namedSource)) {
+      return { kind: 'failed', failure: structuredOutputFailure(pc, state, gate) };
     }
     reaskAttempt++;
-    reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, forksNamedSource);
+    reaskPrompt = correctionPrompt(pc, finalPrompt, gate.errors, namedSource);
     await emitReask(pc, reaskAttempt, maxReasks);
   }
 }
@@ -265,23 +256,36 @@ function gateJudgesPass(pc: AgentPassContext, state: AgentAttemptState): boolean
 
 /**
  * Whether a miss may be asked again. Not after an idle timeout or an abort: those are genuine
- * failures, not validation misses, and they fall through to a cause-specific failure.
+ * failures, not validation misses, and they fall through to a cause-specific failure. Nor
+ * when the node's spend cap leaves nothing for another pass.
  */
-function canReask(
-  pc: AgentPassContext,
-  state: AgentAttemptState,
-  forksNamedSource: boolean
-): boolean {
+function canReask(pc: AgentPassContext, state: AgentAttemptState, namedSource: boolean): boolean {
   return (
     !state.cutOff &&
     !pc.abortController.signal.aborted &&
-    hasSessionToCorrect(pc, state, forksNamedSource)
+    (remainingBudget(pc, state).maxBudgetUsd ?? Infinity) > 0 &&
+    hasSessionToCorrect(pc, state, namedSource)
   );
 }
 
-/** A correction continues the rejected pass's thread: same-session providers, outside a named fork. */
-function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean): boolean {
-  return !forksNamedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
+/**
+ * What the attempt's finished passes leave of the node's `maxBudgetUsd`; empty without a cap. A
+ * provider counts the cap per query and every pass is a new one, so without this each
+ * correction could spend the whole cap again. An unknown or partial cost leaves nothing: the
+ * rest cannot be told.
+ */
+function remainingBudget(
+  pc: AgentPassContext,
+  state: AgentAttemptState
+): Pick<StructuredOutputPass, 'maxBudgetUsd'> {
+  const cap = pc.queryOptions.maxBudgetUsd;
+  if (cap === undefined) return {};
+  return { maxBudgetUsd: state.costReportMissing ? 0 : cap - (state.costUsd ?? 0) };
+}
+
+/** A correction continues the rejected pass's thread: same-session providers, outside a named resume. */
+function continuesRejectedThread(pc: AgentPassContext, namedSource: boolean): boolean {
+  return !namedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
 }
 
 /**
@@ -291,18 +295,18 @@ function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean
 function correctionThreadId(
   pc: AgentPassContext,
   state: AgentAttemptState,
-  forksNamedSource: boolean
+  namedSource: boolean
 ): string | undefined {
-  return continuesRejectedThread(pc, forksNamedSource) ? state.sessionId : undefined;
+  return continuesRejectedThread(pc, namedSource) ? state.sessionId : undefined;
 }
 
 /** A same-session correction needs a session to continue; without one, the miss fails the node. */
 function hasSessionToCorrect(
   pc: AgentPassContext,
   state: AgentAttemptState,
-  forksNamedSource: boolean
+  namedSource: boolean
 ): boolean {
-  return !continuesRejectedThread(pc, forksNamedSource) || state.sessionId !== undefined;
+  return !continuesRejectedThread(pc, namedSource) || state.sessionId !== undefined;
 }
 
 /** Same-session: only the errors, since the thread already holds the task and its work. */
@@ -310,9 +314,9 @@ function correctionPrompt(
   pc: AgentPassContext,
   finalPrompt: string,
   errors: string[],
-  forksNamedSource: boolean
+  namedSource: boolean
 ): string {
-  return continuesRejectedThread(pc, forksNamedSource)
+  return continuesRejectedThread(pc, namedSource)
     ? structuredOutputCorrectionBlock(errors)
     : buildReaskPrompt(finalPrompt, errors);
 }
@@ -341,7 +345,7 @@ function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptU
 
 /**
  * Gates a pass's structured output: valid with its canonical text, a miss a reask may
- * correct, or a rejected turn. Validates for EVERY provider — SDK-enforced ones still bypass
+ * correct, or a failed turn. Validates for EVERY provider — SDK-enforced ones still bypass
  * grammar-constrained decoding on a refusal. A pass the provider reports stopped at its
  * output-token limit is refused whatever its payload, and not asked again: a repaired cut-off
  * reply can be schema-valid with its tail dropped (a shorter findings list, a bare approval),
@@ -358,12 +362,12 @@ function acceptStructuredOutput(
 ):
   | { kind: 'valid'; payload: unknown; text: string }
   | ({ kind: 'miss' } & StructuredOutputMiss)
-  | RejectedTurn {
+  | FailedTurn {
   const log = { ...turnLog(pc), workflowRunId: pc.ctx.workflowRun.id };
   const payload = state.structuredOutput;
-  if (state.stopReason === 'max_tokens') {
+  if (stoppedAtOutputLimit(state.stopReason)) {
     getLog().warn({ ...log, hadPayload: payload !== undefined }, 'dag.structured_output_cut_off');
-    return rejectedTurn(
+    return failedTurn(
       'schema_unmet',
       `${turnSubject(pc)}: the provider stopped the reply at its output-token limit (stop reason max_tokens), so the reply is incomplete and its structured output was not accepted. Raise the model's output-token limit or narrow the task so the answer fits.`
     );
@@ -378,7 +382,7 @@ function acceptStructuredOutput(
     };
   }
   let schemaCompileError: string | undefined;
-  const validation = validateStructuredOutput(payload, pc.node.output_format ?? {}, compileMsg => {
+  const validation = validateNodeOutput(pc.node, payload, compileMsg => {
     schemaCompileError = compileMsg;
   });
   if (schemaCompileError !== undefined) {
@@ -386,7 +390,7 @@ function acceptStructuredOutput(
       { ...log, compileMsg: schemaCompileError },
       'dag.structured_output_schema_uncompilable'
     );
-    return rejectedTurn(
+    return failedTurn(
       'config',
       `${turnSubject(pc)}: its output_format schema cannot be compiled (${schemaCompileError}), so its declared contract cannot be enforced. Fix the schema.`
     );
@@ -399,7 +403,7 @@ function acceptStructuredOutput(
   try {
     text = canonicalValueText(payload);
   } catch (serializeErr) {
-    return rejectedTurn(
+    return failedTurn(
       'output_contract',
       `${turnSubject(pc)}: failed to serialize structured_output to JSON: ${(serializeErr as Error).message}`
     );
@@ -437,7 +441,7 @@ function structuredOutputFailure(
   };
 }
 
-// A fresh-session correction: the original prompt plus a correction block listing the schema
+// A fresh-session correction: the original prompt plus a correction block listing the
 // errors. The provider still augments with the JSON schema itself (best-effort providers add
 // their own JSON-only instruction), so this only appends the per-attempt feedback.
 function buildReaskPrompt(finalPrompt: string, errors: string[]): string {
@@ -456,7 +460,7 @@ async function emitReask(pc: AgentPassContext, attempt: number, maxReasks: numbe
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `⚠️ Node \`${node.id}\`: structured output didn't match the schema — asking the model to correct it (up to ${maxReasks} attempt(s)).`,
+      `⚠️ Node \`${node.id}\`: structured output was not accepted — asking the model to correct it (up to ${maxReasks} attempt(s)).`,
       pc.nodeContext
     );
   }

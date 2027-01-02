@@ -67,9 +67,11 @@ describe('run action authorization precedes effects and state validation', () =>
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
           // So is restart, before it writes the restart's start.
           restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
-          // And end-turn, before it writes the request.
+          // And end-turn and steer, before they write the request.
           end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          steer: () => operations.assertRunActionAllowed(run, actor, 'steer'),
           release_container: () => operations.releaseRunContainer(run.id, actor),
+          end_processes: () => operations.endRunProcesses(run.id, undefined, actor),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await expect(calls[action]()).rejects.toBeInstanceOf(RunActionForbiddenError);
         expect(write).not.toHaveBeenCalled();
@@ -208,9 +210,12 @@ describe('starter, admin and operator can act through core', () => {
           signal: () => operations.assertRunActionAllowed(run, actor, 'signal'),
           restart: () => operations.assertRunActionAllowed(run, actor, 'restart'),
           end_turn: () => operations.assertRunActionAllowed(run, actor, 'end_turn'),
+          steer: () => operations.assertRunActionAllowed(run, actor, 'steer'),
           // Its rules beyond who may act are `release-container.test.ts`'s.
           release_container: () =>
             operations.assertRunActionAllowed(run, actor, 'release_container'),
+          // And `run-end-processes.conformance.ts`'s.
+          end_processes: () => operations.assertRunActionAllowed(run, actor, 'end_processes'),
         } satisfies Record<RunAction, () => Promise<unknown>>;
         await calls[action]();
         if (
@@ -218,7 +223,9 @@ describe('starter, admin and operator can act through core', () => {
           action === 'signal' ||
           action === 'restart' ||
           action === 'end_turn' ||
-          action === 'release_container'
+          action === 'steer' ||
+          action === 'release_container' ||
+          action === 'end_processes'
         )
           expect(write).not.toHaveBeenCalled();
         else expect(write).toHaveBeenCalledTimes(1);

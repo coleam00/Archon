@@ -2,7 +2,8 @@
 import type { runListEndedOperationEntries } from '@archon/core/operations/run-list-ended-operation';
 import type { EndedRun, EndedRunList } from '@archon/workflows/run-ended-list';
 import type { OperationText } from './operator-operations';
-import { minute } from './workflow-item-text';
+import { unreadableRunLines } from './run-list-text';
+import { minute, pullRequestText } from './workflow-item-text';
 
 /** One run: what it is, how and when it ended, and in the list of failed runs, why it failed. */
 function endedRunLines(run: EndedRun): string[] {
@@ -11,8 +12,11 @@ function endedRunLines(run: EndedRun): string[] {
   return [
     `${run.id}  ${run.workflow}  ${run.status}${outcome}`,
     `  ${run.completedAt === null ? `end time not recorded, started ${minute(run.startedAt)}` : `ended ${minute(run.completedAt)}`}`,
-    ...(run.project === null ? [] : [`  project ${run.project}`]),
+    ...(run.project === null ? [] : [`  project ${run.project.name}`]),
     ...(run.item === null ? [] : [`  item ${run.item.key}${title}`]),
+    ...(run.item?.pullRequest == null
+      ? []
+      : [`  pull request ${pullRequestText(run.item.pullRequest)}`]),
     ...(run.parentRunId === null ? [] : [`  sub-run of ${run.parentRunId}`]),
     ...(run.reason === undefined
       ? []
@@ -48,9 +52,7 @@ export const RUN_LIST_ENDED_TEXT: {
         ...runs.flatMap(run => ['', ...endedRunLines(run)]),
       ];
       const after = [
-        ...(degraded.length === 0
-          ? []
-          : [`Could not be read: ${degraded.map(({ runId }) => runId).join(', ')}`]),
+        ...unreadableRunLines(degraded),
         ...(listed === total
           ? []
           : [

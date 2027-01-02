@@ -215,7 +215,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     ]);
   });
 
-  it('checkpoints a plain loop source and forks it for a named consumer', async () => {
+  it('checkpoints a loop source and forks it for a named consumer', async () => {
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
       if (resumeSessionId === undefined) {
         yield { type: 'agent_message_chunk', text: 'DONE' };
@@ -229,8 +229,13 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     const store = await fixture.runAddressableWorkflow([
       {
         id: 'loop-source',
-        kind: 'loop',
-        loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
+        kind: 'loop_group',
+        loop: {
+          until_bash: 'true',
+          max_iterations: 1,
+          fresh_context: false,
+          nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'iterate' } }],
+        },
       },
       {
         id: 'consumer',
@@ -548,8 +553,13 @@ export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupA
       [
         {
           id: 'loop-source',
-          kind: 'loop',
-          loop: { prompt: 'iterate', until_bash: 'true', max_iterations: 1, fresh_context: false },
+          kind: 'loop_group',
+          loop: {
+            until_bash: 'true',
+            max_iterations: 1,
+            fresh_context: false,
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'iterate' } }],
+          },
         },
         {
           id: 'consumer',

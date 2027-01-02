@@ -20,6 +20,7 @@ import {
   serverLaunchArgv,
   serverReleaseAsset,
 } from '@archon/paths/server-launch';
+import { downloadReleaseFile } from '@archon/core/plugins/github-release';
 import { checksumFor } from '@archon/plugin-manifest/release';
 
 import { extractWebArchive } from './serve-web-archive';
@@ -129,12 +130,15 @@ async function launchServer(
     // Ignore it here so the CLI stays until the server has shut down.
     process.on('SIGINT', ignoreInterrupt);
     const child = spawn(
-      [...command, ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, ...launch })],
+      [
+        ...command,
+        ...serverLaunchArgv({ cliVersion: BUNDLED_VERSION, logLevel: getLogLevel(), ...launch }),
+      ],
       {
         stdin: 'inherit',
         stdout: 'inherit',
         stderr: 'inherit',
-        env: { ...process.env, LOG_LEVEL: getLogLevel() },
+        env: { ...process.env },
       }
     );
     forwardTerminate = (): void => {
@@ -165,7 +169,7 @@ export async function downloadServer(
   log.info({ version, serverPath, asset }, 'server_dist.download_started');
   const bytes = await fetchVerifiedAsset(version, asset, embeddedChecksum, 'server_dist');
   mkdirSync(dirname(serverPath), { recursive: true });
-  await replaceFileAsync(serverPath, new Uint8Array(bytes), { permissions: 'executable' });
+  await replaceFileAsync(serverPath, bytes, { permissions: 'executable' });
   log.info({ serverPath, bytes: bytes.byteLength }, 'server_dist.installed');
 }
 
@@ -174,38 +178,35 @@ async function fetchVerifiedAsset(
   asset: string,
   embeddedChecksum: string,
   phase: 'web_dist' | 'server_dist'
-): Promise<ArrayBuffer> {
-  const url = `https://github.com/${GITHUB_REPO}/releases/download/v${version}/${asset}`;
-  try {
-    let expectedHash: string;
-    if (embeddedChecksum) expectedHash = parseEmbeddedChecksum(embeddedChecksum);
-    else if (phase === 'web_dist') {
-      // Development binary builds without a packaged web artifact retain the remote-checksum fallback.
-      const checksumsUrl = `https://github.com/${GITHUB_REPO}/releases/download/v${version}/checksums.txt`;
-      const checksums = await fetch(checksumsUrl);
-      if (!checksums.ok)
-        throw new Error(`Failed to download checksums from ${checksumsUrl}: ${checksums.status}`);
-      expectedHash = checksumFor(await checksums.text(), asset);
-    } else {
-      throw new Error('Missing embedded server checksum');
-    }
-    log.info({ source: embeddedChecksum ? 'embedded' : 'remote' }, `${phase}.checksum_resolved`);
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
-    const size = response.headers.get('content-length');
-    console.log(
-      `Downloading ${asset} for Archon v${version} (${size ? `${size} bytes` : 'size unavailable'}) from ${url}...`
-    );
-    const bytes = await response.arrayBuffer();
-    const actualHash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
-    if (actualHash !== expectedHash)
-      throw new Error(`Checksum mismatch: expected ${expectedHash}, got ${actualHash}`);
-    console.log('Checksum verified.');
-    log.info({ bytes: bytes.byteLength }, `${phase}.verified`);
-    return bytes;
-  } catch (error) {
-    throw new Error(`${toError(error).message} (${url})`, { cause: error });
+): Promise<Uint8Array<ArrayBuffer>> {
+  const release = `https://github.com/${GITHUB_REPO}/releases/download/v${version}`;
+  const url = `${release}/${asset}`;
+  let expectedHash: string;
+  if (embeddedChecksum) expectedHash = parseEmbeddedChecksum(embeddedChecksum);
+  else if (phase === 'web_dist') {
+    // Development binary builds without a packaged web artifact retain the remote-checksum fallback.
+    const checksumsUrl = `${release}/checksums.txt`;
+    const checksums = await downloadReleaseFile(checksumsUrl);
+    if (!checksums) throw new Error(`There is no ${checksumsUrl}`);
+    expectedHash = checksumFor(new TextDecoder().decode(checksums), asset);
+  } else {
+    throw new Error('Missing embedded server checksum');
   }
+  log.info({ source: embeddedChecksum ? 'embedded' : 'remote' }, `${phase}.checksum_resolved`);
+  const bytes = await downloadReleaseFile(url, {
+    started: size => {
+      console.log(
+        `Downloading ${asset} for Archon v${version} (${size ? `${size} bytes` : 'size unavailable'}) from ${url}...`
+      );
+    },
+  });
+  if (!bytes) throw new Error(`There is no ${url}`);
+  const actualHash = new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+  if (actualHash !== expectedHash)
+    throw new Error(`Checksum mismatch: expected ${expectedHash}, got ${actualHash} (${url})`);
+  console.log('Checksum verified.');
+  log.info({ bytes: bytes.byteLength }, `${phase}.verified`);
+  return bytes;
 }
 
 // Exported for tests; `embeddedChecksum` defaults to the build-time constant so
@@ -235,7 +236,7 @@ export async function downloadWebDist(
 
   let files: number;
   try {
-    files = extractWebArchive(new Uint8Array(tarballBuffer), tmpDir);
+    files = extractWebArchive(tarballBuffer, tmpDir);
   } catch (err) {
     cleanupAndThrow(tmpDir, toError(err).message);
   }

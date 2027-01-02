@@ -14,8 +14,13 @@ import {
   type NodeFailureKind,
 } from '../../../schemas/node-execution';
 import { describeUnfinishedFanOut, type FanOutOutcome } from '../../../schemas/fan-out-outcome';
-import { recordDerivedExecution, recordNodeState } from '../../../node-event-write';
+import {
+  recordDerivedExecution,
+  recordNodeState,
+  recordedNodeError,
+} from '../../../node-event-write';
 import { WorkflowSourceUnavailableError } from '../../../workflow-source';
+import { withMaskedError } from '../../../failure-text';
 import { spellWorkflowCommand, spellRunCommand } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import type {
@@ -188,8 +193,8 @@ async function suspendOnHeldChildren(
  *   - a child that PAUSES stays paused as its own run and queue item (#4044). While any
  *     child is unfinished, the parent pauses on a `children` wait listing them, and
  *     re-enters here when they finish. On a recovery, a child whose process is gone or
- *     that never started is re-driven like a failed one (`settleInterruptedChild`); one a
- *     process may still run is held;
+ *     that never started is re-driven like a failed one, or settled as cancelled when it was
+ *     itself asked to stop (`settleInterruptedChild`); one a process may still run is held;
  *   - an operator's pause request with items left suspends the node once the running
  *     children end; the resume continues with the next item;
  *   - otherwise EVERY index is spawned and every child runs to its own terminal state — no
@@ -279,16 +284,17 @@ export async function executeFanOutWorkflowNode(
     await safeSendMessage(platform, conversationId, text, msgContext);
   };
 
-  const failConfig = async (msg: string): Promise<NodeExecutionResult> => {
-    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
-    return failResult(msg, 'config');
+  /** Record the failure, then tell the chat what was recorded. */
+  const failAndNotify: typeof failResult = async (...failure) => {
+    const failed = await failResult(...failure);
+    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${recordedNodeError(failed)}`);
+    return failed;
   };
 
   const failChildLookup = async (error: unknown): Promise<NodeExecutionResult> => {
     if (isWorkflowExecutionInterruption(error)) throw error;
     const msg = `Failed to look up fan-out child runs for node '${node.id}': ${(error as Error).message}`;
-    await notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
-    return failResult(msg, 'unknown');
+    return failAndNotify(msg, 'unknown');
   };
 
   // End a child whose item is gone and whose executor has exited, stamping WHY (C2/I4) so the
@@ -303,20 +309,23 @@ export async function executeFanOutWorkflowNode(
 
   // A child a process may still execute is not this node's to end: fail, naming it.
   const failOnChild = async (child: WorkflowRun, message: string): Promise<NodeExecutionResult> => {
+    const failed = await failResult(message, 'unknown', undefined, undefined, {
+      blockedOnChildRunId: child.id,
+    });
     await notify(
-      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${message} ` +
+      `⚠️ **Fan-out blocked** (node \`${node.id}\`): ${recordedNodeError(failed)} ` +
         `Cancel: \`${spellRunCommand(platform, 'cancel', child.id)}\` ` +
         `Abandon: \`${spellRunCommand(platform, 'abandon', child.id)}\``
     );
-    return failResult(message, 'unknown', undefined, undefined, { blockedOnChildRunId: child.id });
+    return failed;
   };
 
   // 1. Resolve the item list and the static `with:` inputs.
   const resolvedItems = resolveFanOutItems(node, ctx, fanOut);
-  if ('error' in resolvedItems) return failConfig(resolvedItems.error);
+  if ('error' in resolvedItems) return failAndNotify(resolvedItems.error, 'config');
   const { items } = resolvedItems;
   const staticInputs = resolveFanOutStaticInputs(node, ctx);
-  if ('error' in staticInputs) return failConfig(staticInputs.error);
+  if ('error' in staticInputs) return failAndNotify(staticInputs.error, 'config');
 
   // 2. Empty array → a valid zero-width expansion (#977 acceptance): complete with '[]'.
   if (items.length === 0) {
@@ -325,7 +334,7 @@ export async function executeFanOutWorkflowNode(
   }
 
   // 3. Re-entry: index this node's existing children by child_index. A RECOVERY, unlike a
-  //    CONTINUATION (`readFanOutPass`), records the children a crash interrupted as failed.
+  //    CONTINUATION (`readFanOutPass`), records the end of the children a crash interrupted.
   const pass = readFanOutPass(ctx, stepName);
   let indexed: Awaited<ReturnType<typeof indexExistingChildren>>;
   try {
@@ -337,7 +346,7 @@ export async function executeFanOutWorkflowNode(
       items,
       endOrphan
     );
-    if (!pass.continuing) await settleInterruptedChildren(deps.store, indexed.existingByIndex);
+    if (!pass.continuing) await settleInterruptedChildren(deps, indexed.existingByIndex);
   } catch (err) {
     // Notify like every other early-failure branch — this one was the odd one out, so a
     // store error was the single fan-out failure that reached the user only via the
@@ -454,7 +463,7 @@ export async function executeFanOutWorkflowNode(
     if (outcome === undefined) {
       throw new Error(`fan_out node '${node.id}': item ${String(i)} has no settled outcome`);
     }
-    return outcome;
+    return withMaskedError(outcome);
   });
 
   childUsage = outcomes.map(reportedChildUsage);
@@ -473,7 +482,7 @@ export async function executeFanOutWorkflowNode(
   return joinSettledChildren(node, ctx, fanOut.join, stepName, outcomes, {
     notify,
     fail: (error, failureKind, diagnostics) =>
-      failResult(error, failureKind, totalCostUsd, totalTokens, diagnostics),
+      failAndNotify(error, failureKind, totalCostUsd, totalTokens, diagnostics),
     complete: (elements, fanOutOutcome) =>
       writeCompleted(JSON.stringify(elements), totalCostUsd, totalTokens, elements, fanOutOutcome),
   });
@@ -482,6 +491,7 @@ export async function executeFanOutWorkflowNode(
 /** How a settled fan-out reports: the node's own writers, bound to its spend. */
 interface SettledFanOutWriters {
   notify: (text: string) => Promise<void>;
+  /** Records the failure and tells the chat. */
   fail: (
     error: string,
     failureKind: NodeFailureKind,
@@ -511,10 +521,8 @@ async function joinSettledChildren(
     // must not replace that child-attributed failure with an anonymous one.
     const joined = join === 'all_success' ? joinAllSuccess(parentRunId, node, outcomes) : undefined;
     if (joined?.status === 'failed') {
-      await writers.notify(joined.notice);
       return writers.fail(`${joined.error} (${msg})`, joined.failureKind);
     }
-    await writers.notify(`❌ **Fan-out failed** (node \`${node.id}\`): ${msg}`);
     return writers.fail(msg, 'unknown');
   }
   const { outcome: fanOutOutcome } = built;
@@ -528,7 +536,6 @@ async function joinSettledChildren(
         'workflow.fan_out_slots_not_started'
       );
     }
-    await writers.notify(joined.notice);
     return writers.fail(joined.error, joined.failureKind, { fanOutOutcome });
   }
   const completed = await writers.complete(joined.elements, fanOutOutcome);

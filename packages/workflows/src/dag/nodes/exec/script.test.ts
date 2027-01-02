@@ -152,7 +152,7 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
     }
   });
 
-  it('uv/python script delivers the user message and issue context via env vars', async () => {
+  it('uv/python script delivers the user message via env vars', async () => {
     const execSpy = spyOnNodeExec().mockResolvedValue({ stdout: 'ok\n', stderr: '' });
     try {
       const workflowRun = makeWorkflowRun('script-inject-uv', {
@@ -175,7 +175,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
           cwd: testDir,
           workflow: { name: 'script-uv-test', nodes: [scriptNode] },
           workflowRun,
-          issueContext: 'ISSUE #42 body text',
         })
       );
 
@@ -187,9 +186,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
       expect(cmd).toBe('uv');
       expect(args.slice(-3)).toEqual(['python', '-c', "import os; print(os.environ['ARGUMENTS'])"]);
       expect(opts.env.ARGUMENTS).toBe('py-message');
-      expect(opts.env.CONTEXT).toBe('ISSUE #42 body text');
-      expect(opts.env.EXTERNAL_CONTEXT).toBe('ISSUE #42 body text');
-      expect(opts.env.ISSUE_CONTEXT).toBe('ISSUE #42 body text');
     } finally {
       execSpy.mockRestore();
     }
@@ -226,7 +222,6 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
           workflow: { name: 'script-env-collision', nodes: [scriptNode] },
           workflowRun,
           config: configWithEnv,
-          issueContext: 'ENGINE_CONTEXT',
         })
       );
 
@@ -234,9 +229,9 @@ describe('executeDagWorkflow -- script node injection hardening (#2115)', () => 
       // Reserved workflow vars win over the colliding configured vars — the delivery
       // channel this PR establishes can't be shadowed by a project env var.
       expect(opts.env.ARGUMENTS).toBe('the-real-arguments');
-      expect(opts.env.CONTEXT).toBe('ENGINE_CONTEXT');
       // Non-reserved configured vars still reach the subprocess.
       expect(opts.env.MY_VAR).toBe('keep-me');
+      expect(opts.env.CONTEXT).toBe('PROJECT_CTX');
     } finally {
       execSpy.mockRestore();
     }
@@ -898,57 +893,6 @@ describe('executeDagWorkflow -- script nodes', () => {
     );
   });
 
-  it('refuses a changed captured loop command before the first iteration', async () => {
-    const mockDeps = createMockDeps();
-    const commandsDir = join(testDir, '.archon', 'commands');
-    const captureRoot = join(testDir, 'capture');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'iterate.md'), 'original loop prompt');
-    const capture = await captureWorkflowSource({ sourceRoot: testDir, captureRoot });
-    const capturedCommand = join(captureRoot, 'project', '.archon', 'commands', 'iterate.md');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        cwd: testDir,
-        workflow: {
-          name: 'changed-loop-command',
-          nodes: [
-            {
-              id: 'change-capture',
-              kind: 'exec',
-              runtime: 'bun',
-              script: `Bun.write(${JSON.stringify(capturedCommand)}, "changed loop prompt")`,
-            },
-            {
-              id: 'iterate',
-              kind: 'loop',
-              depends_on: ['change-capture'],
-              loop: {
-                command: 'iterate',
-                until_bash: 'false',
-                max_iterations: 1,
-                fresh_context: false,
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('changed-loop-command-run'),
-        workflowSourceRoots: capturedSourceRoots(capture.anchor),
-      })
-    );
-
-    expect(mockSendQueryDag).not.toHaveBeenCalled();
-    const failed = (mockDeps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.find(
-      (call: unknown[]) =>
-        (call[0] as { event_type: string; step_name?: string }).event_type === 'node_failed' &&
-        (call[0] as { step_name?: string }).step_name === 'iterate'
-    );
-    expect((failed?.[0] as { data: { error: string } }).data.error).toContain(
-      'captured source has changed'
-    );
-  });
-
   it('does not dispatch a named script to a container after the host capture changes', async () => {
     const dockerSpy = stubMissingContainer();
     const scriptsDir = join(testDir, '.archon', 'scripts');
@@ -1528,6 +1472,9 @@ describe('executeDagWorkflow -- script nodes', () => {
       // The engine's own bag: the host's process env is merged in below this stub.
       const names = Object.keys(runSpy.mock.calls[0]?.[3].env ?? {});
       expect(names).toEqual(expect.arrayContaining(['ARCHON_CLI_COMMAND', 'PATH']));
+      // Retired names: a script that reads one sees only what its project or host sets.
+      for (const name of ['CONTEXT', 'EXTERNAL_CONTEXT', 'ISSUE_CONTEXT'])
+        expect(names).not.toContain(name);
 
       const result = parseWorkflow(
         `name: engine-names

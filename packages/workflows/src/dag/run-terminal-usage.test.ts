@@ -17,6 +17,7 @@ import {
 } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { ITEM_ASKS_DESCRIPTION, itemAsksJsonSchema } from '../schemas/item-ask';
+import { offeredAskOptions } from '../schemas/ask-option';
 import { readCompletedAsks } from '../completed-asks';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -144,11 +145,11 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
   });
 
   it('a node that fails mid-stream reports its spend in the transcript, not just the DB', async () => {
-    // #2609's worked example. Node A completes at $0.01; a `loop_group` body burns
+    // #2609's worked example. Node A completes at $0.01; a loop body burns
     // $0.02 and then the provider throws. The DB row has carried that $0.02 since #2654
     // — the JSONL failure row did not, because logNodeError had no usage parameter. The
     // two sinks disagreeing about what a node cost is the bug. The body sits under a
-    // group so the failure path also has a restatement row above it to keep honest.
+    // loop so the failure path also has a restatement row above it to keep honest.
     let call = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       call++;
@@ -188,7 +189,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
@@ -221,7 +222,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     const completeRow = rows.find(row => row.type === 'node_complete' && row.step === 'a');
     expect(completeRow?.cost_usd).toBe(0.01);
 
-    // The group's own failure row restates the body's $0.02, which that body already
+    // The loop's own failure row restates the body's $0.02, which that body already
     // reported, so it reports none of its own (#3508). A failed restatement is the one
     // a run that spent money and then died cannot afford to re-report.
     const rollUp = rows.find(row => row.type === 'node_error' && row.step === 'grp');
@@ -249,120 +250,100 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       'number'
     );
 
-    // And the run total is the money burned across both nodes — the group restating the
+    // And the run total is the money burned across both nodes — the loop restating the
     // body's spend in its own result does not add to it.
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.03, total_tokens_in: 30, total_tokens_out: 3 },
     ]);
   });
 
-  it.each([
-    // One row per fault site, spread over both executors; the shell row also retries.
-    { kind: 'loop', fault: 'shell', retry: true },
-    { kind: 'loop', fault: 'listing', retry: false },
-    { kind: 'loop_group', fault: 'spawn', retry: false },
-  ] as const)('$kind retains paid usage after $fault throws (retry: $retry)', async test => {
-    const store = createMockStore();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-    const tokens = { input: 100, output: 20, cacheRead: 40, cacheWrite: 5 };
-    const invalidShell = join(
-      testDir,
-      test.fault === 'spawn' ? 'nonexecutable-bash' : 'missing-bash'
-    );
-    if (test.fault === 'spawn') await writeFile(invalidShell, '', { mode: 0o600 });
-    const listingDir = join(testDir, 'artifacts', '.archon', 'typed-artifacts');
-    const savedBashPath = process.env.ARCHON_BASH_PATH;
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'Paid work.' };
-      yield { type: 'result', sessionId: 'paid-session', cost: 0.25, tokens };
-      if (test.fault !== 'listing') process.env.ARCHON_BASH_PATH = invalidShell;
-      else {
-        await removeTempTree(listingDir);
-        await writeFile(listingDir, 'blocks directory creation');
-      }
-    });
-    const node: DagNode =
-      test.kind === 'loop'
-        ? {
-            id: 'work',
-            kind: 'loop',
-            loop: {
-              prompt: 'Work.',
-              until_bash: test.fault === 'listing' ? 'false' : 'true',
-              max_iterations: 3,
-              fresh_context: false,
-            },
-            ...(test.retry ? { retry: { max_attempts: 2, delay_ms: 1 } } : {}),
-          }
-        : {
-            id: 'work',
-            kind: 'loop_group',
-            loop_group: {
-              until_bash: 'true',
-              max_iterations: 3,
-              fresh_context: false,
-              nodes: [{ id: 'body', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
-            },
-          };
-    try {
-      const iterations = await failedLoopIterations('work', () =>
-        executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(store),
-            platform,
-            cwd: testDir,
-            logDir: join(testDir, 'logs'),
-            workflowRun,
-            workflow: { name: 'loop-thrown-usage', nodes: [node] },
-          })
-        )
+  it.each([{ fault: 'shell' }, { fault: 'listing' }, { fault: 'spawn' }] as const)(
+    'a loop retains paid usage after its $fault throws',
+    async test => {
+      const store = createMockStore();
+      const platform = createMockPlatform();
+      const workflowRun = makeWorkflowRun();
+      const tokens = { input: 100, output: 20, cacheRead: 40, cacheWrite: 5 };
+      const invalidShell = join(
+        testDir,
+        test.fault === 'spawn' ? 'nonexecutable-bash' : 'missing-bash'
       );
-      expect(iterations).toBe(1);
-    } finally {
-      if (savedBashPath === undefined) delete process.env.ARCHON_BASH_PATH;
-      else process.env.ARCHON_BASH_PATH = savedBashPath;
-    }
-    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    const events = persistedEvents(store);
-    const failures = events.filter(event => event.event_type === 'node_failed');
-    expect(failures).toHaveLength(1);
-    const failed = failures[0];
-    expect(failed.step_name).toBe('work');
-    expect(failed.data?.failure_kind).toBe('unknown');
-    expect(failed.data?.error).toContain(test.fault === 'listing' ? listingDir : invalidShell);
-    if (test.fault === 'listing') expect(failed.data?.error).toContain('EEXIST');
-    if (test.fault === 'spawn') expect(failed.data?.error).toContain('cannot execute bash');
-    expect(failed.data?.cost_usd).toBe(0.25);
-    expect(failed.data?.spend).toMatchObject({
-      costUsd: { source: 'provider', value: 0.25 },
-      tokens: { source: 'provider', value: tokens },
-    });
-    expect(
-      events.filter(event => event.event_type === 'node_completed' && event.step_name === 'work')
-    ).toHaveLength(0);
-    expect(runUsageWrites(store)).toEqual([
-      {
-        total_cost_usd: 0.25,
-        total_tokens_in: 100,
-        total_tokens_out: 20,
-        total_cache_read_tokens: 40,
-        total_cache_write_tokens: 5,
-      },
-    ]);
-    const snapshot = await foldDagResumeSnapshot(events, workflowRun.id);
-    expect(snapshot.costUsd).toBe(0.25);
-    expect(snapshot.tokens).toEqual(tokens);
-    expect(snapshot.completedNodeOutputs.has('work')).toBe(false);
-    const rows = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-    const failureRow = rows.find(row => row.type === 'node_error' && row.step === 'work');
-    expect(failureRow).toBeDefined();
-    if (test.kind === 'loop') {
-      expect(failureRow?.cost_usd).toBe(0.25);
-      expect(failureRow?.tokens).toEqual(tokens);
-    } else {
+      if (test.fault === 'spawn') await writeFile(invalidShell, '', { mode: 0o600 });
+      const listingDir = join(testDir, 'artifacts', '.archon', 'typed-artifacts');
+      const savedBashPath = process.env.ARCHON_BASH_PATH;
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Paid work.' };
+        yield { type: 'result', sessionId: 'paid-session', cost: 0.25, tokens };
+        if (test.fault !== 'listing') process.env.ARCHON_BASH_PATH = invalidShell;
+        else {
+          await removeTempTree(listingDir);
+          await writeFile(listingDir, 'blocks directory creation');
+        }
+      });
+      const node: DagNode = {
+        id: 'work',
+        kind: 'loop_group',
+        loop: {
+          until_bash: 'true',
+          max_iterations: 3,
+          fresh_context: false,
+          nodes: [{ id: 'body', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
+        },
+      };
+      try {
+        const iterations = await failedLoopIterations('work', () =>
+          executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              platform,
+              cwd: testDir,
+              logDir: join(testDir, 'logs'),
+              workflowRun,
+              workflow: { name: 'loop-thrown-usage', nodes: [node] },
+            })
+          )
+        );
+        expect(iterations).toBe(1);
+      } finally {
+        if (savedBashPath === undefined) delete process.env.ARCHON_BASH_PATH;
+        else process.env.ARCHON_BASH_PATH = savedBashPath;
+      }
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+      expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      const events = persistedEvents(store);
+      const failures = events.filter(event => event.event_type === 'node_failed');
+      expect(failures).toHaveLength(1);
+      const failed = failures[0];
+      expect(failed.step_name).toBe('work');
+      expect(failed.data?.failure_kind).toBe('unknown');
+      expect(failed.data?.error).toContain(test.fault === 'listing' ? listingDir : invalidShell);
+      if (test.fault === 'listing') expect(failed.data?.error).toContain('EEXIST');
+      if (test.fault === 'spawn') expect(failed.data?.error).toContain('cannot execute bash');
+      expect(failed.data?.cost_usd).toBe(0.25);
+      expect(failed.data?.spend).toMatchObject({
+        costUsd: { source: 'provider', value: 0.25 },
+        tokens: { source: 'provider', value: tokens },
+      });
+      expect(
+        events.filter(event => event.event_type === 'node_completed' && event.step_name === 'work')
+      ).toHaveLength(0);
+      expect(runUsageWrites(store)).toEqual([
+        {
+          total_cost_usd: 0.25,
+          total_tokens_in: 100,
+          total_tokens_out: 20,
+          total_cache_read_tokens: 40,
+          total_cache_write_tokens: 5,
+        },
+      ]);
+      const snapshot = await foldDagResumeSnapshot(events, workflowRun.id);
+      expect(snapshot.costUsd).toBe(0.25);
+      expect(snapshot.tokens).toEqual(tokens);
+      expect(snapshot.completedNodeOutputs.has('work')).toBe(false);
+      const rows = await readTranscript(join(testDir, 'logs'), workflowRun.id);
+      const failureRow = rows.find(row => row.type === 'node_error' && row.step === 'work');
+      expect(failureRow).toBeDefined();
       expect(failed.data?.accounting).toBe('aggregate');
       expect(
         events.filter(
@@ -371,23 +352,23 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       ).toHaveLength(1);
       expect(failureRow).not.toHaveProperty('cost_usd');
       expect(failureRow).not.toHaveProperty('tokens');
+      expect(
+        rows
+          .filter(row => row.type === 'node_complete' || row.type === 'node_error')
+          .reduce((total, row) => total + (typeof row.cost_usd === 'number' ? row.cost_usd : 0), 0)
+      ).toBe(0.25);
+      const messages = platform.sendMessage.mock.calls.map(call => call[1]).join('\n');
+      expect(messages).toContain(String(failed.data?.error));
+      expect(messages).not.toContain('failed before execution');
     }
-    expect(
-      rows
-        .filter(row => row.type === 'node_complete' || row.type === 'node_error')
-        .reduce((total, row) => total + (typeof row.cost_usd === 'number' ? row.cost_usd : 0), 0)
-    ).toBe(0.25);
-    const messages = platform.sendMessage.mock.calls.map(call => call[1]).join('\n');
-    expect(messages).toContain(String(failed.data?.error));
-    expect(messages).not.toContain('failed before execution');
-  });
+  );
 
   it.each([
     'post-body cancel',
     'between-iteration cancel',
     'until-bash cancel',
     'completion error',
-  ] as const)('loop_group retains paid usage on %s', async exit => {
+  ] as const)('loop retains paid usage on %s', async exit => {
     const store = createMockStore();
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
@@ -431,12 +412,12 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
             logDir: join(testDir, 'logs'),
             workflowRun,
             workflow: {
-              name: 'loop-group-early-exit-usage',
+              name: 'loop-early-exit-usage',
               nodes: [
                 {
                   id: 'grp',
                   kind: 'loop_group',
-                  loop_group: {
+                  loop: {
                     until_bash:
                       exit === 'completion error'
                         ? 'test -n "$skipped.output"'
@@ -471,19 +452,19 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     }
     expect(calls).toBe(exit === 'completion error' || exit === 'until-bash cancel' ? 1 : 2);
     expect(iterations).toBe(calls);
-    const groupFailure = persistedEvents(store).find(
+    const loopFailure = persistedEvents(store).find(
       event => event.event_type === 'node_failed' && event.step_name === 'grp'
     );
-    expect(groupFailure?.data?.failure_kind).toBe(
+    expect(loopFailure?.data?.failure_kind).toBe(
       exit === 'completion error' ? 'unknown' : 'cancelled'
     );
     if (exit === 'completion error')
-      expect(groupFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
+      expect(loopFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
     // A stop before or after the body keeps the last accepted iteration's output.
     if (exit === 'post-body cancel' || exit === 'between-iteration cancel')
-      expect(groupFailure?.data?.node_output).toBe('Paid work.');
-    expect(groupFailure?.data?.cost_usd).toBe(0.05 * calls);
-    expect(groupFailure?.data?.spend).toMatchObject({
+      expect(loopFailure?.data?.node_output).toBe('Paid work.');
+    expect(loopFailure?.data?.cost_usd).toBe(0.05 * calls);
+    expect(loopFailure?.data?.spend).toMatchObject({
       costUsd: { source: 'provider', value: 0.05 * calls },
       tokens: {
         source: 'provider',
@@ -513,10 +494,10 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       cacheWrite: 5 * calls,
     });
     const rows = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-    const groupRow = rows.find(row => row.type === 'node_error' && row.step === 'grp');
-    expect(groupRow).toBeDefined();
-    expect(groupRow).not.toHaveProperty('cost_usd');
-    expect(groupRow).not.toHaveProperty('tokens');
+    const loopRow = rows.find(row => row.type === 'node_error' && row.step === 'grp');
+    expect(loopRow).toBeDefined();
+    expect(loopRow).not.toHaveProperty('cost_usd');
+    expect(loopRow).not.toHaveProperty('tokens');
     expect(
       rows
         .filter(row => row.type === 'node_complete' || row.type === 'node_error')
@@ -1710,6 +1691,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     kind: 'agent',
     source: { kind: 'inline', prompt: 'decide' },
     output_format: asksSchema,
+    retry: { max_attempts: 1, on_error: 'transient' },
   };
   const anAsk = {
     question: 'Keep the flag?',
@@ -1722,11 +1704,25 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     artifacts: [],
   };
 
+  /** The ask with the catch-all option the engine reserves written into it. */
+  const withOther = {
+    ...anAsk,
+    options: [...anAsk.options, { id: 'other', does: 'Say what to do.', cost: 'Your time.' }],
+  };
+
   const mockStructuredResult = (value: Record<string, unknown>): void => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: JSON.stringify(value) };
       yield { type: 'result', sessionId: 'asks-session', structuredOutput: value };
     });
+  };
+
+  /** Why node `id` failed, as its event records it. */
+  const nodeFailure = (store: MockWorkflowStore, id: string): string | undefined => {
+    const failed = persistedEvents(store).find(
+      event => event.event_type === 'node_failed' && event.step_name === id
+    );
+    return failed === undefined ? undefined : String(failed.data?.error);
   };
 
   const run = async (
@@ -1737,10 +1733,12 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
       workflowRun?: WorkflowRun;
       asksCheckout?: WorkflowDeps['asksCheckout'];
       nodes?: DagNode[];
+      provider?: string;
     } = {}
   ): Promise<void> => {
     await executeDagWorkflow(
       dagOptions({
+        ...(options.provider === undefined ? {} : { workflowProvider: options.provider }),
         deps: { ...createMockDeps(store), asksCheckout: options.asksCheckout },
         conversationId: 'conv-asks',
         cwd: testDir,
@@ -1893,14 +1891,80 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(empty.completeWorkflowRun.mock.calls[0]?.[3]).toEqual({ asks: [] });
   });
 
+  it("has the agent correct an ask that offers the reserved 'other', then opens it as corrected", async () => {
+    mockStructuredResult({ summary: 'done', asks: [anAsk] });
+    mockSendQueryDag.mockImplementationOnce(async function* () {
+      yield {
+        type: 'result',
+        sessionId: 'asks-session',
+        structuredOutput: { summary: 'done', asks: [withOther] },
+      };
+    });
+    const store = createMockStore();
+    await run(store, { provider: 'codex' });
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(2);
+    const [correction, , session] = mockSendQueryDag.mock.calls[1]!;
+    expect(session).toBe('asks-session');
+    expect(correction).toContain("/asks: [0].options[2].id 'other' is reserved");
+    const opened = store.completeWorkflowRun.mock.calls[0]?.[3]?.asks;
+    expect(opened).toEqual([anAsk]);
+    expect(offeredAskOptions(opened![0]!).map(option => option.id)).toEqual([
+      'keep',
+      'drop',
+      'other',
+    ]);
+  });
+
+  it.each(['codex', 'claude'])(
+    "fails the node naming an 'other' that stays after 3 corrections on %s, and opens no ask",
+    async provider => {
+      mockStructuredResult({ summary: 'done', asks: [withOther] });
+      const store = createMockStore();
+      await run(store, { provider });
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(4);
+      expect(nodeFailure(store, 'decide')).toContain(
+        "/asks: [0].options[2].id 'other' is reserved"
+      );
+      expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    }
+  );
+
+  it("fails an asks: true node that offers 'other' before a later node reads it", async () => {
+    mockStructuredResult({ summary: 'done', asks: [withOther] });
+    const store = createMockStore();
+    await run(store, {
+      nodes: [
+        { ...resultNode, id: 'verdict', source: { kind: 'inline', prompt: 'judge' }, asks: true },
+        { ...resultNode, depends_on: ['verdict'] },
+      ],
+    });
+    expect(nodeFailure(store, 'verdict')).toContain("[0].options[2].id 'other' is reserved");
+    expect(mockSendQueryDag.mock.calls.map(call => call[0])).not.toContain('decide');
+  });
+
+  it('refuses at completion an ask stored before the node check existed', () => {
+    const workflow = { name: 'asks-wf', returns: 'decide', result: { asks: 'asks' } };
+    const stored = { asks: [withOther] };
+    const outputs = new Map<string, NodeOutput>([
+      ['decide', { state: 'completed', output: JSON.stringify(stored), structuredOutput: stored }],
+    ]);
+    expect(readCompletedAsks(workflow, { parent_run_id: null }, outputs)).toEqual({
+      kind: 'invalid',
+      error: expect.stringContaining(
+        "returns.asks 'asks' on node 'decide': [0].options[2].id 'other' is reserved"
+      ),
+    });
+  });
+
   it('fails naming the name when two asks the run leaves carry it, and opens neither', async () => {
     const named = { ...anAsk, name: 'route' };
     mockStructuredResult({ summary: 'done', asks: [named, named] });
     const store = createMockStore();
     await run(store, { names: ['route', 'scope'] });
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      "returns.asks 'asks' on node 'decide': [1].name 'route' is already the name of another ask"
+    expect(nodeFailure(store, 'decide')).toContain(
+      "/asks: [1].name 'route' is already the name of another ask"
     );
   });
 
@@ -2067,8 +2131,8 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
   });
 
-  it('fails the run naming the field when an ask does not hold together, and opens none', async () => {
-    // Valid JSON Schema, but the recommendation names no option: only the engine's check sees it.
+  it('fails the node naming the field when an ask does not hold together, and opens none', async () => {
+    // Valid JSON Schema, but the recommendation names no option: only the ask rules see it.
     mockStructuredResult({
       summary: 'done',
       asks: [{ ...anAsk, recommendation: { option: 'neither', why: 'x' } }],
@@ -2077,8 +2141,8 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await run(store);
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    expect(store.failWorkflowRun.mock.calls[0]?.[1]).toContain(
-      "returns.asks 'asks' on node 'decide': [0].recommendation.option names 'neither'"
+    expect(nodeFailure(store, 'decide')).toContain(
+      "/asks: [0].recommendation.option names 'neither'"
     );
   });
 
@@ -2090,10 +2154,7 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     await run(store);
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
-    const failed = store.createWorkflowEvent.mock.calls
-      .map(([event]) => event)
-      .find(event => event.event_type === 'node_failed' && event.step_name === 'decide');
-    expect(String(failed?.data?.error)).toContain('/asks');
+    expect(nodeFailure(store, 'decide')).toContain('/asks');
   });
 
   it('leaves an earlier open set alone when the returns node was skipped', () => {
@@ -2149,6 +2210,12 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const store = createMockStore();
     await run(store, { workflowRun: makeWorkflowRun('asks-child', { parent_run_id: 'parent' }) });
     expect(store.completeWorkflowRun.mock.calls[0]?.[3]).toBeUndefined();
+
+    // A parent may pass them on, so they are held to the same rules.
+    mockStructuredResult({ summary: 'done', asks: [withOther] });
+    const refused = createMockStore();
+    await run(refused, { workflowRun: makeWorkflowRun('asks-child', { parent_run_id: 'parent' }) });
+    expect(nodeFailure(refused, 'decide')).toContain("[0].options[2].id 'other' is reserved");
   });
 });
 

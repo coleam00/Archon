@@ -1,14 +1,8 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
-import {
-  getUserAiPrefs,
-  getUserAiPrefsWithProblems,
-  type UserTiersPatch,
-  type UserAliasesPatch,
-} from '@archon/core/db/user-ai-prefs-store';
+import { getUserAiPrefs, getUserAiPrefsWithProblems } from '@archon/core/db/user-ai-prefs-store';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
-import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
+import { checkAliasesPatch, checkTiersPatch } from './api-preset-entry';
 import { routeWriters } from '../services/route-writers';
 import { requireWebUser } from './api-request-auth';
 import {
@@ -137,20 +131,10 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     const web = await requireWebUser(c, 'Web authentication required to update AI preferences');
     if ('error' in web) return web.error;
     const body = getValidatedBody(c, updateUserTiersBodySchema);
-    const patch: UserTiersPatch = {};
-    for (const tier of TIER_NAMES) {
-      const entry = body.tiers[tier];
-      if (entry === undefined) continue;
-      if (entry === null) {
-        patch[tier] = null;
-        continue;
-      }
-      const errMsg = validatePresetEntry(`tier '${tier}'`, entry);
-      if (errMsg) return apiError(c, 400, errMsg);
-      patch[tier] = toCleanEntry(entry);
-    }
+    const checked = checkTiersPatch(body.tiers);
+    if ('refusal' in checked) return apiError(c, 400, checked.refusal);
     try {
-      const dropped = await routeWriters.setUserTiers(web.userId, patch);
+      const dropped = await routeWriters.setUserTiers(web.userId, checked.patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
@@ -163,21 +147,10 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     const web = await requireWebUser(c, 'Web authentication required to update AI preferences');
     if ('error' in web) return web.error;
     const body = getValidatedBody(c, updateUserAliasesBodySchema);
-    const patch: UserAliasesPatch = {};
-    for (const [name, entry] of Object.entries(body.aliases)) {
-      // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
-      const nameErr = entry === null && name === '@' ? null : aliasNameError(name);
-      if (nameErr) return apiError(c, 400, nameErr);
-      if (entry === null) {
-        patch[name] = null;
-        continue;
-      }
-      const errMsg = validatePresetEntry(`alias '${name}'`, entry);
-      if (errMsg) return apiError(c, 400, errMsg);
-      patch[name] = toCleanEntry(entry);
-    }
+    const checked = checkAliasesPatch(body.aliases);
+    if ('refusal' in checked) return apiError(c, 400, checked.refusal);
     try {
-      const dropped = await routeWriters.setUserAliases(web.userId, patch);
+      const dropped = await routeWriters.setUserAliases(web.userId, checked.patch);
       const prefs = await getUserAiPrefs(web.userId);
       return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {

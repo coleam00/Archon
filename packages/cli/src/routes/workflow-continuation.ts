@@ -22,12 +22,7 @@ export async function runWorkflowContinuation({
   // Registered here, not in the command, because it lasts until the process exits.
   const fatal = values.watch === true ? await watchExitRecord() : undefined;
   try {
-    return await cliWorkflowContinuationCommand(
-      positionals.slice(2),
-      values,
-      forgeTrustedEnv,
-      fatal?.failed
-    );
+    return await cliWorkflowContinuationCommand(values, forgeTrustedEnv, fatal?.failed);
   } catch (error) {
     fatal?.failed(error instanceof Error ? error.message : String(error));
     throw error;
@@ -38,7 +33,7 @@ export async function runWorkflowContinuation({
 async function watchExitRecord() {
   const [{ followedWakeJob, recordFatalWakeExit }, { engineFingerprint }] = await Promise.all([
     import('../commands/wake-job'),
-    import('../utils/engine-fingerprint'),
+    import('@archon/paths/engine-fingerprint'),
   ]);
   return recordFatalWakeExit(
     await followedWakeJob(true, engineFingerprint()),

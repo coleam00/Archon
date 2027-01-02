@@ -1,11 +1,13 @@
 import type {
   ChatPluginDescriptor,
+  ChatInbound,
   ConnectedChat,
   ChatRunAction,
   ChatRunActionResponse,
 } from '@archon/chat-contract';
 import {
   handleMessage,
+  type AttachedFile,
   classifyAndFormatError,
   type IPlatformAdapter,
   type IdentityPlatform,
@@ -17,8 +19,15 @@ import { operatorOperations, type OperatorDeps } from '@archon/core/operations/o
 import { invokeOperation, type Refusal } from '@archon/core/operations/operation';
 import type { RunContinuation } from '@archon/core/operations/run-resume-refusal';
 import type { RunActor } from '@archon/core/operations/run-authorization';
-import { spellRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { createLogger } from '@archon/paths';
+import {
+  MAX_UPLOAD_BYTES,
+  persistUploadedFiles,
+  removeUploadedFiles,
+  tooManyFiles,
+} from '../services/message-files';
+import { ChatPluginUnavailableError, type ChatPluginPlatform } from './platform';
 import type { RunTriggers } from './run-triggers';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -79,11 +88,53 @@ export function readChatAllowlist(
   return allowlist;
 }
 
+/** Why a message with files goes no further: `message` tells the sender, `reason` the log. */
+class FilesRefusedError extends Error {
+  constructor(
+    readonly reason: 'no_text' | 'too_many' | 'unavailable' | 'plugin_failed' | 'not_stored',
+    message: string
+  ) {
+    super(message);
+    this.name = 'FilesRefusedError';
+  }
+}
+
+/** Reads the files `message` names from its plugin and stores them as the console's uploads are. */
+async function storeFiles(
+  platform: ChatPluginPlatform,
+  message: ChatInbound
+): Promise<AttachedFile[]> {
+  const named = message.files ?? [];
+  if (named.length === 0) return [];
+  if (message.text.trim() === '')
+    throw new FilesRefusedError(
+      'no_text',
+      'Say what to do with the file, in the same message as the file.'
+    );
+  const tooMany = tooManyFiles(named.length);
+  if (tooMany !== undefined) throw new FilesRefusedError('too_many', tooMany);
+  const files: File[] = [];
+  for (const { id } of named) {
+    const file = await platform.readFile(id, MAX_UPLOAD_BYTES).catch((error: unknown) => {
+      if (!(error instanceof ChatPluginUnavailableError)) throw error;
+      throw new FilesRefusedError(
+        'plugin_failed',
+        'A file sent with this message could not be read. Send the message with its files again.'
+      );
+    });
+    if (file.status === 'unavailable') throw new FilesRefusedError('unavailable', file.message);
+    files.push(new File([Buffer.from(file.data, 'base64')], file.name, { type: file.mimeType }));
+  }
+  const stored = await persistUploadedFiles(files);
+  if (!stored.ok) throw new FilesRefusedError('not_stored', stored.error);
+  return stored.savedFiles;
+}
+
 export function registerChatInbound(
   connection: ConnectedChat,
   descriptor: ChatPluginDescriptor,
   allowlist: Allowlist,
-  platform: IPlatformAdapter,
+  platform: ChatPluginPlatform,
   lockManager: ConversationLockManager,
   operatorDeps: OperatorDeps,
   triggers: RunTriggers
@@ -92,22 +143,38 @@ export function registerChatInbound(
     if (!allowlist.allows(message.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await resolveChatActor(descriptor.id, message.sender);
-    void lockManager
-      .acquireLock(message.conversationId, async () => {
+    const onError = createMessageErrorHandler(descriptor.id, platform, message.conversationId);
+    const handleTurn = async (): Promise<void> => {
+      // In the message's turn, so messages stay in order and one that waits holds no content.
+      const attachedFiles = await storeFiles(platform, message);
+      try {
         await handleMessage(platform, message.conversationId, message.text, {
           threadContext: message.threadContext,
           parentConversationId: message.parentConversationId,
+          ...(attachedFiles.length > 0 ? { attachedFiles } : {}),
           actor,
           operatorDeps,
-          // A run this message starts, by a typed command or through the assistant, names it,
-          // so the plugin marks this message. A message that continues a run is not its trigger.
+          // A run the assistant starts for this message names it, so the plugin marks this
+          // message. A message that continues a run is not its trigger.
           // A queued start names the run it admits as; one no host prepared names none yet.
           onRunStarted: ({ runId }) => {
             if (runId !== null && message.messageId) triggers.record(runId, message.messageId);
           },
-        }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
+        });
+      } finally {
+        await removeUploadedFiles(attachedFiles);
+      }
+    };
+    void lockManager
+      .acquireLock(message.conversationId, async () => {
+        await handleTurn().catch(async (error: unknown) => {
+          if (!(error instanceof FilesRefusedError)) return onError(error);
+          // The assistant never gets the message without its files: it could start a run.
+          getLog().warn({ plugin: descriptor.id, reason: error.reason }, 'chat.files_refused');
+          await platform.sendMessage(message.conversationId, error.message).catch(onError);
+        });
       })
-      .catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId));
+      .catch(onError);
     return { status: 'accepted' };
   });
   // The host step after an answer, as the CLI takes it: continue the answered run. The answer
@@ -168,7 +235,7 @@ export function registerChatInbound(
     return { status: 'done', result: { kind: 'resumed', resumed: true } };
   };
   // Cancel goes through the run-cancel operation every surface calls; `next` is the engine's
-  // word on whether abandon follows a refusal, and only its spelling is this platform's.
+  // word on whether abandon follows a refusal. No chat plugin has its own spelling of it.
   const cancelRun = async (
     action: Extract<ChatRunAction, { action: 'cancel' }>,
     actor: RunActor
@@ -188,7 +255,7 @@ export function registerChatInbound(
         message: refusal.message,
         ...('next' in refusal && refusal.next === 'abandon'
           ? {
-              abandonHint: `Use ${spellRunCommand(platform, 'abandon', action.runId)} only after confirming the owner is gone.`,
+              abandonHint: `Use ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', action.runId)} only after confirming the owner is gone.`,
             }
           : {}),
       };

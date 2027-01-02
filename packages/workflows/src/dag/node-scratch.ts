@@ -7,14 +7,14 @@ import { getNodeScratchDir } from '@archon/paths/archon-paths';
 import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { nodeScratchRootIsDirectory, releaseNodeScratch } from '../run-scratch';
 import { runWithNodeScratch } from '../workflow-variables';
-import { isLoopGroupNode, type DagNode, type LoopGroupNode } from '../schemas';
+import { isLoopNode, type DagNode, type LoopNode } from '../schemas';
 import type { PersistedNodeOutput } from '../store';
 import type { LayerNodeResult, RunLayersContext } from './run-context';
 
 /**
  * Run `dispatch` with `invocationId`'s scratch directory created and in scope, then
  * release it unless the invocation can continue. Release is awaited, so the disk is free
- * before a dependent or the next `loop_group` iteration starts. A failure to create the
+ * before a dependent or the next loop iteration starts. A failure to create the
  * directory, or a directory reached through a link, rejects, so the caller fails the node
  * rather than hand it a missing path or one outside the run.
  */
@@ -38,7 +38,7 @@ export async function runInNodeScratch(
       );
     }
     const result = await runWithNodeScratch(dir, dispatch);
-    // A suspended invocation (a gate, a wait, a paused loop_group) resumes with the same
+    // A suspended invocation (a gate, a wait, a paused loop) resumes with the same
     // invocation id, so it finds its scratch where it left it.
     keep = result.output.state === 'running';
     return result;
@@ -49,9 +49,9 @@ export async function runInNodeScratch(
     throw error;
   } finally {
     if (!keep) {
-      // A loop_group that ends takes with it the body invocations a prior pass left
+      // A loop that ends takes with it the body invocations a prior pass left
       // unfinished in iterations this pass never walked again.
-      const ids = isLoopGroupNode(node) ? unfinishedBodyInvocations(ctx, node.id) : [];
+      const ids = isLoopNode(node) ? unfinishedBodyInvocations(ctx, node.id) : [];
       await releaseInvocations(ctx, node, [invocationId, ...ids]);
     }
   }
@@ -62,7 +62,7 @@ export async function runInNodeScratch(
  * nothing, but on resume it can settle an invocation a prior pass suspended: skipped by
  * its condition or trigger rule (the reused `invocationId`), or replayed as the success an
  * approval recorded while the run was paused (the replayed completion's invocation).
- * A skipped `loop_group` never dispatches again, so the body invocations a prior pass left
+ * A skipped loop never dispatches again, so the body invocations a prior pass left
  * suspended under it (recorded with their own ids) are released with it; suspended work
  * elsewhere in the run is not. Each is released by id, so scratch a workflow keeps
  * elsewhere under the run's scratch is never touched.
@@ -78,21 +78,21 @@ export async function releaseAdmittedScratch(
   const ids = new Set([invocationId]);
   const replayed = priorCompletedNodes?.get(node.id)?.execution?.invocation.id;
   if (replayed !== undefined) ids.add(replayed);
-  if (isLoopGroupNode(node)) {
+  if (isLoopNode(node)) {
     for (const id of unfinishedBodyInvocations(ctx, node.id)) ids.add(id);
   }
   await releaseInvocations(ctx, node, ids);
 }
 
 /**
- * Release the body invocations of the iteration a resumed loop_group paused in, once the
- * group moves past it without walking it again: the terminal wait it settled, and
- * anything else that iteration left unfinished. The group's own
+ * Release the body invocations of the iteration a resumed loop paused in, once the
+ * loop moves past it without walking it again: the terminal wait it settled, and
+ * anything else that iteration left unfinished. The loop's own
  * invocation is not among them; it is still running.
  */
 export async function releasePausedIterationScratch(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   iteration: number
 ): Promise<void> {
   await releaseInvocations(ctx, node, unfinishedBodyInvocations(ctx, node.id, iteration));
@@ -125,21 +125,21 @@ async function releaseInvocations(
 
 /**
  * Invocation ids of the body invocations a prior pass left unfinished under this context's
- * invocation of loop_group `groupId` (in `iteration` only, when given): their path is
- * inside the group's, and their loop path is this context's own followed by the group.
+ * invocation of loop `groupId` (in `iteration` only, when given): their path is
+ * inside the loop's, and their loop path is this context's own followed by the loop.
  */
 function unfinishedBodyInvocations(
   ctx: RunLayersContext,
   groupId: string,
   iteration?: number
 ): string[] {
-  const groupPath = ctx.stepNamePrefix + groupId;
-  const outer = ctx.loopGroupPath;
+  const loopStep = ctx.stepNamePrefix + groupId;
+  const outer = ctx.loopPath;
   const ids: string[] = [];
   for (const { path, invocation } of ctx.unfinishedInvocations?.values() ?? []) {
     const frame = invocation.loopPath[outer.length];
     if (
-      path.startsWith(`${groupPath}.`) &&
+      path.startsWith(`${loopStep}.`) &&
       frame?.groupId === groupId &&
       (iteration === undefined || frame.iteration === iteration) &&
       outer.every(

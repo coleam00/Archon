@@ -1,3 +1,5 @@
+import type { ArchonBuild } from '@archon/git/archon-build';
+import { archonBuildsPatch } from './schemas/archon-builds';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from './schemas/pause-cause';
@@ -13,7 +15,13 @@ import {
 } from './schemas/run-terminal-reason';
 import type { SourceReceiptAcceptance } from './schemas/resource-start';
 import type { NodeFailureKind } from './schemas/node-execution';
-import { DETACHED_LAUNCH_METADATA_KEY, claimedFailureStatuses, executionClaim } from './store';
+import {
+  DETACHED_LAUNCH_METADATA_KEY,
+  claimedFailureStatuses,
+  executionClaim,
+  WorkflowRunStateError,
+  type RunEndUsage,
+} from './store';
 
 export interface WorkflowRunFailureOptions {
   /** Restrict failure to a pending run; mismatches do not write. */
@@ -36,6 +44,8 @@ export interface WorkflowRunFailureOptions {
   pausedUnderClaim?: true;
   /** The item run's change size at the clean commit its checkout ended on (#6261). */
   changeSize?: ChangeSize | null;
+  /** What the run has spent, stored with a won failure (`runEndUsageWrite`). */
+  usage?: RunEndUsage;
   /**
    * The starts this failure causes (run-failed bindings), accepted in the same transaction and
    * only when this call wins, as `completeWorkflowRun` accepts its `startReceipts`. A store
@@ -78,6 +88,17 @@ export function failureReasonMetadata(options?: WorkflowRunFailureOptions): {
   };
 }
 
+/**
+ * The Archon that fails a run nobody claimed, which no claim will record. `run` is the run as the
+ * failure found it: a claimed one already names the Archon that ran it.
+ */
+export function unclaimedFailureMetadata(
+  run: Pick<WorkflowRun, 'status'>,
+  build: ArchonBuild
+): ReturnType<typeof archonBuildsPatch> {
+  return run.status === 'pending' ? archonBuildsPatch({}, build, 'start') : {};
+}
+
 /** The data of a failure's `workflow_failed` event. `eventStopReason` reads it back. */
 export function failureEventData(
   error: string,
@@ -103,6 +124,7 @@ export function eventStopReason(data: Record<string, unknown>): RunStopReason | 
 export function prepareWorkflowRunFailure(
   id: string,
   current: WorkflowRun | undefined,
+  build: ArchonBuild,
   error: string,
   options?: WorkflowRunFailureOptions
 ): WorkflowRun | null {
@@ -121,11 +143,11 @@ export function prepareWorkflowRunFailure(
       executionClaim(current.metadata) !== options.expectedExecutionClaim)
   )
     return null;
-  if (!current) throw new Error(`Run missing: ${id}`);
+  if (!current) throw new WorkflowRunStateError(id, `Run missing: ${id}`);
   const run = structuredClone(current);
   if (isTerminalRunStatus(run.status)) return null;
   if (run.status !== 'pending' && !claimed.includes(run.status))
-    throw new Error('Run not in pending/running state');
+    throw new WorkflowRunStateError(id, 'Run not in pending/running state');
   run.status = 'failed';
   delete run.metadata.scheduled_resume;
   delete run.metadata.stop_reason;
@@ -133,6 +155,11 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
-  Object.assign(run.metadata, runFailedMetadata(run), failureReasonMetadata(options));
+  Object.assign(
+    run.metadata,
+    runFailedMetadata(run),
+    failureReasonMetadata(options),
+    unclaimedFailureMetadata(current, build)
+  );
   return run;
 }

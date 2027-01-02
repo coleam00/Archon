@@ -1,7 +1,8 @@
-import type {
-  CredentialStatus,
-  ProviderDiagnostics,
-  ProviderModelCatalog,
+import {
+  PI_CREDENTIALS_CHECK_ID,
+  type CredentialStatus,
+  type ProviderDiagnostics,
+  type ProviderModelCatalog,
 } from '@archon/provider-contract';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
@@ -37,9 +38,9 @@ import { streamPiTurn } from './turn';
 // values from Pi (options-translator, resource-loader, session-resolver,
 // ui-context-stub, event-bridge, session-setup). Pi's `@earendil-works/pi-coding-agent/dist/config.js`
 // runs `readFileSync(getPackageJsonPath(), "utf-8")` at module load; inside a
-// compiled Archon binary `getPackageJsonPath()` resolves to
+// compiled Pi plugin `getPackageJsonPath()` resolves to
 // `dirname(process.execPath) + "/package.json"` — a path that doesn't exist —
-// and archon crashes at startup before any command runs (v0.3.7 symptom).
+// and the plugin crashes at startup, before it can answer the host.
 //
 // All Pi SDK value bindings and Pi-dependent helper modules are dynamically
 // imported when a Pi workflow is actually invoked (`streamPiTurn` in ./turn.ts,
@@ -59,8 +60,8 @@ function getLog(): ReturnType<typeof createLogger> {
 
 /**
  * Pi community provider — wraps `@earendil-works/pi-coding-agent`'s full
- * coding-agent harness. Each `sendQuery()` call creates a fresh session
- * (no reuse) so concurrent calls don't collide.
+ * coding-agent harness. Archon runs each `sendQuery()` in its own plugin process,
+ * and each call creates its own session.
  */
 export class PiProvider implements IAgentProvider {
   /**
@@ -163,7 +164,7 @@ export class PiProvider implements IAgentProvider {
     });
     request.signal.throwIfAborted();
     checks.push({
-      id: 'pi-credentials',
+      id: PI_CREDENTIALS_CHECK_ID,
       label: 'Pi backend credentials',
       // Fails where run preflight refuses (`not_connected`, `unusable`) and where no model or
       // runtime resolves (`check_failed`). Only a backend that cannot be checked is skipped.

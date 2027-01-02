@@ -119,7 +119,9 @@ test('a stage waits for a pull request through a close, a refused read and a reo
       cause: { kind: 'pull_request_closed' },
     })
   );
-  expect(await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
+  expect(
+    await ok(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+  ).toContain(
     `Waiting for:\n  pull request ${url(5)} to merge: the pull request was closed without merging`
   );
 
@@ -130,7 +132,7 @@ test('a stage waits for a pull request through a close, a refused read and a reo
   expect(failing[0]).not.toContain('login refused');
   for (const read of [
     await ok(route.hold, ['hold', 'list']),
-    await ok(route.runs, ['workflow', 'runs', '--item', 'issue-1']),
+    await ok(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1']),
   ]) {
     expect(read).toContain(url(5));
     expect(read).toContain('login refused');
@@ -162,6 +164,7 @@ test('an item held until another lands starts after a person merges that item’
       projectKey: found.project.key,
       key: 'issue-2',
       change: url(6),
+      number: null,
       fromRun: null,
     });
   });

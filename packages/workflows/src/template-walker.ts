@@ -4,8 +4,7 @@ import type {
   ComposeFanOutNode,
   DagNode,
   ExecNode,
-  AuthoredLoopGroupNode,
-  LoopNode,
+  AuthoredLoopNode,
   WaitNode,
   WorkflowNode,
 } from './schemas';
@@ -19,27 +18,18 @@ import {
   isExecNode,
   isHaltNode,
   isIncludeDirective,
-  isLoopGroupNode,
   isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './schemas';
 import {
-  COMPILED_LOOP_COMMAND,
   cloneNodeWithEngineMetadata,
-  type LoopWithCompiledCommand,
   readComposedBindings,
   readComposedMeta,
 } from './compiled-command';
 
 export type TemplateSurface =
-  | 'condition'
-  | 'prompt'
-  | 'shell'
-  | 'script'
-  | 'value'
-  | 'binding_from'
-  | 'binding_default';
+  'condition' | 'prompt' | 'shell' | 'script' | 'value' | 'binding_from' | 'binding_default';
 
 export type TemplateSlotName =
   | 'when'
@@ -52,16 +42,15 @@ export type TemplateSlotName =
   | 'binding.if_skipped'
   | 'exec.bash'
   | 'exec.script'
-  | 'loop.prompt'
   | 'loop.until_bash'
-  | 'loop.compiled_prompt'
-  | 'loop_group.until_bash'
   | 'cancel.reason'
   | 'wait.until'
   | 'wait.event'
   | 'wait.attention'
   | 'wait.options'
   | 'wait.recommendation'
+  | 'wait.artifacts'
+  | 'wait.artifacts.*'
   | 'wait.labels.*'
   | 'workflow.input'
   | 'workflow.with.*'
@@ -71,11 +60,7 @@ export type TemplateSlotName =
   | 'composed.inputs.*';
 
 export type TemplateValuePosition =
-  | 'binding'
-  | 'binding_default'
-  | 'workflow_with'
-  | 'compose_fan_out_with'
-  | 'composed_input';
+  'binding' | 'binding_default' | 'workflow_with' | 'compose_fan_out_with' | 'composed_input';
 
 interface SlotDefinition {
   surface: TemplateSurface;
@@ -99,16 +84,15 @@ export const SLOT_SPEC = {
   },
   'exec.bash': { surface: 'shell', outputReference: true },
   'exec.script': { surface: 'script', outputReference: true },
-  'loop.prompt': { surface: 'prompt', outputReference: true },
   'loop.until_bash': { surface: 'shell', outputReference: true },
-  'loop.compiled_prompt': { surface: 'prompt', outputReference: true },
-  'loop_group.until_bash': { surface: 'shell', outputReference: true },
   'cancel.reason': { surface: 'prompt', outputReference: true },
   'wait.until': { surface: 'value', outputReference: true },
   'wait.event': { surface: 'value', outputReference: true },
   'wait.attention': { surface: 'prompt', outputReference: true },
   'wait.options': { surface: 'value', outputReference: true },
   'wait.recommendation': { surface: 'value', outputReference: true },
+  'wait.artifacts': { surface: 'value', outputReference: true },
+  'wait.artifacts.*': { surface: 'value', outputReference: true },
   'wait.labels.*': { surface: 'value', outputReference: true },
   'workflow.input': { surface: 'value', outputReference: true },
   'workflow.with.*': { surface: 'value', outputReference: true, valuePosition: 'workflow_with' },
@@ -181,10 +165,9 @@ function walk(
   walkSharedSlots(node, emit);
   if (isAgentNode(node)) walkAgent(node, emit);
   else if (isExecNode(node)) walkExec(node, emit);
-  else if (isLoopNode(node)) walkLoop(node, emit);
-  else if (isLoopGroupNode(node)) {
-    walkLoopGroup(node, emit);
-    if (recursive) walkLoopGroupBodies(node, callbacks, prefix);
+  else if (isLoopNode(node)) {
+    walkLoop(node, emit);
+    if (recursive) walkLoopBodies(node, callbacks, prefix);
   } else if (isHaltNode(node))
     emit.slot('cancel.reason', 'cancel', node.reason, value => (node.reason = value));
   else if (isWaitNode(node)) walkWait(node, emit);
@@ -300,44 +283,18 @@ function walkExec(node: ExecNode, emit: SlotEmitter): void {
   });
 }
 
-function walkLoop(node: LoopNode, emit: SlotEmitter): void {
-  if (typeof node.loop.prompt === 'string')
-    emit.slot('loop.prompt', 'loop.prompt', node.loop.prompt, value => (node.loop.prompt = value));
-  if (node.loop.until_bash !== undefined)
-    emit.slot(
-      'loop.until_bash',
-      'loop.until_bash',
-      node.loop.until_bash,
-      value => (node.loop.until_bash = value)
-    );
-  const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
-  if (compiled?.prompt !== undefined)
-    emit.slot(
-      'loop.compiled_prompt',
-      'loop.compiled_prompt',
-      compiled.prompt,
-      value => (compiled.prompt = value)
-    );
+function walkLoop(node: AuthoredLoopNode, emit: SlotEmitter): void {
+  emit.slot(
+    'loop.until_bash',
+    'loop.until_bash',
+    node.loop.until_bash,
+    value => (node.loop.until_bash = value)
+  );
 }
 
-function walkLoopGroup(node: AuthoredLoopGroupNode, emit: SlotEmitter): void {
-  if (node.loop_group.until_bash !== undefined)
-    emit.slot(
-      'loop_group.until_bash',
-      'loop_group.until_bash',
-      node.loop_group.until_bash,
-      value => (node.loop_group.until_bash = value)
-    );
-}
-
-function walkLoopGroupBodies(
-  node: AuthoredLoopGroupNode,
-  callbacks: WalkCallbacks,
-  prefix: string
-): void {
-  for (const [index, body] of node.loop_group.nodes.entries())
-    if (!isIncludeDirective(body))
-      walk(body, callbacks, `${prefix}loop_group.nodes.${index}.`, true);
+function walkLoopBodies(node: AuthoredLoopNode, callbacks: WalkCallbacks, prefix: string): void {
+  for (const [index, body] of node.loop.nodes.entries())
+    if (!isIncludeDirective(body)) walk(body, callbacks, `${prefix}loop.nodes.${index}.`, true);
 }
 
 function walkWait(node: WaitNode, emit: SlotEmitter): void {
@@ -367,12 +324,34 @@ function walkWait(node: WaitNode, emit: SlotEmitter): void {
       const wait = node.wait;
       if (wait.attention !== undefined) node.wait = { ...wait, recommendation: value };
     });
+  walkWaitArtifacts(node, emit);
   for (const [key, label] of Object.entries(node.wait.labels ?? {}))
     emit.slot('wait.labels.*', `wait.labels.${key}`, label, value => {
       const wait = node.wait;
       if (wait.attention !== undefined)
         node.wait = { ...wait, labels: { ...wait.labels, [key]: value } };
     });
+}
+
+function walkWaitArtifacts(node: WaitNode, emit: SlotEmitter): void {
+  const { artifacts } = node.wait;
+  if (typeof artifacts === 'string')
+    emit.slot('wait.artifacts', 'wait.artifacts', artifacts, value => {
+      const wait = node.wait;
+      if (wait.attention !== undefined) node.wait = { ...wait, artifacts: value };
+    });
+  else
+    for (const [index, { path }] of (artifacts ?? []).entries())
+      emit.slot('wait.artifacts.*', `wait.artifacts.${String(index)}.path`, path, value => {
+        const wait = node.wait;
+        if (wait.attention !== undefined && Array.isArray(wait.artifacts))
+          node.wait = {
+            ...wait,
+            artifacts: wait.artifacts.map((file, at) =>
+              at === index ? { ...file, path: value } : file
+            ),
+          };
+      });
 }
 
 function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitter): void {
@@ -398,25 +377,27 @@ function walkComposition(node: WorkflowNode | ComposeFanOutNode, emit: SlotEmitt
     emit.slot(fanOutName, 'fan_out.items', fanOut.items, value => (fanOut.items = value));
 }
 
+/**
+ * The composed inputs, and each include's open setting values: refs of the same scope and form,
+ * so they share a slot name.
+ */
 function walkComposedInputs(node: AuthoredDagNode, emit: SlotEmitter): void {
-  const inputs = readComposedMeta(node)?.inputs;
-  if (inputs === undefined) return;
-  for (const [name, value] of Object.entries(inputs)) {
-    if (typeof value === 'string')
-      emit.slot(
-        'composed.inputs.*',
-        `composed.inputs.${name}`,
-        value,
-        next => (inputs[name] = next)
+  const composed = readComposedMeta(node);
+  const visit = (path: string, value: JsonValue, replace: (value: JsonValue) => void): void => {
+    if (typeof value === 'string') emit.slot('composed.inputs.*', path, value, replace);
+    else if (isBindingDirectiveShape(value)) emit.directive(path, value);
+    emit.valueSlot('composed.inputs.*', path, value, replace);
+  };
+  const inputs = composed?.inputs ?? {};
+  for (const [name, value] of Object.entries(inputs))
+    visit(`composed.inputs.${name}`, value, next => (inputs[name] = next));
+  for (const { boundary, settings } of composed?.boundaries ?? [])
+    for (const [name, setting] of Object.entries(settings ?? {}))
+      visit(
+        `composed.settings.${boundary.includeId}.${name}`,
+        setting.value,
+        next => (setting.value = next)
       );
-    else if (isBindingDirectiveShape(value)) emit.directive(`composed.inputs.${name}`, value);
-    emit.valueSlot(
-      'composed.inputs.*',
-      `composed.inputs.${name}`,
-      value,
-      next => (inputs[name] = next)
-    );
-  }
 }
 
 export function visitNodeTemplateSlots(

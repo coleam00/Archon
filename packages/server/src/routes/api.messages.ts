@@ -1,4 +1,3 @@
-import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { streamSSE } from 'hono/streaming';
@@ -12,7 +11,6 @@ import {
   formEntries,
   type DispatchContext,
   type OrchestratorDispatch,
-  persistUploadedFiles,
 } from './api-message-dispatch';
 import {
   authorizeConversation,
@@ -29,6 +27,7 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import { whoMayUse } from './route-access';
+import { persistUploadedFiles, removeUploadedFiles } from '../services/message-files';
 import { routeWriters } from '../services/route-writers';
 import { toApiMessage } from './api-serializers';
 import {
@@ -37,6 +36,7 @@ import {
   conversationIdParamsSchema,
   dispatchResponseSchema,
   listMessagesQuerySchema,
+  type MessageAttachments,
   messageListResponseSchema,
   sendMessageBodySchema,
   sendMessageMultipartSchema,
@@ -166,14 +166,12 @@ export function registerMessageRoutes(
   registerOpenApiRoute(runtimeRoute, async c => {
     const conversationId = c.req.param('id') ?? '';
 
-    // Reject conversation IDs that could be used for path traversal when building
-    // the upload directory. Web conversation IDs are alphanumeric with hyphens only.
+    // Web conversation IDs are alphanumeric with hyphens only.
     if (!/^[\w-]+$/.test(conversationId)) {
       return c.json({ error: 'Invalid conversation ID' }, 400);
     }
 
-    // Before the body is read, so a refused caller writes no attachment into the
-    // conversation's upload directory.
+    // Before the body is read, so nothing a refused caller attaches is stored.
     const access = await authorizeDispatchConversation(c, conversationId);
     if ('error' in access) return access.error;
     const { conversation: conv, actor } = access;
@@ -184,7 +182,7 @@ export function registerMessageRoutes(
 
     if (conv) {
       const userId = executionUserIdOf(actor);
-      const refused = await persistUserMessage(c, conv, conversationId, body, userId);
+      const refused = await persistUserMessage(c, conv, body, userId);
       if (refused) return refused;
     }
 
@@ -360,7 +358,7 @@ async function readMultipartMessage(
     fileEntries.push(entry);
   }
   if (fileEntries.length === 0) return { message, savedFiles: [] };
-  const result = await persistUploadedFiles(conversationId, fileEntries);
+  const result = await persistUploadedFiles(fileEntries);
   if (!result.ok) {
     return c.json({ error: result.error }, result.status);
   }
@@ -392,28 +390,27 @@ async function readJsonMessage(
 async function persistUserMessage(
   c: Context,
   conv: Conversation,
-  conversationId: string,
   { message, savedFiles }: MessageBody,
   userId: string | undefined
 ): Promise<Response | undefined> {
   // Omit path from persisted metadata — the on-disk file is ephemeral and will be
   // deleted after the AI processes it; storing stale paths would confuse future readers.
-  const meta =
+  const meta: MessageAttachments | undefined =
     savedFiles.length > 0
-      ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
+      ? {
+          files: savedFiles.map((f): MessageAttachments['files'][number] => ({
+            name: f.name,
+            mimeType: f.mimeType,
+            size: f.size,
+          })),
+        }
       : undefined;
   try {
     await routeWriters.addMessage(conv.id, 'user', message, meta, userId);
     return undefined;
   } catch (e: unknown) {
     getLog().error({ err: e, conversationId: conv.id }, 'message_persistence_failed');
-    for (const file of savedFiles) {
-      await unlink(file.path).catch((err: NodeJS.ErrnoException) => {
-        if (err.code !== 'ENOENT') {
-          getLog().warn({ err, filePath: file.path, conversationId }, 'upload.rollback_failed');
-        }
-      });
-    }
+    await removeUploadedFiles(savedFiles);
     return apiError(c, 500, 'Failed to save message to history');
   }
 }

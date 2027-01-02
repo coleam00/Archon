@@ -14,7 +14,11 @@ import {
 import { join, resolve } from 'node:path';
 import { operatorDeclarations } from '../operations/operator-declarations';
 import type { Codebase, Conversation } from '../types';
+import { mockWorkflowRun } from '../test/mocks/workflow-run';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import type { LimitFailure } from '@archon/workflows/node-record-reader';
+import { rowNeeds } from '@archon/workflows/run-needs';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
 /** The operator's chat, and a member who is not an admin. */
@@ -59,7 +63,7 @@ describe('buildRoutingRulesWithProject', () => {
       buildRoutingRulesWithProject('tools', OPERATOR),
       buildRoutingRulesWithProject('tools', OPERATOR, 'p'),
     ]) {
-      expect(rules).toContain('invoke_workflow');
+      expect(rules).toContain('runStart');
       expect(rules).toContain('`projectAdd`');
       expect(rules).not.toContain('/invoke-workflow');
       expect(rules).not.toContain('archon project add');
@@ -67,8 +71,8 @@ describe('buildRoutingRulesWithProject', () => {
   });
 
   test.each([
-    ['tools', undefined, 'but do NOT call `invoke_workflow`'],
-    ['tools', 'p', 'but do NOT call `invoke_workflow`'],
+    ['tools', undefined, 'but do NOT call `runStart`'],
+    ['tools', 'p', 'but do NOT call `runStart`'],
   ] as const)(
     '%s examples (project %s) invoke only the placeholder and answer questions directly',
     (channel, project, noInvoke) => {
@@ -81,6 +85,16 @@ describe('buildRoutingRulesWithProject', () => {
       expect(rules).toContain(noInvoke);
     }
   );
+});
+
+test('a repository is added by its address, never cloned in the shell, which may have no access', () => {
+  for (const project of [undefined, 'p']) {
+    const tools = buildRoutingRulesWithProject('tools', OPERATOR, project);
+    expect(tools).toContain('projectAdd(url: "https://github.com/{owner}/{repo}")');
+    const cli = buildRoutingRulesWithProject('cli', OPERATOR, project);
+    expect(cli).toContain('archon project add --url "{repository-url}"');
+    for (const rules of [tools, cli]) expect(rules).not.toContain('git clone');
+  }
 });
 
 describe('formatWorkflowContextSection', () => {
@@ -271,8 +285,11 @@ describe('buildOrchestratorSystemAppend', () => {
 
   test('teaches a project operation only to whom its declared permission admits', async () => {
     const adminOnly = Object.values(operatorDeclarations).filter(d => d.permission === 'admin');
-    // The project-remove operation is taught as the chat's own `/remove-project` command.
-    const taught = [operatorDeclarations.projectAdd, operatorDeclarations.projectMove];
+    const taught = [
+      operatorDeclarations.projectAdd,
+      operatorDeclarations.projectMove,
+      operatorDeclarations.projectRemove,
+    ];
     const admin: PromptAudience = { member: true, mayAdmin: true };
     for (const channel of ['cli', 'tools'] as const)
       for (const codebaseId of [null, 'cb-1']) {
@@ -291,13 +308,11 @@ describe('buildOrchestratorSystemAppend', () => {
           expect(member).not.toContain(`archon ${d.cli.command.join(' ')}`);
           expect(member).not.toContain(`\`${d.name}\``);
         }
-        expect(member).not.toContain('/remove-project');
         expect(member).toContain('To register, move or remove a project, the user needs an admin.');
         expect(await prompt(MEMBER, [])).toContain('Registering one needs an admin.');
         for (const audience of [admin, OPERATOR]) {
           const allowed = await prompt(audience);
           for (const d of taught) expect(allowed).toContain(spelled(d));
-          expect(allowed).toContain('/remove-project');
           expect(allowed).not.toContain('the user needs an admin.');
         }
       }
@@ -316,17 +331,17 @@ describe('buildOrchestratorSystemAppend', () => {
         );
       // The tools run as the sender, whom the table refuses.
       const tools = await prompt('tools');
-      for (const refused of ['`projectAdd`', '`projectMove`', '/remove-project'])
+      for (const refused of ['`projectAdd`', '`projectMove`', '`projectRemove`'])
         expect(tools).not.toContain(refused);
       expect(tools).toContain('To register, move or remove a project, the user needs an admin.');
       expect(await prompt('tools', [])).toContain('Registering one needs an admin.');
 
-      // The commands run as the operator; the chat's own `/remove-project` checks the sender.
+      // The commands run as the operator.
       const cli = await prompt('cli');
       expect(cli).toContain('archon project add');
       expect(cli).toContain('archon project move');
-      expect(cli).not.toContain('/remove-project');
-      expect(cli).toContain('To remove a project, the user needs an admin.');
+      expect(cli).toContain('archon project remove');
+      expect(cli).not.toContain('the user needs an admin.');
       expect(await prompt('cli', [])).not.toContain('Registering one needs an admin.');
     }
   });
@@ -486,8 +501,6 @@ describe('workspaces root in the prompt', () => {
     },
     { install: 'Docker', env: { ARCHON_DOCKER: 'true' }, root: join('/.archon', 'workspaces') },
     {
-      // A Windows home such as C:\Users\Jane Doe puts a space in the root, so the
-      // clone destination must stay one shell word.
       install: 'ARCHON_HOME with a space',
       env: { ARCHON_HOME: resolve('/srv', 'archon data') },
       root: join(resolve('/srv', 'archon data'), 'workspaces'),
@@ -505,23 +518,27 @@ describe('workspaces root in the prompt', () => {
     }
     for (const prompt of [...commandPrompts, ...toolPrompts]) {
       expect(prompt).toContain(`Your working directory is ${root}/`);
-      expect(prompt).toContain('choose an unoccupied source path');
       expect(prompt).toContain('Use the name returned by registration');
-      expect(prompt).toContain(
-        `git clone https://github.com/{owner}/{repo} "{unoccupied-source-path}"`
-      );
-    }
-    for (const prompt of commandPrompts) {
-      expect(prompt).toContain(
-        `archon project add --path "${root}/user/my-new-app/source" --name "my-new-app"`
-      );
-    }
-    for (const prompt of toolPrompts) {
-      expect(prompt).toContain(
-        `projectAdd(path: "${root}/user/my-new-app/source", name: "my-new-app")`
-      );
     }
   });
+});
+
+test('says which read finds a run, and names it in place of a shell command', () => {
+  const tools = buildRoutingRulesWithProject('tools', OPERATOR, 'app');
+  for (const read of ['itemList', 'itemGet', 'runList', 'runGet', 'attentionFeed'])
+    expect(tools).toContain(`- \`${read}\`: `);
+  expect(tools).toContain('look it up with `runList`');
+  expect(tools).toContain('Before you resume a run, read it with `runGet`');
+  expect(tools).not.toContain('archon workflow runs');
+  expect(tools).not.toContain('archon workflow get');
+
+  // The CLI's commands for them are told without `--chat-project-id`, which they refuse.
+  expect(buildRunManagementSection('cb-1')).toContain(
+    'Add `--chat-project-id "cb-1"` to `workflow status` so'
+  );
+  expect(buildRunManagementSection('cb-1')).toContain(
+    '- `archon workflow runs --project "cb-1" [--json]`'
+  );
 });
 
 describe('buildRunManagementSection', () => {
@@ -564,10 +581,17 @@ describe('buildRunManagementSection', () => {
 });
 
 describe('formatPausedGateSection', () => {
-  /** A paused run with `metadata`, in the shape formatPausedGateSection reads. */
-  const pausedRun = (metadata: Record<string, unknown>) => ({
-    run: { id: 'run-abc', workflow_name: 'prd', status: 'paused' as const, metadata },
-  });
+  /** A paused run with `metadata`, and what its row says it needs. */
+  const pausedRun = (metadata: Record<string, unknown>) => {
+    const run: WorkflowRun = {
+      ...mockWorkflowRun,
+      id: 'run-abc',
+      workflow_name: 'prd',
+      status: 'paused',
+      metadata,
+    };
+    return { run, needs: rowNeeds(run) };
+  };
   const attentionWait = (over: Record<string, unknown> = {}) => ({
     wait: {
       owner: 'node',
@@ -616,13 +640,13 @@ describe('formatPausedGateSection', () => {
   test('gives the agent the surface spelling of the explicit commands', () => {
     const section = formatPausedGateSection({
       ...pausedRun(attentionWait()),
-      surface: { formatWorkflowCommand: command => `/archon-workflow ${command}` },
+      surface: { formatWorkflowCommand: command => `/runs ${command}` },
     });
 
     expect(section).toContain(
-      '`/archon-workflow answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
+      '`/runs answer --ref run-abc:pause-1 --choose approve [--text <text>]`'
     );
-    expect(section.replaceAll('/archon-workflow ', '')).not.toContain('/workflow ');
+    expect(section.replaceAll('/runs ', '')).not.toContain('/workflow ');
   });
 
   test('returns nothing for an answered wait awaiting its continuation', () => {
@@ -633,6 +657,50 @@ describe('formatPausedGateSection', () => {
         pausedRun(attentionWait({ answer: { decision: 'approve', text: '' } }))
       )
     ).toBe('');
+  });
+
+  const quotaWait = {
+    wait: {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      pauseId: 'limit-1',
+      waitingSince: '2026-08-28T10:00:00.000Z',
+      resumeAt: '2026-08-28T12:00:00.000Z',
+    },
+  };
+
+  const gaveUpOn = (reason: object) => ({
+    ...quotaWait,
+    continuation_given_up: {
+      ...reason,
+      at: '2026-08-28T13:00:00.000Z',
+      attempts: 3,
+      path: '/gone',
+      cursor: {
+        kind: 'wait',
+        nodeId: 'implement',
+        resumeAt: '2026-08-28T12:00:00.000Z',
+        pauseId: 'limit-1',
+      },
+    },
+  });
+
+  test('a run a host gave up on is not a usage limit: each move is spelled for the surface', () => {
+    const surface = { formatWorkflowCommand: (command: string) => `/runs ${command}` };
+    const gone = formatPausedGateSection({
+      ...pausedRun(gaveUpOn({ reason: 'checkout_gone' })),
+      surface,
+    });
+    expect(gone).toContain('nothing you can answer');
+    expect(gone).toContain('so no host resumes it');
+    expect(gone).toContain('Abandon: `/runs abandon --run run-abc`');
+    expect(gone).not.toContain('tries again');
+    expect(gone).not.toContain('resume --run');
+
+    const unreadSource = formatPausedGateSection({ ...pausedRun(gaveUpOn({})), surface });
+    expect(unreadSource).toContain('with /runs resume --run run-abc');
+    expect(unreadSource).not.toContain('archon workflow');
   });
 
   test('says nothing for a `wait:` pause — the clock owns it, not a person', () => {
@@ -693,21 +761,17 @@ describe('formatPausedGateSection', () => {
     expect(section).not.toContain('--choose');
   });
 
-  const quotaWait = {
-    wait: {
-      owner: 'node',
-      nodeId: 'implement',
-      kind: 'quota',
-      pauseId: 'limit-1',
-      waitingSince: '2026-08-28T10:00:00.000Z',
-      resumeAt: '2026-08-28T12:00:00.000Z',
-    },
-  };
-
   test("a usage limit on the provider's own login gives the store step, the switch, resume and abandon", () => {
+    const { run, needs } = pausedRun(quotaWait);
+    const limit: LimitFailure = {
+      provider: 'claude',
+      credential: { vendor: 'anthropic', source: 'native' },
+    };
+    const [item] = needs.items;
+    if (item?.kind !== 'usage_limit') throw new Error('Missing usage-limit item');
     const section = formatPausedGateSection({
-      ...pausedRun(quotaWait),
-      limit: { provider: 'claude', credential: { vendor: 'anthropic', source: 'native' } },
+      run,
+      needs: { ...needs, items: [{ ...item, ...limit }] },
     });
 
     expect(section).toContain("on the provider's own anthropic login at 'implement'");

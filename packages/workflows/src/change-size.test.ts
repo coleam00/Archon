@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { type ChangeLanding, measureChange, measureChangeSize } from './change-size';
+import { measureChange, measureChangeSize, type RunCheckout } from './change-size';
 
 const trackTempRoot = trackTempRoots();
 
@@ -22,7 +22,7 @@ function lines(count: number): string {
  * remote-tracking ref, no remote repository needed) at the same commit, and the work
  * branch cut from it and checked out.
  */
-function repo(): { dir: string; cutFrom: string; landing: ChangeLanding } {
+function repo(): { dir: string; cutFrom: string; landing: RunCheckout } {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'change-size-')));
   git(dir, 'init', '-q', '-b', 'main');
   git(dir, 'config', 'user.email', 'test@example.com');
@@ -33,7 +33,31 @@ function repo(): { dir: string; cutFrom: string; landing: ChangeLanding } {
   const cutFrom = commit(dir);
   git(dir, 'update-ref', 'refs/remotes/origin/main', cutFrom);
   git(dir, 'checkout', '-q', '-b', 'archon/task-1');
-  return { dir, cutFrom, landing: { cwd: dir, baseBranch: 'main', config: { remote: 'origin' } } };
+  return {
+    dir,
+    cutFrom,
+    landing: {
+      cwd: dir,
+      baseBranch: 'main',
+      config: { remote: 'origin' },
+      mutatesCheckout: true,
+      deps: { store: projectAt(dir) },
+    },
+  };
+}
+
+/** A store whose one project is registered at `dir`. */
+function projectAt(dir: string): RunCheckout['deps']['store'] {
+  return {
+    getCodebase: async id => ({
+      id,
+      name: 'project',
+      repository_url: null,
+      default_cwd: dir,
+      kind: 'repo',
+      storage_key: null,
+    }),
+  };
 }
 
 function commit(dir: string, message = 'change'): string {
@@ -54,7 +78,7 @@ function advanceRemoteMain(dir: string, file: string, count: number): string {
   return landed;
 }
 
-const run = { id: 'run-1', item_id: 'item-1' };
+const run = { id: 'run-1', item_id: 'item-1', codebase_id: 'project-1' };
 
 describe('measureChangeSize', () => {
   test('counts the change over its landing branch, with renames, deletions and binary files', async () => {
@@ -97,7 +121,7 @@ describe('measureChangeSize', () => {
   });
 
   test('without a remote the change measures against the local landing branch', async () => {
-    const { dir } = repo();
+    const { dir, landing } = repo();
     git(dir, 'update-ref', '-d', 'refs/remotes/origin/main');
     writeFileSync(join(dir, 'a.txt'), lines(4));
     commit(dir);
@@ -108,9 +132,13 @@ describe('measureChangeSize', () => {
     git(dir, 'merge', '-q', '--no-edit', 'main');
     const head = git(dir, 'rev-parse', 'HEAD');
 
-    expect(
-      await measureChangeSize(run, { cwd: dir, baseBranch: 'main', config: {} }, head)
-    ).toEqual({ base: landed, commit: head, files: 1, added: 4, removed: 0 });
+    expect(await measureChangeSize(run, { ...landing, config: {} }, head)).toEqual({
+      base: landed,
+      commit: head,
+      files: 1,
+      added: 4,
+      removed: 0,
+    });
   });
 
   test('an end commit the landing branch already holds measures nothing', async () => {
@@ -129,32 +157,20 @@ describe('measureChangeSize', () => {
   });
 
   test('counts a submodule pointer when the repository ignores submodules', async () => {
-    const submodule = repo();
     const { dir, landing } = repo();
-    git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', submodule.dir, 'sub');
-    const withSubmodule = commit(dir);
+    // A submodule pointer is an index entry of its own mode, so no submodule repository is needed.
+    const pointTo = (digit: string): string => {
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${digit.repeat(40)},sub`);
+      git(dir, 'commit', '-q', '-m', `point to ${digit}`);
+      return git(dir, 'rev-parse', 'HEAD');
+    };
+    const withSubmodule = pointTo('1');
     git(dir, 'update-ref', 'refs/remotes/origin/main', withSubmodule);
     git(dir, 'config', 'diff.ignoreSubmodules', 'all');
-
-    writeFileSync(join(dir, 'a.txt'), lines(4));
-    const ordinaryChange = commit(dir);
-    expect(await measureChangeSize(run, landing, ordinaryChange)).toEqual({
-      base: withSubmodule,
-      commit: ordinaryChange,
-      files: 1,
-      added: 4,
-      removed: 0,
-    });
-
-    git(dir, 'update-ref', 'refs/remotes/origin/main', ordinaryChange);
-    writeFileSync(join(submodule.dir, 'next.txt'), 'next\n');
-    const submoduleHead = commit(submodule.dir);
-    git(join(dir, 'sub'), 'fetch', '-q', 'origin');
-    git(join(dir, 'sub'), 'checkout', '-q', submoduleHead);
-    const pointerChange = commit(dir);
+    const pointerChange = pointTo('2');
 
     expect(await measureChangeSize(run, landing, pointerChange)).toEqual({
-      base: ordinaryChange,
+      base: withSubmodule,
       commit: pointerChange,
       files: 1,
       added: 1,
@@ -183,6 +199,18 @@ describe('measureChangeSize', () => {
       added: 10,
       removed: 0,
     });
+  });
+
+  test("a read-only run in its project's own folder records no size; one elsewhere, or a mutating one, does", async () => {
+    const { dir, landing } = repo();
+    writeFileSync(join(dir, 'a.txt'), lines(4));
+    const head = commit(dir);
+    const readOnly = { ...landing, mutatesCheckout: false };
+
+    expect(await measureChangeSize(run, readOnly, head)).toBeNull();
+    const elsewhere = { ...readOnly, deps: { store: projectAt(join(dir, 'elsewhere')) } };
+    expect(await measureChangeSize(run, elsewhere, head)).toMatchObject({ files: 1, added: 4 });
+    expect(await measureChangeSize(run, landing, head)).toMatchObject({ files: 1, added: 4 });
   });
 
   test('records no size, not zero and not a size from the cut, and says why', async () => {

@@ -1,5 +1,5 @@
 import type { DagNode } from '../schemas';
-import { isAgentNode, isLoopGroupNode, isLoopNode, isNodeContextResume } from '../schemas';
+import { isAgentNode, isLoopNode, isNodeContextResume } from '../schemas';
 import {
   OUTPUT_REF_SOURCE,
   LOOP_PREV_OUTPUT_REF_SOURCE,
@@ -19,7 +19,7 @@ export const OUTPUT_REF_PATTERN = new RegExp(OUTPUT_REF_SOURCE, 'g');
 
 /**
  * Cross-iteration body refs use the same executable node ids, under a distinct prefix.
- * When a reusable block is inlined into a loop_group body, its authored sibling ids must
+ * When a reusable block is inlined into a loop body, its authored sibling ids must
  * follow the same namespace rewrite as current-iteration `$id.output` refs.
  */
 const LOOP_PREV_OUTPUT_REF_PATTERN = new RegExp(LOOP_PREV_OUTPUT_REF_SOURCE, 'g');
@@ -49,18 +49,15 @@ export function applyLoopPrevOutputRefRename(text: string, rename: (id: string) 
 /**
  * Give every command-sourced node in `node`'s scope the include aliases its body may read
  * (#3972) — the same aliases `rewriteNodeOutputRefs` applies to an inline prompt there,
- * including inside loop_group bodies. A body list's own includes were attached first and
+ * including inside loop bodies. A body list's own includes were attached first and
  * shadow the enclosing list's, matching the order the inline rewrite runs in.
  */
 export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutputAliases): void {
-  if (
-    (isAgentNode(node) && node.source.kind === 'command') ||
-    (isLoopNode(node) && node.loop.command !== undefined)
-  ) {
+  if (isAgentNode(node) && node.source.kind === 'command') {
     setIncludeOutputAliases(node, { ...aliases, ...readIncludeOutputAliases(node) });
   }
-  if (isLoopGroupNode(node)) {
-    for (const body of node.loop_group.nodes) {
+  if (isLoopNode(node)) {
+    for (const body of node.loop.nodes) {
       attachIncludeOutputAliases(body, aliases);
     }
   }
@@ -68,7 +65,7 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
 
 /**
  * Rewrite node-output references in a node's text-bearing fields via `rename`.
- * Mutates the (already-cloned) node in place. Recurses into loop_group bodies so a
+ * Mutates the (already-cloned) node in place. Recurses into loop bodies so a
  * body node's reference to an enclosing (namespaced) node is rewritten too.
  * `command` is a command NAME, never a ref, and is intentionally not rewritten.
  *
@@ -76,17 +73,16 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
  *   - `when:` — the references `parseWhenExpression` reads (`$id.output[.field]`, the
  *     shorthand `$id.field`, `$LOOP_PREV.<id>.output`) → `renameWhenNodeRefs`. A quoted
  *     right-hand side is a literal and is never rewritten.
- *   - Prompt text (prompt / loop.prompt / approval fields) — canonical `.output` refs are
+ *   - Prompt text (prompt) — canonical `.output` refs are
  *     live everywhere, including Markdown code spans, because runtime substitution is
  *     syntax-agnostic.
  *   - Code/expression (bash / script / wait.until / wait.event / wait.attention /
- *     loop.until_bash / loop_group.until_bash / cancel / workflow.input / workflow.fan_out.items) — canonical
+ *     loop.until_bash / cancel / workflow.input / workflow.fan_out.items) — canonical
  *     `.output` refs are LIVE (never documentation) → rewritten verbatim.
  *
  * Public runtime node-ref surfaces stay aligned across this rewrite, the loader's
  * validateDagStructure scan, and the substituteNodeOutputRefs call sites in
- * dag-executor.ts. Included loop-command bodies are validated separately during command
- * materialization, then their compiled prompts pass through this rewrite.
+ * dag-executor.ts.
  *
  * applyInputsMacro walks the same field set (#2476).
  */
@@ -105,9 +101,7 @@ export function rewriteNodeOutputRefs(
   const whenExpr = (text: string): string =>
     renameWhenNodeRefs(text, renameOutputRef, renameLoopPrevRef);
 
-  if (node.when !== undefined) node.when = whenExpr(node.when);
-
-  // A loop_group body node carries the enclosing include's boundary too (markComposedNode
+  // A loop body node carries the enclosing include's boundary too (markComposedNode
   // stamps it on every body node), and that boundary names outer-graph ids. When the
   // enclosing block is itself included one level further out, those ids are renamed
   // like every other reference here — otherwise a body node keeps pointing at an id that
@@ -122,8 +116,8 @@ export function rewriteNodeOutputRefs(
       boundary.dependsOn = boundary.dependsOn.flatMap(expandDependency);
       if (boundary.when !== undefined) boundary.when = whenExpr(boundary.when);
     }
-    if (isLoopGroupNode(target)) {
-      for (const body of target.loop_group.nodes) {
+    if (isLoopNode(target)) {
+      for (const body of target.loop.nodes) {
         rewriteStructuralRefs(body);
       }
     }

@@ -1,14 +1,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
-import remarkBreaks from 'remark-breaks';
-import rehypeHighlight from 'rehype-highlight';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
-import { HttpError, errorDetail } from '../lib/http';
-import type { ArtifactFile } from '../skills/runs';
-import { withBasePath } from '@/lib/base-path';
+import { HttpError } from '../lib/http';
+import type { ArtifactFile, RunArtifacts } from '../skills/runs';
+import { ArtifactViewer } from './ArtifactViewer';
 
 interface ArtifactPanelProps {
   runId: string;
@@ -19,16 +15,14 @@ interface ArtifactPanelProps {
  * on the right. Sourced from `/api/runs/:runId/artifacts` (walks the on-disk
  * artifact dir) rather than `workflow_artifact` events — bash/script nodes
  * typically write straight to $ARTIFACTS_DIR without emitting an event.
- *
- * Markdown uses react-markdown + GFM + highlighting; everything else renders as
- * monospace plain text.
  */
 export function ArtifactPanel({ runId }: ArtifactPanelProps): ReactElement {
   const {
-    data: files,
+    data: artifacts,
     error: listError,
     loading,
-  } = useEntity<ArtifactFile[]>(K.artifacts(runId), () => skill.listRunArtifacts(runId));
+  } = useEntity<RunArtifacts>(K.artifacts(runId), () => skill.listRunArtifacts(runId));
+  const files = artifacts?.files;
 
   const [selected, setSelected] = useState<string | null>(null);
 
@@ -70,7 +64,7 @@ export function ArtifactPanel({ runId }: ArtifactPanelProps): ReactElement {
       </div>
     );
   }
-  if (files === undefined || files.length === 0) {
+  if (artifacts === undefined || (artifacts.files.length === 0 && !artifacts.unreadable.length)) {
     return (
       <div className="flex h-full items-center justify-center p-6">
         <div className="text-center text-console-13 text-text-tertiary">
@@ -85,17 +79,40 @@ export function ArtifactPanel({ runId }: ArtifactPanelProps): ReactElement {
   }
 
   return (
-    <div className="flex h-full min-h-0 w-full">
-      <ArtifactSidebar files={files} selected={selected} onSelect={setSelected} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {selected !== null ? (
-          <ArtifactViewer runId={runId} path={selected} />
-        ) : (
-          <div className="flex h-full items-center justify-center text-console-12 text-text-tertiary">
-            Pick a file from the left.
+    <div className="flex h-full min-h-0 w-full flex-col">
+      <UnreadableNotice paths={artifacts.unreadable} />
+      {artifacts.files.length > 0 ? (
+        <div className="flex min-h-0 w-full flex-1">
+          <ArtifactSidebar files={artifacts.files} selected={selected} onSelect={setSelected} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {selected !== null ? (
+              <ArtifactViewer runId={runId} path={selected} />
+            ) : (
+              <div className="flex h-full items-center justify-center text-console-12 text-text-tertiary">
+                Pick a file from the left.
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** Names what the server could not read, so a partial list is not taken for the whole. */
+function UnreadableNotice({ paths }: { paths: string[] }): ReactElement | null {
+  if (paths.length === 0) return null;
+  return (
+    <div
+      role="status"
+      className="max-h-40 shrink-0 overflow-y-auto border-b border-warning/30 bg-warning/[0.06] px-6 py-2 text-console-12 text-warning"
+    >
+      <p>Archon could not read these, so the list is not complete:</p>
+      <ul className="font-mono text-console-11">
+        {paths.map(path => (
+          <li key={path}>{path === '' ? '$ARTIFACTS_DIR' : path}</li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -156,76 +173,4 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes.toString()} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
-
-interface ViewerProps {
-  runId: string;
-  path: string;
-}
-
-const REMARK_PLUGINS = [remarkGfm, remarkBreaks];
-const REHYPE_PLUGINS = [rehypeHighlight];
-
-function ArtifactViewer({ runId, path }: ViewerProps): ReactElement {
-  const [content, setContent] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    setLoading(true);
-    setError(null);
-    setContent(null);
-    void skill
-      .fetchArtifact(runId, path)
-      .then(text => {
-        setContent(text);
-      })
-      .catch((e: unknown) => {
-        setError(errorDetail(e));
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [runId, path]);
-
-  const basename = path.split('/').pop() ?? path;
-  const isMarkdown = basename.endsWith('.md') || basename.endsWith('.mdx');
-
-  return (
-    <>
-      <header className="flex shrink-0 items-center justify-between border-b border-border bg-surface px-6 py-2">
-        <span className="truncate font-mono text-console-12 text-text-primary">{path}</span>
-        <a
-          href={withBasePath(
-            `/api/artifacts/${encodeURIComponent(runId)}/${path
-              .split('/')
-              .map(encodeURIComponent)
-              .join('/')}`
-          )}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 font-mono text-console-10 text-text-tertiary transition-colors hover:text-text-primary"
-        >
-          open raw ↗
-        </a>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
-        {loading ? (
-          <p className="font-mono text-console-12 text-text-tertiary">Loading…</p>
-        ) : error !== null ? (
-          <p className="font-mono text-console-12 text-error">{error}</p>
-        ) : content === null ? null : isMarkdown ? (
-          <div className="chat-markdown max-w-205 text-console-13 leading-relaxed text-text-primary">
-            <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={REHYPE_PLUGINS}>
-              {content}
-            </ReactMarkdown>
-          </div>
-        ) : (
-          <pre className="max-w-275 whitespace-pre-wrap break-words font-mono text-console-12 leading-relaxed text-text-primary">
-            {content}
-          </pre>
-        )}
-      </div>
-    </>
-  );
 }

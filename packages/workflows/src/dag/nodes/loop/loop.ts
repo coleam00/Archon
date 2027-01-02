@@ -1,287 +1,355 @@
-import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { exhaustLoop } from '../../loop-completion';
-import { readLoopCheckpoint } from '../../loop-checkpoint';
-import { requireProvider } from '@archon/provider-contract';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
-import type { NodeExecutionRecord } from '../../../schemas/node-execution';
-import { NodeEventWriteError, recordNodeState } from '../../../node-event-write';
-import type { SendQueryOptions, ProviderCapabilities } from '@archon/provider-contract';
-import type { LoopNode, EffortLevel } from '../../../schemas';
-import { createAttemptEventSequence } from '../../../provider-events';
-import {
-  COMPILED_LOOP_COMMAND,
-  resolveIncludeOutputAliases,
-  type LoopWithCompiledCommand,
-} from '../../../compiled-command';
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { safeSendMessage } from '../../../platform-messages';
-import { type TierName } from '../../../model-validation';
+import { finishNodeExecution } from '../../../node-execution';
+import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
+import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import { recordNodeState, recordedNodeError } from '../../../node-event-write';
+import type { DagNode, LoopNode, NodeOutput } from '../../../schemas';
+import { nodeInvocationKey } from '../../../node-record-reader';
+import { loopBodyStepNamePrefix } from '../../../graph-plan';
+import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import { loadNodeCommandPrompt } from '../../node-source';
+import { beginExecution, type RunLayersContext } from '../../run-context';
+import { publishLoopExports, publishLoopSession } from './sessions';
 import {
-  aiNodeEnvironment,
-  beginExecution,
-  observeNodeCheckout,
-  type RunLayersContext,
-  type SessionCheckpoint,
-} from '../../run-context';
-import { getEffectiveNodeRetryConfig } from '../../retry';
-import {
-  failLoopNode,
-  loopSpend,
-  preserveInterruptedLoopUsage,
-  restoreCheckpoint,
-  suspendLoop,
+  leftToRecovery,
+  type InterruptedIteration,
+  type LoopResult,
   type LoopRun,
-  type LoopState,
+  type LoopProgress,
 } from './loop-state';
+import {
+  completeEscalatedResume,
+  completeInterruptedRound,
+  initialLoopState,
+  readLoopResume,
+  restoreLoopPrevOutputs,
+  resumeTerminalWait,
+} from './resume';
 import { completeLoop, runLoopIteration } from './iteration';
+import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
+import { releasePausedIterationScratch } from '../../node-scratch';
+import { exhaustLoop } from './completion';
+import { readLoopCheckpoint } from './checkpoint';
 
 /**
- * Execute a loop node — runs the prompt until a declared completion channel fires or the
- * maximum iteration count is reached.
+ * Execute a `loop:` node — runs a multi-node sub-DAG body repeatedly until its
+ * `until_bash` completion check passes or `max_iterations` is reached.
+ *
+ * Each iteration runs the body's
+ * topological layers via {@link runLayers} against a fresh scoped `nodeOutputs` map. The
+ * body is a sealed sub-DAG. Every persisted body event — both runLayers' own control
+ * events (skip/trigger_rule/when) AND the node executors' lifecycle events
+ * (node_started/node_completed/node_failed, and tool/task/hook activity) — is namespaced
+ * `{groupId}.{nodeId}` via `stepNamePrefix`, composing across nested loops; body node
+ * lifecycle rows also carry the current `iteration` in their `data` (#2090). The in-process
+ * emitter payloads stay raw (unprefixed nodeId) so live SSE/CLI consumers are unaffected.
+ * `$LOOP_PREV.<id>.output` refs in body prompts resolve against a snapshot of the
+ * *previous* iteration's body outputs (empty on iteration 1).
+ *
+ * `$groupId.output` (visible to the outer DAG) = the final iteration's output, chosen by
+ * `loopIterationOutput`.
  *
  * Key behaviors:
- * - Returns NodeExecutionResult (not void) — DAG executor owns workflow lifecycle
- * - Receives upstream node outputs for $nodeId.output substitution
- * - An operator's pause stops it between two rounds; a resume goes on with the next one. A
- *   resume after a failure or a crash starts at round one
- * - Does not write current_step_index (DAG tracks per-node completion)
+ * - Returns NodeExecutionResult (not void) — the outer DAG executor owns run lifecycle
+ * - Loop is encapsulated inside this one node; the outer DAG stays acyclic
+ * - Usage (cost/tokens) is summed across iterations and returned on the final result,
+ *   so the outer `runLayers` aggregates the loop as one node's worth of usage
  */
 export async function executeLoopNode(
   ctx: RunLayersContext,
   node: LoopNode,
-  workflowProvider: string,
-  resolvedOptions: SendQueryOptions | undefined,
-  resolvedModel?: string,
-  resolvedTier?: TierName,
-  resolvedEffort?: EffortLevel,
-  checkpointSession?: SessionCheckpoint
+  workflowProvider: string | undefined,
+  workflowModel: string | undefined,
+  workflowTier: TierName | undefined,
+  workflowPreset: ModelAliasPreset | undefined
 ): Promise<NodeExecutionResult> {
-  const { deps, workflowRun, logDir } = ctx;
-  const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
-  // Namespaced persisted step_name when this loop node runs inside a loop_group body
-  // ('' → node.id at top level, #2090). The loop's own per-iteration number lives in
-  // each event's data (`iteration`), so no separate iteration param is threaded here.
-  const stepName = ctx.stepNamePrefix + node.id;
-
-  getLog().info({ nodeId: node.id, type: 'loop' }, 'loop_node.started');
-
-  const binding = {
-    provider: workflowProvider,
-    model: resolvedModel,
-    tier: resolvedTier,
-    effort: resolvedEffort,
-  };
-  const checkpoint = await readLoopCheckpoint(ctx, stepName);
-  const state = initialLoopState(beginExecution(ctx, node, binding));
-  if (checkpoint !== undefined) restoreCheckpoint(state, checkpoint, workflowProvider);
-
-  // Resolve AI client — fail fast with descriptive error
-  let aiClient: ReturnType<typeof deps.getAgentProvider>;
-  let capabilities: ProviderCapabilities;
-  try {
-    capabilities = requireProvider(deps.providers, workflowProvider).capabilities;
-    aiClient = deps.getAgentProvider(workflowProvider);
-  } catch (error) {
-    const err = error as Error;
-    const errorMsg = `Invalid provider '${workflowProvider}' for loop node '${node.id}'. Check workflow YAML or .archon/config.yaml. Original: ${err.message}`;
-    getLog().error(
-      { err, nodeId: node.id, provider: workflowProvider },
-      'loop_node.provider_failed'
-    );
-    return failLoopNode(ctx, node.id, state, errorMsg, {
-      failureKind: 'config',
-      ...loopSpend(state),
-    });
-  }
-
-  const execution = beginExecution(ctx, node, {
-    ...binding,
-    capabilities,
-    checkoutStart: await observeNodeCheckout(ctx),
-  });
-  state.execution = execution;
-  ctx.currentExecution = execution;
-  const iterationEnv = { ...resolvedOptions?.env, ...aiNodeEnvironment(ctx, execution) };
-  state.stopReason = undefined;
+  const execution = beginExecution(ctx, node);
   await recordNodeState(
-    { store: deps.store, logDir },
+    { store: ctx.deps.store, logDir: ctx.logDir },
     {
       ...execution,
       lifecycle: { status: 'started' },
     }
   );
-
-  const loopPromptTemplate = await resolveLoopPromptTemplate(ctx, node, stepName, state);
-  if (typeof loopPromptTemplate !== 'string') return loopPromptTemplate;
-
-  const run: LoopRun = {
-    ctx,
-    node,
-    stepName,
-    msgContext,
-    workflowProvider,
-    resolvedOptions,
-    aiClient,
-    capabilities,
-    iterationEnv,
-    attemptEvents: createAttemptEventSequence(execution.attempt.id),
-    promptTemplate: loopPromptTemplate,
-    retryConfig: getEffectiveNodeRetryConfig(node),
-    checkpointSession,
-    activity: { at: 0 },
-  };
-  const startIteration = checkpoint?.nextIteration ?? 1;
-  for (let i = startIteration; i <= node.loop.max_iterations; i++) {
-    // Asked between rounds only, so a resumed loop always makes progress.
-    if (i > startIteration && (await ctx.operatorPause?.stopsHere()))
-      return suspendLoop(run, state, i);
-    const result = await runSettledLoopIteration(run, state, i);
-    if (result !== undefined) return result;
-  }
-
-  return endAtIterationLimit(run, state, startIteration);
-}
-
-function initialLoopState(execution: NodeExecutionRecord): LoopState {
-  return {
-    execution,
-    lastStartedIteration: 0,
-    providerCalled: false,
-    sessionId: undefined,
-    stopReason: undefined,
-    numTurns: undefined,
-    resolvedModel: undefined,
-    costUsd: undefined,
-    costKnown: true,
-    tokens: undefined,
-    tokensUnknown: false,
-    lastOutput: '',
-    lastStructuredOutput: undefined,
-    backgroundTasksIncomplete: new Set<string>(),
-  };
-}
-
-/**
- * Resolve the iteration prompt source once per node execution. The schema guarantees
- * exactly one of prompt/command is defined.
- */
-async function resolveLoopPromptTemplate(
-  ctx: RunLayersContext,
-  node: LoopNode,
-  stepName: string,
-  state: LoopState
-): Promise<string | NodeExecutionResult> {
-  const loop = node.loop;
-  if (typeof loop.command === 'string') {
-    return resolveCommandPromptTemplate(ctx, node, loop.command, stepName, state);
-  }
-  if (typeof loop.prompt === 'string') return loop.prompt;
-  // Unreachable: superRefine on loopNodeConfigSchema enforces exactly-one.
-  throw new Error(
-    `Loop node '${node.id}' has neither 'loop.prompt' nor 'loop.command' — schema invariant violated`
-  );
-}
-
-/**
- * Included loops retain their command identity plus a load-time compiled prompt/error;
- * rediscovery cannot change their running prompt. Other command loops load
- * the command now.
- */
-async function resolveCommandPromptTemplate(
-  ctx: RunLayersContext,
-  node: LoopNode,
-  command: string,
-  stepName: string,
-  state: LoopState
-): Promise<string | NodeExecutionResult> {
-  const compiled = (node.loop as LoopNode['loop'] & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND];
-  const failConfig = (message: string): Promise<NodeExecutionResult> =>
-    failLoopNode(ctx, node.id, state, message, {
-      failureKind: 'config',
-      data: { command },
-      ...loopSpend(state),
-    });
-  const hasCompiledError = compiled !== undefined && typeof compiled.error === 'string';
-  const hasCompiledPrompt = compiled !== undefined && typeof compiled.prompt === 'string';
-  if (hasCompiledError && !hasCompiledPrompt) {
-    getLog().error(
-      { nodeId: node.id, command, error: compiled.error },
-      'loop_node.command_compilation_failed'
-    );
-    return failConfig(compiled.error);
-  }
-  if (hasCompiledPrompt && !hasCompiledError) return compiled.prompt;
-  if (compiled !== undefined) {
-    getLog().error(
-      { nodeId: node.id, command, compiled },
-      'loop_node.command_compilation_metadata_invalid'
-    );
-    return failConfig(
-      `Loop node '${node.id}' has malformed compiled command metadata for '${command}' — expected exactly one string prompt or error.`
-    );
-  }
-  const promptResult = await loadNodeCommandPrompt(ctx, command, stepName);
-  if (!promptResult.success) {
-    getLog().error(
-      { nodeId: node.id, command, error: promptResult.message },
-      'loop_node.command_load_failed'
-    );
-    return failConfig(promptResult.message);
-  }
-  return resolveIncludeOutputAliases(node, promptResult.content);
-}
-
-/** A loop that ran out of iterations unmet: it fails, or completes under `on_exhausted: complete`. */
-async function endAtIterationLimit(
-  run: LoopRun,
-  state: LoopState,
-  startIteration: number
-): Promise<NodeExecutionResult> {
-  const verdict = await exhaustLoop(run.ctx, run.node, {
-    startIteration,
-    iterationLimit: run.node.loop.max_iterations,
-  });
-  if (verdict.kind === 'complete') {
-    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
-  }
-  return failLoopNode(run.ctx, run.node.id, state, verdict.message, {
-    failureKind: 'max_iterations',
-    output: state.lastOutput,
-    ...loopSpend(state),
-    loopIterations: verdict.iterations,
-    data: { maxIterations: verdict.maxIterations },
-  });
-}
-
-async function runSettledLoopIteration(
-  run: LoopRun,
-  state: LoopState,
-  i: number
-): Promise<NodeExecutionResult | undefined> {
+  const progress: LoopProgress = { usage: {}, lastStartedIteration: 0 };
+  let result: LoopResult;
   try {
-    return await runLoopIteration(run, state, i);
+    result = await executeLoopBody(
+      ctx,
+      node,
+      execution,
+      progress,
+      workflowProvider,
+      workflowModel,
+      workflowTier,
+      workflowPreset
+    );
   } catch (error) {
-    if (isWorkflowExecutionInterruption(error)) {
-      await preserveInterruptedLoopUsage(run, state);
-      throw error;
-    }
-    if (error instanceof NodeEventWriteError) throw error;
-    const { ctx, node } = run;
-    const message = error instanceof Error ? error.message : String(error);
-    getLog().error({ err: error, nodeId: node.id, iteration: i }, 'loop_node.execution_failed');
-    const failed = await failLoopNode(ctx, node.id, state, message, {
+    if (leftToRecovery(error)) throw error;
+    const err = error instanceof Error ? error : new Error(String(error));
+    getLog().error({ err, nodeId: node.id }, 'loop.execution_failed');
+    result = {
+      state: 'failed',
+      output: '',
+      error: err.message,
       failureKind: 'unknown',
-      ...loopSpend(state),
-      loopIterations: state.lastStartedIteration,
-      data: { iteration: i },
-    });
+      ...progress.usage,
+      loopIterations: progress.lastStartedIteration,
+    };
+    const failed = await recordLoopResult(ctx, execution, result);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `Loop node '${node.id}' failed: ${message}`,
-      run.msgContext
+      `Loop node '${node.id}' failed: ${recordedNodeError(failed)}`,
+      { workflowId: ctx.workflowRun.id, nodeName: node.id }
     );
     return failed;
   }
+  return recordLoopResult(ctx, execution, result);
+}
+
+async function recordLoopResult(
+  ctx: RunLayersContext,
+  execution: NodeExecutionRecord,
+  result: LoopResult
+): Promise<NodeExecutionResult> {
+  if (result.execution?.lifecycle.status === 'suspended') return result;
+  let lifecycle: Parameters<typeof finishNodeExecution>[1];
+  switch (result.state) {
+    case 'failed':
+      lifecycle = {
+        status: 'failed',
+        error: result.error,
+        ...(result.failureKind !== undefined ? { failureKind: result.failureKind } : {}),
+        ...(result.providerFailure !== undefined
+          ? { providerFailure: result.providerFailure }
+          : {}),
+        ...(result.failureProvider !== undefined
+          ? { failureProvider: result.failureProvider }
+          : {}),
+        ...(result.failureCredential !== undefined
+          ? { failureCredential: result.failureCredential }
+          : {}),
+      };
+      break;
+    case 'skipped':
+      lifecycle = { status: 'skipped', reason: 'trigger_rule', cause: result.cause };
+      break;
+    case 'running': {
+      const suspensionPoint = result.suspensionPoint;
+      // A deferred terminal wait leaves the loop running with its usage.
+      if (suspensionPoint === undefined) return runningLoopOutput(execution, result);
+      lifecycle = { status: 'suspended', point: suspensionPoint };
+      break;
+    }
+    default:
+      lifecycle = { status: 'completed' };
+  }
+
+  return recordNodeState(
+    { store: ctx.deps.store, logDir: ctx.logDir },
+    finishNodeExecution(execution, lifecycle, {
+      output: loopOutput(result),
+      costUsd: result.costUsd,
+      costPartial: result.costPartial,
+      tokens: result.tokens,
+      tokensUnknown: result.tokensUnknown,
+      sessionExports: result.sessionExports,
+      loopCheckpoint: result.loopCheckpoint,
+      diagnostics: {
+        loopIterations: result.loopIterations,
+        ...(result.maxIterations !== undefined ? { maxIterations: result.maxIterations } : {}),
+        ...(result.sessionDroppedBranches !== undefined
+          ? { sessionDroppedBranches: result.sessionDroppedBranches }
+          : {}),
+      },
+    })
+  );
+}
+
+function loopOutput(result: LoopResult): NonNullable<NodeExecutionRecord['output']> {
+  return {
+    text: result.output,
+    ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
+    ...('declaredOutputPaths' in result ? { declaredOutputPaths: result.declaredOutputPaths } : {}),
+  };
+}
+
+function runningLoopOutput(
+  execution: NodeExecutionRecord,
+  result: LoopResult
+): NodeExecutionResult {
+  return {
+    ...serializeNodeOutput(execution),
+    ...(result.costUsd !== undefined ? { costUsd: result.costUsd } : {}),
+    ...(result.costPartial ? { costPartial: true } : {}),
+    ...(result.tokens !== undefined ? { tokens: result.tokens } : {}),
+    ...(result.tokensUnknown ? { tokensUnknown: true } : {}),
+  };
+}
+
+async function executeLoopBody(
+  ctx: RunLayersContext,
+  node: LoopNode,
+  execution: NodeExecutionRecord,
+  progress: LoopProgress,
+  workflowProvider: string | undefined,
+  workflowModel: string | undefined,
+  workflowTier: TierName | undefined,
+  workflowPreset: ModelAliasPreset | undefined
+): Promise<LoopResult> {
+  const { workflowRun } = ctx;
+  const bodyNodes = node.loop.nodes;
+  const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
+  const stepName = ctx.stepNamePrefix + node.id;
+  const run: LoopRun = {
+    ctx,
+    node,
+    bodyNodes,
+    stepName,
+    bodyStepNamePrefix: loopBodyStepNamePrefix(stepName),
+    directBodyIds: new Set(bodyNodes.map(n => n.id)),
+    msgContext,
+    execution,
+    progress,
+    workflowProvider,
+    workflowModel,
+    workflowTier,
+    workflowPreset,
+    resume: readLoopResume(
+      ctx,
+      node,
+      bodyNodes,
+      stepName,
+      progress,
+      await readInterruptedIteration(ctx, node, bodyNodes, stepName)
+    ),
+  };
+  const result = await runLoopBody(run);
+  if (result.state !== 'completed') return result;
+  await publishLoopSession(run);
+  const { dropped, carried } = await publishLoopExports(
+    run.ctx,
+    run.node,
+    run.resume.bodySessionCursors,
+    run.execution.invocation.id
+  );
+  return {
+    ...result,
+    ...(dropped.length > 0 ? { sessionDroppedBranches: dropped } : {}),
+    ...(carried !== undefined ? { sessionExports: carried } : {}),
+  };
+}
+
+async function runLoopBody(run: LoopRun): Promise<LoopResult> {
+  const { ctx, node, resume, progress } = run;
+
+  if (resume.isEscalatedWaitResume) {
+    const waiting = await resumeTerminalWait(run);
+    if (waiting !== undefined) return waiting;
+    // A loop resume never walks the iteration it paused in again, so the invocations that
+    // iteration left suspended are settled here rather than at dispatch.
+    await releasePausedIterationScratch(ctx, node, resume.resumeIteration);
+  }
+  const loopPrevOutputs = resume.isEscalatedWaitResume
+    ? restoreLoopPrevOutputs(run)
+    : await restoreInterruptedPrev(run);
+  const resumedCompletion =
+    (await completeEscalatedResume(run, loopPrevOutputs)) ??
+    (loopPrevOutputs !== undefined
+      ? await completeInterruptedRound(run, loopPrevOutputs)
+      : undefined);
+  if (resumedCompletion !== undefined) return resumedCompletion;
+
+  const state = initialLoopState(run, loopPrevOutputs);
+  for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
+    // Asked between rounds only, so a resumed loop always makes progress.
+    if (i > resume.startIteration && (await ctx.operatorPause?.stopsHere())) {
+      return {
+        state: 'running',
+        output: state.lastOutput,
+        ...progress.usage,
+        loopIterations: i - 1,
+        suspensionPoint: 'iteration',
+        loopCheckpoint: { nextIteration: i, session: state.lastSequentialSession },
+      };
+    }
+    const result = await runLoopIteration(run, state, i);
+    if (result !== undefined) return result;
+  }
+
+  const verdict = await exhaustLoop(ctx, node, resume);
+  if (verdict.kind === 'complete') {
+    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
+  }
+  return {
+    state: 'failed',
+    output: state.lastOutput,
+    error: verdict.message,
+    failureKind: 'max_iterations',
+    ...progress.usage,
+    loopIterations: verdict.iterations,
+    maxIterations: verdict.maxIterations,
+  };
+}
+
+/**
+ * `$LOOP_PREV` for the round that starts after a failure, a kill or an operator's pause: the
+ * interrupted round when it is done, else the round before it. Undefined for every other shape.
+ */
+async function restoreInterruptedPrev(run: LoopRun): Promise<Map<string, NodeOutput> | undefined> {
+  const round = run.resume.interruptedRound;
+  if (round === undefined) return undefined;
+  // restorePreviousIteration reads the iteration before `resumeIteration`.
+  const resumeIteration = round.done ? round.iteration + 1 : round.iteration;
+  return restorePreviousIteration({ ...run, resume: { resumeIteration } });
+}
+
+/**
+ * The round this loop invocation stopped in when the run resumes after it failed or was
+ * killed inside the loop, or an operator paused it between rounds. Undefined on a fresh run
+ * (no unfinished invocations), and when the loop never got as far as a body row.
+ */
+async function readInterruptedIteration(
+  ctx: RunLayersContext,
+  node: LoopNode,
+  bodyNodes: readonly DagNode[],
+  stepName: string
+): Promise<InterruptedIteration | undefined> {
+  const unfinished = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopPath));
+  // Only a run from before source capture gets here: any other is refused when its captured
+  // workflow does not load.
+  if (unfinished?.node.kind === 'loop')
+    throw new Error(
+      `Loop node '${node.id}' was started by an older version of Archon as a loop over one prompt, whose rounds this version cannot continue. Abandon run ${ctx.workflowRun.id} and start it again.`
+    );
+  if (unfinished?.node.kind !== STORED_LOOP_KIND) return undefined;
+  const { lifecycle } = unfinished;
+  const checkpoint = await readLoopCheckpoint(ctx, stepName);
+  if (checkpoint === undefined && lifecycle.status !== 'failed' && lifecycle.status !== 'started')
+    return undefined;
+  const found = await findInterruptedIteration(
+    {
+      ctx,
+      node,
+      bodyNodes,
+      bodyStepNamePrefix: loopBodyStepNamePrefix(stepName),
+    },
+    unfinished.invocation.id
+  );
+  if (checkpoint !== undefined) {
+    const { nextIteration, session } = checkpoint;
+    if (found?.iteration !== nextIteration - 1) {
+      throw new Error(
+        `Loop '${node.id}' was paused before iteration ${String(nextIteration)}, but its last recorded iteration is ${String(found?.iteration ?? 0)}`
+      );
+    }
+    return { ...found, checked: true, session };
+  }
+  if (found === undefined) return undefined;
+  return {
+    ...found,
+    checked: lifecycle.status === 'failed' && lifecycle.failureKind === 'max_iterations',
+  };
 }

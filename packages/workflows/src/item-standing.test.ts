@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import type { AttentionQueueItem } from './attention-queue';
 import type { ItemDependency } from './item-depends-on';
-import { itemInWork, itemStanding } from './item-standing';
+import { itemInWork, itemStanding, type ItemStanding } from './item-standing';
 import type { QueuedItemRole } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -246,6 +247,15 @@ describe('where an item stands', () => {
     expect(standing(split, { stopped: true }).state).toBe('stopped');
   });
 
+  test('a refused start, which is a missing step, leaves an item that is finished where it was', () => {
+    const runs = [run('r1', 'completed')];
+    expect(standing(runs, { refused: true, merged: true }).state).toBe('done');
+    expect(standing(runs, { refused: true, parts: [{ done: true }] }).state).toBe('done');
+    expect(standing(runs, { refused: true, ended: 'outcome' }).state).toBe('done');
+    expect(standing(runs, { refused: true, ended: 'operator' }).state).toBe('resting');
+    expect(standing(runs, { refused: true, stopped: true, merged: true }).state).toBe('stopped');
+  });
+
   test('an item that split into parts rests unless attention lists a stop for it', () => {
     const parts = [{ done: true }, { done: false }];
     // Live 199: its split ended 'split' and nothing followed; its work goes on in its parts.
@@ -258,7 +268,6 @@ describe('where an item stands', () => {
     expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('failed');
     expect(standing(split, { parts, refused: true }).state).toBe('stopped');
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
-    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('stopped');
     // Parts all done do not finish an item whose own failure attention lists.
     expect(standing([run('r1', 'failed')], { parts: [{ done: true }], failed: true }).state).toBe(
       'failed'
@@ -393,6 +402,75 @@ test('a stalled run that only observes a resting item does not make the item wai
       dependsOn: [],
     }).state
   ).toBe('resting');
+});
+
+/** Where each kind of attention entry alone puts an item: beside a completed run, then a running one. */
+const STANDS_BY_KIND = {
+  owner_lost: ['stopped', 'stopped'],
+  preparation_lost: ['stopped', 'stopped'],
+  stopped: ['stopped', 'running'],
+  refused_start: ['stopped', 'running'],
+  undrained_start: ['stopped', 'running'],
+  unmet_hold: ['stopped', 'running'],
+  ask: ['waiting', 'running'],
+  usage_limit: ['waiting', 'running'],
+  unreadable: ['waiting', 'running'],
+  overdue_wait: ['waiting', 'running'],
+  unreadable_start: ['waiting', 'running'],
+  drain_failed: ['waiting', 'running'],
+  usage_limited_start: ['waiting', 'running'],
+  no_waker: ['waiting', 'running'],
+  unread_trigger_files: ['waiting', 'running'],
+  overdue_clock: ['waiting', 'running'],
+  event_sources: ['waiting', 'running'],
+  container_leaked: ['waiting', 'running'],
+  stalled: ['resting', 'running'],
+  stopping: ['resting', 'running'],
+  owner_elsewhere: ['resting', 'running'],
+  run_failed: ['resting', 'running'],
+  processes_left: ['resting', 'running'],
+} satisfies Record<AttentionQueueItem['kind'], [ItemStanding['state'], ItemStanding['state']]>;
+
+describe('what one attention entry says about its item', () => {
+  const stands = (
+    question: Parameters<typeof itemStanding>[0]['questions'][number],
+    status: 'completed' | 'running'
+  ): ItemStanding['state'] =>
+    itemStanding({
+      runs: [run('r1', status)],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [question],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    }).state;
+
+  test.each(
+    Object.entries(STANDS_BY_KIND) as [
+      AttentionQueueItem['kind'],
+      [ItemStanding['state'], ItemStanding['state']],
+    ][]
+  )('%s', (kind, [completed, running]) => {
+    expect(stands({ kind }, 'completed')).toBe(completed);
+    expect(stands({ kind }, 'running')).toBe(running);
+  });
+
+  test('an unreadable run the continuation host gave up on or was refused stops the item, a running run beside it or not', () => {
+    for (const reason of [
+      'continuation_given_up',
+      'requirement_unmet',
+      'checkout_unlinked',
+      'checkout_missing',
+    ] as const) {
+      expect(stands({ kind: 'unreadable', reason }, 'completed')).toBe('stopped');
+      expect(stands({ kind: 'unreadable', reason }, 'running')).toBe('stopped');
+    }
+    const broken = { kind: 'unreadable', reason: 'paused_without_wait' } as const;
+    expect(stands(broken, 'completed')).toBe('waiting');
+  });
 });
 
 describe('whether an item is in work', () => {

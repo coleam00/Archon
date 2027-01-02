@@ -240,14 +240,14 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     expect(legacyPrompt).toBe(freshPrompt);
   });
 
-  it('AC1: a loop_group persists its terminal sink structured payload and re-exposes it after resume', async () => {
-    const groupWorkflow = (): WorkflowDefinition => ({
+  it('AC1: a loop persists its terminal sink structured payload and re-exposes it after resume', async () => {
+    const loopWorkflow = (): WorkflowDefinition => ({
       name: 'transport-group',
-      description: 'loop_group whose terminal sink emits a structured payload',
+      description: 'loop whose terminal sink emits a structured payload',
       nodes: [
         dagNodeSchema.parse({
           id: 'group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: false,
@@ -272,12 +272,12 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     mockStructuredProducer(p => {
       freshPrompt = p;
     });
-    const fresh = await runDag(groupWorkflow(), 'transport-group-fresh');
+    const fresh = await runDag(loopWorkflow(), 'transport-group-fresh');
 
-    const groupCompleted = fresh.events.find(
+    const loopCompleted = fresh.events.find(
       e => e.event_type === 'node_completed' && e.step_name === 'group'
     );
-    expect(groupCompleted?.data?.structured_output).toEqual(PRODUCER_PAYLOAD);
+    expect(loopCompleted?.data?.structured_output).toEqual(PRODUCER_PAYLOAD);
     expect(freshPrompt).toBe('field=[true]');
 
     let resumedPrompt: string | undefined;
@@ -285,14 +285,14 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       resumedPrompt = p;
     });
     await runDag(
-      groupWorkflow(),
+      loopWorkflow(),
       'transport-group-resumed',
       new Map([
         [
           'group',
           {
-            output: String(groupCompleted?.data?.node_output),
-            structuredOutput: groupCompleted?.data?.structured_output,
+            output: String(loopCompleted?.data?.node_output),
+            structuredOutput: loopCompleted?.data?.structured_output,
           },
         ],
       ])
@@ -672,21 +672,21 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
     expect(checkPrompts).toEqual(['joined [initial=false|iteration=true]']);
   });
 
-  // --- loop_group producer bindings, the real deliver topology (#2696) ---
+  // --- loop producer bindings, the real deliver topology (#2696) ---
   //
   // `deliver`'s `gate-ready` binds `{ from: '$corrections.output', if_skipped: null }`
-  // on a `loop_group` (not a plain node), joined via `trigger_rule: all_done`. Three
-  // cases: the group completes, the group is skipped, and the group fails. All three
-  // build the same shape — a bash-only `corrections` loop_group feeding a `gate-ready`
+  // on a loop (not a plain node), joined via `trigger_rule: all_done`. Three
+  // cases: the loop completes, the loop is skipped, and the loop fails. All three
+  // build the same shape — a bash-only `corrections` loop feeding a `gate-ready`
   // script node — so each test constructs its own `nodes` array inline rather than a
   // shared builder, keeping every producer state (completed/skipped/failed) visible at
   // its call site.
 
-  it("loop_group binding (#2696): a completed group's output resolves through an all_done join, not the if_skipped default", async () => {
+  it("loop binding (#2696): a completed loop's output resolves through an all_done join, not the if_skipped default", async () => {
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -716,16 +716,16 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       })
     );
 
-    // The group's real whole-ref output resolved — the `if_skipped` default never fired.
+    // The loop's real whole-ref output resolved — the `if_skipped` default never fired.
     expect(result).toBe('CORRECTIONS_APPLIED');
   });
 
-  it("loop_group binding (#2696): a skipped group's binding takes if_skipped", async () => {
+  it("loop binding (#2696): a skipped loop's binding takes if_skipped", async () => {
     const nodes = [
       dagNodeSchema.parse({ id: 'gate', bash: "printf 'skip'", depends_on: [] }),
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           fresh_context: false,
@@ -756,22 +756,22 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       })
     );
 
-    // The group never ran — the binding took its declared default, unchanged by #2696.
+    // The loop never ran — the binding took its declared default, unchanged by #2696.
     expect(result).toBe('NO_CORRECTIONS_RAN');
   });
 
-  it("loop_group binding (#2696): a failed group's binding fails the consumer instead of resolving stale output", async () => {
-    // Reproduces run 6607bf20 (issue #2696): the group fails via max_iterations
+  it("loop binding (#2696): a failed loop's binding fails the consumer instead of resolving stale output", async () => {
+    // Reproduces run 6607bf20 (issue #2696): the loop fails via max_iterations
     // exhaustion, but its one completed iteration left real, non-empty output behind
     // (captured as `lastIterationOutput` before the completion check that then failed).
-    // Before the fix, `gate-ready` would resolve that stale text as if the group had
+    // Before the fix, `gate-ready` would resolve that stale text as if the loop had
     // succeeded and run its own body on it — the split-brain that flipped PR #2705.
     const markerPath = join(testDir, 'gate-ready-ran.marker');
 
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 1',
           max_iterations: 1,
           fresh_context: false,
@@ -805,7 +805,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       })
     );
 
-    // gate-ready's body never executed — no public-write consequence from a failed group.
+    // gate-ready's body never executed — no public-write consequence from a failed loop.
     expect(await Bun.file(markerPath).exists()).toBe(false);
 
     // The failure names both the failed producer and the node whose binding rejected it.
@@ -823,13 +823,13 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
   // deferred — a PLAIN (non-directive) `with:` value, which can never use the directive
   // form and so never got #2710's protection — now fails the consumer too, using the
   // same `deliver`-shaped topology and failure mode as the tests above.
-  it("sibling gaps (#2713): a failed group's PLAIN with: value fails the consumer instead of resolving stale output", async () => {
+  it("sibling gaps (#2713): a failed loop's PLAIN with: value fails the consumer instead of resolving stale output", async () => {
     const markerPath = join(testDir, 'gate-ready-plain-with-ran.marker');
 
     const nodes = [
       dagNodeSchema.parse({
         id: 'corrections',
-        loop_group: {
+        loop: {
           until_bash: 'exit 1',
           max_iterations: 1,
           fresh_context: false,
@@ -862,7 +862,7 @@ describe('value transport (#2637): persistence, resume, and node-local bindings'
       })
     );
 
-    // gate-ready's body never executed — no public-write consequence from a failed group.
+    // gate-ready's body never executed — no public-write consequence from a failed loop.
     expect(await Bun.file(markerPath).exists()).toBe(false);
 
     const sent = (platform.sendMessage as Mock<(...args: unknown[]) => Promise<void>>).mock.calls
@@ -945,7 +945,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
   // Reference syntax and a replacement pattern, as a brief that discusses the engine
   // quotes them. None of these may be read as template text once substituted.
   const quoted =
-    "Check $gate.output.decision, read $gate.output, use $INPUTS.plan, keep $& and it's done.";
+    "Check $gate.output.decision, read $gate.output, use $INPUTS.plan and $CONTEXT, keep $& and it's done.";
 
   beforeEach(async () => {
     testDir = join(tmpdir(), `dag-verbatim-${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -961,14 +961,13 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
 
   async function runPrompt(
     prompt: string,
-    options: { userMessage?: string; issueContext?: string } = {}
+    options: { userMessage?: string } = {}
   ): Promise<MockWorkflowStore> {
     const store = createMockStore();
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
-        ...(options.issueContext !== undefined ? { issueContext: options.issueContext } : {}),
         workflow: {
           name: 'verbatim',
           nodes: [{ id: 'summarize', kind: 'agent', source: { kind: 'inline', prompt } }],
@@ -987,25 +986,6 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     expect(prompts()).toEqual([`Summarize this request: ${quoted}`]);
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(store.completeWorkflowRun).toHaveBeenCalled();
-  });
-
-  it('sends issue context exactly as written, substituted or appended', async () => {
-    const substituted = await runPrompt('Context: $CONTEXT', { issueContext: quoted });
-    expect(substituted.failWorkflowRun).not.toHaveBeenCalled();
-    expect(prompts()).toEqual([`Context: ${quoted}`]);
-
-    mockSendQueryDag.mockClear();
-    const appended = await runPrompt('Review the issue.', { issueContext: quoted });
-    expect(appended.failWorkflowRun).not.toHaveBeenCalled();
-    expect(prompts()).toEqual([`Review the issue.\n\n---\n\n${quoted}`]);
-  });
-
-  it('does not read a run message that names a context variable as the issue context', async () => {
-    await runPrompt('Request: $ARGUMENTS', {
-      userMessage: 'explain $CONTEXT',
-      issueContext: 'ISSUE BODY',
-    });
-    expect(prompts()).toEqual(['Request: explain $CONTEXT\n\n---\n\nISSUE BODY']);
   });
 
   it("sends an upstream node's output exactly as written", async () => {
@@ -1074,42 +1054,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
     expect(failure).toContain("Did you mean: 'gate'?");
   });
 
-  it("sends a loop node's previous output exactly as written", async () => {
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: calls === 1 ? quoted : 'DONE' };
-      yield { type: 'result', sessionId: `verbatim-loop-${calls}` };
-    });
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'verbatim-loop',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop',
-              loop: {
-                prompt: 'Previous: [$LOOP_PREV_OUTPUT]',
-                until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
-                max_iterations: 3,
-                fresh_context: true,
-              },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('verbatim-loop-run'),
-      })
-    );
-
-    expect(prompts()[1]).toBe(`Previous: [${quoted}]`);
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
-  });
-
-  it('sends a previous-iteration output exactly as written to a loop_group body prompt', async () => {
+  it('sends a previous-iteration output exactly as written to a loop body prompt', async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       calls++;
@@ -1127,7 +1072,7 @@ describe('executeDagWorkflow -- substituted values reach the node verbatim (#404
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
                 max_iterations: 3,
                 fresh_context: true,

@@ -9,9 +9,11 @@
  * of one representative per contract.
  */
 import { receiptPath } from '@archon/plugin-manifest/store';
-import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
-import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
+import {
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+  RUN_GITHUB_IDENTITY_KEYS,
+} from '@archon/paths/github-token-env';
 import { SqliteAdapter } from '@archon/core/db/adapters/sqlite';
 import { describe, it, expect, beforeAll, afterAll, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -37,20 +39,21 @@ import {
   readFileSync,
   rmSync,
   writeFileSync,
+  realpathSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isContinueSubcommand, rejectFlags, rejectRunFlagsOnContinue } from './dispatch-guards';
+import { rejectFlags } from './dispatch-guards';
 import { loadCliEnv } from './load-cli-env';
+import { modeOf } from './accepted-flags';
+import { commandLogLevel } from './output-policy';
 import { shouldShowUpdateNotice } from './run-cli';
+import { COMMANDS, declaredCommand } from './accepted-flags';
 import { helpEntries, renderHelpFor } from './help';
+import { flagsIn } from './help-table/options';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import { operatorDeclarations } from '@archon/core/operations/operator-declarations';
-import {
-  operationOf,
-  operationPositionalRefusal,
-  operationUsage,
-} from './routes/operator-operations';
+import { operationOf, operationUsage } from './routes/operator-operations';
 import { isolationCleanupScheduleConfig } from './commands/isolation-schedule';
 import { ISOLATION_OPERATION_TEXT } from './commands/isolation-operation-text';
 import { selectSetupProviders } from './commands/setup-ai';
@@ -573,30 +576,6 @@ describe('workflow model arguments', () => {
       })
     ).toThrow(/provider/);
   });
-
-  it('rejects run-only flags on every continuation', () => {
-    // Pure pre-dispatch argv guard: a defined message makes main() print to stderr and exit 1.
-    expect(isContinueSubcommand('signal')).toBe(true);
-    for (const [values, flag] of [
-      [{ model: 'large=opus' }, '--model'],
-      [{ input: ['ticket=1'] }, '--input'],
-      [{ 'input-file': ['ticket=ticket.md'] }, '--input-file'],
-      [{ base: 'main' }, '--base'],
-    ] as const) {
-      expect(rejectRunFlagsOnContinue('signal', values)).toContain(
-        `${flag} cannot be used when continuing an existing workflow run`
-      );
-    }
-  });
-
-  it('does not classify fresh runs, queries or a detached resume as continuations', () => {
-    for (const subcommand of ['run', 'list', 'attention', 'answer', 'resume', undefined]) {
-      expect(isContinueSubcommand(subcommand)).toBe(false);
-      expect(
-        rejectRunFlagsOnContinue(subcommand, { model: 'large=foo', input: ['a=1'], base: 'main' })
-      ).toBeUndefined();
-    }
-  });
 });
 
 describe('workflow answer flag rejection and command discovery', () => {
@@ -652,10 +631,7 @@ describe('workflow answer flag rejection and command discovery', () => {
     const refusals: [string[], string][] = [
       [['answer'], usage],
       [['answer', 'run-id'], usage],
-      [
-        ['answer', 'run-id', '--occurrence', 'o'],
-        `--occurrence does not apply to this command.\n${usage}`,
-      ],
+      [['answer', 'run-id', '--reason', 'o'], `--reason does not apply to this command.\n${usage}`],
     ];
     for (const [args, refusal] of refusals) {
       const result = await invoke(args);
@@ -779,20 +755,30 @@ describe('workflow run config argument', () => {
     }
   );
 
-  it('reads a relative --config from the requested subdirectory cwd', async () => {
+  it('reads a relative --config from the requested subdirectory cwd, and a refusal names that file', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-config-cwd-'));
     const subdir = join(root, 'bench');
     mkdirSync(subdir, { recursive: true });
-    writeFileSync(join(subdir, 'config.yaml'), 'paths: {}\n');
+    writeFileSync(
+      join(subdir, 'config.yaml'),
+      'assistants:\n  pi:\n    maxConcurrent: 7919\nconcurrency:\n  providers:\n    pi: 1\n'
+    );
     try {
       const argv = ['workflow', 'run', '--workflow', 'x', '--project', 'none', '--json'];
-      // Read from --cwd, the file reaches the operation, which refuses its unknown key.
+      // Read from --cwd, the file reaches the operation, which refuses the removed Pi cap.
       const read = await captureCli([...argv, '--cwd', subdir, '--config', './config.yaml'], {
         ARCHON_HOME: join(root, 'home'),
       });
       expect(read.status, read.stdout + read.stderr).toBe(2);
       expect(JSON.parse(read.stdout)).toMatchObject({
-        refusal: { code: 'input_invalid', message: "config: Unknown run config key 'paths'." },
+        refusal: {
+          code: 'input_invalid',
+          message:
+            "config: Invalid run config at 'assistants.pi.maxConcurrent': " +
+            'assistants.pi.maxConcurrent has been removed. ' +
+            'Set concurrency.providers.pi in ~/.archon/config.yaml instead, and delete this line. ' +
+            `(--config read '${join(subdir, 'config.yaml')}')`,
+        },
       });
       const unread = await captureCli([...argv, '--cwd', root, '--config', './config.yaml'], {
         ARCHON_HOME: join(root, 'home'),
@@ -883,6 +869,11 @@ describe('a usage refusal is followed by the help of the command typed (#7789)',
 
   it.each([
     [['workflow', 'run', '--bogusflag', 'x'], "Unknown option '--bogusflag'", ['workflow', 'run']],
+    [
+      ['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'],
+      "Unknown option '--occurrence'",
+      ['workflow', 'answer'],
+    ],
     [['skill', 'export', '--out'], "Option '--out <value>' argument missing", ['skill', 'export']],
   ])('%j prints the parse error, then the help of that command only', async (argv, error, path) => {
     // The missing value has to be the last word, so no --cwd here.
@@ -938,7 +929,7 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it.each(['json', 'cwd', 'quiet', 'verbose', 'help'])('accepts --%s on an operation', flag => {
-    expect(rejectFlags(['workflow', 'run', 'wf'], { [flag]: true })).toBeUndefined();
+    expect(rejectFlags(['workflow', 'run'], { [flag]: true })).toBeUndefined();
   });
 
   it("refuses workflow run's --input-file on trigger fire, pointing at --inputs", () => {
@@ -959,9 +950,14 @@ describe('flags a command does not read (#7443)', () => {
     expect(rejectFlags(['workflow', 'get', 'r'], { 'workflow-source': 'src' })).toBeDefined();
   });
 
-  it('gives a continuation the run flag refusal that says what the run keeps', () => {
-    expect(rejectFlags(['workflow', 'signal'], { model: ['large=x'] })).toContain(
-      'The run keeps the model bindings it started with.'
+  it.each([
+    ['model', ['large=x']],
+    ['input', ['ticket=1']],
+    ['input-file', ['ticket=ticket.md']],
+    ['base', 'main'],
+  ])('refuses --%s on signal with its usage', (flag, value) => {
+    expect(rejectFlags(['workflow', 'signal'], { ref: 'r', [flag]: value })).toStartWith(
+      `--${flag} does not apply to this command.\nUsage: archon workflow signal --ref`
     );
   });
 
@@ -972,11 +968,15 @@ describe('flags a command does not read (#7443)', () => {
   });
 
   it('decides per mode: an operation refuses a flag its input does not name', () => {
-    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', occurrence: 'y' })).toStartWith(
-      '--occurrence does not apply to this command.\nUsage: archon workflow answer --ref'
+    expect(rejectFlags(['workflow', 'answer'], { ref: 'x', reason: 'y' })).toStartWith(
+      '--reason does not apply to this command.\nUsage: archon workflow answer --ref'
     );
     expect(rejectFlags(['workflow', 'withdraw'], { ref: 'x', 'chat-project-id': 'p' })).toStartWith(
       '--chat-project-id does not apply to a ref:'
+    );
+    // What keeps a chat limited to one project from resuming another project's run.
+    expect(rejectFlags(['workflow', 'resume'], { run: 'x', 'chat-project-id': 'p' })).toStartWith(
+      '--chat-project-id does not apply to a run target:'
     );
   });
 
@@ -1048,7 +1048,11 @@ describe('flags a command does not read (#7443)', () => {
 
   // `--status` keeps its meaning by never combining with the list of what ended since a time.
   it.each([
-    [['--failed'], '--failed does not apply to archon workflow runs. It goes with --since.'],
+    [['--failed'], '--failed does not apply to this command. It goes with --since.'],
+    [['--throughput'], '`archon workflow get <id> --throughput --json`'],
+    [['--item', 'issue-7'], 'archon item get --project <id|name|key> --item <key>'],
+    [['--item-of', 'run'], 'archon item get --run <run-id>'],
+    [['--chat-project-id', 'a'], '--chat-project-id does not apply to this command'],
     [['--since', '7d'], 'Missing --failed, or --outcome <name>.'],
     [['--since', '7d', '--failed', '--status', 'failed'], '--status does not apply'],
     [['--since', '7d', '--failed', '--open'], '--open does not apply'],
@@ -1073,7 +1077,7 @@ describe('flags a command does not read (#7443)', () => {
     // Neither records a declared name, so neither takes --as.
     [['capacity', 'list', '--as', 'bob'], '--as'],
     [['workflow', 'cancel', '--run', 'x', '--as', 'bob'], '--as'],
-    [['workflow', 'answer', '--ref', 'x', '--occurrence', 'y'], '--occurrence'],
+    [['workflow', 'answer', '--ref', 'x', '--reason', 'y'], '--reason'],
   ])('%p prints help after its refusal that does not offer %s again', async (argv, refused) => {
     const root = mkdtempSync(join(tmpdir(), 'archon-refused-help-'));
     try {
@@ -1102,9 +1106,7 @@ describe('flags a command does not read (#7443)', () => {
       const overview = await optionsOf(['workflow', 'attention']);
       expect(overview).toContain('\n  --sort ');
       expect(overview).toContain('\n  --count-by ');
-      expect(await optionsOf(['workflow', 'answer', '--ref', 'x'])).not.toContain(
-        '\n  --occurrence '
-      );
+      expect(await optionsOf(['workflow', 'answer', '--ref', 'x'])).not.toContain('\n  --reason ');
     } finally {
       await removeTempTree(root);
     }
@@ -1201,16 +1203,8 @@ describe('isolation list and cleanup as operator operations', () => {
       strict: true,
     });
     const operation = operationOf(operatorDeclarations, positionals, values);
-    const flagRefusal = rejectFlags(positionals, values);
-    return {
-      accepted: flagRefusal === undefined,
-      operation,
-      refusal:
-        flagRefusal ??
-        (operation === undefined
-          ? undefined
-          : operationPositionalRefusal(operatorDeclarations[operation].cli, positionals)),
-    };
+    const refusal = rejectFlags(positionals, values);
+    return { accepted: refusal === undefined, operation, refusal };
   }
 
   // A timer installed by 0.19 carries this argv; reinstalling it is not required.
@@ -1296,14 +1290,9 @@ describe('a three-word operation command', () => {
   });
 
   it('refuses a positional past its third word', () => {
-    expect(
-      operationPositionalRefusal(operatorDeclarations.operatorTokenList.cli, [
-        'operator',
-        'token',
-        'list',
-        'extra',
-      ])
-    ).toStartWith("'extra' does not apply to this command.\nUsage: archon operator token list");
+    expect(rejectFlags(['operator', 'token', 'list', 'extra'], {})).toStartWith(
+      "'extra' does not apply to this command.\nUsage: archon operator token list"
+    );
   });
 });
 
@@ -1326,16 +1315,11 @@ describe('a cleanup flag with no cleanup selected', () => {
 });
 
 describe('workflow read argument refusals', () => {
-  it.each([
-    ['status with a run id', ['status', 'abc123'], 'Usage: archon workflow status'],
-    ['get with an extra positional', ['get', 'abc123', 'extra'], 'Usage: archon workflow get'],
-    ['logs without a run id', ['logs'], 'Usage: archon workflow logs'],
-    ['logs with an extra positional', ['logs', 'abc123', 'extra'], 'Usage: archon workflow logs'],
-    ['logs with an unknown --format', ['logs', 'abc123', '--format', 'yaml'], '--format must be'],
-  ])('refuses %s', async (_label, args, refusal) => {
-    const result = await captureCli(['workflow', ...args, '--cwd', repoRoot]);
+  it('refuses logs with an unknown --format', async () => {
+    const argv = ['workflow', 'logs', 'abc123', '--format', 'yaml', '--cwd', repoRoot];
+    const result = await captureCli(argv);
     expect(result.status).toBe(1);
-    expect(result.stderr).toContain(refusal);
+    expect(result.stderr).toContain('--format must be');
     expect(result.stdout).toBe('');
   });
 });
@@ -1426,80 +1410,46 @@ describe('workflow status and runs project scope', () => {
         database.close();
       }
 
-      const scoped = await captureCli(['workflow', 'status', '--json', '--cwd', projectA], env);
-      expect({ status: scoped.status, stderr: scoped.stderr }).toEqual({ status: 0, stderr: '' });
-      const scopedJson = JSON.parse(scoped.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(scopedJson.scopeFallback).toBe(false);
-      expect(scopedJson.runs.map(run => run.workflow_name)).toEqual(['project-a-work']);
-
-      const otherProject = await captureCli(
-        ['workflow', 'status', '--json', '--cwd', projectB],
-        env
-      );
-      expect({ status: otherProject.status, stderr: otherProject.stderr }).toEqual({
-        status: 0,
-        stderr: '',
-      });
-      const otherProjectJson = JSON.parse(otherProject.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(otherProjectJson.scopeFallback).toBe(false);
-      expect(otherProjectJson.runs.map(run => run.workflow_name)).toEqual(['project-b-work']);
-
-      const global = await captureCli(
-        ['workflow', 'status', '--all', '--json', '--cwd', projectA],
-        env
-      );
-      expect({ status: global.status, stderr: global.stderr }).toEqual({ status: 0, stderr: '' });
-      const globalJson = JSON.parse(global.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(globalJson.scopeFallback).toBe(false);
-      expect(new Set(globalJson.runs.map(run => run.workflow_name))).toEqual(
-        new Set(['project-a-work', 'project-b-work'])
-      );
-
-      const fallback = await captureCli(
-        ['workflow', 'status', '--json', '--cwd', unregisteredProject],
-        env
-      );
-      expect({ status: fallback.status, stderr: fallback.stderr }).toEqual({
-        status: 0,
-        stderr: '',
-      });
-      const fallbackJson = JSON.parse(fallback.stdout) as {
-        scopeFallback: boolean;
-        runs: Array<{ workflow_name: string }>;
-      };
-      expect(fallbackJson.scopeFallback).toBe(true);
-      expect(new Set(fallbackJson.runs.map(run => run.workflow_name))).toEqual(
-        new Set(['project-a-work', 'project-b-work'])
-      );
-
-      // Neither a git checkout nor a registered folder: only `--all` has a scope to read.
-      for (const subcommand of ['status', 'runs']) {
-        const read = ['workflow', subcommand, '--cwd', plainDirectory];
-        const text = await captureCli([...read, '--all'], env);
-        expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
-        expect(text.stdout).toContain('project-a-work');
-        expect(text.stdout).toContain('project-b-work');
-
-        const json = await captureCli([...read, '--all', '--json'], env);
-        expect({ status: json.status, stderr: json.stderr }).toEqual({ status: 0, stderr: '' });
-        const { runs } = JSON.parse(json.stdout) as { runs: Array<{ workflow_name: string }> };
-        expect(new Set(runs.map(run => run.workflow_name))).toEqual(
-          new Set(['project-a-work', 'project-b-work'])
-        );
-
-        const refused = await captureCli(read, env);
-        expect(refused.status).toBe(1);
-        expect(refused.stderr).toContain('Not in a git repository');
+      // Both list the runs of the project, or, asked to or in no project, of the install.
+      const both = ['project-a-work', 'project-b-work'];
+      for (const { from, project, names } of [
+        { from: ['--cwd', projectA], project: { name: 'fixture/a' }, names: ['project-a-work'] },
+        { from: ['--cwd', projectA, '--all'], project: null, names: both },
+        { from: ['--cwd', unregisteredProject], project: null, names: both },
+        { from: ['--cwd', plainDirectory], project: null, names: both },
+      ]) {
+        for (const command of ['status', 'runs']) {
+          const listed = await captureCli(['workflow', command, '--json', ...from], env);
+          expect({ status: listed.status, stderr: listed.stderr }).toEqual({
+            status: 0,
+            stderr: '',
+          });
+          const answer = JSON.parse(listed.stdout) as {
+            project: unknown;
+            runs: { workflow: string }[];
+          };
+          expect(answer, [command, ...from].join(' ')).toMatchObject({ project });
+          expect(answer.runs.map(run => run.workflow).sort()).toEqual(names);
+        }
       }
+
+      // Neither a git checkout nor a registered folder: the text of `status` needs `--all` there.
+      const read = ['workflow', 'status', '--cwd', plainDirectory];
+      const text = await captureCli([...read, '--all'], env);
+      expect({ status: text.status, stderr: text.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(text.stdout).toContain('project-a-work');
+      expect(text.stdout).toContain('project-b-work');
+
+      const refused = await captureCli(read, env);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('Not in a git repository');
+
+      const events = await captureCli(['workflow', 'status', '--all', '--json', '--events'], env);
+      expect(events.status).toBe(1);
+      expect(JSON.parse(events.stdout)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('--events does not apply'),
+      });
     } finally {
       await removeTempTree(scratch);
     }
@@ -1740,34 +1690,6 @@ describe('workflow list arguments', () => {
     }
   });
 
-  it('rejects extra positionals with human-readable usage', async () => {
-    const result = await captureCli(['workflow', 'list', 'first', 'second', '--cwd', listRepo], {
-      ARCHON_HOME: jsonEnvelopeHome,
-    });
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain('Usage: archon workflow list [name] [--full] [--json]');
-    expect(result.stdout).toBe('');
-  });
-
-  it('rejects extra positionals with one JSON error envelope', async () => {
-    const { status, envelope } = await jsonError([
-      'workflow',
-      'list',
-      'first',
-      'second',
-      '--json',
-      '--cwd',
-      listRepo,
-    ]);
-
-    expect(status).toBe(1);
-    expect(envelope()).toEqual({
-      ok: false,
-      error: 'Usage: archon workflow list [name] [--full] [--json]',
-    });
-  });
-
   it('reports an unknown workflow through the JSON error envelope', async () => {
     const { status, envelope } = await jsonError([
       'workflow',
@@ -1778,8 +1700,8 @@ describe('workflow list arguments', () => {
       listRepo,
     ]);
 
-    expect(status).toBe(1);
-    expect(envelope()).toMatchObject({ ok: false });
+    expect(status).toBe(2);
+    expect(envelope()).toMatchObject({ ok: false, refusal: { code: 'unknown_workflow' } });
   });
 
   it('preserves discovery errors in a missing-workflow JSON error envelope', async () => {
@@ -1800,10 +1722,13 @@ describe('workflow list arguments', () => {
         scratchRepo,
       ]);
 
-      expect(status).toBe(1);
+      expect(status).toBe(2);
       expect(envelope()).toMatchObject({
         ok: false,
-        error: expect.stringContaining("Workflow 'definitely-not-a-workflow' not found"),
+        refusal: {
+          code: 'unknown_workflow',
+          message: expect.stringContaining("Workflow 'definitely-not-a-workflow' not found"),
+        },
         errors: [
           {
             filename: 'broken.yaml',
@@ -2049,7 +1974,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 
   it('home takes only the status subcommand', async () => {
-    for (const argv of [['home'], ['home', 'clean'], ['home', 'status', 'extra']]) {
+    for (const argv of [['home'], ['home', 'clean']]) {
       const refused = await jsonError([...argv, '--json', '--cwd', tmpdir()], { DATABASE_URL: '' });
       expect(refused.status).toBe(1);
       expect(refused.envelope()).toMatchObject({ ok: false });
@@ -2086,24 +2011,70 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     }
   });
 
-  it('lets the --item-of read past the git gate: it acts on the run, not the directory', async () => {
-    const outside = mkdtempSync(join(tmpdir(), 'archon-item-of-outside-'));
+  it('lets an operation past the git gate: it acts on what its input names, not the directory', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'archon-operation-outside-'));
     try {
-      const forms: [string[], string][] = [[['runs'], 'not_found']];
-      for (const [[subcommand, ...rest], error] of forms) {
-        const { envelope } = await jsonError([
-          'workflow',
-          subcommand ?? '',
-          '--item-of',
-          'no-such-run',
-          ...rest,
-          '--json',
-          '--cwd',
-          outside,
-        ]);
-        // The command answered for the run; the gate would have refused the directory.
-        expect(envelope()).toMatchObject({ ok: false, error });
-      }
+      const args = ['item', 'get', '--run', 'no-such-run', '--json', '--cwd', outside];
+      const { status, envelope } = await jsonError(args);
+      // The command answered for the run; the gate would have refused the directory.
+      expect([status, envelope()]).toEqual([
+        2,
+        {
+          ok: false,
+          refusal: { code: 'no_item', message: expect.stringContaining('no-such-run') },
+        },
+      ]);
+    } finally {
+      await removeTempTree(outside);
+    }
+  });
+
+  it('lists the runs of the project it runs in, else the whole install, and says which', async () => {
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), 'archon-run-list-')));
+    const home = join(outside, 'home');
+    const cli = (cwd: string, ...args: string[]) =>
+      captureCli([...args, '--cwd', cwd], { ARCHON_HOME: home, DATABASE_URL: '' });
+    try {
+      for (const dir of ['project', 'plain', 'repo']) mkdirSync(join(outside, dir));
+      expect(spawnSync('git', ['init', '-q'], { cwd: join(outside, 'repo') }).status).toBe(0);
+      const project = join(outside, 'project');
+      const added = await cli(project, 'project', 'add', '--path', project, '--folder');
+      expect(added.status, added.stdout + added.stderr).toBe(0);
+      const list = async (cwd: string, ...flags: string[]) => {
+        const { status, stdout } = await cli(cwd, 'workflow', 'runs', ...flags, '--json');
+        return { status, answer: JSON.parse(stdout) as Record<string, unknown> };
+      };
+      expect(await list(project)).toMatchObject({
+        status: 0,
+        answer: { ok: true, project: { name: 'project' }, runs: [], total: 0, next: null },
+      });
+      for (const [cwd, ...flags] of [
+        [project, '--all'],
+        [join(outside, 'plain')],
+        [join(outside, 'repo')],
+      ] as const)
+        expect(await list(cwd, ...flags)).toMatchObject({
+          status: 0,
+          answer: { ok: true, project: null },
+        });
+      const text = await cli(join(outside, 'plain'), 'workflow', 'runs');
+      expect(text.stdout).toBe(
+        '(not a registered project — showing all runs)\nNo workflow runs found.\n'
+      );
+      // A mistyped directory is not a list of the whole install.
+      expect(await list(join(outside, 'gone'))).toEqual({
+        status: 1,
+        answer: { ok: false, error: `Directory does not exist: ${join(outside, 'gone')}` },
+      });
+      for (const flags of [
+        ['--limit', '501'],
+        ['--status', 'bogus'],
+        ['--open', '--status', 'failed'],
+      ])
+        expect(await list(project, ...flags)).toMatchObject({
+          status: 2,
+          answer: { ok: false, refusal: { code: 'input_invalid' } },
+        });
     } finally {
       await removeTempTree(outside);
     }
@@ -2243,7 +2214,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         expect({ cwd, status, answer }).toMatchObject({
           cwd,
           status: 0,
-          answer: { id: runId, codebase_id: 'codebase' },
+          answer: { ok: true, kind: 'run', id: runId, project: { id: 'codebase' } },
         });
       }
     });
@@ -2307,7 +2278,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
     it('resolves a short prefix in the selected chat project, even from a bare repository', () => {
       const result = spawnSync(
         process.execPath,
-        [CLI_ENTRY, 'workflow', 'get', prefix, '--chat-project-id', 'codebase', '--json'],
+        [CLI_ENTRY, 'workflow', 'artifacts', prefix, '--chat-project-id', 'codebase', '--json'],
         {
           cwd: dirs.bare,
           encoding: 'utf8',
@@ -2316,16 +2287,14 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
       );
       expect({ status: result.status, answer: JSON.parse(result.stdout) }).toMatchObject({
         status: 0,
-        answer: { id: runId },
+        answer: { runId },
       });
     });
 
-    it('still answers not_found for a full id that names no run', async () => {
-      const get = await read(dirs.plain, ['get', missing]);
-      expect(get).toMatchObject({ status: 1, answer: { ok: false, error: 'not_found' } });
-      expect((await read(dirs.plain, ['wait', missing])).answer).toMatchObject({
-        error: 'not_found',
-      });
+    it('refuses a full id that names no run', async () => {
+      const refused = { status: 2, answer: { ok: false, refusal: { code: 'unknown_run' } } };
+      for (const command of ['get', 'wait', 'artifacts'])
+        expect(await read(dirs.plain, [command, missing]), command).toMatchObject(refused);
     });
 
     it('keeps the project gate for wait --item', async () => {
@@ -2381,9 +2350,87 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   });
 });
 
-describe('setup and chat argument refusals', () => {
+/** One wrong call of each command outside the operator table that checks its own arguments. */
+const WRONG_USES: readonly (readonly [command: string, args: string[], says?: string])[] = [
+  ['ai alias set', ['@x', 'claude'], 'a provider and a model'],
+  ['ai alias unset', []],
+  ['ai default', [], 'Providers: '],
+  ['ai key set', [], 'Vendors: '],
+  ['ai login', ['anthropic'], 'Every stored credential has a name'],
+  ['ai logout', []],
+  ['ai tier set', ['large', 'claude'], '(small, medium, large), a provider and a model'],
+  ['ai tier unset', []],
+  ['chat', ['']],
+  ['event add', []],
+  ['event remove', []],
+  ['event set', [], '--no-labellers'],
+  ['event source add', []],
+  ['event source remove', []],
+  ['event source set', ['x'], 'Pass what to set: --every'],
+  ['home backup-schedule', ['install'], 'Pass --to <dir> and --keep <n>.'],
+  ['pack bindings', ['x'], '--labellers'],
+  ['pack graph', []],
+  ['plugin add', []],
+  ['project config', []],
+  ['provider add', []],
+  ['script preload', []],
+  ['script types', ['--check'], 'need --out <file>'],
+  ['skill export', []],
+  ['start execute', ['x']],
+  ['start inspect', []],
+  ['trigger add', []],
+  ['trigger drain', []],
+  ['trigger fire', [], '--delivery-id'],
+  ['trigger remove', []],
+  ['trigger schedule', ['install'], '--binding <file>'],
+  ['trigger set', ['x'], 'Pass what to set: --at'],
+  ['user link', ['x']],
+  ['user role', ['x']],
+  ['workflow artifacts', []],
+  ['workflow dry-run', [], '--input-file'],
+  ['workflow event emit', ['--run-id', 'x'], '--type is required'],
+  ['workflow logs', []],
+  ['workflow notice', []],
+  ['workflow result', ['x']],
+  ['workflow types', []],
+  ['workflow wait', ['x', '--item', 'y'], 'not both'],
+];
+
+describe('a command used wrongly', () => {
+  it.each(WRONG_USES)('%s %j shows the line of its --help', async (command, args, says = '') => {
+    const words = command.split(' ');
+    const result = await captureCli([...words, ...args, '--cwd', listRepo], {
+      ARCHON_HOME: jsonEnvelopeHome,
+    });
+    expect({ status: result.status, stdout: result.stdout }).toEqual({ status: 1, stdout: '' });
+    expect(result.stderr).toContain(says);
+    // Its own entry, not a sibling's: `ai tier` has one for each of its words.
+    const specs = helpEntries
+      .map(({ spec }) => spec)
+      .filter(spec => `${spec} `.startsWith(`${command} `));
+    expect(specs).toHaveLength(1);
+    const lines = result.stderr.trimEnd().split('\n');
+    const usage = lines.filter(line => line.startsWith('Usage: '));
+    expect(usage).toEqual([`Usage: archon ${specs[0]}`]);
+    expect(renderHelpFor(words)).toContain(`\n  ${specs[0]}`);
+    // Every flag the command declares reaches the operator, in the line or an option row.
+    const rows = lines.filter(line => /^ {2}\S/.test(line));
+    const path = declaredCommand([...words, ...args]).path.join(' ');
+    expect(flagsIn([...usage, ...rows].join('\n'))).toEqual(
+      expect.arrayContaining([...(COMMANDS[path]?.flags ?? [])])
+    );
+  });
+
+  it('prints one document with --json', async () => {
+    const argv = ['workflow', 'dry-run', '--json', '--cwd', listRepo];
+    const { status, envelope } = await jsonError(argv);
+    expect(status).toBe(1);
+    expect(envelope()).toEqual({ ok: false, error: expect.stringContaining('--input-file') });
+  });
+});
+
+describe('setup argument refusals', () => {
   it.each([
-    ['chat with an empty message', ['chat', ''], 'Usage: archon chat'],
     ['an invalid setup --scope', ['setup', '--scope', 'bogus'], 'Invalid --scope: "bogus"'],
     [
       'setup --scope project outside a git repo',
@@ -2394,6 +2441,58 @@ describe('setup and chat argument refusals', () => {
     const result = await captureCli(argv, { ARCHON_HOME: jsonEnvelopeHome });
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(refusal);
+  });
+});
+
+/** What `archon <argv>` prints, on a scratch home it must leave as it was, its store unopened. */
+async function refusedUntouched(argv: string[]) {
+  const home = mkdtempSync(join(tmpdir(), 'archon-refused-'));
+  const store = spyOn(routeLoader, 'usesDatabaseStore');
+  try {
+    const result = await captureCli(argv, { ARCHON_HOME: home });
+    expect(store).not.toHaveBeenCalled();
+    // No config, database or install record.
+    expect(readdirSync(home)).toEqual([]);
+    return result;
+  } finally {
+    store.mockRestore();
+    await removeTempTree(home);
+  }
+}
+
+describe('a word the command does not read', () => {
+  it.each([
+    [['doctor', '/other/dir', '--json'], '/other/dir'],
+    [['version', 'extra'], 'extra'],
+    [['ai', 'tier', 'list', 'extra', '--json'], 'extra'],
+    [['ai', 'default', 'claude', 'sonnet', 'extra'], 'extra'],
+    [['update', '1.2.3', '--json'], '1.2.3'],
+    [['trigger', 'check', 'my-rule.json', '--json'], 'my-rule.json'],
+    [['trigger', 'list', 'extra', '--json'], 'extra'],
+    [['workflow', 'runs', '3fa9c1d2', '--json'], '3fa9c1d2'],
+    [['workflow', 'get', 'r1', 'extra', '--events', '--json'], 'extra'],
+    [['workflow', 'event', 'emit', '--run-id', 'x', '--type', 'node_started', 'extra'], 'extra'],
+  ])('%j is refused by name and does nothing else', async (argv, word) => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    const says = expect.stringContaining(`'${word}'`);
+    if (argv.includes('--json')) expect(JSON.parse(stdout)).toEqual({ ok: false, error: says });
+    else {
+      expect(stderr).toEqual(says);
+      // The command's help, and nothing the command itself prints.
+      expect(stdout.trimEnd()).toBe(renderHelpFor(argv).trimEnd());
+    }
+  });
+
+  it.each([
+    [['ai', 'key', 'set', 'openrouter', 'sk-fake-123', '--name', 'work']],
+    [['ai', 'login', 'anthropic', 'sk-fake-123', '--token', '--name', 'work']],
+    [['auth', 'github', 'sk-fake-123']],
+    [['setup', 'sk-fake-123']],
+  ])('%j is refused without repeating a word that may be a credential', async argv => {
+    const { status, stdout, stderr } = await refusedUntouched(argv);
+    expect(status).toBe(1);
+    expect(stdout + stderr).not.toContain('sk-fake-123');
   });
 });
 
@@ -2415,22 +2514,12 @@ describe('--json on a command that prints only text', () => {
       'It already prints JSON, one document per line; --format text prints it as text.',
     ],
   ])('refuses %j in JSON and does nothing else', async (argv, path, reason) => {
-    const home = mkdtempSync(join(tmpdir(), 'archon-no-json-'));
-    const store = spyOn(routeLoader, 'usesDatabaseStore');
-    try {
-      const result = await captureCli([...argv, '--json'], { ARCHON_HOME: home });
-      expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
-        status: 1,
-        stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
-        stderr: '',
-      });
-      expect(store).not.toHaveBeenCalled();
-      // No config, database or install record.
-      expect(readdirSync(home)).toEqual([]);
-    } finally {
-      store.mockRestore();
-      await removeTempTree(home);
-    }
+    const result = await refusedUntouched([...argv, '--json']);
+    expect({ ...result, stdout: JSON.parse(result.stdout) }).toMatchObject({
+      status: 1,
+      stdout: { ok: false, error: `Error: --json does not apply to archon ${path}. ${reason}` },
+      stderr: '',
+    });
   });
 
   it('is accepted where Archon itself passes it: an update, the wake timer and a run', () => {
@@ -2445,32 +2534,101 @@ describe('--json on a command that prints only text', () => {
   });
 });
 
-describe('workflow argument refusals', () => {
-  const cases: [string, string[], string][] = [
+describe('number flag refusals', () => {
+  const cases: [string, string[], number, string][] = [
     [
       'a non-positive wait timeout',
-      ['wait', 'some-run-id', '--timeout', '0'],
+      ['workflow', 'wait', 'some-run-id', '--timeout', '0'],
+      1,
       '--timeout must be a positive number',
     ],
-    ['a non-positive runs limit', ['runs', '--limit', '0'], '--limit must be a positive integer'],
+    ['a non-positive runs limit', ['workflow', 'runs', '--limit', '0'], 2, 'limit: Too small'],
+    ['a runs limit above a page', ['workflow', 'runs', '--limit', '501'], 2, 'as after'],
+    ...['0x10', '1e1', ' 5'].flatMap(limit =>
+      [
+        ['workflow', 'runs'],
+        ['workflow', 'items'],
+        ['trigger', 'list'],
+      ].map((command): [string, string[], number, string] => [
+        `'${limit}' as the limit of ${command.join(' ')}`,
+        [...command, '--limit', limit],
+        1,
+        `takes a whole number, not '${limit}'`,
+      ])
+    ),
   ];
 
-  for (const [name, args, error] of cases) {
+  for (const [name, args, exit, error] of cases) {
     it(`refuses ${name}`, async () => {
-      const { status, envelope } = await jsonError([
-        'workflow',
-        ...args,
-        '--json',
-        '--cwd',
-        listRepo,
-      ]);
+      const { status, envelope } = await jsonError([...args, '--json', '--cwd', listRepo]);
 
-      expect({ status, envelope: envelope() }).toMatchObject({
-        status: 1,
-        envelope: { ok: false, error: expect.stringContaining(error) },
-      });
+      expect(status).toBe(exit);
+      const { ok, error: failure, refusal } = envelope();
+      expect(ok).toBe(false);
+      expect(failure ?? refusal?.message).toContain(error);
     });
   }
+});
+
+describe('log level of an invocation', () => {
+  type Given = Partial<Pick<Parameters<typeof commandLogLevel>[0], 'explicit' | 'unattended'>>;
+  /** The level `line` logs at, its mode named by `modeOf` as for a real invocation. */
+  const level = (line: string, given: Given) => {
+    const words = line.split(' ');
+    const values = Object.fromEntries(
+      words.filter(word => word.startsWith('--')).map(word => [word.slice(2), true])
+    );
+    const path = modeOf(
+      words.filter(word => !word.startsWith('--')),
+      values
+    )?.path;
+    return commandLogLevel({ path, values, explicit: undefined, unattended: false, ...given });
+  };
+
+  it.each<[string, Given, ReturnType<typeof commandLogLevel>]>([
+    ['workflow list', {}, 'silent'],
+    ['workflow attention', {}, 'silent'],
+    ['workflow wake', {}, 'silent'],
+    ['workflow signal', {}, 'silent'],
+    ['serve', {}, 'info'],
+    ['serve --download-only', {}, 'silent'],
+    ['workflow attention --watch', {}, 'warn'],
+    ['workflow wake --watch', {}, 'warn'],
+    ['trigger fire', { unattended: true }, 'warn'],
+    ['workflow list --json', { explicit: 'debug' }, 'silent'],
+    ['workflow wake --watch --json', {}, 'silent'],
+    ['workflow logs', { explicit: 'debug' }, 'silent'],
+    ['workflow list --verbose', {}, 'debug'],
+    ['workflow list', { explicit: 'info' }, 'info'],
+    ['start execute', { explicit: 'error', unattended: true }, 'error'],
+    ['workflow list --quiet', {}, 'silent'],
+    ['workflow list --quiet', { explicit: 'info' }, 'warn'],
+    ['workflow list --quiet', { explicit: 'error' }, 'error'],
+    ['serve --quiet', {}, 'warn'],
+  ])('%s %j logs at %s', (line, given, expected) => {
+    expect(level(line, given)).toBe(expected);
+  });
+
+  it('a failed command prints its error alone, and its records with LOG_LEVEL', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'archon-cli-failure-'));
+    try {
+      const fail = (logLevel: string) =>
+        captureCli(['ai', 'tier', 'set', 'small', 'claude', 'haiku', '--scope', 'install'], {
+          ARCHON_HOME: home,
+          LOG_LEVEL: logLevel,
+        });
+      // The command refuses to write a config that would not load.
+      writeFileSync(join(home, 'config.yaml'), 'assistants:\n  claude: 5\n');
+      const failed = await fail('');
+      expect(failed.status).toBe(1);
+      expect(failed.stderr.trim()).not.toBe('');
+      expect(failed.stderr.trim().split('\n')).toHaveLength(1);
+      expect(failed.stderr).not.toContain('"level"');
+      expect((await fail('info')).stderr).toContain('"level":50');
+    } finally {
+      await removeTempTree(home);
+    }
+  });
 });
 
 describe('log output channel (#3444)', () => {
@@ -2482,7 +2640,7 @@ describe('log output channel (#3444)', () => {
       .filter(line => line.startsWith('{"level"'))
       .map(line => JSON.parse(line) as Record<string, unknown>);
 
-  it('keeps log records off stdout and records below warn out of a default listing', async () => {
+  it('prints a warning in place of its record, and the record with LOG_LEVEL', async () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-cli-log-channel-'));
     const repo = join(root, 'repo');
     const workflows = join(repo, '.archon', 'workflows');
@@ -2499,13 +2657,13 @@ describe('log output channel (#3444)', () => {
       join(workflows, 'typo.yaml'),
       'name: typo\ndescription: Has a typo.\nnodes:\n  - id: b\n    bash: echo b\n    contxt: fresh\n'
     );
-    // A problem only the log reports: it must stay visible, on stderr.
+    // A problem no result carries: the operator must still hear of it, on stderr.
     writeFileSync(
       join(workflows, 'bad-tags.yaml'),
       'name: bad-tags\ndescription: Bad tags.\ntags: nope\nnodes:\n  - id: c\n    bash: echo c\n'
     );
-    const run = (args: string[]): { status: number | null; stdout: string; stderr: string } =>
-      spawnSync(process.execPath, [CLI_ENTRY, ...args], {
+    const list = (logLevel: string): { status: number | null; stdout: string; stderr: string } =>
+      spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'list', 'listed', '--full'], {
         cwd: repo,
         encoding: 'utf8',
         env: {
@@ -2513,17 +2671,20 @@ describe('log output channel (#3444)', () => {
           ARCHON_HOME: join(root, 'home'),
           ARCHON_TELEMETRY_DISABLED: '1',
           DATABASE_URL: '',
-          LOG_LEVEL: '',
+          LOG_LEVEL: logLevel,
         },
       });
 
     try {
-      const listed = run(['workflow', 'list', 'listed', '--full']);
+      const listed = list('');
       expect(listed.status).toBe(0);
       expect(listed.stdout).toContain('The listed workflow.');
-      expect(logRecords(listed.stdout)).toEqual([]);
+      expect(logRecords(listed.stdout + listed.stderr)).toEqual([]);
+      expect(listed.stderr).toContain('bad-tags.yaml');
+      const logged = list('warn');
+      expect(logRecords(logged.stdout)).toEqual([]);
       // bad-tags.yaml warns; typo.yaml's unknown key logs only at debug.
-      const records = logRecords(listed.stderr);
+      const records = logRecords(logged.stderr);
       expect(records.length).toBeGreaterThan(0);
       expect(records.every(r => Number(r.level) >= 40)).toBe(true);
     } finally {
@@ -2976,11 +3137,11 @@ describe('receipt policies in the CLI host', () => {
   });
 });
 
-describe('retained Pi process-error routing', () => {
+describe('fatal process errors in a release binary', () => {
   it.each(['unhandledRejection', 'uncaughtException'] as const)(
-    'routes %s to the extension turn without exiting the CLI',
+    '%s flushes telemetry and exits 1',
     async event => {
-      const root = mkdtempSync(join(tmpdir(), 'archon-cli-pi-error-'));
+      const root = mkdtempSync(join(tmpdir(), 'archon-cli-fatal-error-'));
       const preload = join(root, 'preload.ts');
       writeFileSync(
         preload,
@@ -2989,21 +3150,19 @@ import { mock } from 'bun:test';
 const bundledPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/bundled-build.ts'))};
 const bundled = await import(bundledPath);
 mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
+const telemetryPath = ${JSON.stringify(join(repoRoot, 'packages/paths/src/telemetry-transport.ts'))};
+const telemetry = await import(telemetryPath);
+mock.module(telemetryPath, () => ({
+  ...telemetry,
+  shutdownTelemetry: async () => { await Bun.sleep(1); console.log('telemetry flushed'); },
+}));
 mock.module('@archon/core/providers/register-host-providers', () => ({ registerHostProviders: async () => {} }));
-const { beginPiExtensionTurn } = await import(${JSON.stringify(join(repoRoot, 'packages/providers/src/community/pi/extension-error-broker.ts'))});
 mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}, () => ({
-  aiCapacityListCommand: async () => {
-    const turn = beginPiExtensionTurn(['/extensions/review.ts']);
-    const error = new Error('extension callback failed');
-    error.stack = 'Error: extension callback failed\\n    at callback (/extensions/review.ts:12:3)';
-    try {
-      process.emit('${event}', error${event === 'unhandledRejection' ? ', Promise.resolve()' : ", 'uncaughtException'"});
-      try { turn.throwIfFailed(); } catch (failure) {
-        if (failure === error) { console.log('extension turn failed; host alive'); return 0; }
-        throw failure;
-      }
-      throw new Error('extension error was not routed');
-    } finally { turn.close(); }
+  aiTierListCommand: () => {
+    const error = new Error('engine bug');
+    ${event === 'unhandledRejection' ? 'void Promise.reject(error);' : 'setTimeout(() => { throw error; }, 0);'}
+    // Pending for good: only the fatal handler can end this process.
+    return new Promise(() => { setInterval(() => {}, 1000); });
   },
 }));
 `
@@ -3011,7 +3170,7 @@ mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}
       try {
         const result = spawnSync(
           process.execPath,
-          ['--no-env-file', '--preload', preload, CLI_ENTRY, 'ai', 'capacity'],
+          ['--no-env-file', '--preload', preload, CLI_ENTRY, 'ai', 'tier', 'list'],
           {
             cwd: repoRoot,
             encoding: 'utf8',
@@ -3019,8 +3178,8 @@ mock.module(${JSON.stringify(join(repoRoot, 'packages/cli/src/commands/ai.ts'))}
             env: { ...process.env, ARCHON_HOME: root, ARCHON_TELEMETRY_DISABLED: '1' },
           }
         );
-        expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 0 });
-        expect(result.stdout).toContain('extension turn failed; host alive');
+        expect({ status: result.status, stderr: result.stderr }).toMatchObject({ status: 1 });
+        expect(result.stdout).toContain('telemetry flushed');
       } finally {
         await removeTempTree(root);
       }
@@ -3215,10 +3374,82 @@ it('validate workflows --workflow-source reports the source and only its workflo
     expect(report.results.find(r => r.workflowName === 'scripted')?.valid).toBe(true);
 
     const named = await cli(['validate', 'workflows', 'home-only']);
-    expect(named.status, named.stdout + named.stderr).toBe(1);
+    expect(named.status, named.stdout + named.stderr).toBe(2);
 
     const refused = await cli(['validate', 'commands']);
     expect(refused.status, refused.stdout + refused.stderr).toBe(1);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+// `archon update` in Docker runs it there: the image's own folder is no project. What a
+// project supplies is then named and left open; what fails in every project still fails.
+it('validate --all outside every project fails only on what no project can supply', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-validate-home-'));
+  const home = join(root, 'home');
+  const folder = join(root, 'folder');
+  const pack = join(root, 'kit');
+  const write = (path: string, text: string): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
+  const flow = (name: string, nodes: string): string =>
+    `name: ${name}\ndescription: d\nnodes:\n${nodes}`;
+  mkdirSync(folder);
+  write(
+    join(pack, 'archon-plugin.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'kit',
+      owner: 'acme',
+      description: 'd',
+      entrypoints: { spend: 'spend/spend.yaml' },
+    })
+  );
+  write(join(pack, '.pack', 'pack.yaml'), 'inputs:\n  max_usd:\n    required: true\n');
+  write(join(pack, 'spend', 'spend.yaml'), flow('spend', '  - id: a\n    bash: "true"\n'));
+  write(
+    join(home, 'workflows', 'team.yaml'),
+    flow(
+      'team',
+      '  - id: ask\n    command: team-task\n  - id: run\n    script: team-script\n    runtime: bun\n'
+    )
+  );
+  const broken = join(home, 'workflows', 'broken.yaml');
+  write(broken, flow('broken', '  - id: a\n    bash: "true"\n    prompt: hi\n'));
+  const validate = async () => {
+    const args = ['validate', 'workflows', '--all', '--json', '--cwd', folder];
+    const { status, stdout, stderr } = await captureCli(args, {
+      ARCHON_HOME: home,
+      DEFAULT_AI_ASSISTANT: 'claude',
+    });
+    const { results } = JSON.parse(stdout) as {
+      results: {
+        workflowName: string;
+        valid: boolean;
+        issues: { level: string; field: string; message: string }[];
+      }[];
+    };
+    return { status, results, stderr };
+  };
+  try {
+    const added = await captureCli(['plugin', 'add', pack], { ARCHON_HOME: home });
+    expect(added.status, added.stdout + added.stderr).toBe(0);
+
+    const failed = await validate();
+    expect(failed.status, failed.stderr).toBe(1);
+    expect(failed.results.filter(r => !r.valid).map(r => r.workflowName)).toEqual(['broken']);
+
+    rmSync(broken);
+    const passed = await validate();
+    expect(passed.status, JSON.stringify(passed.results)).toBe(0);
+    const unchecked = passed.results.flatMap(r => r.issues).filter(i => i.level === 'info');
+    for (const name of ['team-task', 'team-script', 'kit'])
+      expect(
+        unchecked.filter(i => i.message.includes(`'${name}'`) || i.message.includes(`.${name}'`))
+      ).toHaveLength(1);
   } finally {
     await removeTempTree(root);
   }

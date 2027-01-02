@@ -21,6 +21,7 @@ export const forgeOperationDescriptions = {
   'repo.overview':
     'Read a repository at a glance: facts, issue and pull request counts with list URLs, and the newest open ones',
   'repo.identity': 'Read the path a repository has now, after a rename or transfer',
+  'pr.of-commit': 'List the pull requests that contain a commit, in any state',
   'workitem.list': 'List open issues and pull requests that carry one label',
   'workitem.label.added': 'Read when a label was last added to an issue or pull request',
   'workitem.opened': 'List the open issues created since a time, without pull requests',
@@ -37,6 +38,8 @@ export const forgeOperationDescriptions = {
   'pr.ready': 'Take a pull request out of draft and verify the result',
   'pr.draft': 'Convert a pull request to draft and verify the result',
   'pr.close': 'Close a pull request without merging and verify the result',
+  'pr.push':
+    "Push a commit to a pull request's head branch, a fork's included, and verify the result",
   'pr.merge': 'Merge a pull request pinned to its approved head',
   'checks.rerun': 'Rerun selected failed checks at a revision',
   'pr.reviews': 'Read submitted reviews and root review comments',

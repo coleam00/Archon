@@ -4,7 +4,6 @@ import {
   isComposeFanOutNode,
   isExecNode,
   isIncludeDirective,
-  isLoopGroupNode,
   isLoopNode,
   isWorkflowNode,
 } from './schemas';
@@ -127,7 +126,7 @@ function qualifyResourceReference(reference: string, owner: WorkflowResourceOwne
 /**
  * Visit each resource reference of `node` that discovery qualifies to its pack: an agent's
  * command and tool scripts, an exec node's named script, a loop's command, and those of a
- * loop group's children. `rewrite` returns the reference to keep.
+ * loop's children. `rewrite` returns the reference to keep.
  */
 function rewriteNodeResources(
   node: WorkflowDefinition['nodes'][number],
@@ -146,11 +145,8 @@ function rewriteNodeResources(
   if (isExecNode(node) && node.runtime !== 'sh' && isNamedScript(node.script)) {
     node.script = rewrite(node.script);
   }
-  if (isLoopNode(node) && node.loop.command !== undefined) {
-    node.loop.command = rewrite(node.loop.command);
-  }
-  if (isLoopGroupNode(node)) {
-    for (const child of node.loop_group.nodes) rewriteNodeResources(child, rewrite);
+  if (isLoopNode(node)) {
+    for (const child of node.loop.nodes) rewriteNodeResources(child, rewrite);
   }
 }
 
@@ -209,7 +205,7 @@ export function qualifyPackReferences(
         if (target !== undefined && !entrypoints.has(target)) supportChildren.push(node.workflow);
         else if (target !== undefined) node.workflow = target;
       }
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   visit(workflow.nodes);

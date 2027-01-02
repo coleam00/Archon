@@ -6,17 +6,30 @@ import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { pool } from './connection';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
-import { liveRunCondition } from './workflow-run-reads';
+import { liveRunCondition, runsById, scopedRuns } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
-/** Live runs (`LIVE_WORKFLOW_STATUSES`), sub-runs included, on any item or none, oldest first. */
-export async function listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]> {
-  const result = await pool.query<WorkflowRunRow>(
-    `SELECT r.*, CAST(r.origin AS TEXT) AS origin
-     FROM remote_agent_workflow_runs r
-     WHERE ${liveRunCondition('r')}
-     ORDER BY r.started_at, r.id`
-  );
+/** The read behind `listUnfinishedRuns`, named so a test can explain it. */
+export function unfinishedRunsSql(params: unknown[], runIds?: readonly string[]): string {
+  const from =
+    runIds === undefined
+      ? 'remote_agent_workflow_runs r WHERE'
+      : `${scopedRuns([runsById(params, runIds)])} WHERE`;
+  return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
+     FROM ${from} ${liveRunCondition('r')}
+     ORDER BY r.started_at, r.id`;
+}
+
+/**
+ * Live runs (`LIVE_WORKFLOW_STATUSES`), sub-runs included, on any item or none, oldest first;
+ * with `runIds`, those it names.
+ */
+export async function listUnfinishedRuns(
+  runIds?: readonly string[]
+): Promise<AttentionRead<WorkflowRun>[]> {
+  if (runIds?.length === 0) return [];
+  const params: unknown[] = [];
+  const result = await pool.query<WorkflowRunRow>(unfinishedRunsSql(params, runIds), params);
   const runs: AttentionRead<WorkflowRun>[] = [];
   for (const row of result.rows) {
     try {

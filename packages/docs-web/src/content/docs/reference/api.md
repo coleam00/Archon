@@ -67,7 +67,7 @@ curl -s -X POST http://localhost:3090/api/run/start \
 
 The answer has `status` (`admitted`, `queued` or `pending`) and `runId`, which is null while a [hold](/guides/starts/#hold-new-work) keeps the start. The call does not wait for the run.
 
-**The same call twice starts two runs.** After the refusal `start_not_prepared` the start is recorded and waits, so do not send it again. If a request was cut off, look at `GET /api/workflows/runs` before you send it again. When a sender may repeat itself, use a [signed webhook](/guides/event-sources/#receive-any-signed-webhook) instead: a message with the same id starts nothing new.
+**The same call twice starts two runs.** After the refusal `start_not_prepared` the start is recorded and waits, so do not send it again. If a request was cut off, look at `GET /api/workflows/runs` and `GET /api/dashboard/starts` before you send it again. The second lists the starts that have no run yet (`waiting`), each with what it waits for in `lines`, and the open refused ones (`refused`) with the reason. When a sender may repeat itself, use a [signed webhook](/guides/event-sources/#receive-any-signed-webhook) instead: a message with the same id starts nothing new.
 
 ## Read an error
 
@@ -121,7 +121,9 @@ These are server-sent events:
 curl -N http://localhost:3090/api/runs/attention/stream
 ```
 
-The progress stream takes no filter: pick your run by `runId`. Each message is JSON with a `type`. `workflow_status` says that a run started, changed or ended, `dag_node` that a node did, and `heartbeat` comes every 30 seconds. Ignore types you do not know. A message can be missed and none has the outcome, so read `GET /api/workflows/runs/<id>` when a run ends. `DagNodeSseEvent` in `openapi.json` has the fields of a node's message.
+The progress stream takes no filter: pick your run by `runId`. Each message is JSON with a `type`. `workflow_status` says that a run started, changed or ended, `dag_node` that a node did, and `heartbeat` comes every 30 seconds. `workflow_step` says that one iteration of a loop started, completed or failed, with its number in `iteration`. The loop node's own end is its `dag_node`. `starts_changed` names nothing: a start, a hold or a run may have changed, so read the lists again. It is the only message before a run begins to work, and none is kept for a client that is away. Ignore types you do not know. A message can be missed and none has the outcome, so read `GET /api/workflows/runs/<id>` when a run ends. `DagNodeSseEvent` and `WorkflowStepSseEvent` in `openapi.json` have the fields of a node's and an iteration's message.
+
+A conversation's stream also sends JSON with a `type`. `messages_stored` says that new messages can be read at `GET /api/conversations/<id>/messages`. `warning` has a `message` to show, for example when a reply could not be saved. `conversation_lock` with `locked: false` says that the turn ended. Here too, ignore types you do not know. `MessagesStoredSseEvent`, `WarningSseEvent` and `ConversationLockSseEvent` in `openapi.json` have the fields of these three.
 
 ## Talk to the assistant
 

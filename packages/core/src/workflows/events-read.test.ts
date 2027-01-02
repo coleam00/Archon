@@ -1,4 +1,4 @@
-/** What attention says of the install's event files (`eventSourceReports`), with no plugin loaded. */
+/** What attention says of the install's event files (`eventSourceReports`), with no plugin loaded, and what a watcher's webhook address takes. */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { writeEventFiles } from './event-files.test-fixture';
 import { createEventSet } from './event-set';
 import { eventWatcherRecorder, eventWatchersPath, readEventWatchers } from './event-watchers';
-import { eventSourceReports } from './events-read';
+import { eventSourceReports, readEvents } from './events-read';
 import { oldSourcesNotices } from './old-event-sources';
 import { wakeLastPassPath, writeWakeLastPass } from './wake-last-pass';
 
@@ -187,4 +187,62 @@ test('names the move command while the environment, a running watcher or an olde
     ...{ at, pid: 1, ok: true, parts: {}, sources: '/srv/c.json' },
   });
   expect(await eventSourceReports({})).toMatchObject([{ file: '/srv/c.json', fix }]);
+});
+
+test("says which of a binding's events a running watcher's webhook address takes", async () => {
+  const module = join(home, 'forge.ts');
+  const label = `[{ kind: 'label', repo: { host: 'forge.test', path: 'acme/app' }, label: 'go' }]`;
+  await writeFile(
+    module,
+    `export default ({ config, bindings }) => ({
+      receive: async () => ({ status: 'rejected', reason: 'unauthenticated' }),
+      observe: async () => ({ acceptances: [], unserved: [], failed: [] }),
+      ...(config.why ? { noBells: config.why } : { bells: { remoteAliases: {} } }),
+      bindings: bindings.map(({ binding: { bindingId, read, delivered } }) => ({
+        bindingId, event: 'e', workflow: 'w', cwd: '/p', delivered, reads: read ? ${label} : [],
+      })),
+    });\n`
+  );
+  await writeEventFiles([
+    {
+      ...{ sourceInstanceId: 's', module, config: {}, observe: { everySeconds: 60 } },
+      bindings: [
+        { binding: { bindingId: 'added', read: true, delivered: false } },
+        { binding: { bindingId: 'added-and-removed', read: true, delivered: true } },
+        { binding: { bindingId: 'comment', read: false, delivered: true } },
+      ],
+    },
+    {
+      ...{ sourceInstanceId: 'silent', module, observe: { everySeconds: 60 } },
+      config: { why: 'it lacks a secret' },
+      bindings: [{ binding: { bindingId: 'unheard', read: true, delivered: false } }],
+    },
+  ]);
+  const taken = async () => {
+    const { projects, watchers } = await readEvents({
+      bundled: {},
+      codebases: {} as never,
+      store: {} as never,
+      users: {} as never,
+    });
+    const events = projects.flatMap(project => project.events);
+    return {
+      address: watchers.map(watcher => watcher.webhookAddress),
+      takes: Object.fromEntries(events.map(event => [event.bindingId, event.addressTakes])),
+      unheard: events.find(event => event.bindingId === 'unheard')?.addressNote,
+    };
+  };
+  const address = { url: 'http://127.0.0.1:3091' };
+  const watcher = eventWatcherRecorder('job', [], undefined, () => address);
+  await watcher.pass({ sources: [], files: [], faults: [] }, []);
+  expect(await taken()).toEqual({
+    address: [address],
+    takes: { added: 'all', 'added-and-removed': 'some', comment: 'none', unheard: 'refused' },
+    // What its plugin says is missing reaches the operator.
+    unheard: expect.stringContaining('it lacks a secret'),
+  });
+  await watcher.stop();
+  expect((await taken()).takes).toEqual({
+    ...{ added: null, 'added-and-removed': null, comment: null, unheard: null },
+  });
 });

@@ -44,6 +44,7 @@ import {
   unknownProjectErrorSchema,
 } from './api-route-kit';
 import { errorSchema } from './schemas/common.schemas';
+import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { toApiDashboardWorkflowRun } from './api-serializers';
 import {
   attentionQueueCountsResponseSchema,
@@ -163,8 +164,8 @@ export function attentionSseIds(): (line: AttentionStreamLine) => string | undef
     // Stamped with the position before the delivery in progress, so they say nothing
     // about which events are complete. A reconnect re-arms what they report.
     if (line.type === 'owner_lost' || line.type === 'degraded') return committed;
-    // `ready` and `bookmark` follow every line at or before their cursor.
-    if (line.type === 'ready' || line.type === 'bookmark') {
+    // These follow every line at or before their cursor.
+    if (line.type === 'ready' || line.type === 'bookmark' || line.type === 'reading') {
       committed = line.cursor;
       pending = undefined;
       return committed;
@@ -335,7 +336,9 @@ export function registerRunAttentionRoutes(
         else if (!isHeldByRun(item)) lines[item.ref] = attentionItemWithoutRunLines(item);
       // A row is a paused run, and only a running run has an owner to observe.
       return c.json({
-        runs: runs.map(run => toApiDashboardWorkflowRun(run, null, null)),
+        runs: (await Promise.all(runs.map(withLoadRefusal))).map(run =>
+          toApiDashboardWorkflowRun(run, null, null)
+        ),
         items: selected,
         answerRefusals,
         lines,

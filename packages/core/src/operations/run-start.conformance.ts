@@ -12,6 +12,7 @@ import { describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { missingInputsText } from '@archon/workflows/workflow-inputs';
 import {
   CONFORMANCE_OPERATOR,
@@ -41,6 +42,17 @@ nodes:
     output_format: { type: object, properties: {} }
 `;
 
+/** A workflow with a required input and one with a default. */
+const DEFAULTED = (name: string) => `name: ${name}
+description: start probe with a defaulted input
+inputs:
+  issue: { required: true }
+  target: { default: staging }
+nodes:
+  - id: hold
+    wait: { attention: hold, form: approval }
+`;
+
 /** A workflow whose required input the message fills. */
 const NEEDS_MESSAGE = (name: string) => `name: ${name}
 description: start probe that needs a message
@@ -58,6 +70,8 @@ const WORKFLOW = 'start-probe';
 const SLOTTED = 'start-slotted';
 /** A workflow that runs on an item. */
 const ON_ITEM = 'start-on-item';
+/** A workflow with a required input and one with a default. */
+const TWO_INPUTS = 'start-two-inputs';
 /** A workflow that needs a message. */
 const MESSAGE = 'start-message';
 
@@ -82,6 +96,7 @@ export function runStartConformance(host: ConformanceHost): void {
           PROBE(SLOTTED, 'resource: start-slot\n')
         );
         await writeFile(join(workflows, `${ON_ITEM}.yaml`), ASKS(ON_ITEM));
+        await writeFile(join(workflows, `${TWO_INPUTS}.yaml`), DEFAULTED(TWO_INPUTS));
         await writeFile(join(workflows, `${MESSAGE}.yaml`), NEEDS_MESSAGE(MESSAGE));
         const git = (...args: string[]) =>
           execFileSync('git', [
@@ -307,6 +322,37 @@ export function runStartConformance(host: ConformanceHost): void {
       await release(outcome);
     });
 
+    /** Start with `input`, end the run it admits, and give that run's id, message and inputs. */
+    async function endedWith(
+      input: object
+    ): Promise<{ id: string; message: string; inputs: unknown }> {
+      const outcome = await call('runStart', { project: PROJECT, ...input });
+      expect(outcome).toMatchObject({ ok: true, result: { status: 'admitted' } });
+      const { run } = await admitted(outcome);
+      if (run === null) throw new Error('The start admitted no run.');
+      await release(outcome);
+      const { inputs } = readSubrunMetadata(run.metadata);
+      return { id: run.id, message: run.user_message, inputs };
+    }
+
+    test('a start that supersedes a run of the same workflow takes over its inputs, less those it gives', async () => {
+      await project();
+      const first = await endedWith({ workflow: TWO_INPUTS, inputs: { issue: 7, target: 'prod' } });
+      const again = { workflow: TWO_INPUTS, supersedes: first.id };
+      expect((await endedWith(again)).inputs).toEqual(first.inputs);
+      expect((await endedWith({ ...again, inputs: { issue: 8 } })).inputs).toEqual({
+        issue: 8,
+        target: 'prod',
+      });
+    });
+
+    test('a start that supersedes a run of another workflow takes over no inputs', async () => {
+      await project();
+      const { id } = await endedWith({ workflow: TWO_INPUTS, inputs: { issue: 7 } });
+      const other = { workflow: WORKFLOW, supersedes: id, inputs: { note: 'x' } };
+      expect((await endedWith(other)).inputs).toEqual({ note: 'x' });
+    });
+
     test('a workflow the project does not have is refused unknown_workflow', async () => {
       await project();
       expect(await call('runStart', { workflow: 'no-such-workflow', project: PROJECT })).toEqual(
@@ -372,6 +418,17 @@ export function runStartConformance(host: ConformanceHost): void {
         expect(run?.metadata).toMatchObject({ inputs: { task: 'the bug' } });
         await release(outcome);
       }
+    });
+
+    test('a message given to a superseding start replaces the one the earlier run was given', async () => {
+      await project();
+      const first = await endedWith({ workflow: MESSAGE, message: 'the bug' });
+      const again = { workflow: MESSAGE, project: PROJECT, supersedes: first.id };
+      expect(await endedWith(again)).toMatchObject({ message: '', inputs: { task: 'the bug' } });
+      expect((await endedWith({ ...again, message: 'other' })).inputs).toEqual({ task: 'other' });
+      expect(
+        await call('runStart', { ...again, message: 'a', inputs: { task: 'b' } })
+      ).toMatchObject({ ok: false, refusal: { code: 'refused' } });
     });
 
     test('a workflow that asks for no message starts with an empty one', async () => {
@@ -453,8 +510,10 @@ export function runStartConformance(host: ConformanceHost): void {
       ).toEqual(refused('unknown_run'));
     });
 
-    test('an input that is no start is refused input_invalid', async () => {
+    test('an input that is no start is refused input_invalid, and nothing is recorded', async () => {
       await project();
+      const receipts = async () => (await host.store.listStartReceipts()).map(({ id }) => id);
+      const recorded = await receipts();
       const workflow = WORKFLOW;
       for (const input of [
         { workflow, project: PROJECT, branch: 'b', noWorktree: true },
@@ -463,8 +522,11 @@ export function runStartConformance(host: ConformanceHost): void {
         { workflow, project: PROJECT, config: { configPath: '/etc/passwd' } },
         { workflow, project: PROJECT, model: { '@': 'x' } },
         { project: PROJECT },
+        // A name no workflow can declare.
+        { workflow, project: PROJECT, inputs: { note: 'x', '1x': 'v' } },
       ])
         expect(await call('runStart', input)).toEqual(refused('input_invalid'));
+      expect(await receipts()).toEqual(recorded);
     });
 
     test('a start naming a conversation that does not exist is refused not_permitted', async () => {

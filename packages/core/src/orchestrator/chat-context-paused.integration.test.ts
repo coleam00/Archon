@@ -5,7 +5,8 @@ import { MockPlatformAdapter } from '../test/mocks/platform';
 
 const db = new SqliteAdapter(':memory:');
 mock.module('../db/connection', () => ({
-  pool: db,
+  // As the real pool, its `query` is passed around on its own.
+  pool: { query: db.query.bind(db) },
   getDatabase: () => db,
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
@@ -13,6 +14,10 @@ mock.module('../db/connection', () => ({
 const { pauseWorkflowRunForWait } = await import('../db/workflows');
 const { updateConversation, getConversationById } = await import('../db/conversations');
 const { loadPausedGateContext, buildFullPrompt } = await import('./chat-context');
+const { attentionQueueSource } = await import('../operations/attention-queue');
+const { createWorkflowHostStore } = await import('../workflows/sql-host');
+const { createWorkflowStore } = await import('../workflows/store-adapter');
+const queue = attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation);
 afterAll(() => db.close());
 const platform = new MockPlatformAdapter();
 
@@ -57,7 +62,7 @@ async function promptInProject(chat: string, project: string | null) {
   await updateConversation(chat, { codebase_id: project, cwd: null, isolation_env_id: null });
   const conversation = await getConversationById(chat);
   if (!conversation) throw new Error('Missing fixture conversation');
-  const gate = await loadPausedGateContext(platform, conversation, chat);
+  const gate = await loadPausedGateContext(platform, conversation, chat, { queue });
   return buildFullPrompt('What is next?', undefined, undefined, undefined, undefined, gate);
 }
 
@@ -111,3 +116,35 @@ test.each(['direct', 'parent'] as const)(
     expect(await storedRuns()).toEqual(before);
   }
 );
+
+test('a run a host gave up on tells the agent that nothing resumes it, and how to start it again', async () => {
+  const chat = 'given-up-chat';
+  await db.query(
+    `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, 'test', $1)`,
+    [chat]
+  );
+  await seedRun('given-up', chat, null, 'project-a', 12);
+  const wait = { nodeId: 'build', resumeAt: '2026-10-21T01:00:00.000Z', pauseId: 'limit-1' };
+  const metadata = {
+    wait: { ...wait, owner: 'node', kind: 'quota', waitingSince: '2026-10-21T00:00:00.000Z' },
+    continuation_given_up: {
+      reason: 'checkout_gone',
+      at: '2026-10-21T02:00:00.000Z',
+      attempts: 1,
+      path: '/a/gone',
+      cursor: { ...wait, kind: 'wait' },
+    },
+  };
+  await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+    JSON.stringify(metadata),
+    'given-up',
+  ]);
+  const prompt = await promptInProject(chat, 'project-a');
+  expect(prompt).toContain('with nothing you can answer');
+  expect(prompt).toContain('the worktree it runs in (/a/gone) was removed, so no host resumes it');
+  expect(prompt).toContain('archon workflow abandon --run given-up');
+  expect(prompt).toContain('archon workflow restart --run given-up');
+  expect(prompt).not.toContain('tries again');
+  expect(prompt).not.toContain('workflow resume');
+  expect(prompt).not.toContain('could not be read');
+});

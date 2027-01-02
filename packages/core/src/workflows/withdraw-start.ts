@@ -1,10 +1,10 @@
 /**
  * `archon start withdraw`: whether the start an id names (`startTarget`) can still be withdrawn. A
- * start is withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its queue, or
- * once it was refused and stops no item; each is one compare-and-set, so a start another process
- * took is left to it. With `sameFault` the id names one message its rule refused, and every
- * message attention lists with it is withdrawn, up to that one. Everything else is refused with
- * what the id names and where that stands, and no more.
+ * start is withdrawn while nobody has prepared it, as one a hold keeps, while it waits in its
+ * queue, or once it was refused, unless it is the newest thing on a quiet item; each is one
+ * compare-and-set, so a start another process took is left to it. With `sameFault` the id names one
+ * message its rule refused, and every message attention lists with it is withdrawn, up to that one.
+ * Everything else is refused with what the id names and where that stands, and no more.
  */
 import type {
   BindingWithdrawal,
@@ -27,6 +27,7 @@ import {
   inspectStartCommand,
   recoverPreparationCommand,
   refusalRetryCommand,
+  replacedStartText,
   startSubject,
   startText,
   type StartName,
@@ -147,7 +148,7 @@ export async function withdrawSameFault(
       };
 }
 
-/** Withdraw the start of receipt `id`: unprepared, queued, or refused and stopping no item. */
+/** Withdraw the start of receipt `id`: unprepared, queued, or refused (`onItsItem`). */
 async function withdrawFromReceipt(
   store: WithdrawStartStore,
   act: ItemAct,
@@ -196,8 +197,9 @@ async function withdrawBinding(
 
 /**
  * Why the refused start `binding` is not withdrawn, or null when it is on no item this install
- * can place, which is when attention offers the withdrawal (`leavesAttentionLine`). One that
- * stops its item is never dropped: the item would sit still with nothing showing it.
+ * can place, or its item went on or is done beside it (`withdrawable`), which is when attention
+ * offers the withdrawal (`leavesAttentionLine`). One that is the newest thing on its item is never
+ * dropped: the item would sit still with nothing showing it.
  */
 async function onItsItem(
   store: Pick<WithdrawStartStore, 'refusedStartStanding'>,
@@ -208,11 +210,12 @@ async function onItsItem(
   const found = await store.refusedStartStanding(receiptId, bindingId);
   if (found === null) return null;
   const { item, standing } = found;
+  if (standing.state === 'outstanding' && standing.withdrawable) return null;
   const refused = `Refused ${startText(start)}`;
-  if (standing.state === 'moved_on' || standing.state === 'ended')
+  if (standing.state !== 'outstanding' && standing.state !== 'held')
     return {
       code: 'not_queued',
-      message: `${refused} no longer stops its item, so there is nothing to withdraw: ${refusalStandingText(standing, item.key)}.`,
+      message: `${refused} no longer stands on its item, so there is nothing to withdraw: ${refusalStandingText(standing, item.key)}.`,
     };
   const held = standing.state === 'held' ? ` (now ${refusalStandingText(standing, item.key)})` : '';
   const again = refusalRetryable({ intent, refusal, messageKept })
@@ -321,6 +324,8 @@ async function pastWithdrawal(
 
 function pastWithdrawalText(state: StartState): string {
   switch (state.status) {
+    case 'replaced':
+      return replacedStartText(state.by);
     case 'withdrawn':
       return 'was already withdrawn';
     case 'admitted':

@@ -4,8 +4,12 @@
  * including a `workflow:` sub-run of a run on one, carries neither. Called from each backend's conformance test with its harness factory,
  * after `makeSqlConformanceHarness` has routed the store to that backend's database.
  */
-import { expect, test } from 'bun:test';
-import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
+import { expect, spyOn, test } from 'bun:test';
+import { projectKeyForCodebase } from '@archon/paths/archon-paths';
+import {
+  CONFORMANCE_CODEBASE_ID,
+  type WorkflowStoreHarness,
+} from '@archon/workflows/store-conformance';
 import { namedOutcomeOf, runSaysFailed } from '@archon/workflows/run-ended-list';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -76,6 +80,39 @@ export function describeRunItemListingConformance(
     }
   });
 
+  test('the run list reports a run it cannot read in its place, and pages past it', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      const ids: string[] = [];
+      for (let minute = 0; minute < 4; minute++) {
+        const { id } = await store.createWorkflowRun({ workflow_name: 'build', user_message: '' });
+        await harness.backdate(id, { started_at: new Date(Date.UTC(2026, 11, 1, 10, minute)) });
+        ids.unshift(id);
+      }
+      const [newest = '', badStatus = '', badOrigin = '', oldest = ''] = ids;
+      await db.query('UPDATE remote_agent_workflow_runs SET status = $1 WHERE id = $2', [
+        'from-later',
+        badStatus,
+      ]);
+      await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+        JSON.stringify({ conversationId: 7 }),
+        badOrigin,
+      ]);
+      const first = await store.listRuns({ limit: 2 });
+      const second = await store.listRuns({ after: first[1]?.position, limit: 2 });
+      const listed = [...first, ...second];
+      expect(listed.map(({ position }) => position.id)).toEqual(ids);
+      const { values, degraded } = splitAttentionRead(listed.map(({ run }) => run));
+      expect(values.map(run => run.id)).toEqual([newest, oldest]);
+      expect(degraded.map(({ runId }) => runId)).toEqual([badStatus, badOrigin]);
+      // A status this build does not know counts as a run and as no status.
+      expect(await store.countRuns({})).toMatchObject({ all: 4, pending: 3 });
+    } finally {
+      await harness.close();
+    }
+  });
+
   test("joined run reads name a run's own item, and a sub-run of it names none", async () => {
     const harness = await makeHarness();
     try {
@@ -115,6 +152,11 @@ export function describeRunItemListingConformance(
         item_key: null,
         item_title: null,
       });
+      for (const search of ['ACME/web#7', 'VERSION history']) {
+        const found = await store.listWorkflowRuns({ search });
+        expect(found.runs.map(run => run.id)).toEqual([onItem.id]);
+        expect([found.total, found.counts.all]).toEqual([1, 1]);
+      }
 
       // The paused-run read the attention queue uses joins the item the same way.
       for (const id of [onItem.id, child.id]) {
@@ -145,6 +187,50 @@ export function describeRunItemListingConformance(
         item_key: null,
         item_title: null,
       });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a list of runs on many items makes as many queries as one of runs on one item', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance', storage_key: null },
+        ''
+      );
+      const failedOn = async (key: string): Promise<void> => {
+        const { id } = await store.createWorkflowRun({
+          workflow_name: 'build',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          item_key: key,
+        });
+        await store.failWorkflowRun(id, 'broke');
+        const change = `https://forge.test/o/r/pull/${key}`;
+        await store.recordItemChange({ projectKey, key, change, number: 1, fromRun: null });
+      };
+      const queriesOf = async (read: () => Promise<unknown>): Promise<number> => {
+        const query = spyOn(db, 'query');
+        try {
+          await read();
+          return query.mock.calls.length;
+        } finally {
+          query.mockRestore();
+        }
+      };
+      const listed = () => store.listRuns({ limit: 50 });
+      const ended = () =>
+        store.listEndedRuns({ since: new Date(0), limit: 50, ending: { kind: 'failed' } });
+
+      await failedOn('one');
+      const onOneItem = [await queriesOf(listed), await queriesOf(ended)];
+      expect(Math.min(...onOneItem)).toBeGreaterThan(0);
+      for (const key of ['two', 'three', 'four']) await failedOn(key);
+      const { values } = splitAttentionRead((await listed()).map(({ run }) => run));
+      expect(values.map(run => run.item_pull_request?.number)).toEqual([1, 1, 1, 1]);
+      expect([await queriesOf(listed), await queriesOf(ended)]).toEqual(onOneItem);
     } finally {
       await harness.close();
     }

@@ -8,6 +8,7 @@
  */
 import { unmetHoldRef } from './attention-item-refs';
 import { itemProject, withPriority, type UnmetHoldQueueItem } from './attention-queue';
+import { itemReadListsIds } from './item-get-command';
 import { spellWorkflowCommand, CLI_WORKFLOW_SURFACE } from './deps';
 import {
   describeAwaited,
@@ -15,6 +16,7 @@ import {
   type HoldUntil,
   type UnmetHold,
 } from './schemas/hold';
+import { projectFlag } from './schemas/registered-project';
 import type { IWorkflowStore } from './store';
 import { readMemberState, type WorkOrderStore } from './work-order';
 import { shellWord } from '@archon/paths/shell-word';
@@ -30,11 +32,14 @@ export type UnmetHoldItemStore = Pick<
  * The conditions that need a person, as queue items for
  * `AttentionQueueSource.itemsWithoutRun`, but for one on an item that is closed itself
  * (`readMemberState`), where nothing more is waited for. A held work order with an open part
- * stays listed.
+ * stays listed. With `itemId`, those on that item.
  */
-export async function unmetHoldItems(store: UnmetHoldItemStore): Promise<UnmetHoldQueueItem[]> {
+export async function unmetHoldItems(
+  store: UnmetHoldItemStore,
+  itemId?: string
+): Promise<UnmetHoldQueueItem[]> {
   const items: UnmetHoldQueueItem[] = [];
-  for (const { hold: unmet, cause } of await store.listUnmetHolds()) {
+  for (const { hold: unmet, cause } of await store.listUnmetHolds(itemId)) {
     const { until, ...hold } = unmet;
     if (until === null || until.kind === 'unreadable' || hold.target.scope !== 'item') continue;
     const { item } = hold.target;
@@ -81,7 +86,7 @@ export function unmetHoldLines(item: UnmetHoldQueueItem): string[] {
  * held work, so where the wait itself may be a mistake, the correction comes before it.
  */
 function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string[] {
-  const inProject = `--project ${shellWord(project?.codebaseId ?? item.projectKey)}`;
+  const inProject = projectFlag({ item, project });
   const spell = (command: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, command);
   const stopWaiting = `stop waiting, which starts the held work: ${withdrawHoldCommand(hold)}`;
   switch (cause.kind) {
@@ -112,7 +117,7 @@ function remedyLines({ item, project, hold, cause }: UnmetHoldQueueItem): string
       return [
         `end one of the waits the first line names. This one: ${withdrawHoldCommand(hold)}`,
         `another hold: archon hold withdraw ${inProject} --item <key> --set-id <id> (archon hold list shows each set id)`,
-        `a link: archon link withdraw --link <id> (${spell('runs --item <key>')}, run in the project's directory, lists an item's links)`,
+        `a link: archon link withdraw --link <id>; ${itemReadListsIds('links', { item: { projectKey: item.projectKey }, project })}`,
       ];
   }
 }

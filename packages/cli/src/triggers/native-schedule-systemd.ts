@@ -10,6 +10,7 @@ import {
   type ScheduleBackend,
   type ScheduledJob,
   SCHEDULE_KEY_ENV,
+  scheduledJobEnvironment,
 } from './native-schedule';
 
 const SYSTEMCTL = 'systemctl';
@@ -32,6 +33,9 @@ export function renderSystemdUnits(job: ScheduledJob): { service: string; timer:
   const output = job.output === 'log' ? `append:${unitValue(job.log)}` : 'null';
   const interval = `${String(job.schedule.intervalSeconds)}s`;
   const description = `Description=Archon schedule ${job.label}`;
+  const environment = Object.entries(scheduledJobEnvironment(job))
+    .map(([name, value]) => `Environment=${quoted(`${name}=${value}`)}`)
+    .join('\n');
   return {
     service: `[Unit]
 ${description}
@@ -41,9 +45,8 @@ Type=oneshot
 # trigger fire hands its run to a detached child; the default control-group kill would end it when fire exits.
 KillMode=process
 WorkingDirectory=${unitValue(job.workingDirectory)}
-Environment=${quoted(`ARCHON_HOME=${job.archonHome}`)}
-Environment=${quoted(`PATH=${job.path}`)}
-${job.key === undefined ? '' : `Environment=${quoted(`${SCHEDULE_KEY_ENV}=${job.key}`)}\n`}ExecStart=${execStart}
+${environment}
+ExecStart=${execStart}
 StandardOutput=${output}
 StandardError=${output}
 `,
@@ -109,7 +112,9 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
     join(directory, timer(label)),
     join(directory, `${label}.service`),
   ];
-  const systemctl = (...args: string[]): Promise<void> => run(SYSTEMCTL, ['--user', ...args]);
+  const systemctl = async (...args: string[]): Promise<void> => {
+    await run(SYSTEMCTL, ['--user', ...args]);
+  };
 
   const recorded = {
     path: (label: string) => paths(label)[1],
@@ -135,10 +140,10 @@ export function systemdBackend(run: RunCommand, options: NativeScheduleOptions):
       ];
     },
     probe: () => systemctl('show-environment'),
-    isRegistered: label =>
+    loaded: label =>
       systemctl('is-active', '--quiet', timer(label)).then(
-        () => true,
-        () => false
+        () => ({}),
+        () => undefined
       ),
     register: async job => {
       await systemctl('daemon-reload');

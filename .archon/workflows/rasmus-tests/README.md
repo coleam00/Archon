@@ -9,7 +9,7 @@ counterparts that *are* in CI live in `../test-workflows/` (`e2e-joins`,
 
 | Workflow | Exercises |
 | --- | --- |
-| `t1-fix-issue` | structured output · `when:` · `cancel:` · `loop_group` self-heal via `$LOOP_PREV` |
+| `t1-fix-issue` | structured output · `when:` · `cancel:` · `loop` self-heal via `$LOOP_PREV` |
 | `t2-fix-issue-include` + `t2-review-block` | `include:` · `with:` → `$INPUTS` at load · namespacing |
 | `t3-triage-fanout` + `t3-probe-issue` | `fan_out` over a runtime list · `max_parallel` · `parent_run_id` |
 | `t4-subrun` | `workflow:` child run · `input:` forwarding · output threading |

@@ -59,6 +59,7 @@ function inspection(): StoreInspection {
   return {
     kind: 'sqlite',
     store: {
+      canBeShared: () => false,
       listRunFilesRetention: async () => ({
         eligible: [{ id: id(1), output_root: root, codebase_id: null }],
         kept: [],
@@ -73,6 +74,9 @@ function inspection(): StoreInspection {
       getCodebase: async () => null,
       getProjectByKey: async key =>
         key === 'owner/repo' ? { id: 'cb-1', name: 'owner/renamed' } : null,
+      findStart: async () => null,
+      getStartReceipt: async () => null,
+      getResourceStartRequest: async () => null,
       getWorkflowRun: async runId =>
         [id(1), id(2), id(3)].includes(runId) ? ({ id: runId } as never) : null,
     },
@@ -81,6 +85,7 @@ function inspection(): StoreInspection {
       bytes: 2048,
       events: 12,
       eventsByOwner: [{ output_root: root, codebase_id: null, events: 12 }],
+      orphanedArchivedEvents: 0,
     }),
   };
 }
@@ -139,6 +144,24 @@ test('prints each category with its parts, the paths it does not follow, and wha
   // The next pass's event count, from its dry run.
   expect(storeLine).toMatch(/\b7\b/);
   expect(out.find(line => line.startsWith('owner/renamed:'))).toMatch(/\b12\b/);
+
+  // When archived event rows of already-deleted runs remain, home status reports them truthfully.
+  out = [];
+  const withOrphans = inspection();
+  withOrphans.measure = async () => ({
+    paths: [],
+    bytes: 2048,
+    events: 27,
+    eventsByOwner: [
+      { output_root: root, codebase_id: null, events: 12 },
+      { output_root: null, codebase_id: null, events: 15 },
+    ],
+    orphanedArchivedEvents: 15,
+  });
+  expect(await homeStatusCommand(withOrphans, { json: false })).toBe(0);
+  expect(out.join('\n')).toContain(
+    'Archived events of deleted runs: 15 row(s) (`archon workflow cleanup --days <n> --yes` removes them).'
+  );
 });
 
 test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

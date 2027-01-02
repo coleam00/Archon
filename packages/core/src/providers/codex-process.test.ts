@@ -3,7 +3,6 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { processHasExited, removeTempTree } from '@archon/paths/test-utils';
-import { terminateTree } from '@archon/paths/plugin-process';
 import { descriptor } from '@archon/providers/codex/descriptor';
 import { ProcessAgentProvider } from './process-provider';
 
@@ -19,7 +18,7 @@ async function expectStopped(directory: string): Promise<void> {
   expect(recorded.filter(pid => !processHasExited(pid))).toEqual([]);
 }
 
-const modes = ['credential', 'query', 'split', 'complete'] as const;
+const modes = ['credential', 'query', 'split', 'complete', 'cancel'] as const;
 const env = {
   CODEX_BIN_PATH: process.execPath,
   CODEX_API_KEY: '',
@@ -44,11 +43,11 @@ async function endQuery(
   provider: ProcessAgentProvider,
   directory: string,
   mode: Exclude<(typeof modes)[number], 'credential'>,
-  signal: AbortSignal
+  abort: AbortController
 ): Promise<void> {
   const turn = provider.sendQuery('test', directory, undefined, {
     env,
-    abortSignal: signal,
+    abortSignal: abort.signal,
     ...(mode === 'split'
       ? {
           assistantConfig: { model: 'fixture', toolFreeStructuredOutputModels: ['fixture'] },
@@ -59,12 +58,11 @@ async function endQuery(
   const types: string[] = [];
   for await (const chunk of turn) {
     types.push(chunk.type);
-    if (
-      mode !== 'complete' &&
-      chunk.type === 'agent_message_chunk' &&
-      chunk.text === `ready-${mode === 'split' ? '2' : '1'}`
-    )
-      break;
+    if (mode === 'complete' || chunk.type !== 'agent_message_chunk') continue;
+    if (chunk.text !== `ready-${mode === 'split' ? '2' : '1'}`) continue;
+    // A cancel keeps reading, as a run does; the other modes stop reading.
+    if (mode === 'cancel') abort.abort(new Error('cancel the turn'));
+    else break;
   }
   expect(pids(directory)).toHaveLength(mode === 'split' ? 4 : 2);
   expect(types).toContain('agent_message_chunk');
@@ -73,16 +71,9 @@ async function endQuery(
 
 async function cleanup(directory: string): Promise<void> {
   const plugin = join(directory, 'plugin');
-  const recorded = pids(directory);
-  if (existsSync(plugin)) {
-    const pid = Number(readFileSync(plugin, 'utf8'));
-    if (!processHasExited(pid) || !recorded.every(processHasExited)) await terminateTree(pid);
-  }
-  // Also clean detached native groups if the ownership regression returns.
-  for (let i = 0; i < recorded.length; i += 2) {
-    if (!recorded.slice(i, i + 2).every(processHasExited)) await terminateTree(recorded[i]);
-  }
-  for (const pid of recorded) if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
+  const started = existsSync(plugin) ? [Number(readFileSync(plugin, 'utf8'))] : [];
+  for (const pid of [...started, ...pids(directory)])
+    if (!processHasExited(pid)) process.kill(pid, 'SIGKILL');
   await removeTempTree(directory);
 }
 
@@ -104,7 +95,7 @@ test.skipIf(process.platform === 'win32').each([...modes])(
     );
     try {
       if (mode === 'credential') await cancelCredential(provider, directory, abort);
-      else await endQuery(provider, directory, mode, abort.signal);
+      else await endQuery(provider, directory, mode, abort);
       await expectStopped(directory);
     } finally {
       abort.abort();

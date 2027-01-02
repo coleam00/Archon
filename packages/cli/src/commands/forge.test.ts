@@ -1,6 +1,14 @@
-import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import {
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_PORT_ENV,
+  GITHUB_APP_REPO_ENV,
+  GITHUB_APP_URL_ENV,
+  RUN_GITHUB_IDENTITY_HANDOFF_ENV,
+} from '@archon/paths/github-token-env';
+import type { IGitHubAppAuthProvider } from '@archon/core';
+import { registerGitHubAppAuthProvider } from '@archon/core/github-auth/process-app';
 import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getPluginsPath } from '@archon/paths';
@@ -308,7 +316,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
   const output: unknown[] = [];
   const code = await forgeCommand(
     'pr.edit',
-    { dataFile: path },
+    { dataFile: { path, cwd: directory } },
     {
       readConfig: async () => ({}),
       dispatch: async request => {
@@ -372,7 +380,10 @@ test.each([
   [
     'two request sources',
     'pr.ready',
-    { data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}', dataFile: '/nowhere.json' },
+    {
+      data: '{"ref":{"repo":{"host":"a","path":"a/b"},"number":1}}',
+      dataFile: { path: '/nowhere.json', cwd: '/' },
+    },
   ],
   [
     'an invalid mutation request',
@@ -500,7 +511,7 @@ test('new work-item mutations use file requests and record content-free verified
     const audits: unknown[] = [];
     const code = await forgeCommand(
       request.op,
-      { dataFile: path },
+      { dataFile: { path, cwd: directory } },
       {
         readConfig: async () => ({
           scanPath: false,
@@ -889,7 +900,7 @@ test('a release binary loads the installed GitHub plugin and nothing from source
     await githubMetadata(homeWithUnusableInstalledGithubPlugin(), { sourcePlugins: [] })
   ).toMatchObject({
     ok: false,
-    error: { kind: 'process_failed', message: 'discovery:github: metadata handshake failed' },
+    error: { kind: 'process_failed', message: expect.stringContaining('discovery:github') },
   });
 });
 
@@ -1103,35 +1114,42 @@ test('forge check reads a remote or repository and refuses a credential the forg
 });
 
 // The repository's .archon/.env is layered into the credential environment, so it must not
-// pick the App port the refresh shim talks to: the shim runs in the trusted environment.
-test.skipIf(process.platform === 'win32')(
-  "an App run's forge check refreshes through the shim with the trusted App markers, not the repository's",
-  async () => {
-    const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
-    const home = join(root, 'home');
-    const shim = join(root, 'shim');
-    const checkout = join(root, 'checkout');
-    for (const dir of [home, shim, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
-    writeFileSync(join(checkout, '.archon', '.env'), `${GIT_CREDENTIAL_PORT_ENV}=3000\n`);
-    const received = join(root, 'received');
+// pick where the run's git credential is sent.
+test("an App run's forge check asks the trusted credential source, not the repository's", async () => {
+  const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-app-refresh-')));
+  const home = join(root, 'home');
+  const checkout = join(root, 'checkout');
+  for (const dir of [home, join(checkout, '.archon')]) mkdirSync(dir, { recursive: true });
+  const asked: unknown[] = [];
+  const source = (name: string) =>
+    Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async request => {
+        asked.push([name, ((await request.json()) as { credential: unknown }).credential]);
+        return Response.json({ token: `ghs_${name}` });
+      },
+    });
+  const trusted = source('trusted');
+  const repository = source('repository');
+  try {
     writeFileSync(
-      join(shim, 'gh'),
-      `#!/bin/sh\necho "$ARCHON_GIT_CREDENTIAL_PORT $ARCHON_GITHUB_APP_REPO" > "${received}"\necho ghs_refreshed\n`
+      join(checkout, '.archon', '.env'),
+      `${GIT_CREDENTIAL_PORT_ENV}=${String(repository.port)}\n${GIT_CREDENTIAL_ENV_KEY}=run.other\n`
     );
-    chmodSync(join(shim, 'gh'), 0o755);
-    // What an App run hands the CLI it spawns: the shim first on PATH, the App markers and
-    // the installation token.
+    // What an App run hands the CLI it spawns.
     const env: NodeJS.ProcessEnv = {
       HOME: home,
       ARCHON_HOME: home,
-      PATH: shim,
-      [GIT_CREDENTIAL_PORT_ENV]: '3090',
-      ARCHON_GITHUB_APP_REPO: 'acme/archon',
-      ARCHON_GITHUB_APP_URL: 'https://github.com',
+      PATH: home,
+      [GIT_CREDENTIAL_PORT_ENV]: String(trusted.port),
+      [GIT_CREDENTIAL_ENV_KEY]: 'run.secret',
+      [GITHUB_APP_REPO_ENV]: 'acme/archon',
+      [GITHUB_APP_URL_ENV]: 'https://github.com',
       GH_TOKEN: 'ghs_installation',
     };
     const trustedEnv = await loadCliEnv(checkout, { env });
-    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe('3000');
+    expect(env[GIT_CREDENTIAL_PORT_ENV]).toBe(String(repository.port));
 
     const output: unknown[] = [];
     const code = await forgeCommand(
@@ -1148,14 +1166,87 @@ test.skipIf(process.platform === 'win32')(
         },
       }
     );
-    expect(output[0]).toMatchObject({
-      ok: true,
-      result: { op: 'check', value: { credentialSource: 'gh auth token' } },
-    });
+    expect(output[0]).toMatchObject({ ok: true, result: { op: 'check' } });
     expect(code).toBe(0);
-    expect(readFileSync(received, 'utf8').trim()).toBe('3090 acme/archon');
+    expect(asked).toEqual([['trusted', 'run.secret']]);
+  } finally {
+    void trusted.stop(true);
+    void repository.stop(true);
   }
-);
+});
+
+// The App serves every repository it is installed on, so only the check, and only outside a run,
+// may act as it.
+test('only a forge check outside a run acts as the GitHub App', async () => {
+  const token = 'ghs_app-secret';
+  const authorizations: (string | null)[] = [];
+  const github = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      authorizations.push(request.headers.get('authorization'));
+      return new URL(request.url).pathname === '/api/v3/repos/acme/widgets/pulls'
+        ? Response.json([])
+        : new Response(null, { status: 404 });
+    },
+  });
+  const { origin, host } = github.url;
+  const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'forge-check-app-')));
+  const repo = { host, path: 'acme/widgets' };
+  const call = async (
+    op: string,
+    data: object,
+    marker: NodeJS.ProcessEnv = {}
+  ): Promise<{ code: number; response: unknown }> => {
+    const output: unknown[] = [];
+    const code = await forgeCommand(
+      op,
+      { data: JSON.stringify(data) },
+      {
+        // No `gh`: an empty PATH would fall back to the system directories, which can hold one.
+        env: { HOME: home, ARCHON_HOME: home, PATH: home, GITHUB_URL: origin, ...marker },
+        readConfig: async () => ({ scanPath: false, hosts: { [host]: 'github' } }),
+        write: async value => {
+          output.push(value);
+        },
+      }
+    );
+    return { code, response: output[0] };
+  };
+  const check = { repo, operations: ['pr.view'] };
+  const refused = { code: 1, response: { ok: false, error: { kind: 'no_credential' } } };
+  const githubUrl = process.env.GITHUB_URL;
+  process.env.GITHUB_URL = origin;
+  registerGitHubAppAuthProvider({
+    slug: 'test-app',
+    withRepositoryToken: (_owner: string, _repo: string, run: (token: string) => unknown) =>
+      run(token),
+  } as unknown as IGitHubAppAuthProvider);
+  try {
+    expect(await call('check', check, { WORKFLOW_ID: 'run' })).toMatchObject(refused);
+    expect(await call('check', check, { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' })).toMatchObject(
+      refused
+    );
+    expect(
+      await call('pr.view', { selector: { kind: 'number', ref: { repo, number: 7 } } })
+    ).toMatchObject(refused);
+    expect(authorizations).toEqual([]);
+
+    const passed = await call('check', check);
+    expect(passed).toMatchObject({
+      code: 0,
+      response: { ok: true, result: { value: { credentialSource: 'GitHub App test-app' } } },
+    });
+    expect(JSON.stringify(passed)).not.toContain(token);
+    expect(authorizations).toHaveLength(1);
+    expect(authorizations[0]).toContain(token);
+  } finally {
+    registerGitHubAppAuthProvider(null);
+    if (githubUrl === undefined) delete process.env.GITHUB_URL;
+    else process.env.GITHUB_URL = githubUrl;
+    await github.stop(true);
+  }
+});
 
 test('forge check and a refused operation carry the same GitHub remedy for a missing credential', async () => {
   const home = homeWithUnusableInstalledGithubPlugin();
@@ -1534,12 +1625,13 @@ async function runCreate(env: NodeJS.ProcessEnv, record?: 'throws', changed = tr
 test("a pull request a run opens or finds open is recorded as its item's change; outside a run it is not", async () => {
   const inRun = await runCreate({ WORKFLOW_ID: 'run-1' });
   expect(inRun.code).toBe(0);
-  expect(inRun.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  const change = { url: mergedPr.url, number: mergedPr.number };
+  expect(inRun.recorded).toEqual([{ runId: 'run-1', change }]);
   expect(inRun.output).toEqual([expect.objectContaining({ ok: true })]);
   // A run that finds its pull request already open gets `changed: false`; it is the same change.
   const found = await runCreate({ WORKFLOW_ID: 'run-1' }, undefined, false);
   expect(found.code).toBe(0);
-  expect(found.recorded).toEqual([{ runId: 'run-1', change: mergedPr.url }]);
+  expect(found.recorded).toEqual([{ runId: 'run-1', change }]);
   const outside = await runCreate({});
   expect(outside.code).toBe(0);
   expect(outside.recorded).toEqual([]);

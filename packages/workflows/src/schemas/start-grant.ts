@@ -1,6 +1,6 @@
 /**
  * An operator's grant of one more start past the start limit that refused a start
- * (`archon start retry --grant`), and what it needs: a refusal that still stops its item
+ * (`archon start retry --grant`), and what it needs: a refusal that still stands on its item
  * (`RefusalStanding`, which the SQL store's `refusalStanding` decides).
  */
 import { startText, type StartName } from '../start-commands';
@@ -26,18 +26,20 @@ export class StartGrantRefusedError extends Error {
 }
 
 /**
- * Whether a refused start still stops its item, as the SQL store's `refusalStanding` decides.
- * `outstanding`: nothing on the item has answered it. `moved_on`: a step it did not see started
- * on the item, or a run it saw was resumed. `held`: something on the item is active or waiting,
- * as an end is refused on, a run or queued start of its own workflow, observing ones included,
- * or an item it depends on that is open or has a live step (`dependencyHold`). `ended`: an end
- * holds on the item. A start still in preparation holds nothing: which project its checkout is
- * in is read from the filesystem, outside any transaction, so the refusal stands until the
- * start is queued or runs.
+ * Where a refused start stands on its item, as the SQL store's `refusalStanding` decides.
+ * `outstanding`: nothing replaced it, whatever else goes on there. It is `withdrawable` unless it is
+ * the newest thing on a quiet item, which would sit still with nothing showing it. `replaced`: later
+ * work ended it, which its record says, and names that run or start. `moved_on`: a run answers it,
+ * and no end was recorded. `held`: a queued start of its own workflow is about to stand in for it,
+ * or, for a refusal an older binary recorded, anything on the item is active or waiting or an item
+ * it depends on holds it (`dependencyHold`). `ended`: an operator ended the item after it, and that
+ * end holds. A start still in preparation holds nothing: which project its checkout is in is read
+ * from the filesystem, outside any transaction.
  */
 export type RefusalStanding =
-  | { state: 'outstanding' }
+  | { state: 'replaced'; by: string }
   | { state: 'moved_on'; runId: string }
+  | { state: 'outstanding'; withdrawable: boolean }
   | {
       state: 'held';
       blocker:
@@ -48,12 +50,14 @@ export type RefusalStanding =
     }
   | { state: 'ended'; endId: string };
 
-/** Why a refused start no longer stops item `itemKey`, in words, for a standing that is not `outstanding`. */
+/** Why a refused start no longer stands on item `itemKey`, in words, for a standing that is not `outstanding`. */
 export function refusalStandingText(
   standing: Exclude<RefusalStanding, { state: 'outstanding' }>,
   itemKey: string
 ): string {
   switch (standing.state) {
+    case 'replaced':
+      return `later work on item '${itemKey}' replaced it: ${standing.by}`;
     case 'moved_on':
       return `item '${itemKey}' moved on since the refusal: run ${standing.runId} started there`;
     case 'ended':

@@ -12,7 +12,7 @@ import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store
 import { assertWithdrawable } from '@archon/workflows/workflow-source';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
-import type { RetentionReport } from './reports';
+import { eventRetentionReport, type RetentionReport } from './reports';
 import {
   checkRemovable,
   locateRunFiles,
@@ -25,6 +25,7 @@ import type { RemovePath, RunPath } from './run-files';
 
 type RetentionStore = Pick<
   IWorkflowStore,
+  | 'canBeShared'
   | 'listRunFilesRetention'
   | 'retireRunFiles'
   | 'countRunEventsPastRetention'
@@ -42,7 +43,8 @@ const EVENT_BATCH_PAUSE_MS = 50;
 
 /**
  * Where an eligible run's files are, when all of them can be removed. Whether the run is
- * this install's at all is decided once per pass, by the database kind (`runRetentionPass`).
+ * this install's at all is decided once per pass, by whether the store can be shared
+ * (`runRetentionPass`).
  * A run whose project lookup or containment check fails goes in the report and is not
  * claimed, so the next pass tries it again. A run with a path that is not where its name
  * says (a run directory linked elsewhere, or a link of the run's that is not the engine's
@@ -130,10 +132,7 @@ async function compactRunEvents(
   let removed = 0;
   try {
     if (!report.applied) {
-      const counted = await store.countRunEventsPastRetention(report.days);
-      return counted.kind === 'append_only'
-        ? { kept: 'append_only_store' }
-        : { removed: counted.events };
+      return eventRetentionReport(await store.countRunEventsPastRetention(report.days));
     }
     let after: string | null = null;
     do {
@@ -163,13 +162,11 @@ export async function runRetentionPass(
   { days, apply, remove }: { days: number; apply: boolean; remove?: RemovePath }
 ): Promise<RetentionReport> {
   const { eligible, kept } = await store.listRunFilesRetention(days);
-  // On PostgreSQL several Archon homes may share the database, and nothing records which
-  // home ran a run, so no run is provably this install's: keep every one. A run a guard also
-  // holds is reported as shared_database too, since its files stay after the guard clears.
-  // A SQLite database and the file store live in this home, so every run in them is this
-  // install's. A home-owner record that lets PostgreSQL installs retire their own runs is a
-  // later item. Loaded here so a file-store wake does not load the database adapters.
-  const shared = (await import('../../db/connection')).getDatabaseType() === 'postgresql';
+  // Several Archon homes may share the database, and older runs do not record which home has
+  // their files (`workflow_source.home_id`), so keep every run. A run a guard also holds is
+  // reported as shared_database too, since its files stay after the guard clears. Retiring the
+  // runs that do record this home is a later item.
+  const shared = store.canBeShared();
   const report: RetentionReport = {
     days,
     applied: apply,
@@ -221,13 +218,12 @@ async function removeFiles(
   remove: RemovePath | undefined
 ): Promise<RetentionReport['projects']> {
   const projects = new Map<string, Omit<RetentionReport['projects'][number], 'root'>>();
-  // Per project, the source links that went (or would go): only those stop naming an entry.
-  const unlinked = new Map<string, Set<string>>();
   for (const { run, root, paths } of removable) {
     const project = projects.get(root) ?? {
       runs: 0,
       bytes: 0,
       byKind: { artifacts: 0, logs: 0, source: 0 },
+      runPaths: [],
       sourceEntries: [],
     };
     projects.set(root, project);
@@ -239,7 +235,7 @@ async function removeFiles(
       project.byKind[kind] += files.removedBytes;
       runBytes += files.removedBytes;
       if (files.failed.length > 0) runFailed = true;
-      else if (kind === 'source') unlinked.set(root, (unlinked.get(root) ?? new Set()).add(path));
+      else project.runPaths.push(path);
     }
     project.bytes += runBytes;
     // A run counts only when every one of its paths went (or would go).
@@ -248,7 +244,8 @@ async function removeFiles(
       getLog().info({ runId: run.id, bytes: runBytes }, 'run_files.retired');
   }
   for (const [root, project] of projects) {
-    const freed = await storeBytes(root, unlinked.get(root) ?? new Set(), report, remove);
+    // Only a source link that went (or would go) stops naming its entry.
+    const freed = await storeBytes(root, new Set(project.runPaths), report, remove);
     project.bytes += freed.bytes;
     project.byKind.source += freed.bytes;
     project.sourceEntries = freed.entries;
@@ -260,7 +257,7 @@ async function removeFiles(
  * A run's frozen source path links into its project's shared source store, so removing it
  * frees the store entry only when no other run links to that entry. Applied, the project's
  * store is swept once. A dry run must not sweep, because withdrawal moves entries even with
- * a no-op remove; it measures what the sweep would free once the links in `leaving` are
+ * a no-op remove; it measures what the sweep would free once the run paths in `leaving` are
  * gone, counting only the entries removal would not refuse. A link whose removal was (or
  * would be) refused still names its entry, so it is not in `leaving`. Returns the bytes and
  * the entries freed.

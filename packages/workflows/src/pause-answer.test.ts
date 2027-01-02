@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, expect, spyOn, test } from 'bun:test';
-import { runAttentionLines } from './attention-text';
+import { shellWord } from '@archon/paths/shell-word';
 import { checkoutInUseMessage } from './checkout-in-use-message';
 import { createMockPlatform } from './dag/test-utils';
 import { attentionNotification } from './dag/nodes/wait/wait';
@@ -19,6 +19,8 @@ import {
   pauseAnswerProblems,
   printedAnswers,
 } from './pause-answer-fixtures';
+import { rowNeeds } from './run-needs';
+import { runNeedLines } from './run-needs-text';
 import { isWorkflowWaitContext } from './schemas/run-wait';
 import { runAttention, type WorkflowRun } from './schemas/workflow-run';
 
@@ -31,7 +33,10 @@ function pauseNotice(run: WorkflowRun): string {
 }
 
 const SURFACES: [string, (run: WorkflowRun) => string | Promise<string>][] = [
-  ['run detail', run => runAttentionLines(CLI_WORKFLOW_SURFACE, run).join('\n')],
+  [
+    'run detail',
+    run => runNeedLines(CLI_WORKFLOW_SURFACE, run, rowNeeds(run), { subRuns: 'always' }).join('\n'),
+  ],
   ['pause notice', pauseNotice],
   [
     'checkout in use',
@@ -166,6 +171,17 @@ describe('pauseAnswerChoices', () => {
       ...pauseAnswerLines(CLI_WORKFLOW_SURFACE, wait({})),
       `If nobody answers by ${deadline}, the run goes on as \`expired\`.`,
     ]);
+  });
+
+  test('a file the question names prints the command that reads it, and one that was not there prints none', () => {
+    const file = { type: 'archon_artifact' as const, run_id: 'r', path: 'my plan.md' };
+    const [read, missing] = pauseAnswer(
+      CLI_WORKFLOW_SURFACE,
+      wait({ artifacts: [file, { ...file, path: 'gone.md', unavailable: 'missing' }] })
+    ).artifacts as [string, string];
+    expect(read).toContain(`archon workflow artifacts r ${shellWord('my plan.md')}`);
+    expect(missing).toContain('gone.md');
+    expect(missing).not.toContain('archon workflow');
   });
 
   test('a recommendation can be accepted as it is', () => {

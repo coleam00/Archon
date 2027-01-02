@@ -6,7 +6,7 @@ import {
   setMockDetachedStopRequested,
 } from '../test-support/workflow-command-harness';
 
-import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
+import { resumeOwned } from '../test-support/resume-owned';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
@@ -14,15 +14,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import { executeResumedRun } from './workflow-run-owned';
 
-describe('executeResumedRun — signal cleanup guard (#1123)', () => {
+describe('ownResumedRun — signal cleanup guard (#1123)', () => {
   let tempRoot: string;
   let consoleSpy: ReturnType<typeof spyOn>;
   let stderrSpy: ReturnType<typeof spyOn>;
   let exitSpy: ReturnType<typeof spyOn>;
 
-  /** Stub discovery and the project of the failed run `resume` continues. */
+  /** Stub discovery for the failed run `resume` continues. */
   function setupWorkflowMocks(): void {
     const discoverMock = require('@archon/workflows/workflow-discovery')
       .discoverWorkflowsWithConfig as ReturnType<typeof mock>;
@@ -30,25 +29,14 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
       workflows: [makeTestWorkflowWithSource({ name: 'plan', description: 'Plan work' })],
       errors: [],
     });
-
-    const codebaseDb = require('@archon/core/db/codebases');
-    (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce({
-      id: 'cb-1',
-      name: 'test-repo',
-      default_cwd: '/test/path',
-    });
   }
 
   /** Resume the failed run `run-dead` in this process. */
   function resume(): Promise<void> {
-    return executeResumedRun(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
-      continuationRun: makeContinuationRun({
-        id: 'run-dead',
-        working_path: tempRoot,
-        workflow_name: 'plan',
-        codebase_id: null,
-        status: 'failed',
-      }),
+    return resumeOwned(createTestWorkflowHost(), {
+      id: 'run-dead',
+      working_path: tempRoot,
+      workflow_name: 'plan',
     });
   }
 
@@ -72,9 +60,10 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
 
   /** The SIGTERM listeners added since `baseline` (i.e. by the command under test). */
   function addedSigtermListeners(baseline: readonly unknown[]): Array<() => void> {
-    return process.listeners('SIGTERM').filter(listener => !baseline.includes(listener)) as Array<
-      () => void
-    >;
+    return process
+      .listeners('SIGTERM')
+      .filter(listener => !baseline.includes(listener))
+      .map(listener => () => (listener as (signal: 'SIGTERM') => void)('SIGTERM'));
   }
 
   beforeEach(() => {
@@ -118,7 +107,9 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     setupWorkflowMocks();
     await resume();
     expect(duringRunSigterm).toBe(sigtermBaseline + 1);
-    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('run-dead', {});
+    expect(mockStartRunLiveOwner).toHaveBeenCalledWith('run-dead', {
+      detachedProcessPid: undefined,
+    });
     expect(process.listenerCount('SIGTERM')).toBe(sigtermBaseline);
     expect(process.listenerCount('SIGINT')).toBe(sigintBaseline);
 
@@ -160,7 +151,12 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
       'run-dead',
       'Process terminated (SIGTERM)',
-      { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
+      {
+        exitReason: 'process_terminated',
+        signal: 'SIGTERM',
+        expectedExecutionClaim: null,
+        usage: { rows: [] },
+      }
     );
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
@@ -195,7 +191,12 @@ describe('executeResumedRun — signal cleanup guard (#1123)', () => {
     expect(workflowsDb.failWorkflowRun).toHaveBeenCalledWith(
       'run-dead',
       'Process terminated (SIGTERM)',
-      { exitReason: 'process_terminated', signal: 'SIGTERM', expectedExecutionClaim: null }
+      {
+        exitReason: 'process_terminated',
+        signal: 'SIGTERM',
+        expectedExecutionClaim: null,
+        usage: { rows: [] },
+      }
     );
     expect(shutdownOrder).toEqual(['owner-close', 'exit']);
     expect(exitSpy).toHaveBeenCalledWith(1);

@@ -28,10 +28,7 @@ import { runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
-  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH', 'DATABASE_URL'].map(key => [
-    key,
-    process.env[key],
-  ])
+  ['ARCHON_HOME', 'ARCHON_DOCKER', 'WORKSPACE_PATH'].map(key => [key, process.env[key]])
 );
 let projectRoot: string;
 let otherRoot: string;
@@ -40,8 +37,6 @@ beforeEach(async () => {
   process.env.ARCHON_HOME = roots(await mkdtemp(join(tmpdir(), 'run-retention-')));
   process.env.ARCHON_DOCKER = '';
   process.env.WORKSPACE_PATH = '';
-  // SQLite, whatever the shell has: the pass decides ownership by the database kind.
-  process.env.DATABASE_URL = '';
   projectRoot = join(getArchonWorkspacesPath(), 'owner', 'repo');
   otherRoot = join(getArchonWorkspacesPath(), 'owner', 'other');
 });
@@ -61,6 +56,13 @@ const run = (n: number, root = projectRoot): DeletedWorkflowRun => ({
   output_root: root,
   codebase_id: null,
 });
+
+/** The paths a pass looks for of run `n`, in its order. */
+const pathsOf = (n: number) => [
+  getRunArtifactsDirForRoot(projectRoot, id(n)),
+  getRunLogPathForRoot(projectRoot, id(n)),
+  getRunWorkflowSourceDirForRoot(projectRoot, id(n)),
+];
 
 async function writeRunFiles(root: string, runId: string): Promise<string[]> {
   const artifacts = getRunArtifactsDirForRoot(root, runId);
@@ -86,7 +88,8 @@ type RetentionStore = Parameters<typeof runRetentionPass>[0];
 function storeOf(
   retention: RunFilesRetention,
   refuse: readonly string[] = [],
-  events: number | 'append_only' = 0
+  events: number | 'append_only' = 0,
+  shared = false
 ) {
   const claims: string[][] = [];
   const windows: number[] = [];
@@ -95,6 +98,7 @@ function storeOf(
   let remaining = events;
   let position: string | null = null;
   const store: RetentionStore = {
+    canBeShared: () => shared,
     countRunEventsPastRetention: async days => {
       eventWindows.push(days);
       return remaining === 'append_only'
@@ -229,9 +233,7 @@ test('a run holding a link whose target is missing, through a directory relocate
   for (const link of links) expect((await lstat(link)).isSymbolicLink()).toBe(true);
 });
 
-test('on PostgreSQL every run past the window, eligible or guarded, keeps its files and is reported as a shared database', async () => {
-  // Only the env is read; no connection is made.
-  process.env.DATABASE_URL = 'postgres://archon@localhost/archon';
+test('in a store other homes can open every run past the window, eligible or guarded, keeps its files and is reported as a shared database', async () => {
   const paths = [
     ...(await writeRunFiles(projectRoot, id(1))),
     ...(await writeRunFiles(projectRoot, id(2))),
@@ -245,9 +247,10 @@ test('on PostgreSQL every run past the window, eligible or guarded, keeps its fi
       ],
     },
     [],
-    3
+    3,
+    true
   );
-  // A guard's reason would say the files go once it clears; on PostgreSQL they never do.
+  // A guard's reason would say the files go once it clears; in a shared store they never do.
   // The dry run is what `workflow cleanup --retention` without `--yes` and home status show.
   const sortedKept = (report: RetentionReport): RetentionReport['kept'] =>
     [...report.kept].sort((a, b) => a.runId.localeCompare(b.runId));
@@ -272,6 +275,7 @@ test('on SQLite a run whose files are already gone is claimed and counted at 0 b
       runs: 1,
       bytes: 0,
       byKind: { artifacts: 0, logs: 0, source: 0 },
+      runPaths: pathsOf(1),
       sourceEntries: [],
     },
   ]);
@@ -310,6 +314,8 @@ test('a run whose removal fails part way is reported, not counted as freed, and 
       runs: 1,
       bytes: 123 + 456,
       byKind: { artifacts: 0, logs: 123 + 456, source: 0 },
+      // Not the artifacts that stayed.
+      runPaths: [...pathsOf(1).slice(1), ...pathsOf(2)],
       sourceEntries: [],
     },
   ]);
@@ -356,6 +362,7 @@ test('the bytes reported are the sizes of the files that go, by kind, dry run an
       runs: 2,
       bytes: 579 + 77 + 11,
       byKind: { artifacts: 77, logs: 579, source: 11 },
+      runPaths: [...pathsOf(1), ...pathsOf(2)],
       sourceEntries: [],
     },
   ];
@@ -447,8 +454,9 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
     await writeFile(join(artifacts, 'out.bin'), 'x'.repeat(65_536));
     await mkdir(join(projectRoot, 'logs'), { recursive: true });
     await writeFile(getRunLogPathForRoot(projectRoot, id(1)), 'y'.repeat(123));
-    // Its files can be read but not unlinked.
-    await chmod(artifacts, 0o555);
+    // The folder that holds the run's artifacts refuses to let go of them.
+    const parent = dirname(artifacts);
+    await chmod(parent, 0o555);
     try {
       const { store } = storeOf({ eligible: [run(1)], kept: [] });
       const dry = await runRetentionPass(store, { days: 14, apply: false });
@@ -464,8 +472,54 @@ test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
       ]);
       expect(applied.projects).toMatchObject([{ runs: 0, byKind: { artifacts: 0, logs: 123 } }]);
     } finally {
-      await chmod(artifacts, 0o755);
+      await chmod(parent, 0o755);
     }
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a run that locked folders in its files is removed, and a dry run before it leaves their modes',
+  async () => {
+    const paths = await writeRunFiles(projectRoot, id(1));
+    const artifacts = getRunArtifactsDirForRoot(projectRoot, id(1));
+    const modes = [0o600, 0o000];
+    const locked = modes.map(mode => join(artifacts, `locked-${mode}`));
+    for (const [at, folder] of locked.entries()) {
+      await mkdir(folder);
+      await writeFile(join(folder, 'inside.txt'), 'x'.repeat(1000));
+      await chmod(folder, modes[at] ?? 0);
+    }
+    const { store } = storeOf({ eligible: [run(1)], kept: [] });
+
+    const dry = await runRetentionPass(store, { days: 14, apply: false });
+    expect(dry.failed).toEqual([]);
+    expect(dry.projects).toMatchObject([{ runs: 1 }]);
+    for (const [at, folder] of locked.entries())
+      expect((await lstat(folder)).mode & 0o777).toBe(modes[at] ?? -1);
+
+    const applied = await runRetentionPass(store, { days: 14, apply: true });
+    expect(applied.failed).toEqual([]);
+    expect(applied.projects).toEqual(dry.projects);
+    for (const path of paths) expect(existsSync(path)).toBe(false);
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a run kept for a link inside a folder it locked is not claimed, and the folder keeps its mode',
+  async () => {
+    const outside = roots(await mkdtemp(join(tmpdir(), 'run-retention-outside-')));
+    await writeRunFiles(projectRoot, id(1));
+    const locked = join(getRunArtifactsDirForRoot(projectRoot, id(1)), 'locked');
+    await mkdir(locked);
+    await symlink(outside, join(locked, 'out'));
+    await chmod(locked, 0o600);
+    const { store, claims } = storeOf({ eligible: [run(1)], kept: [] });
+
+    const report = await runRetentionPass(store, { days: 14, apply: true });
+    expect(report.failed).toEqual([]);
+    expect(report.kept).toMatchObject([{ runId: id(1), reason: 'outside_workspace' }]);
+    expect(claims).toEqual([]);
+    expect((await lstat(locked)).mode & 0o777).toBe(0o600);
   }
 );
 

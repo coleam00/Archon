@@ -3,7 +3,15 @@
 # Multi-stage build: workspace layout → deps → image plugins + web build → production image
 # =============================================================================
 
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
+
+# The packages whose source and dependencies the production image leaves out:
+#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml);
+#                the production image copies its content alone, for `archon docs`
+#   web        - ships only as the pre-built dist from the web-build stage
+#   chat-slack - ships as a verified release binary in image-plugins;
+#                the server never imports its source
+ARG UNSHIPPED_PACKAGES="docs-web web chat-slack"
 
 # ---------------------------------------------------------------------------
 # Workspace layout, derived from packages/ so a new package needs no edit here
@@ -15,17 +23,13 @@ WORKDIR /app
 COPY packages/ ./packages/
 RUN find packages -mindepth 2 -maxdepth 2 ! -name package.json -exec rm -r {} +
 
-# Package source for the production image. Each exclusion is deliberate; rm
-# without -f fails the build if an excluded package is renamed or removed.
-#   docs-web   - static site deployed separately (.github/workflows/deploy-docs.yml);
-#                the production image copies its content alone, for `archon docs`
-#   web        - ships only as the pre-built dist from the web-build stage
-#   chat-slack - ships as a verified release binary in image-plugins;
-#                the server never imports its source
+# Package source for the production image. rm without -f fails the build if an
+# unshipped package is renamed or removed.
 FROM oven/bun:${BUN_VERSION}-slim AS sources
+ARG UNSHIPPED_PACKAGES
 WORKDIR /app
 COPY packages/ ./packages/
-RUN rm -r packages/docs-web packages/web packages/chat-slack
+RUN cd packages && rm -r $UNSHIPPED_PACKAGES
 
 # ---------------------------------------------------------------------------
 # Stage 1: Install dependencies
@@ -53,10 +57,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
     && rm -rf /var/lib/apt/lists/*
 COPY --from=sources /app/packages/ ./packages/
 COPY scripts/prepare-docker-plugins.ts ./scripts/
-ARG SLACK_PLUGIN_TAG=v0.12.1
-ARG SLACK_PLUGIN_COMMIT=5f2b4841aaca38180c0abbd32bc6345593292019
-RUN SLACK_PLUGIN_TAG="$SLACK_PLUGIN_TAG" SLACK_PLUGIN_COMMIT="$SLACK_PLUGIN_COMMIT" \
-    bun run scripts/prepare-docker-plugins.ts
+# Empty takes the plugin of the release this source belongs to. publish.yml names the tag it
+# publishes, so a published image never carries another release's plugin.
+ARG SLACK_PLUGIN_TAG=
+RUN SLACK_PLUGIN_TAG="$SLACK_PLUGIN_TAG" bun run scripts/prepare-docker-plugins.ts
 
 # ---------------------------------------------------------------------------
 # Stage 2: Build web UI (Vite + React)
@@ -74,7 +78,7 @@ RUN bun run build:web && \
 # ---------------------------------------------------------------------------
 # Stage 3: Production image
 # ---------------------------------------------------------------------------
-ARG BUN_VERSION=1.4.5
+ARG BUN_VERSION=1.5.0
 FROM oven/bun:${BUN_VERSION}-slim AS production
 
 # OCI Labels for GHCR
@@ -143,8 +147,8 @@ ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
 
 ENV HOME=/home/appuser
 
-# Marks this image as an install kind (`resolveInstallKind`), so `archon update` refuses here
-# and names the image update instead. Only a label: the home is chosen by ARCHON_DOCKER.
+# Marks this image as an install kind (`resolveInstallKind`), so `archon update` runs its two
+# calls around the image change here. Only a label: the home is chosen by ARCHON_DOCKER.
 ENV ARCHON_INSTALL_KIND=docker
 
 # Without login the server defaults to loopback; a container must listen on its own interface
@@ -171,15 +175,17 @@ COPY --chown=appuser:appuser package.json bun.lock ./
 # Every workspace manifest (see the deps stage)
 COPY --from=manifests --chown=appuser:appuser /app/packages/ ./packages/
 
-# Install production dependencies only (--ignore-scripts skips husky prepare hook).
+# Install production dependencies only (--ignore-scripts skips husky prepare hook), and
+# none that only an unshipped package needs.
 # Cache goes to /tmp and is removed in the same layer: not baked into the image,
 # not copied into the /home/appuser volume on first run.
+ARG UNSHIPPED_PACKAGES
 RUN HOME=/home/appuser BUN_INSTALL_CACHE_DIR=/tmp/bun-install-cache \
       bun install --frozen-lockfile --production --ignore-scripts --linker=hoisted \
+        $(printf -- '--filter=!./packages/%s ' $UNSHIPPED_PACKAGES) \
     && rm -rf /tmp/bun-install-cache
 
 # Copy application source (Bun runs TypeScript directly, no compile step needed).
-# The sources stage lists the packages left out.
 COPY --from=sources --chown=appuser:appuser /app/packages/ ./packages/
 
 COPY --from=image-plugins /opt/archon/image-plugins/ /opt/archon/image-plugins/
@@ -215,6 +221,12 @@ RUN gosu appuser git config --global --fixed-value --replace-all safe.directory 
 COPY docker-entrypoint.sh /usr/local/bin/
 RUN sed -i 's/\r$//' /usr/local/bin/docker-entrypoint.sh \
     && chmod +x /usr/local/bin/docker-entrypoint.sh
+
+# Names this build, so `archon update` can tell that the image was replaced. Keep it the last
+# layer: it is new only when a layer before it is. publish.yml names the release tag; empty is a
+# build from the repository.
+ARG ARCHON_RELEASE=
+RUN bun -e 'import { writeImageBuild } from "@archon/paths/image-build"; writeImageBuild(process.argv[1] || null);' "$ARCHON_RELEASE"
 
 # Default port (matches .env.example PORT=3000)
 EXPOSE 3000

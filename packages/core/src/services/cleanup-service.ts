@@ -7,9 +7,8 @@
  * this module initializes.
  */
 import type { WorktreeStatusBreakdown } from '@archon/isolation';
-import { isBranchMerged, isPatchEquivalent, toBranchName, toRepoPath } from '@archon/git';
-import type { RepoPath, BranchName } from '@archon/git';
-import type { PrLookup } from '@archon/isolation';
+import { toRepoPath } from '@archon/git';
+import type { RepoPath } from '@archon/git';
 import { holderLogFields } from '@archon/isolation/types';
 import {
   getRegisteredPlatformPolicies,
@@ -22,9 +21,16 @@ import * as conversationDb from '../db/conversations';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
 import { ConversationNotFoundError } from '../types';
+import { branchPullRequestReads } from './branch-pull-requests';
 import { getLog } from './cleanup/log';
 import { cleanupFailureMessage } from './cleanup/unverified-checkout';
-import { resolveRepoGitContext } from './cleanup/merge-verdict';
+import {
+  landedByContent,
+  landingBases,
+  readLocalTips,
+  type JudgedEnvironment,
+} from './cleanup/git-landing';
+import { resolveRepoGitContext, type RepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
 import { sweepKeptMessages } from '../db/kept-messages';
 import { sweepRemoteTips } from './cleanup/run-lock';
@@ -160,7 +166,7 @@ export async function runScheduledCleanup(): Promise<CleanupReport> {
     getLog().info({ count: environments.length }, 'active_environments_found');
     const sweep = {
       staleDays: STALE_THRESHOLD_DAYS,
-      prStateCache: new Map<string, PrLookup>(),
+      readBranchPullRequests: branchPullRequestReads(),
       remoteTips: sweepRemoteTips(),
       report,
     };
@@ -250,9 +256,9 @@ export async function getWorktreeStatusBreakdown(
     inspectionFailedEnvs: [],
   };
 
-  let remoteMainRef: BranchName;
+  let context: RepoGitContext;
   try {
-    ({ remoteMainRef } = await resolveRepoGitContext(repoPath, mainRepoPath));
+    context = await resolveRepoGitContext(codebaseId, repoPath);
   } catch (error) {
     const reason = statusDiagnostic(error);
     getLog().warn({ codebaseId, reason }, 'worktree_status_base_ref_resolution_failed');
@@ -268,7 +274,7 @@ export async function getWorktreeStatusBreakdown(
     }
     const retained = retainsWorkspace(env.created_by_platform);
 
-    const inspection = await inspectWorktreeMerge(repoPath, env.branch_name, remoteMainRef);
+    const inspection = await inspectWorktreeMerge(env, repoPath, context);
     if (inspection.status === 'failed') {
       breakdown.inspectionFailedEnvs.push({
         id: env.id,
@@ -302,36 +308,26 @@ export async function getWorktreeStatusBreakdown(
   return breakdown;
 }
 
+/** What Git alone shows, against the bases as last fetched: status asks no forge and no remote. */
 async function inspectWorktreeMerge(
+  env: JudgedEnvironment,
   repoPath: RepoPath,
-  branchName: string,
-  baseRef: BranchName
+  context: RepoGitContext
 ): Promise<{ status: 'merged' | 'unmerged' } | { status: 'failed'; errors: string[] }> {
-  const errors: string[] = [];
   try {
-    if (await isBranchMerged(repoPath, toBranchName(branchName), baseRef)) {
-      return { status: 'merged' };
-    }
+    const tips = await readLocalTips(repoPath, env);
+    if (!tips.refExists) return { status: 'failed', errors: ['its branch is gone'] };
+    const bases = await landingBases(env, repoPath, context);
+    const landing = await landedByContent(env, repoPath, tips, bases);
+    if (landing.base !== null) return { status: 'merged' };
+    return bases.found.length > 0
+      ? { status: 'unmerged' }
+      : { status: 'failed', errors: bases.unread };
   } catch (error) {
     const reason = statusDiagnostic(error);
-    getLog().warn({ reason, branchName }, 'merge_check_error_in_breakdown');
-    errors.push(`Ancestry: ${reason}`);
+    getLog().warn({ reason, branchName: env.branch_name }, 'merge_check_error_in_breakdown');
+    return { status: 'failed', errors: [reason] };
   }
-  // Squash merges can be patch-equivalent even when ancestry inspection fails.
-  try {
-    if (
-      await isPatchEquivalent(repoPath, toBranchName(branchName), baseRef, {
-        throwOnExpectedError: true,
-      })
-    ) {
-      return { status: 'merged' };
-    }
-  } catch (error) {
-    const reason = statusDiagnostic(error);
-    getLog().warn({ reason, branchName }, 'patch_check_error_in_breakdown');
-    errors.push(`Patch equivalence: ${reason}`);
-  }
-  return errors.length > 0 ? { status: 'failed', errors } : { status: 'unmerged' };
 }
 
 /**

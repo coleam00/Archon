@@ -107,14 +107,6 @@ import {appendFileSync} from 'node:fs';
 const {reenterCliThrough}=await import(${src('packages/cli/src/test-support/reenter-cli.ts')});
 await reenterCliThrough(import.meta.path);
 appendFileSync(${JSON.stringify(loaded)}, process.pid + String.fromCharCode(10));
-const childProcess = await import('node:child_process');
-const spawn = childProcess.spawn;
-// Detached owners and bash nodes lead separate process groups; teardown needs both.
-mock.module('node:child_process', () => ({...childProcess, spawn: (...args) => {
-  const child = spawn(...args);
-  if (args[2]?.detached && child.pid) appendFileSync(${JSON.stringify(scope.detachedPids)}, child.pid + String.fromCharCode(10));
-  return child;
-}}));
 const fail=() => {appendFileSync(${JSON.stringify(trap)},'open\\n');throw new Error('SQL open trap');};
 const connection=await import(${src('packages/core/src/db/connection.ts')});
 mock.module(${src('packages/core/src/db/connection.ts')},()=>({...connection,getDatabase:fail,getDialect:fail,pool:{query:fail,connect:fail}}));
@@ -194,7 +186,7 @@ test('a start refuses per-user GitHub under files, and a followed run prints its
   expect(started, started.output + started.error).toMatchObject({ code: 0 });
   expect(started.output).toContain('[before] Started\n');
   expect(started.output).toMatch(/\[before\] Completed \(\d/);
-  expect(started.error).toContain('needs attention: Approve?');
+  expect(started.error).toContain('Needs attention: Approve?');
   expect((await listRuns(f, false)).map(run => run.status)).toEqual(['paused']);
   expect(existsSync(f.trap)).toBe(false);
   expect(existsSync(join(f.home, 'archon.db'))).toBe(false);
@@ -274,6 +266,11 @@ test.each([
     config: 'store: files\nconcurrency:\n  providers:\n    claude: 1\n',
     env: {},
     message: 'concurrency.providers',
+  },
+  {
+    config: 'store: files\nconcurrency:\n  items:\n    build: 2\n',
+    env: {},
+    message: 'concurrency.items',
   },
 ])(
   'file composition refuses $message before SQL',

@@ -9,14 +9,15 @@
 import { mock, spyOn } from 'bun:test';
 import { join, relative } from 'node:path';
 import * as git from '@archon/git';
-import type { IsolationRequest, PRIsolationRequest } from '../types';
+import type { IsolationRequest } from '../types';
 
 // Fixed test home — path assertions use this constant; no duplication of production isDocker() logic.
 export const TEST_ARCHON_HOME = '/test/.archon';
+// `@archon/paths/archon-paths` stays real and reads the home from the environment.
+process.env.ARCHON_HOME = TEST_ARCHON_HOME;
 
 // Capture the production contracts before the package re-export is mocked.
 const {
-  isPathInside,
   parseOwnerRepo,
   resolveProjectStorageKey,
   resolveRepoProjectIdentity,
@@ -36,7 +37,6 @@ mock.module('@archon/paths', () => ({
   }),
   getArchonHome: () => TEST_ARCHON_HOME,
   getArchonWorkspacesPath: () => join(TEST_ARCHON_HOME, 'workspaces'),
-  isInsideArchonWorkspaces: (p: string) => isPathInside(join(TEST_ARCHON_HOME, 'workspaces'), p),
   getArchonWorktreesPath: () => join(TEST_ARCHON_HOME, 'worktrees'),
   getProjectWorktreesPath: (owner: string, repo: string) =>
     join(TEST_ARCHON_HOME, relative(getArchonHome(), getProjectWorktreesPath(owner, repo))),
@@ -47,10 +47,13 @@ mock.module('@archon/paths', () => ({
 }));
 
 export const mockAccess = mock((_path?: unknown): Promise<void> => Promise.resolve());
-export const mockLstat = mock(
-  (_path?: unknown): Promise<{ isDirectory: () => boolean }> =>
-    Promise.resolve({ isDirectory: () => true })
-);
+/** What `lstat` reads of an entry, as far as the code under test looks. */
+export const lstatOf = (entry: 'directory' | 'link') => ({
+  isDirectory: () => entry === 'directory',
+  isSymbolicLink: () => entry === 'link',
+  mode: 0o755,
+});
+export const mockLstat = mock((_path?: unknown) => Promise.resolve(lstatOf('directory')));
 export const mockReadFile = mock((_path?: unknown): Promise<string> => Promise.resolve(''));
 export const mockRm = mock((_path?: unknown): Promise<void> => Promise.resolve());
 export const mockChmod = mock((_path?: unknown): Promise<void> => Promise.resolve());
@@ -74,7 +77,6 @@ mock.module('node:fs/promises', () => ({
 /** The real implementations, for a test that needs one behind its spy. */
 export const realGit = {
   getCanonicalRepoPath: git.getCanonicalRepoPath,
-  readWorktreeRegistration: git.readWorktreeRegistration,
   syncWorkspace: git.syncWorkspace,
 };
 
@@ -83,7 +85,6 @@ export const execSpy = spyOn(git, 'execFileAsync');
 export const mkdirSpy = spyOn(git, 'mkdirAsync');
 export const worktreeExistsSpy = spyOn(git, 'worktreeExists');
 export const listWorktreesSpy = spyOn(git, 'listWorktrees');
-export const findWorktreeByBranchSpy = spyOn(git, 'findWorktreeByBranch');
 export const getCurrentBranchStrictSpy = spyOn(git, 'getCurrentBranchStrict');
 export const getCanonicalRepoPathSpy = spyOn(git, 'getCanonicalRepoPath');
 export const getGitCheckoutIdentitySpy = spyOn(git, 'getGitCheckoutIdentity');
@@ -93,7 +94,9 @@ export const readWorktreeLockSpy = spyOn(git, 'readWorktreeLock');
 export const readWorktreeRegistrationSpy = spyOn(git, 'readWorktreeRegistration');
 export const getDefaultBranchSpy = spyOn(git, 'getDefaultBranch');
 export const inspectRemoteBranchSpy = spyOn(git, 'inspectRemoteBranch');
+export const localBranchExistsSpy = spyOn(git, 'localBranchExists');
 export const chooseRemoteSpy = spyOn(git, 'chooseRemote');
+export const fetchBaseBranchSpy = spyOn(git, 'fetchBaseBranch');
 export const syncWorkspaceSpy = spyOn(git, 'syncWorkspace');
 export const refreshWorktreeIndexSpy = spyOn(git, 'refreshWorktreeIndex');
 
@@ -114,52 +117,19 @@ export const ranGitOn = (token: string, path: string): boolean =>
       args.some(arg => path === arg || path.startsWith(`${arg}/`) || path.startsWith(`${arg}\\`))
   );
 
-export const syncResult = (
-  branch = 'main',
-  mode: git.WorkspaceSyncMode = 'fetch-only'
-): git.WorkspaceSyncResult => ({
-  branch: git.toBranchName(branch),
-  synced: true,
-  mode,
-  state: 'in_sync',
-  previousHead: '',
-  newHead: '',
-  updated: false,
-});
-
 export const REPO = git.toRepoPath('/workspace/repo');
-export const issueRequest: IsolationRequest = {
+export const taskRequest: IsolationRequest = {
   codebaseId: 'cb-123',
-  project: { name: 'repo', storage_key: null },
+  project: { name: 'repo', storage_key: null, repository_url: null },
   canonicalRepoPath: REPO,
-  workflowType: 'issue',
   identifier: '42',
 };
-/** The head a fork PR request carries; the repository already has it unless a test says otherwise. */
-export const FORK_HEAD = { commit: 'abc123', ref: 'refs/pull/42/head' };
-/** Git's answer to "is the fork head here", for a mock that answers other commands itself. */
-export const forkHeadPresent = (args: string[]): boolean =>
-  args.includes(`${FORK_HEAD.commit}^{commit}`);
 /** The commit every start point names, unless a test answers the read itself. */
 export const START_COMMIT = 'c'.repeat(40);
-/** Git's default answers: a start point and the fork head name a commit, all else prints nothing. */
-export const gitAnswer = (args: string[]): { stdout: string; stderr: string } => {
-  const commit = forkHeadPresent(args) ? FORK_HEAD.commit : START_COMMIT;
-  return { stdout: args.at(-1)?.endsWith('^{commit}') ? `${commit}\n` : '', stderr: '' };
-};
-export const prRequest = (
-  isForkPR: boolean,
-  extra: Partial<PRIsolationRequest> = {}
-): PRIsolationRequest => ({
-  codebaseId: 'cb-123',
-  project: { name: 'repo', storage_key: null },
-  canonicalRepoPath: REPO,
-  workflowType: 'pr',
-  identifier: '42',
-  prBranch: git.toBranchName('feature/auth'),
-  isForkPR,
-  ...(isForkPR ? { head: FORK_HEAD } : {}),
-  ...extra,
+/** Git's default answers: a start point names a commit, all else prints nothing. */
+export const gitAnswer = (args: string[]): { stdout: string; stderr: string } => ({
+  stdout: args.at(-1)?.endsWith('^{commit}') ? `${START_COMMIT}\n` : '',
+  stderr: '',
 });
 
 /** The checkout this test's `worktree add` created still carries the setup lock it took. */
@@ -195,7 +165,6 @@ export function resetWorktreeMocks(): void {
     mkdirSpy,
     worktreeExistsSpy,
     listWorktreesSpy,
-    findWorktreeByBranchSpy,
     getCurrentBranchStrictSpy,
     getCanonicalRepoPathSpy,
     getGitCheckoutIdentitySpy,
@@ -205,7 +174,9 @@ export function resetWorktreeMocks(): void {
     readWorktreeRegistrationSpy,
     getDefaultBranchSpy,
     inspectRemoteBranchSpy,
+    localBranchExistsSpy,
     chooseRemoteSpy,
+    fetchBaseBranchSpy,
     syncWorkspaceSpy,
     refreshWorktreeIndexSpy,
   ]) {
@@ -214,7 +185,7 @@ export function resetWorktreeMocks(): void {
   mockAccess.mockImplementation(defaultAccess);
   mockLstat.mockImplementation(async path => {
     await mockAccess(path);
-    return { isDirectory: () => true };
+    return lstatOf('directory');
   });
   mockReadFile.mockRejectedValue(errno('ENOENT'));
   mockRm.mockResolvedValue(undefined);
@@ -225,7 +196,6 @@ export function resetWorktreeMocks(): void {
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
   listWorktreesSpy.mockResolvedValue([]);
-  findWorktreeByBranchSpy.mockResolvedValue(null);
   getCurrentBranchStrictSpy.mockResolvedValue(null);
   getCanonicalRepoPathSpy.mockImplementation(async path => git.toRepoPath(path));
   getGitCheckoutIdentitySpy.mockResolvedValue({
@@ -240,10 +210,19 @@ export function resetWorktreeMocks(): void {
   // Git lists no worktree at the target path unless a test says otherwise.
   readWorktreeRegistrationSpy.mockResolvedValue(null);
   getDefaultBranchSpy.mockResolvedValue(git.toBranchName('main'));
-  // The remote has none of a test's branches unless the test says otherwise.
+  // Neither the remote nor the repository has any of a test's branches unless the test says otherwise.
   inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: false });
+  localBranchExistsSpy.mockResolvedValue(false);
   chooseRemoteSpy.mockResolvedValue({ kind: 'remote', name: 'origin' });
-  syncWorkspaceSpy.mockResolvedValue(syncResult());
+  fetchBaseBranchSpy.mockResolvedValue(git.toBranchName('main'));
+  syncWorkspaceSpy.mockResolvedValue({
+    branch: git.toBranchName('main'),
+    synced: true,
+    state: 'in_sync',
+    previousHead: '',
+    newHead: '',
+    updated: false,
+  });
   // The real refresh waits for the next wall-clock second.
   refreshWorktreeIndexSpy.mockResolvedValue(undefined);
 }

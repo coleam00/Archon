@@ -6,6 +6,7 @@ import type {
   ChatRunActionResponse,
 } from '@archon/chat-contract';
 import { SlackAdapter } from './adapter';
+import { buildComposeView } from './blocks';
 import { SlackPlugin } from './plugin';
 import { StubSlack } from './test/slack';
 
@@ -86,13 +87,17 @@ async function click(
     action: { type: 'button', action_id: control.action_id, value: control.value } as never,
   });
 }
+/** Submits the opened form, or one never opened with `metadata`, under the ids the form itself carries. */
 async function submit(text: string, metadata?: string): Promise<void> {
-  const view = slack.opened.at(-1)?.view;
-  const handler = slack.views.get('attention:compose');
-  if (!handler || (metadata === undefined && !view)) throw new Error('no open answer form');
+  const view = metadata === undefined ? slack.opened.at(-1)?.view : buildComposeView(metadata);
+  if (view?.type !== 'modal') throw new Error('no open answer form');
+  const handler = slack.views.get(view.callback_id ?? '');
+  if (!handler) throw new Error('no handler for the answer form');
+  const input = view.blocks.find((block): block is types.InputBlock => block.type === 'input');
+  if (!input?.block_id || !input.element.action_id) throw new Error('no input in the answer form');
   const submitted = {
-    private_metadata: metadata ?? view?.private_metadata ?? '',
-    state: { values: { 'attention:compose': { 'attention:compose': { type: 'x', value: text } } } },
+    private_metadata: view.private_metadata,
+    state: { values: { [input.block_id]: { [input.element.action_id]: { value: text } } } },
   } as never;
   await handler({
     ack: async () => {},
@@ -159,6 +164,32 @@ for (const form of ['approval', 'select'] as const) {
     expect(buttons().some(element => element.action_id === 'cancel:run-1')).toBe(true);
   });
 }
+
+test('Other opens the answer form and sends its text with the choice', async () => {
+  await notify({ ...wait('select', [{ id: 'eu' }]), other: { id: 'other', label: 'Other' } });
+  await click(button('Other'));
+  expect(slack.opened).toHaveLength(1);
+  expect(runAction).not.toHaveBeenCalled();
+  await submit('Use both regions');
+  expect(sent()).toMatchObject({
+    action: 'answer',
+    ref: 'run-1:p1',
+    choose: ['other'],
+    text: 'Use both regions',
+  });
+});
+
+test('an empty Other reaches the host, whose refusal is shown and leaves the notice open', async () => {
+  await notify({ ...wait('select', [{ id: 'eu' }]), other: { id: 'other', label: 'Other' } });
+  await click(button('Other'));
+  // Slack blocks an empty submit of an input that is not optional.
+  expect(slack.opened.at(-1)?.view.blocks).toMatchObject([{ type: 'input', optional: true }]);
+  runAction.mockResolvedValueOnce({ status: 'refused', message: 'the host says why' });
+  await submit('');
+  expect(sent()).toMatchObject({ choose: ['other'], text: '' });
+  expect(JSON.stringify(slack.posts.at(-1))).toContain('the host says why');
+  expect(slack.updates).toEqual([]);
+});
 
 test('a multi-select wait submits every picked option', async () => {
   await notify(wait('multi_select', [{ id: 'eu' }, { id: 'us' }, { id: 'ap' }]));
@@ -396,6 +427,13 @@ test.each([2, 40])('a notice shows each of %s short choices with its command', a
   expect(expectCliAnswer(answer)).toBe(count);
   // The controls, each option and Cancel, still fit beside the CLI answer.
   expect(buttons()).toHaveLength(count + 1);
+});
+
+test('a notice shows the files its question names', async () => {
+  const options = [{ id: 'approve' }];
+  const artifacts = ['Read plan.md: `archon workflow artifacts run-1 plan.md`'];
+  await notify({ ...wait('approval', options), cliAnswer: { ...cliAnswer(options), artifacts } });
+  expect(shownTexts().join('\n')).toContain('plan.md');
 });
 
 test('a long first label is cut, never its command or the next choice', async () => {

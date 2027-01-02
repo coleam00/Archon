@@ -22,7 +22,7 @@ import {
   type MetricViewsListing,
 } from './schemas/metric-view';
 import type { WorkflowSource } from './schemas';
-import { liveSourceRoots } from './workflow-source';
+import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
 import type { LiveWorkflowSourceRoots } from './workflow-source/roots';
 
 interface Located {
@@ -32,7 +32,8 @@ interface Located {
 type Unreadable = Located & { error: string };
 type Listed<T> = (Located & { declared: T }) | Unreadable;
 interface Declarations<T> {
-  packs: (Located & { declared: T })[];
+  /** `key` is what the pack's runs record (`WorkflowPack.key`); `pack` is the name shown. */
+  packs: (Located & { key: string; declared: T })[];
   errors: Unreadable[];
 }
 
@@ -53,7 +54,7 @@ const ITEM_METRICS = {
 
 /** Every pack's metric views under `roots`, as `discoverPackDeclarations` finds them. */
 export async function discoverMetricViews(
-  roots: LiveWorkflowSourceRoots = liveSourceRoots(null)
+  roots: LiveWorkflowSourceRoots = liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG)
 ): Promise<MetricViewsListing> {
   const { packs, errors } = await discoverPackDeclarations(METRIC_VIEWS, roots);
   return {
@@ -83,17 +84,22 @@ export async function loadPackMetricViews(
 }
 
 export interface ItemMetricsListing {
-  packs: (Located & { metrics: ItemMetricDefinition[] })[];
+  packs: (Located & { key: string; metrics: ItemMetricDefinition[] })[];
   errors: Unreadable[];
 }
 
 /** Every pack's item metric definitions under `roots`, as `discoverPackDeclarations` finds them. */
 export async function discoverItemMetrics(
-  roots: LiveWorkflowSourceRoots = liveSourceRoots(null)
+  roots: LiveWorkflowSourceRoots = liveSourceRoots(null, DEFAULT_WORKFLOW_SOURCE_CONFIG)
 ): Promise<ItemMetricsListing> {
   const { packs, errors } = await discoverPackDeclarations(ITEM_METRICS, roots);
   return {
-    packs: packs.map(({ pack, source, declared }) => ({ pack, source, metrics: declared.metrics })),
+    packs: packs.map(({ pack, key, source, declared }) => ({
+      pack,
+      key,
+      source,
+      metrics: declared.metrics,
+    })),
     errors,
   };
 }
@@ -109,12 +115,13 @@ async function discoverPackDeclarations<T>(
 ): Promise<Declarations<T>> {
   const listing: Declarations<T> = { packs: [], errors: [] };
   for (const read of await readPackDeclarations(roots, file.path)) {
-    const listed: Listed<T> =
-      'error' in read
-        ? { pack: read.pack, source: read.source, error: read.error }
-        : parseDeclaration(file, read.pack, read.source, read.content);
+    if ('error' in read) {
+      listing.errors.push({ pack: read.pack, source: read.source, error: read.error });
+      continue;
+    }
+    const listed = parseDeclaration(file, read.pack, read.source, read.content);
     if ('error' in listed) listing.errors.push(listed);
-    else listing.packs.push(listed);
+    else listing.packs.push({ ...listed, key: read.key });
   }
   return listing;
 }

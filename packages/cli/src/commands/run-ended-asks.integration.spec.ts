@@ -19,6 +19,7 @@ import {
   type RunRow,
   RUNS_SQL,
   runOf,
+  PROJECT,
 } from '../test-support/run-ended-fixture';
 
 const track = trackTempRoots();
@@ -92,14 +93,26 @@ describe('an asks-settled binding', () => {
     });
 
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.runs.map(run => run.cause)).toEqual([
       { kind: 'operator_start' },
       { kind: 'asks_settled', runId: runs[0]?.id },
     ]);
     // The human view names the asking run on the started run's line.
-    const startedLine = (await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']))
+    const startedLine = (
+      await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+    )
       .split('\n')
       .find(line => line.includes(runs[1]?.id.slice(0, 8) ?? '-'));
     expect(startedLine).toContain(runs[0]?.id.slice(0, 8));
@@ -234,7 +247,14 @@ nodes:
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['ask-plan']);
 
     // Until a pass admits it, the item read names the start and what will admit it.
-    const text = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']);
+    const text = await fixture.cli(route.item, [
+      'item',
+      'get',
+      '--project',
+      PROJECT,
+      '--item',
+      'issue-1',
+    ]);
     expect(text).toContain(`waits to be prepared on host ${HOST}`);
     expect(text).toContain('wake watcher');
     expect(text).toContain(`archon trigger drain --host ${HOST}`);
@@ -288,7 +308,17 @@ nodes:
     expect(fixture.rows<RunRow>(RUNS_SQL).map(run => run.workflow_name)).toEqual(['ask-plan']);
     // The asking run declares no outcome; the refused start still stops the item on it.
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     const attention = JSON.parse(
       await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
@@ -305,6 +335,43 @@ nodes:
           ],
         }),
       ]);
+  });
+
+  test('a rule that reads an input the asking workflow does not declare starts nothing until it is corrected, and the ask is answered', async () => {
+    const fixture = await makeFixture(track, 'asks-mistyped');
+    const bind = (input: string) =>
+      fixture.bind(
+        'repair-after-answers',
+        {
+          asksSettled: {
+            workflowName: 'ask-plan',
+            settled: 'answered',
+            inputs: { issue: { input } },
+          },
+        },
+        { workflowName: 'repair' }
+      );
+    const askAndAnswer = async () => {
+      await askPlan(fixture);
+      for (const { ref } of (await openAsks(fixture)).filter(item => item.kind === 'ask'))
+        await fixture.cli(route.answer, ['workflow', 'answer', '--ref', ref, '--recommended']);
+      await fixture.settle();
+    };
+    bind('isue');
+    await askAndAnswer();
+    expect((await openAsks(fixture)).filter(item => item.kind === 'ask')).toEqual([]);
+    expect(completedRuns(fixture, 1).map(run => run.workflow_name)).toEqual(['ask-plan']);
+    const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
+    expect(attention).toContain("input 'issue' reads 'isue', which 'ask-plan' does not declare");
+    expect(attention).toContain('repair-after-answers.json');
+
+    bind('issue');
+    await askAndAnswer();
+    const started = completedRuns(fixture, 3).at(-1);
+    expect(started?.workflow_name).toBe('repair');
+    expect(JSON.parse(started?.metadata ?? '{}')).toMatchObject({
+      inputs: { issue: 'Fix the login page' },
+    });
   });
 
   test('trigger check reports a binding on a workflow with no asks, not one that starts its own', async () => {

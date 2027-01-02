@@ -16,7 +16,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { archonCliInvocation } from '@archon/paths/cli-command';
+import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
@@ -30,15 +30,17 @@ import {
   NativeScheduleUnsupportedError,
   removeNativeSchedule,
   scheduledJob,
+  scheduledJobEnvironment,
   SCHEDULE_KEY_ENV,
   type NativeScheduleConfig,
   type NativeScheduleOptions,
+  type ScheduledJob,
 } from './native-schedule';
 import { shellWord } from '@archon/paths/shell-word';
 import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-launchd';
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
-import { scheduledCliProgramArguments, stableExecutable } from '../utils/cli-program-arguments';
+import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
 const tempRoots: string[] = [];
@@ -86,6 +88,7 @@ function recorder(fails: (command: SchedulerCommand) => boolean = () => false): 
       const command = [executable, ...args];
       commands.push(command);
       if (fails(command)) throw new Error(`${command.join(' ')} failed`);
+      return '';
     },
   };
 }
@@ -120,6 +123,54 @@ describe('scheduledJob', () => {
   });
 });
 
+describe('scheduledJobEnvironment', () => {
+  const envNames = (job: ScheduledJob): string[] =>
+    Object.keys(scheduledJobEnvironment(job)).sort();
+  const launchdEnvNames = (job: ScheduledJob): string[] => {
+    const dict = /<key>EnvironmentVariables<\/key>\s*<dict>([\s\S]*?)<\/dict>/.exec(
+      renderMacosLaunchAgent(job)
+    )?.[1];
+    return [...(dict ?? '').matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]).sort();
+  };
+  const systemdEnvNames = (job: ScheduledJob): string[] =>
+    renderSystemdUnits(job)
+      .service.split('\n')
+      .filter(line => line.startsWith('Environment='))
+      .map(line => /^Environment="([^=]+)=/.exec(line)?.[1] ?? '')
+      .sort();
+  const taskEnvNames = (job: ScheduledJob): string[] =>
+    renderTaskWrapper(job)
+      .split('\r\n')
+      .filter(line => line.startsWith('set '))
+      .map(line => /^set "([^=]+)=/.exec(line)?.[1] ?? '')
+      .sort();
+  const windowsConfig = (overrides: Partial<NativeScheduleConfig> = {}): NativeScheduleConfig =>
+    config({
+      programArguments: ['C:\\Program Files\\archon\\archon.exe', 'trigger', 'fire'],
+      workingDirectory: 'C:\\Users\\me\\Project',
+      archonHome: 'C:\\Users\\me\\.archon',
+      path: 'C:\\Users\\me\\.bun\\bin;C:\\Windows\\System32',
+      ...overrides,
+    });
+
+  it('declares the environment once and every backend renders exactly those variables', () => {
+    const keyed = scheduledJob(config({ keyed: true }), 'darwin');
+    expect(envNames(keyed)).toEqual(['ARCHON_HOME', 'ARCHON_SCHEDULE_KEY', 'PATH']);
+    expect(launchdEnvNames(keyed)).toEqual(envNames(keyed));
+    expect(systemdEnvNames(keyed)).toEqual(envNames(keyed));
+    const keyedWindows = scheduledJob(windowsConfig({ keyed: true }), 'win32');
+    expect(taskEnvNames(keyedWindows)).toEqual(envNames(keyedWindows));
+    expect(envNames(keyedWindows)).toEqual(envNames(keyed));
+
+    const unkeyed = scheduledJob(config(), 'darwin');
+    expect(envNames(unkeyed)).toEqual(['ARCHON_HOME', 'PATH']);
+    expect(launchdEnvNames(unkeyed)).toEqual(envNames(unkeyed));
+    expect(systemdEnvNames(unkeyed)).toEqual(envNames(unkeyed));
+    const unkeyedWindows = scheduledJob(windowsConfig(), 'win32');
+    expect(taskEnvNames(unkeyedWindows)).toEqual(envNames(unkeyedWindows));
+  });
+});
+
 describe('launchd', () => {
   const darwin = (directory: string, runCommand: NativeScheduleOptions['runCommand']) => ({
     platform: 'darwin' as const,
@@ -130,6 +181,8 @@ describe('launchd', () => {
 
   it('renders escaped arguments as an argv array and logs output only when asked', () => {
     const plist = renderMacosLaunchAgent(scheduledJob(config(), 'darwin'));
+    // launchd holds a job to the hash of the program it starts, which a release must not change.
+    expect(plist).toMatch(/<array>\s*<string>\/bin\/sh<\/string>/);
     expect(plist).toContain('<string>/tmp/a&amp;b.json</string>');
     expect(plist).toContain('<string>/Users/example/Project &lt;one&gt;</string>');
     expect(plist).toContain('<integer>37</integer>');
@@ -166,6 +219,62 @@ describe('launchd', () => {
         const { stdout } = await execFileAsync('/usr/bin/plutil', ['-extract', key, 'raw', path]);
         expect(stdout.trim()).toBe(`/Users/example/.archon/schedules/${LABEL}.log`);
       }
+    }
+  );
+
+  it.skipIf(process.platform !== 'darwin')(
+    "runs the job's command with its arguments unchanged, as macOS reads them",
+    async () => {
+      const directory = await scratchDirectory();
+      const command = join(directory, 'print arguments');
+      await writeFile(command, '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+      const given = ['two words', '$HOME `id` $(id)', `"q" 'x' \\`, 'a&b <c>', '--flag=*'];
+      const path = join(directory, 'job.plist');
+      await writeFile(
+        path,
+        renderMacosLaunchAgent(
+          scheduledJob(config({ programArguments: [command, ...given] }), 'darwin')
+        )
+      );
+      const { stdout } = await execFileAsync('/usr/bin/plutil', [
+        ...['-extract', 'ProgramArguments', 'json', '-o', '-', path],
+      ]);
+      const [program, ...args] = JSON.parse(stdout) as [string, ...string[]];
+      expect((await execFileAsync(program, args)).stdout.trimEnd().split('\n')).toEqual(given);
+    }
+  );
+
+  itOnPosixHost(
+    'reads and removes a job an earlier release installed, and refuses to install over it',
+    async () => {
+      const directory = await scratchDirectory();
+      const archonHome = await scratchDirectory();
+      const path = join(directory, `${LABEL}.plist`);
+      // That release let launchd start archon itself.
+      const earlier = `<plist version="1.0"><dict>
+        <key>ProgramArguments</key>
+        <array><string>/opt/archon/bin/archon</string><string>trigger</string><string>fire</string>
+          <string>--config</string><string>/tmp/a&amp;b.json</string></array>
+        <key>EnvironmentVariables</key>
+        <dict><key>ARCHON_HOME</key><string>${archonHome}</string></dict>
+        <key>StartInterval</key><integer>37</integer>
+      </dict></plist>`;
+      await writeFile(path, earlier);
+      const { commands, runCommand } = recorder();
+      const scheduler = darwin(directory, runCommand);
+      const job = config({ archonHome });
+
+      expect(await listNativeSchedules(archonHome, scheduler)).toEqual([
+        expect.objectContaining({ label: LABEL, programArguments: [...job.programArguments] }),
+      ]);
+      await expect(installNativeSchedule(job, scheduler)).rejects.toThrow(
+        /Refusing to replace.*trigger schedule remove.*trigger schedule install/
+      );
+      expect(commands).toEqual([]);
+      expect(await readFile(path, 'utf8')).toBe(earlier);
+
+      expect(await removeNativeSchedule(job, scheduler)).toBe(true);
+      expect(await exists(path)).toBe(false);
     }
   );
 
@@ -283,6 +392,46 @@ describe('launchd', () => {
       expect(await exists(path)).toBe(false);
     }
   );
+
+  itOnPosixHost("reports a start launchd refused, from the job's own lines only", async () => {
+    const directory = await scratchDirectory();
+    await writeFile(join(directory, `${LABEL}.plist`), 'installed');
+    const inspect = (...lines: string[]) =>
+      inspectNativeSchedule(
+        config(),
+        darwin(directory, async () => `gui/501/${LABEL} = {\n${lines.join('\n')}\n}\n`)
+      );
+    const refusal = '\tlast exit reason = OS_REASON_CODESIGNING';
+    // Every job's print has such a block, whatever became of its start.
+    const nested =
+      '\tresource coalition = {\n\t\tstate = running\n\t\tjob state = spawn failed\n\t}';
+    const startAgain = `/bin/launchctl kickstart gui/501/${LABEL}`;
+
+    for (const lines of [
+      ['\tstate = not running', refusal, nested],
+      // macOS 27.3, as issue 8819 reports it.
+      ['\truns = 5', refusal, '\trun interval = 86400 seconds', '\tjob state = spawn failed'],
+    ])
+      expect(await inspect(...lines)).toMatchObject({
+        registered: true,
+        startFailure: { reason: 'OS_REASON_CODESIGNING', startAgain },
+      });
+    expect(
+      await inspect('\tlast exit code = 78: EX_CONFIG', '\tjob state = spawn failed')
+    ).toMatchObject({ startFailure: { reason: '78: EX_CONFIG', startAgain } });
+
+    for (const lines of [
+      // The start after the refusal is running; its predecessor's exit still shows.
+      ['\tstate = running', refusal],
+      ['\tstate = not running', '\tlast exit code = 0', nested],
+      ['\tstate = not running', '\tlast exit code = 1', '\tjob state = exited'],
+      ['something launchd does not print today'],
+    ]) {
+      const status = await inspect(...lines);
+      expect(status?.registered).toBe(true);
+      expect(status).not.toHaveProperty('startFailure');
+    }
+  });
 });
 
 /**
@@ -960,6 +1109,27 @@ describe('a host with no supported scheduler', () => {
 
 describe('workflow wake native schedule', () => {
   itOnPosixHost(
+    'leaves a refused start out of the health `archon update` refuses over',
+    async () => {
+      const { describeWakeJobHealth, readWakeJob, workflowWakeScheduleConfig } = await import(
+        '../commands/wake-schedule'
+      );
+      const job = { ...workflowWakeScheduleConfig(5), archonHome: await scratchDirectory() };
+      const runtime = {
+        platform: 'darwin' as const,
+        uid: 501,
+        launchAgentsDirectory: await scratchDirectory(),
+        runCommand: async () => '\tlast exit reason = OS_REASON_CODESIGNING\n',
+      };
+      await installNativeSchedule(job, runtime);
+      const status = await inspectNativeSchedule(job, runtime);
+      if (!status?.startFailure) throw new Error('the scheduler should report a refused start');
+      expect(describeWakeJobHealth(status, () => '')).toBeUndefined();
+      expect(await readWakeJob(job, runtime)).not.toHaveProperty('startFailure');
+    }
+  );
+
+  itOnPosixHost(
     'installs the generated wake argv, preserves configuration and removes only that job',
     async () => {
       const { workflowWakeScheduleConfig } = await import('../commands/wake-schedule');
@@ -997,7 +1167,10 @@ describe('workflow wake native schedule', () => {
         runCommand,
       };
       const installed = await installNativeSchedule(generated, runtime);
-      expect(await readFile(installed.path, 'utf8')).toContain('<string>wake</string>');
+      const definition = await readFile(installed.path, 'utf8');
+      expect(definition).toContain('<string>wake</string>');
+      // An earlier release's `archon update` reads this definition and knows no launcher.
+      expect(definition).not.toContain('<string>/bin/sh</string>');
       expect(await installNativeSchedule(generated, runtime)).toEqual(installed);
       expect(commands[1]).toEqual([
         '/bin/launchctl',

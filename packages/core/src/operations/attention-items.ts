@@ -62,6 +62,7 @@ export interface AttentionItemDeps {
     store: AttentionQueueSource['store'] &
       Pick<
         IWorkflowStore,
+        | 'canBeShared'
         | 'getItemAsk'
         | 'getProjectByKey'
         | 'answerItemAsk'
@@ -139,6 +140,8 @@ export type AttentionItemAnswerResult =
   | {
       kind: 'answered';
       item: Answerable;
+      /** The run the answer moved, as it was when answered. */
+      run: WorkflowRun;
       /**
        * True when the run is eligible for a continuation host (`continuablePause`). Whether a
        * host runs that continues it is the host's to say (`HostWaking` in `./answer-continuation`).
@@ -166,9 +169,7 @@ type ClaimHeld = { kind: 'claim_held'; claim: AttentionClaim };
  * other operator may hold it.
  */
 export type AnswerVerdict =
-  | { kind: 'takes_no_answer'; item: TakesNoAnswerItem }
-  | AnswerPermission
-  | ClaimHeld;
+  { kind: 'takes_no_answer'; item: TakesNoAnswerItem } | AnswerPermission | ClaimHeld;
 
 /**
  * A close that settled its set and wrote no start receipt: no asks-settled binding matched,
@@ -336,7 +337,7 @@ async function answerHeldItem(
   // Judged on the run as it was answered: a host may already have continued it afterwards.
   const continues = continuablePause(holder) !== undefined;
   await deps.operations.answerWorkflow(id, answer, actor, origin);
-  return { kind: 'answered', item, continues };
+  return { kind: 'answered', item, run: holder, continues };
 }
 
 /** What reading the item a ref names found. */
@@ -614,16 +615,11 @@ type ClaimRefusal =
 
 /** What became of claiming the item a ref names; `renewed` when the caller already held it. */
 export type AttentionItemClaimResult =
-  | ClaimRefusal
-  | ClaimHeld
-  | { kind: 'claimed'; claim: AttentionClaim; renewed: boolean };
+  ClaimRefusal | ClaimHeld | { kind: 'claimed'; claim: AttentionClaim; renewed: boolean };
 
 /** What became of releasing the item a ref names; `not_held` when nobody held it. */
 export type AttentionItemReleaseResult =
-  | ClaimRefusal
-  | ClaimHeld
-  | { kind: 'released' }
-  | { kind: 'not_held' };
+  ClaimRefusal | ClaimHeld | { kind: 'released' } | { kind: 'not_held' };
 
 /**
  * Why the caller may not claim or release the item `ref` names, or undefined when they may:

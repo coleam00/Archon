@@ -125,7 +125,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     await removeTempTree(testDir);
   });
 
-  it('releases each loop_group iteration body scratch, worktree included, as the node ends', async () => {
+  it('releases each loop iteration body scratch, worktree included, as the node ends', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
     const counter = join(testDir, 'counter').replace(/\\/g, '/');
     const nodesDir = join(getRunScratchDir(artifactsDir), 'nodes').replace(/\\/g, '/');
@@ -143,7 +143,7 @@ describe('executeDagWorkflow -- node scratch', () => {
             {
               id: 'rounds',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 fresh_context: false,
@@ -179,7 +179,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     );
 
     // Every iteration saw only the main checkout and two scratch directories, the
-    // loop_group's own and its own: the previous iteration's worktree and files were gone.
+    // loop's own and its own: the previous iteration's worktree and files were gone.
     for (const n of [1, 2, 3]) {
       expect((await readFile(join(artifactsDir, `iter-${n}.txt`), 'utf8')).trim()).toBe('1 2');
     }
@@ -519,7 +519,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     );
   });
 
-  it('releases the scratch of body nodes a resume leaves behind by skipping their suspended loop_group', async () => {
+  it('releases the scratch of body nodes a resume leaves behind by skipping their suspended loop', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
     const runId = 'node-scratch-group-skip';
     const decision = join(testDir, 'decision');
@@ -530,7 +530,7 @@ describe('executeDagWorkflow -- node scratch', () => {
         id: 'grp',
         depends_on: ['prod'],
         when: "$prod.output == 'go'",
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'false',
           nodes: [
@@ -568,7 +568,7 @@ describe('executeDagWorkflow -- node scratch', () => {
     const bodyScratch = getNodeScratchDir(artifactsDir, body.invocation.id);
     git(repo, 'worktree', 'add', '-q', '--detach', join(bodyScratch, 'wt'), 'HEAD');
     await writeFile(join(bodyScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
-    // Suspended elsewhere in the run, under a group whose path shares a prefix: kept.
+    // Suspended elsewhere in the run, under a loop whose path shares a prefix: kept.
     const unrelated = {
       ...body,
       path: 'grp2.check',
@@ -605,14 +605,14 @@ describe('executeDagWorkflow -- node scratch', () => {
 
   // A loop resume moves past the iteration it paused in without walking that iteration
   // again, so its suspended terminal node never reaches dispatch on the way out.
-  it('releases a loop_group body wait scratch when a resume moves past it, before the next iteration', async () => {
+  it('releases a loop body wait scratch when a resume moves past it, before the next iteration', async () => {
     const repo = await initRepo(join(testDir, 'repo'));
     const runId = 'node-scratch-resume-wait';
     const seen = join(testDir, 'seen').replace(/\\/g, '/');
-    const groupFor = (probe: string): DagNode =>
+    const loopFor = (probe: string): DagNode =>
       dagNodeSchema.parse({
         id: 'grp',
-        loop_group: {
+        loop: {
           max_iterations: 2,
           until_bash: 'false',
           nodes: [
@@ -629,7 +629,7 @@ describe('executeDagWorkflow -- node scratch', () => {
           platform: createMockPlatform(),
           cwd: repo,
           artifactsDir,
-          workflow: { name: 'node-scratch-resume-wait', nodes: [groupFor(probe)] },
+          workflow: { name: 'node-scratch-resume-wait', nodes: [loopFor(probe)] },
           workflowRun: makeWorkflowRun(runId),
           ...options,
         })
@@ -670,23 +670,23 @@ describe('executeDagWorkflow -- node scratch', () => {
     // Iteration 2 ran, and found the paused iteration's scratch and worktree gone.
     expect((await readFile(seen, 'utf8')).trim().split('\n')).toEqual(['gone', '1']);
     expect(worktreePaths(repo)).toHaveLength(1);
-    // The group and its iteration 2 terminal node are suspended again and keep theirs.
+    // The loop and its iteration 2 terminal node are suspended again and keep theirs.
     expect(store.getState().status).toBe('paused');
-    const group = unfinished.get(nodeInvocationKey('grp', []));
-    if (!group) throw new Error('grp did not suspend');
-    expect(existsSync(getNodeScratchDir(artifactsDir, group.invocation.id))).toBe(true);
+    const loop = unfinished.get(nodeInvocationKey('grp', []));
+    if (!loop) throw new Error('grp did not suspend');
+    expect(existsSync(getNodeScratchDir(artifactsDir, loop.invocation.id))).toBe(true);
   });
 
-  it('releases body invocations left unfinished in an iteration the resumed loop_group never reaches, when the group ends', async () => {
+  it('releases body invocations left unfinished in an iteration the resumed loop never reaches, when the loop ends', async () => {
     const runId = 'node-scratch-group-end';
-    const group = dagNodeSchema.parse({
+    const loop = dagNodeSchema.parse({
       id: 'grp',
-      loop_group: { max_iterations: 3, until_bash: 'true', nodes: [{ id: 'work', bash: 'true' }] },
+      loop: { max_iterations: 3, until_bash: 'true', nodes: [{ id: 'work', bash: 'true' }] },
     }) as DagNode;
     const work = dagNodeSchema.parse({ id: 'work', bash: 'true' });
-    if (group.kind !== 'loop_group' || work.kind !== 'exec') throw new Error('Expected nodes');
+    if (loop.kind !== 'loop_group' || work.kind !== 'exec') throw new Error('Expected nodes');
     const started = [
-      startNodeExecution({ runId, path: 'grp', node: group, invocation: newNodeInvocation([]) }),
+      startNodeExecution({ runId, path: 'grp', node: loop, invocation: newNodeInvocation([]) }),
       // Left in iteration 3 by a prior pass; this pass completes in iteration 1.
       startNodeExecution({
         runId,
@@ -708,7 +708,7 @@ describe('executeDagWorkflow -- node scratch', () => {
         cwd: testDir,
         artifactsDir,
         priorCompletedNodes: new Map(),
-        workflow: { name: 'node-scratch-group-end', nodes: [group] },
+        workflow: { name: 'node-scratch-group-end', nodes: [loop] },
         workflowRun: makeWorkflowRun(runId),
       })
     );

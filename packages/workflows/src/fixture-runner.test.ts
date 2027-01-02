@@ -16,7 +16,7 @@ import {
 } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, sep } from 'node:path';
+import { join, sep } from 'node:path';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { readBundleIndex } from './defaults/bundle-inventory';
 
@@ -129,7 +129,7 @@ async function commitEmptyCheckout(cwd: string): Promise<void> {
 }
 
 function isolatedSourceRoots(cwd: string): LiveWorkflowSourceRoots {
-  const roots = liveSourceRoots(cwd);
+  const roots = liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG);
   return {
     ...roots,
     globalWorkflows: join(cwd, '.empty', 'global-workflows'),
@@ -294,7 +294,7 @@ describe('runFixtures', () => {
           nodes: [
             {
               id: 'rounds',
-              loop_group: {
+              loop: {
                 max_iterations: 3,
                 on_exhausted: onExhausted,
                 until_bash:
@@ -341,6 +341,47 @@ describe('runFixtures', () => {
       expect(existsSync(join(cwd, 'docs', 'probe-only'))).toBe(false);
     }
   );
+  it.each([
+    ['passes', 'complete', { expect: 'completed' }],
+    ['passes', 'fail', { expect: 'failed', 'fail-node': 'work' }],
+    ['fails', 'complete', { expect: 'failed', 'fail-node': 'work' }],
+  ] as const)(
+    'names the exit code of a check that never passed, not its output: %s, on_exhausted: %s',
+    async (verdict, onExhausted, fixture) => {
+      const { cwd } = writeTempProject({
+        workflowName: 'unpassed-wf',
+        body: Bun.YAML.stringify({ fixture, 'exec-code': true, step: 'continue' }),
+        workflowYaml: Bun.YAML.stringify({
+          name: 'unpassed-wf',
+          description: 'A check that cannot run',
+          nodes: [
+            {
+              id: 'work',
+              loop: {
+                max_iterations: 2,
+                on_exhausted: onExhausted,
+                until_bash: 'echo check-output-marker >&2; exit 127',
+                nodes: [{ id: 'step', prompt: 'review' }],
+              },
+            },
+          ],
+        }),
+      });
+      await execFileAsync('git', ['init', '-q'], { cwd });
+      const identity = ['-c', 'user.name=fixture', '-c', 'user.email=fixture@test'];
+      await execFileAsync('git', [...identity, 'commit', '-q', '--allow-empty', '-m', 'init'], {
+        cwd,
+      });
+      const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['unpassed-wf']) });
+      expect(report.results[0]?.pass).toBe(verdict === 'passes');
+      const rendered = formatFixtureReport(report);
+      expect(rendered.match(/until_bash last exited 127/g)).toHaveLength(1);
+      for (const output of [rendered, JSON.stringify(report)]) {
+        expect(output).toContain('until_bash last exited 127');
+        expect(output).not.toContain('check-output-marker');
+      }
+    }
+  );
   it('a fixture cannot pass on generated text read from the native probe environment', async () => {
     const { cwd } = writeTempProject({
       workflowName: 'native-verdict',
@@ -351,11 +392,10 @@ describe('runFixtures', () => {
         nodes: [
           {
             id: 'review',
-            trigger_rule: 'all_done',
             loop: {
-              prompt: 'review',
               max_iterations: 2,
               until_bash: 'test -n "${LOOP_PREV_OUTPUT:-}"',
+              nodes: [{ id: 'step', prompt: 'review', trigger_rule: 'all_done' }],
             },
           },
         ],
@@ -386,13 +426,27 @@ describe('runFixtures', () => {
   it('a surviving probe tree retains invocation scratch, run storage and its fixture checkout', async () => {
     const { cwd } = writeTempProject({
       workflowName: 'surviving-probe',
-      body: 'fixture:\n  expect: completed\nexec-code: true\nreview: authored\nlater: authored\n',
+      body: 'fixture:\n  expect: completed\nexec-code: true\nfirst: authored\nsecond: authored\n',
       workflowYaml: Bun.YAML.stringify({
         name: 'surviving-probe',
         description: 'Preserve writable storage when termination cannot be proved',
         nodes: [
-          { id: 'review', loop: { prompt: 'review', max_iterations: 1, until_bash: 'exit 0' } },
-          { id: 'later', loop: { prompt: 'review', max_iterations: 1, until_bash: 'exit 0' } },
+          {
+            id: 'review',
+            loop: {
+              max_iterations: 1,
+              until_bash: 'exit 0',
+              nodes: [{ id: 'first', prompt: 'review' }],
+            },
+          },
+          {
+            id: 'later',
+            loop: {
+              max_iterations: 1,
+              until_bash: 'exit 0',
+              nodes: [{ id: 'second', prompt: 'review' }],
+            },
+          },
         ],
       }),
     });
@@ -441,7 +495,7 @@ describe('runFixtures', () => {
       execute.mockRestore();
       if (workspace && existsSync(workspace))
         await execFileAsync('git', ['worktree', 'remove', '--force', workspace], { cwd });
-      if (artifacts) await removeTempTree(dirname(artifacts));
+      if (artifacts) await removeTempTree(join(artifacts, '..', '..', '..'));
     }
   });
 
@@ -510,7 +564,6 @@ describe('runFixtures', () => {
   it.each([
     ['agent', '    prompt: verdict'],
     ['exec', '    bash: echo verdict'],
-    ['loop-field', '    loop: { prompt: verdict, until_field: done, max_iterations: 1 }'],
   ])('checks object and JSON-string authored stubs equivalently for %s', async (_kind, node) => {
     for (const green of [true, false]) {
       const authored = green ? 'succeeded' : 'failed';
@@ -602,14 +655,14 @@ describe('runFixtures', () => {
       workflowYaml:
         'name: test-wf\ndescription: test\nnodes:\n' +
         '  - id: review\n    timeout: 50\n    loop:\n' +
-        '      prompt: review\n      max_iterations: 1\n' +
-        '      until_bash: "trap \'exit 0\' TERM; while :; do :; done"\n',
+        '      max_iterations: 1\n      nodes: [{ id: step, prompt: review }]\n' +
+        '      until_bash: "while :; do :; done"\n',
       body: [
         'fixture:',
         '  expect: failed',
         '  fail-node: review',
         'exec-code: true',
-        'review: continue',
+        'step: continue',
       ].join('\n'),
     });
     await execFileAsync('git', ['init', '-q'], { cwd });
@@ -647,7 +700,7 @@ describe('runFixtures', () => {
         'description: test',
         'nodes:',
         '  - id: rounds',
-        '    loop_group:',
+        '    loop:',
         '      max_iterations: 1',
         '      until_bash: "exit 0"',
         '      nodes:',
@@ -655,9 +708,9 @@ describe('runFixtures', () => {
           `        - id: ${id}`,
           '          timeout: 250',
           '          loop:',
-          '            prompt: review',
+          `            nodes: [{ id: ${id}-step, prompt: review }]`,
           '            max_iterations: 1',
-          '            until_bash: "trap \'exit 0\' TERM; while :; do :; done"',
+          '            until_bash: "while :; do :; done"',
         ]),
         '  - id: stop',
         '    cancel: stop',
@@ -669,33 +722,11 @@ describe('runFixtures', () => {
         'fixture:',
         '  expect: cancelled',
         'exec-code: true',
-        'first: continue',
-        'second: continue',
+        'first-step: continue',
+        'second-step: continue',
       ],
       // The peers race to their deadline, so either may record the run's first failure.
       failedAt: '(first|second)',
-    },
-    {
-      name: 'a generated completion field under expect: failed',
-      workflowYaml: [
-        'name: test-wf',
-        'description: test',
-        'nodes:',
-        '  - id: review',
-        '    trigger_rule: all_done',
-        '    output_format:',
-        '      type: object',
-        '      properties: { done: { type: boolean } }',
-        '      required: [done]',
-        '    loop:',
-        '      prompt: review',
-        '      until_field: done',
-        '      max_iterations: 2',
-        '      until_bash: "true"',
-        '',
-      ].join('\n'),
-      body: ['fixture:', '  expect: failed', '  fail-node: review', 'exec-code: true'],
-      failedAt: 'review',
     },
   ])('rejects $name', async ({ workflowYaml, body, failedAt }) => {
     const { cwd } = writeTempProject({ workflowYaml, body: body.join('\n') });
@@ -728,7 +759,7 @@ describe('runFixtures', () => {
       workflowYaml:
         'name: test-wf\ndescription: test\nnodes:\n' +
         '  - id: grp\n' +
-        '    loop_group:\n' +
+        '    loop:\n' +
         '      until_bash: "true"\n' +
         '      max_iterations: 2\n' +
         '      nodes:\n' +
@@ -750,7 +781,7 @@ describe('runFixtures', () => {
       workflowYaml:
         'name: test-wf\ndescription: test\nnodes:\n' +
         '  - id: rounds\n' +
-        '    loop_group:\n' +
+        '    loop:\n' +
         '      until_bash: "true"\n' +
         '      max_iterations: 1\n' +
         '      nodes:\n' +
@@ -847,7 +878,7 @@ describe('runFixtures', () => {
       workflowYaml:
         'name: test-wf\ndescription: test\nnodes:\n' +
         '  - id: grp\n' +
-        '    loop_group:\n' +
+        '    loop:\n' +
         '      until_bash: "true"\n' +
         '      max_iterations: 2\n' +
         '      nodes:\n' +
@@ -955,31 +986,6 @@ describe('runFixtures', () => {
     expect(formatFixtureReport(report)).toContain(
       'note: unstubbed all_done join(s) tolerated — node-b'
     );
-  });
-
-  // `loop:` is the node shape #2869 left behind: it resolves its own stub inside
-  // simulateLoop and never reaches the single-node gate the tolerance was added to.
-  // The fixture gate has no loop branch, so this proves the end-to-end path a user
-  // hits — `workflow test` on an unstubbed all_done loop — rather than a second
-  // filter (#2966).
-  it('passes a fixture whose only missing stub is an all_done loop node (#2966)', async () => {
-    const { cwd } = writeTempProject({
-      workflowYaml:
-        'name: test-wf\ndescription: test\nnodes:\n' +
-        '  - id: node-a\n    prompt: hi\n' +
-        '  - id: node-b\n    depends_on: [node-a]\n    trigger_rule: all_done\n' +
-        '    loop:\n      prompt: refine\n      until_bash: "true"\n      max_iterations: 3\n',
-      body: 'node-a: "stub"\n',
-    });
-    const report = await runFixtures({
-      workflows: [workflowsOnDisk(cwd, ['test-wf'])[0]],
-      cwd,
-    });
-
-    expect(report.passed).toBe(1);
-    expect(report.results[0].outcome).toBe('completed');
-    expect(report.results[0].missingStubs).toEqual(['node-b']);
-    expect(report.results[0].toleratedMissingStubs).toEqual(['node-b']);
   });
 
   it('warns on unused stubs without failing', async () => {
@@ -1100,7 +1106,7 @@ describe('runFixtures', () => {
         '    depends_on: [implement]',
         '  - id: corrections',
         '    depends_on: [fix]',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
@@ -1184,7 +1190,7 @@ describe('runFixtures', () => {
         '    prompt: s',
         '  - id: g',
         '    depends_on: [s]',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
@@ -1226,7 +1232,7 @@ describe('runFixtures', () => {
         '    prompt: s',
         '  - id: g',
         '    depends_on: [s]',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "true"',
         '      max_iterations: 1',
         '      on_exhausted: complete',
@@ -1316,7 +1322,7 @@ describe('runFixtures', () => {
         'description: test',
         'nodes:',
         '  - id: group',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "false"',
         '      max_iterations: 2',
         '      on_exhausted: complete',
@@ -1397,6 +1403,11 @@ describe('runFixtures', () => {
   it.each([
     ['a duration', { duration_ms: 86_400_000 }, { status: 'satisfied', waited_ms: 86_400_000 }],
     ['a timestamp', { until: '2026-08-25T22:00:00Z' }, { status: 'satisfied', waited_ms: 0 }],
+    [
+      'a time without seconds',
+      { until: '2026-08-25T22:00Z' },
+      { status: 'satisfied', waited_ms: 0 },
+    ],
     [
       'an event that arrives',
       { event: 'checks.done', deadline_ms: 60_000 },
@@ -1793,7 +1804,7 @@ Ignored, because a fixture's name ends in .stubs.yaml:
       workflows: workflowsOnDisk(cwd, ['ship-wf'], listedPack),
       cwd,
       sourceRoots: {
-        ...liveSourceRoots(cwd),
+        ...liveSourceRoots(cwd, DEFAULT_WORKFLOW_SOURCE_CONFIG),
         globalWorkflows: join(cwd, '.empty', 'global-workflows'),
         bundledWorkflows: bundled,
       },
@@ -2004,7 +2015,7 @@ describe('runFixtures exec-code isolation (#2851)', () => {
         nodes: [
           {
             id: 'rounds',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               on_exhausted: 'complete',
               until_bash: 'done=$verdict.output.done; test "$done" = true',
@@ -2073,6 +2084,101 @@ describe('runFixtures exec-code isolation (#2851)', () => {
       ],
     });
     expect(formatFixtureReport(report)).toContain('Authored outcome: failed');
+  });
+
+  it('reports the failed body step to outcomes() in an executable fixture', async () => {
+    const { cwd } = writeTempProject({
+      cwd: callerFrom(trackedOnlyRepo),
+      workflowYaml: `name: test-wf
+description: Report the first failure
+nodes:
+  - id: rounds
+    loop:
+      max_iterations: 1
+      until_bash: 'true'
+      nodes:
+        - id: work
+          bash: exit 1
+  - id: report
+    depends_on: [rounds]
+    trigger_rule: all_done
+    runtime: bun
+    script: |
+      import { outcomes } from 'archon:script';
+      console.log(outcomes().first_failed_node);
+`,
+      body: `fixture:
+  expect: failed
+  fail-node: [work, rounds]
+  outputs: { report: rounds.work }
+exec-code: true
+`,
+    });
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results[0]?.pass, formatFixtureReport(report)).toBe(true);
+  });
+
+  it('ends timeouts, listings and loop results as a run does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: `name: test-wf
+description: same result as a run
+nodes:
+  - id: slow
+    bash: sleep 20
+    timeout: 100
+    on_timeout: skip
+  - id: g
+    loop:
+      max_iterations: 1
+      until_bash: 'true'
+      nodes:
+        - id: body
+          bash: echo '{"a":1}'
+          output_format:
+            type: object
+            properties: { a: { type: number }, note: { type: string } }
+            required: [a]
+  - id: read
+    depends_on: [slow, g]
+    trigger_rule: all_done
+    bash: |
+      note=$g.output.note
+      grep -q '"state": "skipped"' "$NODE_OUTCOMES_FILE" && printf 'skipped[%s]' "$note"
+`,
+      body: 'fixture:\n  expect: completed\n  outputs: { read: "skipped[]" }\nexec-code: true\n',
+    });
+    await commitEmptyCheckout(cwd);
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results[0]).toMatchObject({ pass: true });
+  });
+
+  it('retries a step and holds a guarded one to the checkout, as a run does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: `name: test-wf
+description: same rules as a run
+nodes:
+  - id: flaky
+    bash: 'test -f "$STATE_DIR/seen" || { touch "$STATE_DIR/seen"; exit 1; }'
+    retry: { max_attempts: 1, on_error: all }
+  - id: guarded
+    bash: touch stray.txt
+    mutates_checkout: false
+    depends_on: [flaky]
+`,
+      body: 'fixture:\n  expect: failed\n  fail-node: guarded\n  reached: [flaky]\nexec-code: true\n',
+    });
+    writeTempProject({
+      cwd,
+      fixtureName: 'mismatch',
+      workflowYaml: readFileSync(join(cwd, '.archon/workflows/pack/test-wf.yaml'), 'utf8'),
+      body: 'fixture:\n  expect: completed\nexec-code: true\n',
+    });
+    await commitEmptyCheckout(cwd);
+    const report = await runFixtures({ cwd, workflows: workflowsOnDisk(cwd, ['test-wf']) });
+    expect(report.results.map(({ pass }) => pass)).toEqual([true, false]);
+    const rendered = formatFixtureReport(report);
+    expect(rendered).toContain('guarded: The checkout changed while node `guarded` ran');
+    expect(rendered).toContain('COMPLETED flaky (bash) [2 attempts] — executed locally');
   });
 
   it('gives clean and pre-dirtied callers the same verdict (#2851)', async () => {
@@ -2332,6 +2438,37 @@ describe('runFixtures exec-code isolation (#2851)', () => {
       }
     }
   );
+
+  it('shows no secret when a failure reason quotes an upstream output', async () => {
+    const secret = 'synthetic-quoted-fixture-4353';
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: a script named by an output',
+        'nodes:',
+        '  - id: choose',
+        '    bash: printf "%s" "$PROJECT_VALUE"',
+        '  - id: run',
+        '    depends_on: [choose]',
+        '    runtime: bun',
+        '    script: $choose.output',
+      ].join('\n'),
+      body: 'fixture:\n  expect: failed\n  fail-node: run\nexec-code: true',
+    });
+    callerFrom(trackedOnlyRepo, cwd);
+    const report = await runFixtures({
+      workflows: workflowsOnDisk(cwd, ['test-wf']),
+      cwd,
+      resolveExecConfig: async () =>
+        applyRunEnvironment(
+          { assistant: undefined, assistants: { claude: {}, codex: {} }, commands: {} },
+          { PROJECT_VALUE: secret }
+        ),
+    });
+    expect(report.results[0].pass).toBe(true);
+    expect(report.results[0].nodeFailures?.[0].reason).toContain('[REDACTED]');
+    expect(JSON.stringify(report)).not.toContain(secret);
+  });
 
   it('keeps executed writes out of the caller checkout (#2851)', async () => {
     const { cwd } = writeTempProject({

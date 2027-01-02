@@ -90,6 +90,70 @@ describe('redactCredentialValues', () => {
     expect(masked).toBe('plain [REDACTED] json {"token":"[REDACTED]"}');
   });
 
+  // Each text is what bash 3.2 or 5.3 printed for the value, not what a quoting rule predicts.
+  it.each([
+    ['a word', `pass'w"rd\\x-123`, String.raw`+ : 'pass'\''w"rd\x-123'`, "+ : '[REDACTED]'"],
+    [
+      'a part of a word with a line break',
+      `pass'w"rd\\x-123`,
+      String.raw`+ : $'one\npass\'w"rd\\x-123'`,
+      String.raw`+ : $'one\n[REDACTED]'`,
+    ],
+    [
+      'a word with control characters',
+      "a\u0001\u001b\u007f\u0007\u000b\f\r\b\t\n'x",
+      String.raw`+ : $'a\001\E\177\a\v\f\r\b\t\n\'x'`,
+      "+ : $'[REDACTED]'",
+    ],
+    [
+      'JSON in a word',
+      `pass'w"rd-123`,
+      String.raw`+ : '{"p":"pass'\''w\"rd-123"}'`,
+      `+ : '{"p":"[REDACTED]"}'`,
+    ],
+    [
+      'JSON in a word with a line break',
+      `pass'w"rd-123`,
+      String.raw`+ : $'{\n"p":"pass\'w\\"rd-123"}'`,
+      String.raw`+ : $'{\n"p":"[REDACTED]"}'`,
+    ],
+    [
+      'a non-ASCII word in the C locale',
+      'pässwörd-123',
+      String.raw`bash: line 1: $'p\303\244ssw\303\266rd-123': command not found`,
+      `bash: line 1: $'[REDACTED]': command not found`,
+    ],
+    [
+      'a non-ASCII word with a quote in the C locale',
+      "pä'ss€😀-1",
+      String.raw`+ : $'p\303\244\'ss\342\202\254\360\237\230\200-1'`,
+      "+ : $'[REDACTED]'",
+    ],
+    [
+      'a non-ASCII part of a word with a quote and a line break',
+      "pä'sswörd-123",
+      // Not `String.raw`: Bun writes its non-ASCII characters as `\u` escapes.
+      "+ : $'one\\npä\\'sswörd-123'",
+      String.raw`+ : $'one\n[REDACTED]'`,
+    ],
+  ])('masks a value in the quotes bash prints: %s', (_name, value, printed, masked) => {
+    expect(redactKnownSecrets(printed, [value])).toBe(masked);
+    expect(redactCredentialValues(JSON.stringify(printed), [value])).toBe(JSON.stringify(masked));
+    process.env.DB_PASSWORD = value;
+    expect(JSON.parse(redactLogLine(JSON.stringify({ msg: printed })))).toEqual({ msg: masked });
+  });
+
+  // The first of each is what Python 3's `json.dumps` printed for the value.
+  it.each([
+    ['pässwörd-123', String.raw`{"p": "p\u00e4ssw\u00f6rd-123"}`, '{"p": "[REDACTED]"}'],
+    ['pässwörd-123', String.raw`{"p": "p\u00E4ssw\u00F6rd-123"}`, '{"p": "[REDACTED]"}'],
+    [`pä'ss€😀"-1`, String.raw`"p\u00e4'ss\u20ac\ud83d\ude00\"-1"`, '"[REDACTED]"'],
+  ])('masks %s in JSON kept in ASCII: %s', (value, printed, masked) => {
+    expect(redactKnownSecrets(printed, [value])).toBe(masked);
+    process.env.DB_PASSWORD = value;
+    expect(JSON.parse(redactLogLine(JSON.stringify({ msg: printed })))).toEqual({ msg: masked });
+  });
+
   it('masks a forge token from the process env, read at redaction time', () => {
     process.env.GH_TOKEN = 'env-github-token-value';
     process.env.GITLAB_TOKEN = 'glpat-abc123456';

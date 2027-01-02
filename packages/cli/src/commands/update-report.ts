@@ -1,7 +1,6 @@
 /**
- * What `archon update` prints: the report of an update of a source, quick-installer or
- * Homebrew install, the refusal for a Docker install, and their text form. `--json` prints the same
- * objects; nothing stores them.
+ * What `archon update` prints: the report of an update, and its text form. `--json` prints the
+ * same object; nothing stores it.
  */
 import { UPGRADING_URL, type UpgradingPage } from '@archon/paths/upgrading-pages';
 
@@ -42,6 +41,8 @@ export interface Recovery {
 export interface InstallHold {
   setBy: string;
   setAt: string;
+  /** This set of the hold; null for one an older binary set. Tells one set from a later one. */
+  setId: string | null;
 }
 
 /**
@@ -57,19 +58,21 @@ export type Restart = { kind: 'serve'; pid: number; port: number } | { kind: 'ha
  * none. `unavailable` when they could not be looked up, which does not stop the update.
  */
 export type CrossedPages =
-  | { status: 'read'; pages: UpgradingPage[] }
-  | { status: 'unavailable'; reason: string };
+  { status: 'read'; pages: UpgradingPage[] } | { status: 'unavailable'; reason: string };
 
-interface ReportBase {
+export interface ReportBase {
   ok: boolean;
   dryRun: boolean;
-  /** What the install ran before: the checkout's commit, or the binary's version. */
+  /** What the install ran before: the checkout's commit, or the version of the binary or the image. */
   from: string;
-  /** The commit or version the install is moved to, null when the target did not resolve. */
+  /**
+   * The commit or version the install is moved to, null when the target did not resolve. In the
+   * first call on Docker, the latest release for an image published as one, else null.
+   */
   target: string | null;
   /** `--ref`, the upstream of the checkout's branch, or the release tag. */
   targetRef: string | null;
-  /** The upgrading pages to read before this update; null when the target did not resolve. */
+  /** The upgrading pages to read before this update; null when it was not looked up. */
   upgrading: CrossedPages | null;
   hold: {
     /** The install hold set before this update; it is never withdrawn here. */
@@ -110,38 +113,22 @@ export interface HomebrewReport extends ReportBase {
   formula: string;
 }
 
-export type UpdateReport = SourceReport | ReleaseReport | HomebrewReport;
-
-/** The install kinds `archon update` refuses. */
-export type RefusedKind = 'docker';
-
-/** A Docker install: the install was not opened and nothing was changed. */
-export interface UpdateRefusal {
-  ok: false;
-  installKind: RefusedKind;
-  /** The upgrading pages from the running version to the latest release. */
-  upgrading: CrossedPages;
-  /** The commands that update this kind of install, in order. */
-  instead: string[];
-  message: string;
+/** One of the two calls `archon update` takes on Docker, with the image change between them. */
+export interface DockerReport extends ReportBase {
+  installKind: 'docker';
+  /**
+   * What the call came to: `prepared` (held, drained and backed up: replace the image),
+   * `unchanged` (prepared before, and the image is still the same), `finished` (checked on the
+   * new image), `stopped`, `current` (already at the latest release) or `planned` (a dry run).
+   */
+  stage: 'prepared' | 'unchanged' | 'finished' | 'stopped' | 'current' | 'planned';
+  /** The backup in the container, once one was taken. */
+  backup: string | null;
+  /** What to run next, on the host; the image commands are one per way to run the image. */
+  next: string[];
 }
 
-export type UpdateResult = UpdateReport | UpdateRefusal;
-
-/** What to run on an install `archon update` does not update. */
-export function refusal(installKind: RefusedKind, upgrading: CrossedPages): UpdateRefusal {
-  return {
-    ok: false,
-    installKind,
-    upgrading,
-    instead: [
-      'docker compose pull && docker compose up -d   # Compose, from the directory with your docker-compose.yml',
-      'docker pull ghcr.io/coleam00/archon:latest   # docker run: then remove the container and run it again with the same options',
-    ],
-    message:
-      'This Archon runs in Docker; archon update updates source, quick-installer and Homebrew installs only. Pull the new image and recreate the container from it; a restart alone keeps the old image. A Compose deployment that builds from the repository updates as https://archon.diy/deployment/docker/#update says.',
-  };
-}
+export type UpdateReport = SourceReport | ReleaseReport | HomebrewReport | DockerReport;
 
 function restartLine(restart: Restart): string {
   return restart.kind === 'serve'
@@ -163,23 +150,21 @@ export function upgradingLines(upgrading: CrossedPages | null): string[] {
   ];
 }
 
-export function renderResult(result: UpdateResult): string {
-  if ('instead' in result)
-    return [
-      result.message,
-      ...upgradingLines(result.upgrading),
-      'Run instead:',
-      ...result.instead.map(line => `  ${line}`),
-    ].join('\n');
+/** What the update is of, as the report's first line names it. */
+function subjectOf(report: UpdateReport): string {
+  if (report.installKind === 'source') return report.checkout;
+  return report.installKind === 'docker' ? 'a Docker install' : report.executable;
+}
+
+export function renderResult(result: UpdateReport): string {
   const mark: Record<StepStatus, string> = {
     done: 'ok',
     failed: 'FAILED',
     skipped: 'skipped',
     planned: 'plan',
   };
-  const subject = result.installKind === 'source' ? result.checkout : result.executable;
   const lines = [
-    `Archon update of ${subject}${result.dryRun ? ' (dry run)' : ''}`,
+    `Archon update of ${subjectOf(result)}${result.dryRun ? ' (dry run)' : ''}`,
     ...upgradingLines(result.upgrading),
   ];
   for (const entry of result.steps) {
@@ -189,5 +174,7 @@ export function renderResult(result: UpdateResult): string {
   }
   for (const restart of result.restart) lines.push(`  restart ${restartLine(restart)}`);
   lines.push(result.message);
+  if (result.installKind === 'docker' && result.next.length > 0)
+    lines.push('Next, on the host:', ...result.next.map(line => `  ${line}`));
   return lines.join('\n');
 }

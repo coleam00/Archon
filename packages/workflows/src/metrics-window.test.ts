@@ -10,6 +10,8 @@ test.each([
   ['2w', '2026-10-16T12:00:00.000Z'],
   ['2026-10-29', '2026-10-29T00:00:00.000Z'],
   ['2026-10-30T12:00:00+01:00', '2026-10-30T11:00:00.000Z'],
+  // The CLI prints times without seconds, and a caller copies them back.
+  ['2026-10-30T11:00Z', '2026-10-30T11:00:00.000Z'],
 ])('resolves since %s', (since, expected) => {
   const window = resolveMetricsWindow({ since, until: until.toISOString() });
   expect(window.since.toISOString()).toBe(expected);

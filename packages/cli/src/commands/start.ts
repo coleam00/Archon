@@ -14,23 +14,24 @@ import {
   type Delivered,
 } from '@archon/core/workflows/run-settled-delivery';
 import { type NamedStart, startNamed } from '@archon/core/workflows/start-state';
+import { readStartUsageLimit } from '@archon/core/workflows/waiting-start-read';
 import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
-import type {
-  StartBindingInspection,
-  StartReceiptInspection,
+import {
+  itemsLimitOf,
+  type StartBindingInspection,
+  type StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
 import { requestingRun } from '@archon/workflows/schemas/resource-start';
 import { CLIAdapter } from '../adapters/cli-adapter';
 import { unservedCommand } from '../routes/context';
-import {
-  claimDetachedRunProcessOwner,
-  DETACHED_RUN_OWNER_ENV,
-} from '../utils/detached-run-control';
+import { takeDetachedRunOwnership } from '../utils/detached-run-control';
 import type { PlainExit } from '../utils/exit-codes';
 import { registerOwnedRunTermination } from '../utils/owned-run-termination';
+import { refused } from '../utils/print-refusal';
 import { writeJsonLine } from '../utils/stdout';
 import { inspectedRun } from './trigger-receipt';
+import { WrongUse } from '../utils/wrong-use';
 
 const log = createLogger('cli.start');
 
@@ -42,14 +43,7 @@ type Store = WorkflowHost['deps']['store'];
  * not the id it was recorded with.
  */
 export async function executeStart(host: WorkflowHost, id: string, hostId: string): Promise<void> {
-  // Read the marker `spawnAdmitted` sets, then clear it before any node subprocess
-  // can inherit it. Only a marked process that holds what `archon workflow cancel`
-  // terminates (its own process group, or on Windows its job object) registers its PID.
-  const detachedProcessOwner = process.env[DETACHED_RUN_OWNER_ENV] === '1';
-  if (detachedProcessOwner) {
-    Reflect.deleteProperty(process.env, DETACHED_RUN_OWNER_ENV);
-    await claimDetachedRunProcessOwner();
-  }
+  const detachedProcessOwner = await takeDetachedRunOwnership();
   const { deps } = host;
   let delivered: Delivered | undefined;
   const settled = startAdmittedResourceStart({
@@ -132,7 +126,11 @@ async function inspectStart(host: WorkflowHost, id: string): Promise<void> {
   const receipt = await store.getStartReceipt(id);
   if (receipt) return writeJsonLine(await inspectedReceipt(store, receipt));
   const start = await startNamed(store, id);
-  if (!start) throw new Error(`No start and no start receipt has id ${id}.`);
+  if (!start)
+    throw refused('start inspect', {
+      code: 'unknown_start',
+      message: `No start and no start receipt has id ${id}.`,
+    });
   return writeJsonLine(await inspectedStart(store, start));
 }
 
@@ -179,7 +177,12 @@ async function inspectedStart(store: Store, named: NamedStart) {
     binding: binding === undefined ? null : inspectedBinding(binding),
     request,
     requestedBy: requestingRun(receipt?.sourceActor ?? null),
-    usageLimit: start.status === 'queued' ? await heldForUsageLimit(store, start.requestId) : null,
+    usageLimit:
+      start.status === 'queued' ? await readStartUsageLimit(store, start.requestId) : null,
+    itemsLimit:
+      start.status === 'queued'
+        ? itemsLimitOf(await store.listItemsLimitedStarts(), start.requestId)
+        : null,
     run:
       runId === null
         ? null
@@ -217,25 +220,15 @@ async function inspectedStart(store: Store, named: NamedStart) {
   };
 }
 
-/** The usage limit holding a queued start in its next drain (`listUsageLimitedStarts`), or null. */
-async function heldForUsageLimit(
-  store: Store,
-  requestId: string
-): Promise<{ provider: string; resetAt: string; runId: string } | null> {
-  const held = (await store.listUsageLimitedStarts()).find(start => start.requestId === requestId);
-  if (!held) return null;
-  const { provider, resumeAt, runId } = held.usageLimit;
-  return { provider, resetAt: resumeAt, runId };
-}
-
 interface StartOptions {
   host?: string;
 }
 
 /**
  * `archon start inspect` and `archon start execute` from their route, on a workflow host of their
- * own. A `start execute` process was handed its run by a drain of the host it runs for, so the run
- * it ends admits that host's next start.
+ * own: `execute`'s runs workflows, `inspect`'s only reads the store. A `start execute` process was
+ * handed its run by a drain of the host it runs for, so the run it ends admits that host's next
+ * start.
  */
 export async function cliStartCommand(
   action: string | undefined,
@@ -244,8 +237,10 @@ export async function cliStartCommand(
   { forgeTrustedEnv }: { forgeTrustedEnv: NodeJS.ProcessEnv }
 ): Promise<PlainExit | void> {
   const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const executorHost = action === 'execute' ? options.host : undefined;
-  const host = await createCliWorkflowHost({ forgeTrustedEnv }, executorHost);
+  const host =
+    action === 'execute'
+      ? await createCliWorkflowHost({ forgeTrustedEnv }, options.host)
+      : await createCliWorkflowHost();
   return startCommand(host, action, args, options);
 }
 
@@ -258,11 +253,10 @@ export async function startCommand(
   const [id] = args;
   switch (action) {
     case 'inspect':
-      if (!id) throw new Error('Usage: archon start inspect <start-or-receipt-id>');
+      if (!id) throw new WrongUse();
       return inspectStart(host, id);
     case 'execute':
-      if (!id || !options.host)
-        throw new Error('Usage: archon start execute <start-id> --host <configured-host>');
+      if (!id || !options.host) throw new WrongUse();
       return executeStart(host, id, options.host);
     default:
       return unservedCommand({ positionals: ['start', action ?? ''] });

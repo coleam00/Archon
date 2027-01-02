@@ -110,7 +110,10 @@ function getLog(): ReturnType<typeof createLogger> {
  */
 export function createCodebaseChildResolver(
   isolation: IIsolationStore,
-  codebase: Pick<Codebase, 'id' | 'name' | 'default_cwd' | 'kind' | 'storage_key'>,
+  codebase: Pick<
+    Codebase,
+    'id' | 'name' | 'default_cwd' | 'kind' | 'storage_key' | 'repository_url'
+  >,
   surface: {
     /**
      * Base-branch fallback for new child worktrees (the codebase's `default_branch`).
@@ -162,7 +165,6 @@ export function createCodebaseChildResolver(
       try {
         const created = await createRegisteredWorktree(isolation, {
           request: {
-            workflowType: 'task',
             identifier,
             baseBranch: surface.baseBranch ? git.toBranchName(surface.baseBranch) : undefined,
             codebaseId: codebase.id,

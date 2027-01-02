@@ -14,6 +14,7 @@ import {
 } from './node-record-reader';
 import { declaredOutputPathsFromSchema, resolveNodeOutputField } from './output-ref';
 import { describe, expect, it } from 'bun:test';
+import { serializeDeferredNodeUsage } from './test-utils';
 import { execNodeSchema } from './schemas/exec-node';
 import {
   NODE_EXECUTION_EVENT_TYPES,
@@ -21,7 +22,6 @@ import {
   serializeNodeEmitter,
   serializeNodeOutput,
   serializeNodeStateRecord,
-  serializeDeferredNodeUsage,
   serializeNodeTranscript,
 } from './node-record-serialization';
 import {
@@ -550,7 +550,7 @@ describe('node record serializers', () => {
       cause: { kind: 'upstream_failed', origin: 'peer' },
     },
     { status: 'suspended', point: 'interactive_loop' },
-  ] as const)('preserves unpriced group usage through $status finalization', lifecycle => {
+  ] as const)('preserves unpriced loop usage through $status finalization', lifecycle => {
     const started = startNodeExecution({
       runId: 'run',
       path: 'group',
@@ -558,7 +558,7 @@ describe('node record serializers', () => {
       node: {
         id: 'group',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,

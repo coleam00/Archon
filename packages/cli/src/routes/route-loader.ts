@@ -1,25 +1,23 @@
 import { BUNDLED_IS_BINARY, getPluginsPath, shutdownTelemetry } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { RemoteAliasSource } from '@archon/core/services/remote-aliases';
 import { exitWithDrain } from '../utils/exit-with-drain';
 import { recordLoadedPlugins } from '../utils/loaded-plugins';
 import { getLog } from './context';
 
 let providersRegistered = false;
+let fatalErrorHandlersInstalled = false;
 let databaseRouteLoaded = false;
-let providerProcessErrorHandlersInstalled = false;
 
-function installProviderProcessErrorHandlers(
-  claimPiExtensionProcessError: (reason: unknown) => boolean
-): void {
-  if (providerProcessErrorHandlersInstalled) return;
-  providerProcessErrorHandlersInstalled = true;
-
+function installFatalErrorHandlers(): void {
   const exitForUnhandledError = (
     reason: unknown,
     event: 'unhandled_rejection' | 'uncaught_exception',
     origin?: NodeJS.UncaughtExceptionOrigin
   ): void => {
-    getLog().fatal({ reason, origin }, `${event}.fatal`);
+    getLog().fatal({ err: reason, origin }, `${event}.fatal`);
+    // No command reports this one, and the process is about to exit.
+    console.error(`Error: ${reason instanceof Error ? reason.message : String(reason)}`);
     void shutdownTelemetry()
       .catch((error: unknown) => {
         getLog().error({ err: error }, 'telemetry_shutdown_failed');
@@ -28,25 +26,19 @@ function installProviderProcessErrorHandlers(
   };
 
   process.on('unhandledRejection', reason => {
-    if (!claimPiExtensionProcessError(reason)) {
-      exitForUnhandledError(reason, 'unhandled_rejection');
-    }
+    exitForUnhandledError(reason, 'unhandled_rejection');
   });
   process.on('uncaughtException', (error, origin) => {
-    if (!claimPiExtensionProcessError(error)) {
-      exitForUnhandledError(error, 'uncaught_exception', origin);
-    }
+    exitForUnhandledError(error, 'uncaught_exception', origin);
   });
 }
 
 export async function registerProviders(): Promise<void> {
   if (providersRegistered) return;
   const { registerHostProviders } = await import('@archon/core/providers/register-host-providers');
-  if (BUNDLED_IS_BINARY) {
-    const { claimPiExtensionProcessError } = await import(
-      '@archon/providers/pi/extension-error-broker'
-    );
-    installProviderProcessErrorHandlers(claimPiExtensionProcessError);
+  if (BUNDLED_IS_BINARY && !fatalErrorHandlersInstalled) {
+    fatalErrorHandlersInstalled = true;
+    installFatalErrorHandlers();
   }
   // Before the read, so a plugin installed while it runs counts as a change since.
   recordLoadedPlugins();
@@ -119,5 +111,6 @@ export async function closeDb(): Promise<void> {
     const err = error as Error;
     // Log with details but don't throw - we want the original error to be visible
     getLog().warn({ err }, 'db_close_failed');
+    tellOperator(`The database did not close cleanly: ${err.message}`);
   }
 }

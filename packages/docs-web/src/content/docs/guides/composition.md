@@ -36,7 +36,7 @@ Here `review-change` is another workflow of yours, with an input `style` and a r
 | Questions and pauses | On your run | On the child, answered there |
 | Files, cost, log | Together | The child's own. Its cost also counts in yours |
 | Worktree | Yours | Yours, or its own with `isolation: worktree` |
-| Inside a `loop_group` | Yes | No |
+| Inside a `loop` | Yes | No |
 | Inputs | `with:` | `with:`, or one text in `input:` |
 
 **Use `include:` unless you need a separate run.** Use `workflow:` when the part must be answered, stopped or inspected by itself, needs its own worktree, or may pause while others go on.
@@ -58,7 +58,7 @@ The nodes are put in when your workflow loads, named `<include>__<node>`, such a
 Give each declared input in `with:`. A value may be a reference such as `$plan.output`, but the included workflow cannot refer to your nodes itself. Inside it:
 
 - In a prompt or command file, use `$INPUTS.plan`.
-- In bash, use `"$INPUTS_PLAN"`. You may also write `$INPUTS.plan`, but then without quotes.
+- In bash, use `"$INPUTS_PLAN"` or `"$INPUTS.plan"`.
 - In a script, use `input('plan')`.
 - In `when:`, an input can only stand on the right: `when: "$probe.output == '$INPUTS.mode'"`. The other way round works in a workflow that runs by itself or as a child, but does not load in an include.
 
@@ -78,6 +78,7 @@ When the node behind a value may be skipped, pass `{ from: $fix.output.summary, 
 - **The child fails:** the node fails and so does your run. Resume your run, not the child. That runs the child's failed part again, from the child's workflow file as it is now, so you can fix that file first. If your run has its own worktree, fix it there: a resume does not read the project's copy. A child from an installed pack keeps the version your run started with. `retry:` is not allowed here. **What the child did stays**: its commits and files in a shared checkout, and everything it sent. Your run gets only the error, so look at the checkout before you report or go on.
 - **You cancel or abandon your run:** its children end too.
 - Children can start children, five levels deep. A workflow cannot start itself, directly or through another one: `archon validate workflows` reports it with the path, and a run refuses that start.
+- The child is looked up when the node runs, so your run can write or fix its file first. `archon validate workflows` warns when that file does not load as it is now.
 
 ### Which checkout the child works in
 
@@ -85,7 +86,9 @@ By default a child works in your run's checkout and sees its uncommitted files. 
 
 - The branch starts from the project's base branch. The child sees neither your run's edits nor its commits. Pass what it needs in `with:`.
 - Nothing merges the branch back. The child pushes it and opens a pull request, or a later node does.
-- The worktree stays after the run. See [worktrees](/guides/worktrees/) for the cleanup.
+- A child that completes loses its worktree at its own end if the worktree is clean and every commit is on the remote.
+- When your run completes, its completed children are checked again. A clean child whose commits are all on the remote or on your run's branch loses its worktree and its local branch. So merge a child's branch in a node of your run, or push it.
+- The worktree and branch of a failed or paused child stay. So do those of a child with work that is held nowhere else, and your run says why. See [what is cleaned up](/guides/worktrees/#what-is-cleaned-up).
 - It needs a Git project. In a folder project the node fails when it runs; validation cannot see that.
 
 **Two `workflow:` nodes that run at the same time in one checkout collide.** One gets the checkout, the other is cancelled, and your run fails. Resuming does not help. Do one of these:
@@ -96,7 +99,7 @@ By default a child works in your run's checkout and sees its uncommitted files. 
 
 ## Run once per item of a list
 
-`fan_out` runs the workflow once for each item of a JSON array that an earlier node made:
+`fan_out` runs the workflow once for each item of a JSON array. An earlier node makes it, as here, or a workflow input holds it (`items: $INPUTS.areas`):
 
 ```yaml
 name: review-files
@@ -122,13 +125,14 @@ nodes:
 
 | Key | What it does |
 |---|---|
-| `items` | A whole output or one field that is a JSON array. Anything else fails the node. An empty array is fine |
+| `items` | A whole output, one field of it, or an input (`$INPUTS.<name>`) that is a JSON array. Anything else fails the node. An empty array is fine |
 | `as` | The input that gets the item. Required on `include`. On `workflow` the child also gets the item as `$ARGUMENTS` |
 | `max_parallel` | How many run at the same time. Default 5. On `workflow`, also `all` |
 | `join` | `all_done` (default) or `all_success` |
 
 - **`max_parallel` does not limit how many run in total.** 400 items are 400 paid runs. Limit the list where you make it, as `head -20` does here.
 - `$each.output` is an array in the order of the items.
+- **An item whose last step was skipped because of a `when:` is finished**, with either `join`. It leaves an empty text (`""`) in its place, not an `archon_failed` entry. With `workflow`, this holds only when an earlier step of the child completed: a child is a run of its own, and a run in which no step completed is a failed run, so that item failed. When the workflow has several last steps, name the one that gives the result with `returns:`. Without it, `include` reads the first of them, also when that one was skipped.
 - **With `all_done`, the node completes even when items failed.** A failed item leaves `{ "archon_failed": true, "error": ..., "status": ... }` in its place, where `error` holds the failing step's own message. Check for `archon_failed` before you use the results, and remember that [what the item did stays](#start-a-child-run). If no child run could start at all, a `workflow` node fails, also with `all_done`.
 - **`fan_out` does not stop at a failure.** With `all_success`, one failed item fails the node, but the others still run. To stop, go [one by one](#one-by-one-until-something-fails).
 - The items share your checkout. If they write to the same files, use `max_parallel: 1`, or `workflow:` with `isolation: worktree`.
@@ -150,7 +154,7 @@ inputs:
   changes: { required: true, description: "JSON list of texts" }
 nodes:
   - id: each
-    loop_group:
+    loop:
       max_iterations: 20
       until_bash: 'left=$pick.output.left; [ "$left" = 0 ]'
       nodes:

@@ -28,7 +28,7 @@ import {
   type StoppedEntry,
 } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
-import { StoppedRunActions, StuckRunActions } from './StuckRunActions';
+import { RunButtons, StoppedRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
@@ -50,6 +50,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_clock: 'Clock time not started',
   event_sources: 'Event sources',
   container_leaked: 'Container left behind',
+  processes_left: 'Processes left behind',
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */
@@ -104,9 +105,13 @@ function RunFailedBody({ entry }: { entry: RunFailedEntry }): ReactElement {
     <>
       <TextLines lines={entry.lines} />
       <div className="mt-2">
-        <StuckRunActions
-          stuck={{ runId, workflow, resumable: entry.resumable }}
-          restartable={entry.restart === 'record'}
+        <RunButtons
+          run={{ runId, workflow }}
+          actions={[
+            ...(entry.resumable ? (['resume'] as const) : []),
+            ...(entry.restart === 'record' ? (['restart'] as const) : []),
+            'abandon',
+          ]}
         />
       </div>
     </>
@@ -118,9 +123,13 @@ function StoppedBody({ entry }: { entry: StoppedEntry }): ReactElement {
   return (
     <>
       <TextLines lines={entry.lines} />
-      {entry.restartable ? (
+      {entry.restartable || entry.resumable ? (
         <div className="mt-2">
-          <StoppedRunActions run={entry.stoppedIn} resumable={entry.resumable} />
+          <StoppedRunActions
+            run={entry.stoppedIn}
+            resumable={entry.resumable}
+            restartable={entry.restartable}
+          />
         </div>
       ) : null}
     </>

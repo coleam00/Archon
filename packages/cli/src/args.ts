@@ -28,7 +28,6 @@ const commandArgOptions = {
   'base-branch': { type: 'string' },
   'workflow-source': { type: 'string' },
   folder: { type: 'boolean' },
-  open: { type: 'boolean' },
   spawn: { type: 'boolean' },
   providers: { type: 'string' },
   quiet: { type: 'boolean', short: 'q' },
@@ -51,7 +50,6 @@ const commandArgOptions = {
   data: { type: 'string' },
   'data-file': { type: 'string' },
   reason: { type: 'string' },
-  occurrence: { type: 'string' },
   // Repeatable: `--choose a --choose b` answers a multi_select attention wait with both.
   choose: { type: 'string', multiple: true },
   // `workflow answer --recommended`: answer with the option the pause recommends.
@@ -84,7 +82,6 @@ const commandArgOptions = {
   all: { type: 'boolean' },
   // `workflow status --lost`: only the runs whose recorded owner does not answer.
   lost: { type: 'boolean' },
-  status: { type: 'string' },
   limit: { type: 'string' },
   'if-revision': { type: 'string' },
   prefix: { type: 'string' },
@@ -142,7 +139,8 @@ const commandArgOptions = {
   host: { type: 'string' },
   'delivery-id': { type: 'string' },
   item: { type: 'string' },
-  // `workflow runs --item-of <run-id>`: read the item a run belongs to.
+  // Read by no command: parsed so `workflow runs --item-of` is refused with what replaced it
+  // (`REPLACED_FLAGS`).
   'item-of': { type: 'string' },
   // `workflow result <run-id> --project-of <run-id>`: read a run only in the project of this run.
   'project-of': { type: 'string' },
@@ -154,9 +152,13 @@ const commandArgOptions = {
   owner: { type: 'string' },
   // `trigger check --require-bindings`: fail when no `on` binding is registered.
   'require-bindings': { type: 'boolean' },
+  // `trigger set --at <times> --days <days> --time-zone <zone>`: when a clock rule starts.
+  at: { type: 'string' },
+  days: { type: 'string' },
+  'time-zone': { type: 'string' },
   // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
   // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
-  // `--config` and `--workflow-source`, declared above.
+  // `--config`, `--workflow-source` and `--time-zone`, declared above.
   repo: { type: 'string' },
   'run-as': { type: 'string' },
   only: { type: 'string' },
@@ -177,6 +179,8 @@ const commandArgOptions = {
   from: { type: 'string' },
   // Private handoff: the run a resume's detached owner continues (`cliContinueRun`).
   'internal-resume-run': { type: 'string' },
+  // With it: the operator's request to do finished steps again, as JSON (`rerunRequestSchema`).
+  'internal-resume-rerun': { type: 'string' },
 } as const satisfies CliArgOptions;
 
 type CliAddressOf<N extends keyof OperatorDeclarations> = OperatorDeclarations[N]['cli'];
@@ -236,11 +240,12 @@ export function inputFlagName(key: string, input: CliInputFlag): string {
 
 /**
  * Each flag an operation's CLI address declares, with its kind: its input flags (a pairs
- * flag's `files` flag beside it), its mode flag and its switches.
+ * flag's `files` flag beside it), its mode flag and its switches. The input its word gives
+ * (`CliAddress.word`) has no flag.
  */
 export function declaredFlags({ cli }: Pick<OperationDeclaration, 'cli'>): [string, CliFlagKind][] {
   const flags = Object.entries(cli.input).flatMap(([key, input]): [string, CliFlagKind][] => {
-    if (input === undefined) return [];
+    if (input === undefined || key === cli.word) return [];
     const files: [string, CliFlagKind][] =
       input.files !== undefined ? [[input.files.flag, 'pairs']] : [];
     return [[inputFlagName(key, input), input.kind], ...files];

@@ -5,12 +5,12 @@
  * finishing outcome a workflow declares (`returns.ends`), which the engine records in the
  * write that completes the run. An end holds until work starts on the item again
  * (`schemas/item-end.ts`), by the runs-seen model refused starts share (`item-runs-seen.ts`):
- * a step in the item's tree the end did not see, a run resumed since, or a live run, read here
- * (`getHoldingItemEnd`), or a start of a step that has no run yet, read with the item's other
- * starts (`listItemStarts`, `readHoldingItemEnd`). A run that observes the item (`stepRun`)
- * neither opens an end nor keeps one from holding; nor does a queued start of one. A run row
- * id reused after cleanup still opens the item, and deleting the run that opened it makes the
- * end hold again, as the operator left it.
+ * a step in the item's tree the end did not see, a run resumed since, a live run, or a queued
+ * start of a step. `holdingItemEnd` is the one reader of that rule. A run that observes the
+ * item (`stepRun`) neither opens an end nor keeps one from holding; nor does a queued start of
+ * one, nor a start not yet prepared, which has no role. A run row id reused after cleanup still
+ * opens the item, and deleting the run that opened it makes the end hold again, as the
+ * operator left it.
  */
 import {
   itemEndBlockerSchema,
@@ -25,10 +25,11 @@ import type { ItemAct } from '@archon/workflows/schemas/item-act';
 import { ENGINE_RECORD_SURFACE } from '@archon/workflows/schemas/record-surface';
 import { getDatabase, pool } from './connection';
 import { ACT_COLUMNS, actColumns, actRead, type ActColumns } from './item-act';
-import { endFailuresOnEndedItem } from './item-failures';
+import { endFailuresOnClosedItem } from './item-failures';
 import { copySeenRunsSql, runTree, unseenRuns } from './item-runs-seen';
-import { queuedItemStarts } from './item-step';
+import { launchRunsStep, queuedItemStarts, queuedOnItem } from './item-step';
 import type { TransactionQuery } from './resource-slots';
+import { takeItemTurn } from './take-turn';
 import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
@@ -62,8 +63,8 @@ function opened(): string {
 }
 
 /**
- * SQL true while no step in the tree of end `e`'s item opened it and none is live. An end
- * holds while this is true and no start of a step is waiting on the item (`listItemStarts`).
+ * SQL true while no step in the tree of end `e`'s item opened it and none is live: the runs
+ * half of `holdingItemEnd`, which adds the queued starts.
  */
 function holdsOverRuns(): string {
   return `NOT ${opened()}
@@ -176,7 +177,7 @@ export async function recordCompletedRunEnd(
  * before the check is seen, and one committed after it is not among the runs the end saw,
  * so it opens the item. While anything on the item is active or waiting, throws
  * `ItemEndRefusedError` and writes nothing. The end closes the item's failures for good
- * (`endFailuresOnEndedItem`); everything else it only hides while it holds. An end the engine
+ * (`endFailuresOnClosedItem`); everything else it only hides while it holds. An end the engine
  * records needs no such write: the run that finished the item ended them as it completed.
  */
 export async function recordItemEnd(
@@ -184,35 +185,43 @@ export async function recordItemEnd(
 ): Promise<ItemEnd> {
   if (input.reason.trim() === '') throw new Error('An end needs a reason.');
   return getDatabase().withTransaction(async query => {
+    await takeItemTurn(query, input.itemId);
     const row = await insertItemEnd(query, input);
     const blocker = await blockerOf(query, input.itemId);
     if (blocker !== null) throw new ItemEndRefusedError(input.key, blocker);
-    await endFailuresOnEndedItem(query, input.itemId);
+    await endFailuresOnClosedItem(query, input.itemId);
     const read = endRead(row);
     if ('type' in read) throw new Error(`End '${row.id}' was written but does not read back`);
     return read;
   });
 }
 
-/**
- * The newest end on item `itemId` while it holds over the item's runs, or null. Starts that
- * have no run yet are read with the item's other starts (`readHoldingItemEnd`).
- */
+/** `holdingItemEnd` outside a transaction. */
 export async function getHoldingItemEnd(itemId: string): Promise<ItemEnd | ItemEndDegraded | null> {
   return holdingItemEnd(pool.query, itemId);
 }
 
-/** `getHoldingItemEnd` through `query`, so a caller's transaction can read it. */
+/**
+ * The newest end on item `itemId` while it holds, or null: no step opened it, none is live and
+ * none is queued. One statement, because a queued start becomes a run in one transaction: two
+ * reads could miss it in both places.
+ */
 export async function holdingItemEnd(
   query: TransactionQuery,
   itemId: string
 ): Promise<ItemEnd | ItemEndDegraded | null> {
-  const result = await query<EndRow>(
-    `SELECT e.* FROM remote_agent_item_ends e
-     WHERE e.item_id = $1 AND ${holdsOverRuns()}
-     ORDER BY e.seq DESC LIMIT 1`,
+  const { rows } = await query<EndRow & { queued_id: string | null; queued_launch: unknown }>(
+    `SELECT e.*, CAST(q.id AS TEXT) AS queued_id, q.launch AS queued_launch
+       FROM (SELECT e.* FROM remote_agent_item_ends e
+              WHERE e.item_id = $1 AND ${holdsOverRuns()}
+              ORDER BY e.seq DESC LIMIT 1) e
+       LEFT JOIN remote_agent_resource_start_requests q ON ${queuedOnItem('q', 'e.item_id')}`,
     [itemId]
   );
-  const row = result.rows[0];
-  return row === undefined ? null : endRead(row);
+  const [row] = rows;
+  if (row === undefined) return null;
+  // The id says a start is queued; a launch that does not read is a step.
+  if (rows.some(r => r.queued_id !== null && launchRunsStep(r.queued_launch) === 'step'))
+    return null;
+  return endRead(row);
 }

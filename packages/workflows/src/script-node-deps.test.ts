@@ -24,9 +24,13 @@ const mockExecFileAsync = mock(
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   removeSafeDirectory: mock(async () => undefined),
+  fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
+  commitOf: mock(async () => undefined),
+  isAncestor: mock(async () => false),
   execFileAsync: mockExecFileAsync,
   mkdirAsync: mock(async () => undefined),
 }));
@@ -78,7 +82,7 @@ function createMockStore(): IWorkflowStore {
       async runIds => new Map(runIds.map(runId => [runId, []]))
     ),
     listMetricRecords: mock<IWorkflowStore['listMetricRecords']>(async () => []),
-    listAttentionWaitStarts: mock<IWorkflowStore['listAttentionWaitStarts']>(async () => []),
+    listWaitStarts: mock<IWorkflowStore['listWaitStarts']>(async () => []),
     listWorkflowNoticeRows: mock<IWorkflowStore['listWorkflowNoticeRows']>(async () => []),
     findWorkflowRunsByIdPrefix: mock<IWorkflowStore['findWorkflowRunsByIdPrefix']>(async () => []),
     createWorkflowRun: mock(() =>

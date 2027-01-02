@@ -11,15 +11,16 @@
  * z.union() is NOT used here — YAML nodes lack an explicit `type` discriminant,
  * so a flat schema with superRefine is cleaner than a z.union() with implicit discriminants.
  *
- * The loop_group kind stays in this module: its body is a list of `dagNodeSchema`
+ * The loop kind stays in this module: its body is a list of `dagNodeSchema`
  * nodes, and a module that imported `dagNodeSchema` back from here would make the
  * import order decide whether the mode table below can read it.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { INPUTS_SCOPE } from '../reference-scopes';
 import { z } from 'zod';
 import { agentDefinitionSchema } from '@archon/provider-contract';
 export { agentDefinitionSchema, type AgentDefinition } from '@archon/provider-contract';
-import { loopRetryConfigSchema, stepRetryConfigSchema } from './retry';
+import { stepRetryConfigSchema } from './retry';
 import { rejectRetiredThinking } from './effort';
 import { piNodeConfigSchema } from './provider-options';
 export * from './provider-options';
@@ -27,13 +28,8 @@ export { MAX_DURABLE_WAIT_MS } from './durable-wait';
 export { effortLevelSchema, EFFORT_LEVELS } from './effort';
 export type { EffortLevel } from './effort';
 import { declaredOutputPathsFromSchema, type DeclaredOutputPaths } from '../output-ref';
-import {
-  BASE_COMPLETION_CHANNELS,
-  addMissingChannelIssue,
-  loopNodeConfigSchema,
-  loopControlSchema,
-  type LoopControl,
-} from './loop';
+import { loopControlSchema, type LoopControl } from './loop';
+import { oldLoopProblems } from './loop-migration';
 import { validateNodeHooks } from './hooks';
 import type { AgentNode } from './agent-node';
 import {
@@ -58,8 +54,9 @@ import {
   type ComposeFanOutNode,
   type IncludeDirective,
 } from './include-node';
-import type { LoopNode } from './loop-node';
-import { isLoopGroupNode } from './node-guards';
+import { outputContractNode } from './loop-body';
+import { isIncludeDirective } from './node-guards';
+import { isOutputFormatEnforced } from './node-ignored-fields';
 import { normalizeDagNode } from './node-normalize';
 import { addIssue, addIssues, validateSelectedMode } from './node-validation';
 import { waitConfigKeys, waitConfigSchema, type WaitNode } from './wait-node';
@@ -75,20 +72,20 @@ export {
 } from './wait-node';
 
 /**
- * Loop-group node config as parsed, before include expansion — iteration control
+ * A `loop:`'s config as parsed, before include expansion — iteration control
  * (`loopControlSchema`) plus a `nodes:` sub-DAG body that is re-executed in full each
- * iteration. The body nodes are themselves `dagNodeSchema` instances, so a `loop_group`
- * body may contain any node type — including another `loop_group` (nested loops).
+ * iteration. The body nodes are themselves `dagNodeSchema` instances, so a loop's body may
+ * contain any node type — including another loop.
  *
- * The body is recursive (`loopGroupNodeConfigSchema` ← `dagNodeSchema` ←
- * `loopGroupNodeConfigSchema`). zod v4 infers recursive types cleanly via getter
+ * The body is recursive (`loopNodeConfigSchema` ← `dagNodeSchema` ←
+ * `loopNodeConfigSchema`). zod v4 infers recursive types cleanly via getter
  * properties plus an explicit `z.ZodType<T>` annotation on the recursive schema
  * (https://zod.dev/v4?id=refinements-live-inside-schemas) — the annotation breaks the
  * type-inference cycle (TS7022) that a plain `z.lazy(() => dagNodeSchema)` trips over.
  * At runtime the getter returns a full `z.array(dagNodeSchema)`, so the body is validated
- * as real nodes — including nested loop_groups.
+ * as real nodes — including nested loops.
  */
-export type AuthoredLoopGroupNodeConfig = LoopControl & {
+export type AuthoredLoopNodeConfig = LoopControl & {
   /**
    * Sub-DAG body re-executed in full each iteration. At least one node required.
    * Admits an `include:` directive, as `dagNodeSchema` (below) parses it; the same
@@ -97,45 +94,36 @@ export type AuthoredLoopGroupNodeConfig = LoopControl & {
   readonly nodes: readonly AuthoredNode[];
 };
 
-/** Loop-group node config after include expansion: the body holds only `DagNode`s, at any depth. */
-export type LoopGroupNodeConfig = LoopControl & { readonly nodes: readonly DagNode[] };
-export const loopGroupNodeConfigSchema: z.ZodType<AuthoredLoopGroupNodeConfig> = loopControlSchema
-  .extend({
-    /** Sub-DAG body re-executed in full each iteration. At least one node required. */
-    get nodes(): z.ZodArray<typeof dagNodeSchema> {
-      return z.array(dagNodeSchema).min(1, "'loop_group.nodes' must have at least one node");
-    },
-  })
-  // A group has one completion channel; `loop:` has two (`until_field` is
-  // loop-only — see its field docs). The rule therefore lives on each variant
-  // rather than on the shared control schema. Adding `.superRefine` keeps `.shape`
-  // readable in zod v4, which `loopGroupShape` below depends on.
-  .superRefine((data, ctx) => {
-    addMissingChannelIssue(
-      ctx,
-      BASE_COMPLETION_CHANNELS.filter(({ field }) => data[field] !== undefined).map(c => c.field),
-      BASE_COMPLETION_CHANNELS
-    );
-  });
+/** Loop node config after include expansion: the body holds only `DagNode`s, at any depth. */
+export type LoopNodeConfig = LoopControl & { readonly nodes: readonly DagNode[] };
+export const loopNodeConfigSchema: z.ZodType<AuthoredLoopNodeConfig> = loopControlSchema.extend({
+  /** Sub-DAG body re-executed in full each iteration. At least one node required. */
+  get nodes(): z.ZodArray<typeof dagNodeSchema> {
+    return z.array(dagNodeSchema).min(1, "'loop.nodes' must have at least one node");
+  },
+});
 
 /**
- * Loop-group node schema — extends base with `loop_group` config (iteration control + body).
- * AI-specific base fields are ignored at runtime with a warning, and `retry`
- * is not supported (the group manages its own iteration). `model`/`provider` are forwarded
- * to body AI nodes unless overridden per-node (same forwarding `loop:` uses).
+ * A `loop:` node — extends base with its config (iteration control + body). Fields that set
+ * up one turn are refused (`LOOP_TURN_FIELDS`), other AI-specific base fields are ignored
+ * with a warning, and `model`/`provider` are forwarded to body AI nodes unless overridden
+ * per-node.
+ *
+ * Its kind is the stored word: see {@link STORED_LOOP_KIND}. `NODE_BUILDERS.loop`
+ * (node-normalize.ts) is the one place the word changes.
  */
-export const loopGroupNodeSchema = dagNodeBaseSchema.extend({
-  kind: z.literal('loop_group'),
-  loop_group: loopGroupNodeConfigSchema,
+export const loopNodeSchema = dagNodeBaseSchema.extend({
+  kind: z.literal(STORED_LOOP_KIND),
+  loop: loopNodeConfigSchema,
   timeout: execNodeSchema.shape.timeout,
 });
 
-/** A loop_group node as parsed: its body may still hold an `include:`. */
-export type AuthoredLoopGroupNode = z.infer<typeof loopGroupNodeSchema>;
+/** A loop node as parsed: its body may still hold an `include:`. */
+export type AuthoredLoopNode = z.infer<typeof loopNodeSchema>;
 
 /** DAG node that runs a multi-node sub-DAG in a loop until a completion condition is met */
-export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
-  loop_group: LoopGroupNodeConfig;
+export type LoopNode = Omit<AuthoredLoopNode, 'loop'> & {
+  loop: LoopNodeConfig;
 };
 
 /**
@@ -143,10 +131,7 @@ export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
  * level or in any loop body. Every `DagNode` is one too, so code that serves both stages
  * takes this type. `resolveWorkflow` (graph-plan.ts) is where it becomes `DagNode`.
  */
-export type AuthoredNode =
-  | Exclude<DagNode, LoopGroupNode>
-  | AuthoredLoopGroupNode
-  | IncludeDirective;
+export type AuthoredNode = Exclude<DagNode, LoopNode> | AuthoredLoopNode | IncludeDirective;
 
 /** An authored entry that is not itself an include, though its loop body may hold one. */
 export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;
@@ -159,14 +144,7 @@ export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;
  * executor (see `IncludeDirective`).
  */
 export type DagNode =
-  | AgentNode
-  | ExecNode
-  | HaltNode
-  | WaitNode
-  | LoopNode
-  | LoopGroupNode
-  | WorkflowNode
-  | ComposeFanOutNode;
+  AgentNode | ExecNode | HaltNode | WaitNode | LoopNode | WorkflowNode | ComposeFanOutNode;
 
 /**
  * The keys each node mode owns: its selector key plus the keys only that mode
@@ -185,7 +163,6 @@ const NODE_MODE_SHAPES = {
   prompt: { prompt: z.string() },
   bash: bashExecFlatSchema.shape,
   loop: { loop: loopNodeConfigSchema, timeout: execTimeoutInputSchema },
-  loop_group: { loop_group: loopGroupNodeConfigSchema, timeout: execTimeoutInputSchema },
   wait: { wait: waitConfigSchema },
   cancel: { cancel: z.string() },
   script: scriptExecFlatSchema.shape,
@@ -270,14 +247,10 @@ function joinList(items: readonly string[], word: 'or' | 'and'): string {
  * its shape, and for any future use that needs the pre-validation object type.
  */
 export const dagNodeFlatSchema = dagNodeBaseSchema.extend({
-  retry: stepRetryConfigSchema
-    .extend({ delay_ms: loopRetryConfigSchema.shape.delay_ms })
-    .optional(),
   ...z.object(NODE_MODE_SHAPES.command).partial().shape,
   ...z.object(NODE_MODE_SHAPES.prompt).partial().shape,
   ...z.object(NODE_MODE_SHAPES.bash).partial().shape,
   ...z.object(NODE_MODE_SHAPES.loop).partial().shape,
-  ...z.object(NODE_MODE_SHAPES.loop_group).partial().shape,
   ...z.object(NODE_MODE_SHAPES.wait).partial().shape,
   ...z.object(NODE_MODE_SHAPES.cancel).partial().shape,
   ...z.object(NODE_MODE_SHAPES.script).partial().shape,
@@ -411,17 +384,18 @@ export const dagNodeSchema: z.ZodType<AuthoredNode> = z
   .meta({ id: 'DagNode' });
 
 /**
- * The field-path contract a node's own definition declares for its output. A
- * loop_group's `output_format` is not applied to the group's own output, so it declares
- * none. A `workflow:` node has no schema; its contract is the child's, carried at run
+ * The field-path contract a node's own definition declares for its output; a loop's is its
+ * output node's (`outputContractNode`). A `workflow:` node has no schema; its contract is the child's, carried at run
  * time. An `asks: true` node declares the engine's `asks` property too, also before the
  * workflow is resolved and the property added (`withEngineResultSchemas`); its paths are
  * the same whatever options the workflow declares.
  */
 export function definedOutputPaths(node: AuthoredDagNode): DeclaredOutputPaths | undefined {
-  if (isLoopGroupNode(node)) return undefined;
-  const schema = node.output_format;
-  if (node.asks !== true || schema === undefined) return declaredOutputPathsFromSchema(schema);
+  const contract = outputContractNode(node);
+  if (contract === undefined || isIncludeDirective(contract)) return undefined;
+  if (!isOutputFormatEnforced(contract)) return undefined;
+  const schema = contract.output_format;
+  if (contract.asks !== true || schema === undefined) return declaredOutputPathsFromSchema(schema);
   const properties = schema.properties;
   // Only the name: the paths below an ask list are none, whatever its shape.
   return declaredOutputPathsFromSchema({
@@ -437,11 +411,11 @@ export function definedOutputPaths(node: AuthoredDagNode): DeclaredOutputPaths |
 // Nested known-key registry — declared AFTER dagNodeSchema on purpose
 // ---------------------------------------------------------------------------
 //
-// Reading `loopGroupNodeConfigSchema.shape` fires its `nodes` getter, which
+// Reading `loopNodeConfigSchema.shape` fires its `nodes` getter, which
 // builds `z.array(dagNodeSchema)`. Placed above `dagNodeSchema` this throws
 // `ReferenceError: Cannot access 'dagNodeSchema' before initialization` at
 // import time — a temporal dead zone tsc does not catch. Keep this block below
-// `dagNodeSchema`; see the note on `loopGroupShape` for the full mechanism.
+// `dagNodeSchema`; see the note on `loopNodeShape` for the full mechanism.
 /**
  * Known-key description for a nested config object, one level at a time.
  *
@@ -461,7 +435,7 @@ export type NestedKeySpec =
   | { readonly kind: 'array'; readonly entry: NestedKeySpec };
 
 /**
- * `loopGroupNodeConfigSchema` carries a `z.ZodType<…>` annotation to break the
+ * `loopNodeConfigSchema` carries a `z.ZodType<…>` annotation to break the
  * recursion cycle, which hides `.shape` at the TYPE level only — the runtime
  * value is still the `ZodObject` that `loopControlSchema.extend()` produced.
  * Casting back recovers the real shape, so the key set stays derived instead of
@@ -483,7 +457,7 @@ export type NestedKeySpec =
  * `dagNodeSchema`. They sit at the end of the file only because nothing else
  * needs to follow them — new code may be appended below without moving them.
  */
-const loopGroupShape = (loopGroupNodeConfigSchema as unknown as z.ZodObject<z.ZodRawShape>).shape;
+const loopNodeShape = (loopNodeConfigSchema as unknown as z.ZodObject<z.ZodRawShape>).shape;
 
 /**
  * Known keys for the nested config objects a node can carry, keyed by the node
@@ -496,11 +470,11 @@ const loopGroupShape = (loopGroupNodeConfigSchema as unknown as z.ZodObject<z.Zo
  *   `sandbox`       — `.passthrough()` at every level (top, `network`, `filesystem`,
  *                     `ripgrep`); unknown keys are preserved, not dropped
  *   `hooks`         — `.strict()`; unknown keys already hard-error at parse time
- * `loop_group.nodes` is deliberately not modelled here: its entries are full DAG
+ * `loop.nodes` is deliberately not modelled here: its entries are full DAG
  * nodes, so the loader recurses into them with KNOWN_DAG_NODE_KEYS instead.
  *
  * Constructed with `keyof typeof dagNodeFlatSchema.shape` as the key type, not
- * `string`: a typo'd registration (`'loop_grup'`) would otherwise compile and
+ * `string`: a typo'd registration (`'lop'`) would otherwise compile and
  * silently disable that nested check forever, indistinguishable from "this
  * field needs no spec". The exported type widens the key back to `string` so
  * callers can look up an arbitrary YAML key without a cast — the constraint is
@@ -512,8 +486,7 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
 >([
   ['retry', { kind: 'object', keys: new Set(Object.keys(stepRetryConfigSchema.shape)) }],
   ['context', { kind: 'object', keys: new Set(Object.keys(nodeContextResumeSchema.shape)) }],
-  ['loop', { kind: 'object', keys: new Set(Object.keys(loopNodeConfigSchema.shape)) }],
-  ['loop_group', { kind: 'object', keys: new Set(Object.keys(loopGroupShape)) }],
+  ['loop', { kind: 'object', keys: new Set(Object.keys(loopNodeShape)) }],
   ['wait', { kind: 'object', keys: waitConfigKeys }],
   ['pi', { kind: 'object', keys: new Set(Object.keys(piNodeConfigSchema.shape)) }],
   ['fan_out', { kind: 'object', keys: new Set(Object.keys(fanOutConfigSchema.shape)) }],
@@ -529,25 +502,11 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
 ]);
 
 /**
- * Loop settings (`until_bash`, `max_iterations`, …) mapped to the
- * modes whose config reads them. Derived from the loop schemas, minus keys that
- * are also node keys (`prompt`, `command`). Read only at parse time, so it may
- * sit here with `loopGroupShape` (see the ordering note there).
+ * The settings (`until_bash`, `max_iterations`, …) only a loop's config reads. Derived from
+ * the loop schema. Read only at parse time, so it may sit here with `loopNodeShape` (see
+ * the ordering note there).
  */
-const LOOP_SETTING_OWNERS: ReadonlyMap<string, readonly NodeMode[]> = (() => {
-  const loopKeys = new Set(Object.keys(loopNodeConfigSchema.shape));
-  const groupKeys = new Set(Object.keys(loopGroupShape));
-  return new Map(
-    [...new Set([...loopKeys, ...groupKeys])]
-      .filter(key => !KNOWN_DAG_NODE_KEYS.has(key))
-      .map(key => [
-        key,
-        (['loop', 'loop_group'] as const).filter(mode =>
-          (mode === 'loop' ? loopKeys : groupKeys).has(key)
-        ),
-      ])
-  );
-})();
+const LOOP_SETTINGS: ReadonlySet<string> = new Set(Object.keys(loopNodeShape));
 
 /**
  * A key owned by another mode asserts something this node will not do — run a
@@ -565,6 +524,8 @@ function validateRawDagNode(value: unknown, ctx: z.RefinementCtx): unknown {
   // Without an id or a single mode the variant schema's own error comes first.
   if (id && modes.length === 1) rejectForeignModeKeys(node, modes[0], id, ctx);
   rejectTopLevelLoopSettings(node, id, ctx);
+  for (const message of oldLoopProblems(node))
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: [], message, params: { nodeId: id } });
   rejectRemovedFields(node, id, ctx);
   return value;
 }
@@ -580,7 +541,7 @@ const ATTENTION_WAIT_REPLACEMENT =
   "'cancel:' node with when: \"$<id>.output.decision == 'reject'\".";
 
 const INTERACTIVE_LOOP_REPLACEMENT =
-  "write a 'loop_group' whose body ends in a 'wait: { attention: <message>, form: approval }' " +
+  "write a 'loop' whose nodes end in a 'wait: { attention: <message>, form: approval }' " +
   "node instead; the next iteration reads '$LOOP_PREV.<id>.output.text', and 'until_bash' " +
   "checks the answer at '$<id>.output'. Where a reject should end the run, add a 'cancel:' " +
   'node with when: "$<id>.output.decision == \'reject\'".';
@@ -594,7 +555,8 @@ const INTERACTIVE_LOOP_REPLACEMENT =
  * replacement is stated once.
  */
 const REMOVED_NODE_FIELDS: readonly {
-  owner?: 'loop' | 'loop_group';
+  /** The loop settings hold it, under the key an author may still write (`loop_group`) too. */
+  inLoop?: true;
   fields: readonly [string, ...string[]];
   message: (names: string, plural: boolean) => string;
 }[] = [
@@ -602,25 +564,19 @@ const REMOVED_NODE_FIELDS: readonly {
     fields: [field] as const,
     message: (names: string) => `${names} was removed in 0.20; ${ATTENTION_WAIT_REPLACEMENT}`,
   })),
-  ...(['loop', 'loop_group'] as const).map(owner => ({
-    owner,
-    fields: ['interactive', 'gate_message', 'signal_completes'] as const,
-    message: (names: string, plural: boolean) =>
-      `${names} ${plural ? 'were' : 'was'} removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
-  })),
   {
-    owner: 'loop',
-    fields: ['until'],
-    message: names =>
-      `${names} the prose completion signal has been removed; declare 'loop.until_bash' (a deterministic ` +
-      "check, exit 0 = complete) or 'loop.until_field' (a declared boolean in output_format) instead.",
+    inLoop: true,
+    fields: ['interactive', 'gate_message', 'signal_completes'],
+    message: (names, plural) =>
+      `${names} ${plural ? 'were' : 'was'} removed in 0.20; ${INTERACTIVE_LOOP_REPLACEMENT}`,
   },
   {
-    owner: 'loop_group',
+    inLoop: true,
     fields: ['until'],
     message: names =>
-      `${names} the prose completion signal has been removed; declare 'loop_group.until_bash' instead; it ` +
-      "can read a body node's structured output, e.g. 'clean=$check.output.clean; [ \"$clean\" = true ]'.",
+      `${names} the prose completion signal has been removed; declare 'loop.until_bash' instead (a ` +
+      "deterministic check, exit 0 = complete); it can read a body node's structured output, e.g. " +
+      '\'clean=$check.output.clean; [ "$clean" = true ]\'.',
   },
 ];
 
@@ -629,13 +585,13 @@ function rejectRemovedFields(
   id: string,
   ctx: z.RefinementCtx
 ): void {
-  for (const { owner, fields, message } of REMOVED_NODE_FIELDS) {
-    const holder = owner === undefined ? node : node[owner];
+  for (const { inLoop, fields, message } of REMOVED_NODE_FIELDS) {
+    const holder = inLoop ? (node.loop ?? node.loop_group) : node;
     if (typeof holder !== 'object' || holder === null) continue;
     const present = fields.filter(field => Object.hasOwn(holder, field));
     if (present.length === 0) continue;
     const names = joinList(
-      present.map(field => `'${owner === undefined ? '' : `${owner}.`}${field}'`),
+      present.map(field => `'${inLoop ? 'loop.' : ''}${field}'`),
       'and'
     );
     // The names lead the message, so the issue carries no path of its own.
@@ -676,15 +632,11 @@ function rejectTopLevelLoopSettings(
   ctx: z.RefinementCtx
 ): void {
   for (const key of Object.keys(node)) {
-    const owners = LOOP_SETTING_OWNERS.get(key);
-    if (owners === undefined) continue;
+    if (!LOOP_SETTINGS.has(key)) continue;
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: [key],
-      message: `is only honoured inside ${joinList(
-        owners.map(o => `'${o}:'`),
-        'or'
-      )}; at the top level nothing reads it.`,
+      message: "is only honoured inside 'loop:'; at the top level nothing reads it.",
       params: { nodeId: id },
     });
   }

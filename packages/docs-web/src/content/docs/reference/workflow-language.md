@@ -83,7 +83,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 | `container` | `enabled`, and `write_back: approve` or `auto`; see [containers](/guides/container-isolation/) |
 | `mutates_checkout` | `false` lets several runs work in one checkout at once; see [runs that share a folder](#runs-that-share-a-folder). Default `true`: one run at a time |
 | `resource` | A named slot each run holds, such as `resource: build` or `{ name: build, capacity: 3 }`. Starts queue while it is full; `--no-queue` refuses instead |
-| `requires` | `[github]` refuses the run unless the user who starts it connected a GitHub identity. Checked only where users connect their own |
+| `requires` | `[github]` refuses to start or resume a run unless the user it runs as connected a GitHub identity, whoever resumes it. Checked only where users connect their own |
 | `observes` | `true` says that the runs watch an item without being a stage of it; see [items and stages](/guides/items-and-stages/) |
 | `tags` | Labels. Archon gives them no meaning |
 | `display` | Words and pictures for the pack graph. Never changes a run |
@@ -93,7 +93,7 @@ A run that works in place, such as one in a folder project or with `worktree.ena
 
 `mutates_checkout: false` means two things:
 
-- **On a workflow it is your promise**, and nothing checks it. It lets several runs work in one folder at once.
+- **On a workflow it is your promise**, and nothing checks it. It lets several runs work in one folder at once, and lets a run in the project's own checkout start on an item with a [landing branch](/guides/items-and-stages/#work-orders-and-links).
 - **On a node it is a check** of the whole folder before and after the node. In a shared folder, a file that anything else changes meanwhile, such as another run, also fails the node.
 
 A workflow that writes documents into the project has two ways. Leave the field out, and its runs take turns in the folder. Or set it on the workflow only, and [let one run at a time write each file](/guides/worktrees/#several-runs-in-one-folder). A run in a worktree must end on its own branch, also with the field.
@@ -108,9 +108,8 @@ A node has an `id` and exactly one of these keys:
 | `command` | Runs an agent on the text of a Markdown file. Takes `with:` | [Commands](/guides/authoring-commands/) |
 | `bash` | Runs a shell script. Its stdout is its output | [Script nodes](/guides/script-nodes/) |
 | `script` | Runs TypeScript, JavaScript or Python, inline or from a file. Needs `runtime`; takes `deps` and `with:` | [Script nodes](/guides/script-nodes/) |
-| `loop` | Repeats one prompt until a check passes | [Loops](/guides/loop-nodes/) |
-| `loop_group` | Repeats a small graph until a check passes | [Loops](/guides/loop-nodes/) |
-| `wait` | Pauses the run for an answer, a time or an event | [Waits](/guides/waits/) |
+| `loop` | Repeats a list of nodes until a check passes | [Loops](/guides/loop-nodes/) |
+| `wait` | Pauses the run for an answer, a time or an event. A question can [name the files to read](/guides/waits/#name-the-files-to-read) in `artifacts` | [Waits](/guides/waits/) |
 | `cancel` | Ends the run as cancelled, with this reason | [Order and conditions](/guides/order-and-conditions/#end-a-run-early) |
 | `include` | Puts another workflow's nodes into this run. Takes `with:` and `fan_out` | [Composition](/guides/composition/) |
 | `workflow` | Starts another workflow as a child run. Takes `with:` or `input`, `isolation` and `fan_out` | [Composition](/guides/composition/) |
@@ -121,12 +120,12 @@ These keys belong to some kinds only. On any other kind they fail the load:
 |---|---|---|
 | `runtime` | `script` | `bun` or `uv` |
 | `deps` | `script` | Python packages for `uv` |
-| `timeout` | `bash`, `script`, `loop`, `loop_group` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
+| `timeout` | `bash`, `script`, `loop` | Milliseconds. For a loop it limits each `until_bash` check. A `bash` or `script` node without it runs until it ends |
 | `on_timeout` | `bash`, `script` | `skip` makes a timed-out node skipped instead of failed |
 | `with` | `command`, `script`, `include`, `workflow` | Named values; see [passing data](/reference/variables/#bind-values-with-with) |
 | `input` | `workflow` | One text, the child's `$ARGUMENTS`. It also fills the child's [`from: message`](#require-a-message) input |
 | `isolation` | `workflow` | `inherit` (default) or `worktree` |
-| `fan_out` | `include`, `workflow` | One copy for each item of a list |
+| `fan_out` | `include`, `workflow` | One copy for each item of a list. `items` is a JSON array from a step's output (`items: $files.output`) or a workflow input (`items: $INPUTS.areas`); see [run once per item](/guides/composition/#run-once-per-item-of-a-list) |
 
 ## Common node fields
 
@@ -140,9 +139,9 @@ These keys belong to some kinds only. On any other kind they fail the load:
 | `trigger_rule` | Which results of `depends_on` let the node run. Default `all_success` |
 | `output_format` | The JSON Schema of the output, or the name of a shared schema; see [results](/guides/results/) |
 | `output_type` | Files the output under a type, so later nodes find it; see [passing data](/reference/variables/#collect-every-output-of-one-type) |
-| `retry` | `max_attempts`, `delay_ms`, `on_error`; see [when a node fails](/guides/failure-and-resume/#retry-a-node) |
+| `retry` | `max_attempts`, `delay_ms`, `on_error`. Without it an agent is retried twice after a dropped connection or timeout, more often at a provider limit, and once when its output does not fit `output_format`; `bash` and `script` run once. See [when a node fails](/guides/failure-and-resume/#retry-a-node) |
 | `always_run` | `true` runs the node again on resume, even when it completed before |
-| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/` |
+| `mutates_checkout` | `false` fails a `prompt`, `command`, `bash` or `script` node that changes tracked files or moves `HEAD`. New files fail it too, except in a run that has a worktree to itself: there they are moved to `$ARTIFACTS_DIR/checkout-scratch/`, and a notice in the run's output and transcript names them |
 | `asks` | `true` adds Archon's schema for questions to the node's `output_format`; see [asks](/guides/asks/) |
 
 ## Agent node fields
@@ -152,7 +151,7 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | Field | What it does |
 |---|---|
 | `provider`, `model`, `effort` | What the node runs on; see [models](#providers-and-models) |
-| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/) |
+| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/), also for [what a resume costs on Codex](/guides/sessions/#what-a-resume-costs-on-codex) |
 | `persist_session` | `true` continues the node's session in the next run of the same chat |
 | `systemPrompt` | Replaces the provider's system prompt |
 | `allowed_tools`, `denied_tools` | Limits the provider's tools |
@@ -162,19 +161,19 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | `tools` | Scripts the agent can call as tools |
 | `agents` | Sub-agents the agent can start. Claude only |
 | `hooks` | Fixed answers to Claude's hook events |
-| `settingSources` | Which Claude settings load: `project`, `user`, or `[]` for none |
+| `settingSources` | Which Claude settings load: a list of `project`, `user` and `local`, or `[]` for none |
 | `idle_timeout` | Milliseconds of silence before the node counts as hung. Default 30 minutes |
 | `maxBudgetUsd` | A cost cap for this node. Claude only |
 | `fallbackModel`, `betas`, `sandbox` | Passed to Claude |
 | `pi` | Pi extension settings: `enableExtensions`, `interactive`, `extensionFlags` |
 
-A `loop` takes `provider`, `model`, `pi`, `allowed_tools`, `denied_tools`, `idle_timeout` and `output_format` from these fields. A `loop_group` takes `provider` and `model` as defaults for its body.
+A `loop` takes `provider` and `model` from these fields, as defaults for the nodes inside. `pi`, `allowed_tools`, `denied_tools`, `idle_timeout` and `retry` on a loop do not load: put them on a node inside.
 
 ## Keys that are wrong
 
-- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing.
-- **A key of another node kind is an error.** So is a loop setting outside `loop:` or `loop_group:`.
-- **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format` on `loop_group`.
+- **An unknown key is dropped with a warning.** The workflow still loads and runs without it, so `contxt: fresh` does nothing. `archon validate workflows`, `archon workflow list` and `archon workflow run` name the key, and `archon workflow get <id> --verbose` lists the keys a run ignored.
+- **A key of another node kind is an error.** So is a loop setting outside `loop:`.
+- **An agent field on a node without an agent**, such as `model:` on `bash:`, only warns. So do `retry`, `always_run`, `output_type` and `idle_timeout` on `include:`, and `output_format`, `mcp` and the other agent fields on `loop`.
 - A warning belongs to the file that has the key. Validate an included workflow by its own name.
 
 ## Inputs and returns
@@ -209,7 +208,9 @@ An input takes these keys:
 | `session` | `true`: the input names a node whose session the workflow continues. Only an `include:` can pass it; see [sessions](/guides/sessions/#continue-a-callers-session-in-an-included-workflow) |
 | `result_of`, `at`, `history_of`, `reset_on` | Fill the input from earlier runs on the item; see [items and stages](/guides/items-and-stages/) |
 
-Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts every name, unchecked. Read a value as [`$INPUTS.<name>`](/reference/variables/).
+An input Archon cannot honour fails the load: an invalid name, a key with a value that does not fit, or `required: true` with a `default`. So does an `inputs:` that is not a mapping. An input without keys is optional: write it as `name:` or `name: {}`.
+
+Give values with `--input name=value` or `--input-file name=path` on a start, or with `with:` on the node that calls the workflow. A name the workflow does not declare is refused. A workflow without `inputs:` accepts names it does not declare. With `inputs:`, a `$INPUTS.<name>` anywhere in the workflow or its command files that is neither declared nor bound by the node's own `with:` is refused when the workflow loads. A declared input without a value fails the node that reads it. `--input`, `--input-file`, `trigger fire --inputs` and `runStart` take only a name that starts with a letter or `_` and then has letters, digits, `_` and `-`; any other name is refused before the start is recorded. Read a value as [`$INPUTS.<name>`](/reference/variables/).
 
 `returns: <node>` names the node whose output is the workflow's result. The longer form also says what Archon reads from it: `{ node, outcome, ends, stops, asks, names, options, other, waits, summary }`. [Results](/guides/results/#give-the-workflow-a-result) explains `node` and `outcome`, [asks](/guides/asks/) `asks`, `names`, `options` and `other`, and [items and stages](/guides/items-and-stages/) the rest.
 
@@ -233,9 +234,11 @@ A start without a message is refused before anything runs, and the refusal repea
 - **Give the message or the input, not both.** A start with both is refused.
 - **Blank text counts as missing**, whichever way it is given.
 - Without `required: true` the message is optional, and a `default` stands in for a missing one.
-- One input takes the message. A mistake in an input with `from` fails the load.
+- One input takes the message.
 - On a `workflow:` node the message is `input:`, or the item of a `fan_out`. When `with:` or `fan_out.as` already names the input, that value counts.
 - An `include:` has no message. Fill the input through `with:`; a missing or blank value fails the load. To pass your own message on, declare a `from: message` input too and pass `$INPUTS.<name>`. Text that only turns out blank when the run starts is not checked again.
+
+A run that the assistant starts from a console or Slack message gets a copy of each file sent with it, in `$ARTIFACTS_DIR/message-files/`. The message, and the input it fills, end with that folder and the file names. Files alone do not count as a message. A start whose files cannot be copied fails. A [restart](/guides/stop-and-resume/) gets its own copies.
 
 ## Providers and models
 

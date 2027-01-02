@@ -3,10 +3,10 @@
  * merge-record` records it, and the landing branch, as `landing record` does. Every writer of
  * a reported merge calls it: `item merge-record` given the landing branch, which a run's
  * `pr.merge` (`archon forge`) records through, a run's end that reads the merge of the item's
- * change (`observeItemMerge`), and the host's read of a pull request a hold waits for
+ * change (`observeItemMerge`), and the host's read of a pull request without a run
  * (`readAwaitedPullRequests`). The store keeps the first merge, and a landing is written only
  * when the item has none, so no writer's landing is ever replaced. A repeat, a pack that still
- * calls `recordMerge` afterwards, or a merge of another change changes no record.
+ * calls `recordMerge` afterwards, or a merge of another change changes neither.
  */
 import type { z } from 'zod';
 import type { IWorkflowStore } from './store';

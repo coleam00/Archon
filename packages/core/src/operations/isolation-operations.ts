@@ -6,10 +6,11 @@
  * reaches them through it.
  *
  * The sweeps over every project live here. What each candidate is judged by stays with its
- * owner: `cleanupMergedWorktrees` for a merged sweep, `checkRemoval` and `removeEnvironment`
- * for a stale worktree, `reapContainerEnvironments` for containers, and `completeBranch`
- * (`./isolation-complete`) for a completed branch. Every result names a project's remote
- * with its credentials masked, since results leave core over HTTP.
+ * owner: `cleanupMergedWorktrees` for a merged sweep, `judgeSweptBranch`, `judgeStaleness`,
+ * `checkRemoval` and `removeEnvironment` for a stale worktree, `reapContainerEnvironments` for
+ * containers, and `completeBranch` (`./isolation-complete`) for a completed branch. Every
+ * result names a project's remote with its credentials masked, since results leave core over
+ * HTTP.
  */
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { toRepoPath } from '@archon/git';
@@ -18,6 +19,7 @@ import { z } from 'zod';
 import { loadStoreSelection } from '../config/store-selection';
 import * as isolationDb from '../db/isolation-environments';
 import { getRegisteredPlatformPolicies, unknownPlatformReason } from '../platforms/registry';
+import { branchPullRequestReads } from '../services/branch-pull-requests';
 import {
   listContainerEnvironments,
   reapContainerEnvironments,
@@ -36,7 +38,12 @@ import {
   mergedCleanupOutcomeSchema,
   releasedFailedRunSchema,
 } from '../services/cleanup/reports';
-import { checkRemoval, sweepRemoteTips, type RemoteTipsReader } from '../services/cleanup/run-lock';
+import { checkRemoval, sweepRemoteTips } from '../services/cleanup/run-lock';
+import {
+  judgeStaleness,
+  judgeSweptBranch,
+  type SweepReads,
+} from '../services/cleanup/stale-verdict';
 import { cleanupFailureMessage } from '../services/cleanup/unverified-checkout';
 import {
   assertAbsoluteDefaultCwd,
@@ -354,14 +361,15 @@ export type CleanupStaleResult = z.infer<typeof cleanupStaleResultSchema>;
 type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironments>>[number];
 
 /**
- * Decide and remove one stale worktree through the owners the server's stale sweep uses
- * (checkRemoval, removeEnvironment and its typed outcome), so the two sweeps cannot disagree
- * on what may be removed or how a result counts. A failure is this environment's alone.
+ * Decide and remove one worktree by age through the owners the server's stale sweep uses
+ * (judgeSweptBranch and judgeStaleness, then checkRemoval, then removeEnvironment and its
+ * typed outcome), so this keeps what that sweep keeps at the same age. A merged branch gives
+ * no extra right here: it still has to be old. A failure is this environment's alone.
  */
 async function cleanupStaleWorktree(
   env: StaleEnvironment,
   checkout: string,
-  { days, remoteTips }: { days: number; remoteTips: RemoteTipsReader }
+  { days, reads }: { days: number; reads: SweepReads }
 ): Promise<StaleWorktreeCleanup> {
   const target = {
     envId: env.id,
@@ -370,10 +378,17 @@ async function cleanupStaleWorktree(
     workingPath: env.working_path,
   };
   try {
-    const check = await checkRemoval(env, toRepoPath(checkout), {
+    const repoPath = toRepoPath(checkout);
+    const verdict = await judgeSweptBranch(env, repoPath, reads);
+    const staleness = await judgeStaleness(env, verdict, days);
+    if (staleness.kind !== 'stale') {
+      getLog().info({ envId: env.id, reason: staleness.reason }, 'skip_not_stale');
+      return { ...target, warnings: [], outcome: 'skipped', reason: staleness.reason };
+    }
+    const check = await checkRemoval(env, repoPath, {
       kind: 'stale',
       staleDays: days,
-      remoteTips,
+      remoteTips: reads.remoteTips,
     });
     if (check.blocker) {
       getLog().info({ envId: env.id, reason: check.blocker.reason }, 'skip_stale_blocked');
@@ -449,9 +464,9 @@ function stopProject(codebase: EnvironmentCodebase, report: StaleCleanupProject,
 /**
  * Remove worktrees inactive for `days` or more and containers created that long ago, project
  * by project. Every project is reconciled first, then the candidates are read, so a retired
- * ghost is not one. Candidates come from findStaleEnvironments(days), which differs from the
- * server sweep's selection; each is decided and removed by the same owners
- * (cleanupStaleWorktree). The worktrees of a project whose checkout is missing are not
+ * ghost is not one. findStaleEnvironments(days) only picks the candidates, by creation date and,
+ * unlike the server's sweep, by conversation activity; the judgment both sweeps share decides
+ * each one (cleanupStaleWorktree). The worktrees of a project whose checkout is missing are not
  * candidates; its containers still are. A project whose reconciliation or container reap
  * throws keeps what it did in its report, with the error, and the next project is swept. A
  * project whose stored path is relative stops at reconciliation, so nothing of it is touched,
@@ -483,14 +498,17 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
   const stale = (await isolationDb.findStaleEnvironments(days)).filter(
     env => env.provider === 'worktree'
   );
-  const remoteTips = sweepRemoteTips();
+  const reads: SweepReads = {
+    readBranchPullRequests: branchPullRequestReads(),
+    remoteTips: sweepRemoteTips(),
+  };
   for (const [index, codebase] of codebases.entries()) {
     const checkout = checkouts[index];
     if (checkout === 'stopped') continue;
     const report = reports[index] as StaleCleanupProject;
     const candidates =
       checkout === 'present' ? stale.filter(env => env.codebase_id === codebase.codebaseId) : [];
-    await sweepStaleProject(codebase, report, { candidates, days, remoteTips });
+    await sweepStaleProject(codebase, report, { candidates, days, reads });
   }
   return { days, projects: reports, totals: staleTotals(reports) };
 }
@@ -502,7 +520,7 @@ export async function sweepStaleCleanup(days: number): Promise<CleanupStaleResul
 async function sweepStaleProject(
   codebase: EnvironmentCodebase,
   report: StaleCleanupProject,
-  sweep: { candidates: StaleEnvironment[]; days: number; remoteTips: RemoteTipsReader }
+  sweep: { candidates: StaleEnvironment[]; days: number; reads: SweepReads }
 ): Promise<void> {
   try {
     for (const env of sweep.candidates)

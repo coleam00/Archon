@@ -20,7 +20,7 @@ import {
   type SchemaLiteral,
 } from './output-types/schema-to-ts';
 import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError, WorkflowSource } from './schemas';
-import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode } from './schemas';
+import { isIncludeDirective, isLoopNode, isOutputFormatEnforced, isWaitNode } from './schemas';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
 import {
@@ -87,6 +87,17 @@ interface Selection {
   readonly notice?: string;
 }
 
+/** `target` names no pack, workflow, file or folder, or several workflows. */
+export class OutputTypesTargetError extends Error {
+  constructor(
+    readonly names: 'none' | 'several',
+    message: string
+  ) {
+    super(message);
+    this.name = 'OutputTypesTargetError';
+  }
+}
+
 /** One node's type, or the error naming the workflow, the node and the keyword that stops it. */
 function nodeTypes(workflowName: string, id: string, schema: unknown): NodeTypes {
   try {
@@ -108,7 +119,7 @@ function declaresOutput(node: AuthoredDagNode): boolean {
 
 /**
  * Every node of `workflow` that declares an enforced `output_format`, in declaration
- * order, loop-group bodies included. An `include:` names nodes another workflow file
+ * order, loop bodies included. An `include:` names nodes another workflow file
  * declares, so it contributes none here.
  */
 function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
@@ -124,7 +135,7 @@ function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
         }
         found.push(nodeTypes(workflow.name, node.id, node.output_format));
       }
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   visit(workflow.nodes);
@@ -386,7 +397,8 @@ async function selectWorkflow(
   }
   const [match] = matches;
   if (matches.length > 1)
-    throw new Error(
+    throw new OutputTypesTargetError(
+      'several',
       `'${target}' names ${String(matches.length)} workflows in ${scope.root}; name one file.${brokenFiles(errors)}`
     );
   return match === undefined ? { errors } : { workflow: match.workflow };
@@ -446,7 +458,8 @@ async function resolveTargetPath(
   const targetPath =
     (await existingRealPath(resolve(options.targetCwd ?? cwd, target))) ??
     (await existingRealPath(resolve(cwd, target)));
-  if (targetPath === undefined) throw new Error(`No file or directory at '${target}'.`);
+  if (targetPath === undefined)
+    throw new OutputTypesTargetError('none', `No file or directory at '${target}'.`);
   return targetPath;
 }
 
@@ -547,7 +560,8 @@ async function select(options: OutputTypesOptions, cwd: string): Promise<Selecti
     const notice = `Read '${target}' from ${scope.root}, not from ${projectRoot}.${brokenFiles(errors)}`;
     return { ...found, notice };
   }
-  throw new Error(
+  throw new OutputTypesTargetError(
+    'none',
     `No pack or workflow '${target}' in ${scopes.map(scope => scope.root).join(' or ')}.${brokenFiles(errors)}`
   );
 }

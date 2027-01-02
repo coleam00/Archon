@@ -2,6 +2,7 @@
 import type { eventOperationEntries } from '@archon/core/operations/event-operations';
 import type {
   EventsRead,
+  ListedAttentionRule,
   ListedClockRule,
   ListedEventBinding,
 } from '@archon/core/workflows/events-read';
@@ -14,10 +15,23 @@ function servedText({ described, observed, everySeconds, delivered, reason }: Li
   if (!described) return reason ?? 'not described';
   const ways = [
     ...(observed ? [`observed every ${String(everySeconds)}s`] : []),
-    ...(delivered ? ['delivered'] : []),
+    ...(delivered ? ['started by a delivery to archon serve'] : []),
   ];
   return `${ways.join(' and ') || 'nothing starts it'}${reason === null ? '' : ` (${reason})`}`;
 }
+
+/** Where a watcher takes signed deliveries, or why it does not. */
+const addressLines = ({ webhookAddress }: EventsRead['watchers'][number]): string[] => [
+  ...(webhookAddress?.url === undefined
+    ? []
+    : [`    webhook address: listens on ${webhookAddress.url}`]),
+  ...(webhookAddress?.problem === undefined
+    ? []
+    : [
+        `    webhook address: ${webhookAddress.problem.reason}`,
+        `      fix: ${webhookAddress.problem.fix}`,
+      ]),
+];
 
 /** Who may start a binding by adding its label. */
 const labellersText = (labellers: string[] | null): string =>
@@ -39,12 +53,13 @@ function bindingLines(binding: ListedEventBinding): string[] {
       ({ label, labellers }) => `    label ${label}, added by ${labellersText(labellers)}`
     ),
     `    ${servedText(binding)}`,
+    ...(binding.addressNote === null ? [] : [`    ${binding.addressNote}`]),
     ...(binding.described && !binding.observed
       ? []
       : [`    ${lastRead === null ? 'not read yet' : `last read ${lastRead}`}`]),
     ...(lastFailure === null ? [] : [`    last failure ${lastFailure.at}: ${lastFailure.error}`]),
     ...(chosen.length === 0 ? [] : [`    set: ${chosen.join('; ')}`]),
-    ...(fault === null ? [] : [`    does not load: ${fault.reason}`, `    fix: ${fault.fix}`]),
+    ...(fault === null ? [] : [`    fault: ${fault.reason}`, `    fix: ${fault.fix}`]),
     `    file: ${binding.file}`,
   ];
 }
@@ -67,6 +82,20 @@ const clockLines = ({ bindingId, workflow, timeZone, next, last, file }: ListedC
   `  ${bindingId} starts ${workflow} at a clock time (${timeZone}):`,
   `    next ${next}`,
   `    last ${last.scheduledFor}: ${lastTimeText(last)}`,
+  `    file: ${file}`,
+];
+
+const attentionLines = ({
+  bindingId,
+  workflow,
+  minIntervalSeconds,
+  last,
+  waiting,
+  file,
+}: ListedAttentionRule) => [
+  `  ${bindingId} starts ${workflow} when something new needs someone, at most once every ${String(minIntervalSeconds)}s:`,
+  `    ${last === null ? 'not started yet' : `last start recorded ${last.recordedAt} (${inspectStartCommand(last)})`}`,
+  `    ${String(waiting)} open ${waiting === 1 ? 'entry waits' : 'entries wait'}, not counting any the last start was told of`,
   `    file: ${file}`,
 ];
 
@@ -95,10 +124,11 @@ export function eventsText(read: EventsRead): string {
               `  ${sourceInstanceId}: ${module}, ${everySeconds === null ? 'does not observe' : `polled every ${String(everySeconds)}s`}${loaded ? '' : ', does not load as it is'} (${file})`
           )
         )),
-    ...projects.flatMap(({ project, events, clocks, fires }) => [
+    ...projects.flatMap(({ project, events, clocks, attention, fires }) => [
       ...headed(`${project?.name ?? 'No registered project'}:`, [
         ...events.filter(({ cwd }) => cwd !== null).flatMap(bindingLines),
         ...clocks.flatMap(clockLines),
+        ...attention.flatMap(attentionLines),
         ...fires.flatMap(({ bindingId, workflow, command }) => [
           `  ${bindingId} starts ${workflow} when fired:`,
           `    ${command}`,
@@ -113,15 +143,17 @@ export function eventsText(read: EventsRead): string {
       ? ['No watcher has recorded a pass: archon workflow wake schedule install, or archon serve']
       : [
           'Watchers:',
-          ...watchers.flatMap(({ name, standing, at, differences }) => [
-            `  ${name}: ${standing}, last pass ${at}`,
-            ...(standing === 'ended' ? [] : differences.map(line => `    ${line}`)),
+          ...watchers.flatMap(watcher => [
+            `  ${watcher.name}: ${watcher.standing}, last pass ${watcher.at}`,
+            ...(watcher.standing === 'ended'
+              ? []
+              : [...addressLines(watcher), ...watcher.differences.map(line => `    ${line}`)]),
           ]),
         ]),
     ...olderWakers.map(
       ({ pid }) => `  a waker (pid ${String(pid)}) runs an older Archon, which reads none of these`
     ),
-    ...reportLines('Files that do not load:', faults),
+    ...reportLines('Faults:', faults),
     ...reportLines('Old sources file:', oldSources),
   ].join('\n');
 }

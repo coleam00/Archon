@@ -1,4 +1,5 @@
-import { z } from '@hono/zod-openapi';
+import { isoTime } from '@archon/provider-contract/iso-time';
+import { z } from 'zod';
 import {
   type ForgeSourceCapabilities,
   type SourceActor,
@@ -72,7 +73,7 @@ const issueSchema = baseSchema.extend({
   issue: z.object({
     number: z.number().int().positive(),
     state: z.enum(['open', 'closed']),
-    updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    updated_at: isoTime({ offset: true }).nullable().optional(),
   }),
   label: z
     .object({
@@ -87,9 +88,9 @@ const pullRequestSchema = baseSchema.extend({
     state: z.enum(['open', 'closed']),
     draft: z.boolean().nullable().optional(),
     merged: z.boolean().optional(),
-    updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
-    closed_at: z.iso.datetime({ offset: true }).nullable().optional(),
-    merged_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    updated_at: isoTime({ offset: true }).nullable().optional(),
+    closed_at: isoTime({ offset: true }).nullable().optional(),
+    merged_at: isoTime({ offset: true }).nullable().optional(),
     head: z
       .object({ sha: z.string().min(1), ref: z.string().min(1).nullable().optional() })
       .nullable()
@@ -114,7 +115,7 @@ const issueCommentSchema = baseSchema.extend({
   comment: z.object({
     id: z.union([z.string().min(1), z.number().int()]),
     user: userSchema,
-    created_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    created_at: isoTime({ offset: true }).nullable().optional(),
   }),
 });
 const pullRequestReviewSchema = baseSchema.extend({
@@ -124,7 +125,7 @@ const pullRequestReviewSchema = baseSchema.extend({
     user: userSchema,
     state: z.string().min(1),
     commit_id: z.string().min(1).nullable().optional(),
-    submitted_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    submitted_at: isoTime({ offset: true }).nullable().optional(),
   }),
 });
 const checkRunSchema = baseSchema.extend({
@@ -134,8 +135,8 @@ const checkRunSchema = baseSchema.extend({
     head_sha: z.string().min(1),
     status: z.string().min(1),
     conclusion: z.string().min(1).nullable().optional(),
-    started_at: z.iso.datetime({ offset: true }).nullable().optional(),
-    completed_at: z.iso.datetime({ offset: true }).nullable().optional(),
+    started_at: isoTime({ offset: true }).nullable().optional(),
+    completed_at: isoTime({ offset: true }).nullable().optional(),
     pull_requests: z.array(z.object({ number: z.number().int().positive() })),
     check_suite: z
       .object({ head_branch: z.string().min(1).nullable().optional() })
@@ -149,8 +150,8 @@ const statusSchema = z.object({
   name: z.string().min(1).optional(),
   context: z.string().min(1).optional(),
   state: z.string().min(1),
-  created_at: z.iso.datetime({ offset: true }).nullable().optional(),
-  updated_at: z.iso.datetime({ offset: true }).nullable().optional(),
+  created_at: isoTime({ offset: true }).nullable().optional(),
+  updated_at: isoTime({ offset: true }).nullable().optional(),
   branches: z.array(z.object({ name: z.string().min(1) })).optional(),
   repository: repositorySchema,
   sender: senderSchema,

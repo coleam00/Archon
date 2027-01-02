@@ -1,7 +1,7 @@
 import type { components } from '@/lib/api.generated';
 type RawConversation = Pick<
   components['schemas']['Conversation'],
-  'id' | 'platform_conversation_id' | 'platform_type' | 'title' | 'last_activity_at'
+  'id' | 'platform_conversation_id' | 'title' | 'last_activity_at' | 'codebase_id'
 >;
 /** Conversation summary primitive. Normalized from the server conversation row. */
 export interface ConversationSummary {
@@ -11,15 +11,16 @@ export interface ConversationSummary {
    */
   id: RawConversation['platform_conversation_id'];
   title: RawConversation['title'];
-  platformType: RawConversation['platform_type'];
   lastActivityAt: RawConversation['last_activity_at'];
+  /** The project the chat belongs to; null for none. */
+  projectId: RawConversation['codebase_id'];
 }
 
 export function toConversationSummary(raw: RawConversation): ConversationSummary {
   return {
     id: raw.platform_conversation_id,
     title: raw.title,
-    platformType: raw.platform_type,
     lastActivityAt: raw.last_activity_at,
+    projectId: raw.codebase_id,
   };
 }

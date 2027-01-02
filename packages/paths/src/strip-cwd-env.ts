@@ -27,9 +27,9 @@
  *    spawned child regardless of the explicit `env` option
  *    (see coleam00/Archon#1097), so the only way to prevent the nested-session
  *    deadlock is to delete the markers from process.env at the entry point.
- *    Auth vars (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_BEDROCK,
- *    CLAUDE_CODE_USE_VERTEX) are kept. `bun test` never runs this boot, so
- *    scripts/test-preload.ts blanks the same keys (see nestedSessionMarkerKeys).
+ *    CLAUDE_CODE_OAUTH_TOKEN and every CLAUDE_CODE_USE_* key are kept. `bun test`
+ *    never runs this boot, so scripts/test-preload.ts blanks the same keys
+ *    (see nestedSessionMarkerKeys).
  */
 import { config } from 'dotenv';
 import { existsSync, realpathSync } from 'fs';
@@ -40,13 +40,6 @@ import { dropRepoTelemetryKeys, telemetryKeysIn } from './telemetry-env';
 
 /** Project env filenames parsed for key-name isolation. */
 const BUN_AUTO_LOADED_ENV_FILES = ['.env', '.env.local', '.env.development', '.env.production'];
-
-/** CLAUDE_CODE_* vars that are auth-related and must be kept in process.env. */
-const CLAUDE_CODE_AUTH_VARS = new Set([
-  'CLAUDE_CODE_OAUTH_TOKEN',
-  'CLAUDE_CODE_USE_BEDROCK',
-  'CLAUDE_CODE_USE_VERTEX',
-]);
 
 /** The key names the target repo env files in `cwd` name, split by what the boot does with them. Names only, never values. */
 export interface CwdEnvKeys {
@@ -143,11 +136,20 @@ function mayBeFileValue(fileValue: string | undefined, value: string | undefined
  * The keys in `env` that describe the Claude Code session Archon was started from, not the
  * user's provider setup. Pattern-matched (not hardcoded) so new CLAUDE_CODE_* markers added
  * by future Claude Code versions are automatically handled.
+ *
+ * CLAUDE_CODE_USE_* is kept by prefix: it holds the operator's choice of Claude backend, and a
+ * new selector needs no edit here. A few other Claude Code switches share the prefix, such as
+ * CLAUDE_CODE_USE_POWERSHELL_TOOL, and are kept with them. CLAUDE_CODE_API_KEY_HELPER_FD and
+ * CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR are credential inputs but still count as markers:
+ * a descriptor number from a parent process means nothing in this one.
  */
 export function nestedSessionMarkerKeys(env: NodeJS.ProcessEnv = process.env): string[] {
   return Object.keys(env).filter(
     key =>
-      key === 'CLAUDECODE' || (key.startsWith('CLAUDE_CODE_') && !CLAUDE_CODE_AUTH_VARS.has(key))
+      key === 'CLAUDECODE' ||
+      (key.startsWith('CLAUDE_CODE_') &&
+        key !== 'CLAUDE_CODE_OAUTH_TOKEN' &&
+        !key.startsWith('CLAUDE_CODE_USE_'))
   );
 }
 
@@ -209,7 +211,7 @@ function readCwdEnvFiles(cwd: string): CwdEnvFile[] {
   for (const filename of BUN_AUTO_LOADED_ENV_FILES) {
     const filepath = resolve(cwd, filename);
     // dotenv.config with processEnv:{} parses without writing to process.env.
-    // quiet:true suppresses dotenv's `[dotenv@...] injecting env …` tip line —
+    // quiet:true suppresses dotenv's own `injected env` line —
     // which always reports (0) here because processEnv:{} is a throwaway object
     // and would mislead operators into thinking the file was empty (see #1302).
     const result = config({ path: filepath, processEnv: {}, quiet: true });

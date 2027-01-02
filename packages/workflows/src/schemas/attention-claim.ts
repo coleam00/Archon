@@ -5,6 +5,7 @@
  * now as it reads. Claiming is optional: an item nobody holds takes anyone's answer.
  */
 import { z } from 'zod';
+import type { ItemAct } from './item-act';
 import {
   attentionAnswererProofSchema,
   storedAttentionAnswererSchema,
@@ -66,6 +67,14 @@ export function claimHolderText(by: ClaimHolder, byProof: AttentionAnswererProof
   return byProof === null ? `operator ${by.declared}` : `operator ${by.declared} (${byProof})`;
 }
 
+/**
+ * Who did an act and through what, in words; only the surface when nobody said who they were.
+ * The run API serves it, because the web console cannot import the engine.
+ */
+export function actorText({ by, byProof, via }: Pick<ItemAct, 'by' | 'byProof' | 'via'>): string {
+  return by === null ? via : `${claimHolderText(by, byProof)} via ${via}`;
+}
+
 /** A claim in words, as every surface prints it. */
 export function claimText(claim: AttentionClaim): string {
   return `claimed by ${claimHolderText(claim.by, claim.byProof)} until ${claim.leaseEnds}`;
@@ -78,17 +87,15 @@ export type AttentionClaimWrite =
 
 /** What a release did: nobody held the item, someone else does, or the holder let it go. */
 export type AttentionClaimRelease =
-  | { kind: 'released' }
-  | { kind: 'not_held' }
-  | { kind: 'held'; claim: AttentionClaim };
+  { kind: 'released' } | { kind: 'not_held' } | { kind: 'held'; claim: AttentionClaim };
 
 /**
  * The claims on attention items, keyed by the item's ref. The answer writes read the claim
  * of the item they answer in their own transaction, so an answer and a claim never both pass.
  */
 export interface IAttentionClaimStore {
-  /** The claims whose lease runs now, by ref. */
-  listAttentionClaims(): Promise<ReadonlyMap<string, AttentionClaim>>;
+  /** The claims whose lease runs now, by ref; with `refs`, those on the items it names. */
+  listAttentionClaims(refs?: readonly string[]): Promise<ReadonlyMap<string, AttentionClaim>>;
   /**
    * Claim `ref` for `by` until `leaseMs` from now. A claim nobody holds, or whose lease ended,
    * is taken; the holder claiming again renews it from now; anyone else gets `held`.

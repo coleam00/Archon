@@ -1,8 +1,8 @@
 /**
  * What is said about a sub-run whose process ran on another host, for every surface that says
  * it: the attention entry, the console's card of it, and the views of the parent that waits
- * (`workflow get`, `workflow resume`). Commands are spelled for the CLI, because each names the
- * machine to run it on.
+ * (`workflow get`, `workflow status`, `workflow resume`). Commands are spelled for the CLI,
+ * because each names the machine to run it on.
  */
 import { formatAge } from '@archon/paths/duration';
 import { childBlockLines } from './attention-text';
@@ -46,10 +46,18 @@ export function ownerElsewhereLines(facts: ElsewhereFacts): string[] {
 
 /** What `workflow wait` on run `watchedId` ends with when it stands for such a sub-run. */
 export function waitedElsewhereText(watchedId: string | null, facts: ElsewhereFacts): string {
-  const { id } = facts.run;
+  return waitedRunText(watchedId, facts.run.id, ownerElsewhereLines(facts));
+}
+
+/** What is said of run `runId`, under a head that names it: run `watchedId` itself or its sub-run. */
+export function waitedRunText(
+  watchedId: string | null,
+  runId: string,
+  lines: readonly string[]
+): string {
   return [
-    id === watchedId ? `Run ${id}:` : `Run ${String(watchedId)} waits for sub-run ${id}:`,
-    ...ownerElsewhereLines(facts).map(line => `  ${line}`),
+    runId === watchedId ? `Run ${runId}:` : `Run ${String(watchedId)} waits for sub-run ${runId}:`,
+    ...lines.map(line => `  ${line}`),
   ].join('\n');
 }
 
@@ -81,15 +89,16 @@ export function resumedOverElsewhereLines(subRuns: readonly UnfinishedSubRun[]):
 }
 
 /**
- * What `workflow get` says of a run blocked on sub-runs (`block`): the text every surface has
- * for it, then each unfinished sub-run. While the process of one is quiet on another host,
- * nobody can say that the run goes on by itself, so that text gives way.
+ * `workflow get` lists every unfinished sub-run. `workflow status` already shows them, so it
+ * repeats the list only when a quiet process on another host may need someone to act.
  */
 export function blockedParentLines(
   block: Parameters<typeof childBlockLines>[0],
-  subRuns: readonly UnfinishedSubRun[]
+  subRuns: readonly UnfinishedSubRun[],
+  list: 'always' | 'when_quiet' = 'always'
 ): string[] {
   const isQuiet = subRuns.some(subRun => subRun.elsewhere?.quiet === true);
+  if (list === 'when_quiet' && !isQuiet) return childBlockLines(block);
   return [
     ...(isQuiet
       ? [

@@ -46,11 +46,11 @@ function github(pull: { merged: boolean }, requested: string[] = []): typeof fet
           name: 'test',
           full_name: 'archon/test',
           html_url: 'https://github.com/archon/test',
-          owner: { login: 'archon' },
+          owner: { login: 'archon', type: 'Organization' },
         },
       },
       // The base branch was deleted after the merge; the record still names it.
-      base: { ref: 'release/1', sha: 'c'.repeat(40) },
+      base: { ref: 'release/1', sha: 'c'.repeat(40), repo: { full_name: 'archon/test' } },
     });
   }) as typeof fetch;
 }
@@ -60,8 +60,14 @@ test('a pull request merged into a base branch deleted since is recorded with it
   const landings: string[] = [];
   const store: ItemMergeStore = {
     getItem: async () => item,
-    getItemChange: async () => ({ change: url, recordedAt: mergedAt, fromRun: null }),
+    getItemChange: async () => ({
+      change: url,
+      number: null,
+      recordedAt: mergedAt,
+      fromRun: null,
+    }),
     getItemMerge: async () => merges[0] ?? null,
+    listItemPullRequests: async () => new Map(),
     recordItemMerge: async ({ change, commit, at, via, fromRun }) => {
       merges.push({ change, commit, at, recordedAt: at, via, fromRun });
       return { merge: merges[0] as ItemMerge, recorded: true };
@@ -110,6 +116,7 @@ test('a pull request merged outside Archon with no recorded change is observed v
     getItem: async () => item,
     getItemChange: async () => null,
     getItemMerge: async () => merges[0] ?? null,
+    listItemPullRequests: async () => new Map(),
     recordItemMerge: async ({ change, commit, at, via, fromRun }) => {
       merges.push({ change, commit, at, recordedAt: at, via, fromRun });
       return { merge: merges[0] as ItemMerge, recorded: true };
@@ -150,10 +157,10 @@ test('a pull request merged outside Archon with no recorded change is observed v
         name: 'test',
         full_name: 'archon/test',
         html_url: 'https://github.com/archon/test',
-        owner: { login: 'archon' },
+        owner: { login: 'archon', type: 'Organization' },
       },
     },
-    base: { ref: 'release/1', sha: 'c'.repeat(40) },
+    base: { ref: 'release/1', sha: 'c'.repeat(40), repo: { full_name: 'archon/test' } },
   };
   const fetchImpl = (async (input: string | URL | Request) => {
     const reqUrl = String(input);

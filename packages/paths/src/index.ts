@@ -49,6 +49,7 @@ export {
   projectKeyForCodebase,
 } from './project-paths';
 export type {
+  ProjectCheckoutIdentity,
   ProjectStorageIdentity,
   ProjectStorageKey,
   ProjectStoragePaths,
@@ -84,7 +85,7 @@ export {
 // Detached workflow install identity
 
 // Env loader
-export { loadArchonEnv, isVerboseBoot, getPluginsPath, getArchonEnvNames } from './env-loader';
+export { loadArchonEnv, getPluginsPath, getArchonEnvNames } from './env-loader';
 
 // Logger
 export {
@@ -95,7 +96,7 @@ export {
   setLogSink,
   rootLogger,
 } from './logger';
-export type { Logger } from './logger';
+export type { Logger, LogLevel } from './logger';
 
 // Build-time constants (substituted at compile time by scripts/compile-archon.ts)
 export {
@@ -119,10 +120,6 @@ export {
   parseLatestRelease,
 } from './update-check';
 export type { UpdateCheckResult } from './update-check';
-
-// Tier notice (one-time CLI notice for unconfigured tier-keyword workflows)
-export { readTierNoticeState, markTierNoticeShown } from './tier-notice';
-export type { TierNoticeState } from './tier-notice';
 
 // Anonymous telemetry
 export {

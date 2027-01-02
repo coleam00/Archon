@@ -3,12 +3,8 @@
  * tone, the run it stands at, and why it needs a decision. Shared by the board's card and its
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
-import {
-  itemStartWait,
-  pendingStep,
-  refusedStartWords,
-  type StartWait,
-} from '../../lib/start-wait';
+import { itemStartWait, pendingStep, type StartWait } from '../../lib/start-wait';
+import { CANNOT_CONTINUE_LABEL } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -165,8 +161,9 @@ export type OutcomeWords = (
  * Why the item needs a decision, in the engine's own facts: what failed, or how its run ended.
  * `stageOf` names the run's stage (`runStageName`, which words even a run no pack places) and
  * `outcomeOf` its outcome, so the reason prints neither a workflow id nor a raw outcome. A label
- * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop needs someone is
- * the engine's own words for it (`cause` on the stopped question).
+ * is a phrase of its own, so it sits in parentheses mid-sentence. Why a stop, a refused start, a
+ * lost owner or a run nothing continues needs someone is the engine's own words for it (the
+ * question's `cause`). A stop's summary is a sentence of its own after them.
  */
 export function decisionReason(
   read: ItemRead,
@@ -178,10 +175,13 @@ export function decisionReason(
   if (read.standing.state === 'failed') return `${stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
-  const [givenUp] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  const [cannotContinue] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' && CANNOT_CONTINUE_LABEL[question.reason] !== undefined
+      ? [question]
+      : []
   );
-  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
+  if (cannotContinue !== undefined)
+    return `${stage} cannot continue: ${cannotContinue.cause ?? ''}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -196,9 +196,9 @@ export function decisionReason(
       question.kind === 'refused_start' ? [question] : []
     );
     if (refused !== undefined) {
-      const why = refusedStartWords(refused.start);
-      const what = `The start of ${refused.start.workflow ?? 'its next stage'} was refused`;
-      return `${what}: ${why.text}`;
+      // A server from before `cause` sends only the reason.
+      const why = refused.cause ?? refused.start.reasonText;
+      return why.charAt(0).toUpperCase() + why.slice(1);
     }
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }
@@ -213,7 +213,7 @@ export function decisionReason(
       : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`;
   const what =
     stop.cause === undefined ? `${subject} and nothing followed` : `${subject}, but ${stop.cause}`;
-  return stop.summary === null ? what : `${what}: ${stop.summary}`;
+  return stop.summary === null ? what : `${what}${what.endsWith('.') ? '' : '.'} ${stop.summary}`;
 }
 
 /**
@@ -230,17 +230,20 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
     losses[0];
   if (lost === undefined) return undefined;
   if (lost.kind === 'preparation_lost') return 'A start lost the process preparing it';
-  return 'start' in lost && lost.start !== undefined
-    ? `${stage} was admitted and no process runs it`
-    : `${stage} lost the process running it`;
+  return `${stage}: ${lost.cause ?? ''}`;
 }
 
+/** What a queued item's next start waits for; null for an item in any other state. */
+export const queuedWait = (read: ItemRead): StartWait | null =>
+  read.standing.state === 'queued' ? itemStartWait(read) : null;
+
 /**
- * The start a card explains, and the run it can open for it: for a failed or stopped item, the
- * refused start it names, on its own or on the item's stop (`refusedStarts`); for a queued one,
- * what its next start waits for.
+ * The run a card can open because it holds the item's start: for a failed or stopped item, the
+ * one that held the checkout of the refused start it names, on its own or on the item's stop
+ * (`refusedStarts`); for a queued one, the run its next start waits for.
  */
-export function startHolder(read: ItemRead): StartWait | null {
+export function startHolderId(read: ItemRead): string | undefined {
+  if (!needsDecision(read)) return queuedWait(read)?.holderRunId;
   const [refused] = read.questions.flatMap(question =>
     question.kind === 'refused_start'
       ? [question.start]
@@ -248,8 +251,7 @@ export function startHolder(read: ItemRead): StartWait | null {
         ? (question.refusedStarts ?? [])
         : []
   );
-  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused);
-  return read.standing.state === 'queued' ? itemStartWait(read) : null;
+  return refused?.checkoutHeld?.runId;
 }
 
 /**

@@ -52,10 +52,12 @@ nodes:
   - id: implement
     depends_on: [plan]
     loop:
-      prompt: "Implement the next step of the plan."
-      until_bash: "bun run test"          # your test command; code decides when it is done
       max_iterations: 10
-      fresh_context: true
+      until_bash: "bun run test"          # your test command; code decides when it is done
+      nodes:
+        - id: step
+          context: fresh
+          prompt: "Implement the next step of the plan."
 
   - id: approve
     depends_on: [implement]
@@ -215,7 +217,7 @@ CI environments (`CI=true`) are auto-disabled: forks running fixtures in GitHub 
 
 A repository can turn telemetry off for work inside it. The telemetry variables in its env files or its `.archon/config.yaml` can never turn telemetry on for you or choose where events go; see [telemetry settings](https://archon.diy/reference/security/#telemetry).
 
-Prefer `~/.archon/.env` for your opt-out. The `env` block in a repository's `.claude/settings.json` can override variables you exported, for the `archon` commands an agent runs in a Claude session. See [this limit and its exception](https://archon.diy/reference/security/#telemetry).
+Prefer `~/.archon/.env` for your opt-out. The `env` block in a repository's `.claude/settings.json` can override variables you exported, for the `archon` commands an agent runs in a Claude session. An opt-out in `~/.archon/.env` still holds there.
 
 **Check the current state:** run `archon telemetry status` to see whether telemetry is enabled, why (if not), the install UUID, and the active host. Run `archon telemetry reset` to rotate the install UUID. `archon doctor` also surfaces the current state in its check list.
 

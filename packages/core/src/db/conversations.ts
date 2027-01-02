@@ -7,6 +7,7 @@ import type { ConversationCheckout, UpdateConversationInput } from '../schemas/c
  */
 import { lockConversationOwnership } from './conversation-ownership';
 import { listConversationDetachBlockers } from './workflows';
+import { PROJECT_KEY_COLUMNS, type ProjectKeyRow } from './codebase-project-key';
 import { pool, getDialect, getDatabase } from './connection';
 import { visibilityWhere, type ConversationVisibility } from './conversation-visibility';
 import type { Codebase, Conversation } from '../types';
@@ -19,6 +20,7 @@ import {
 } from './workflow-origin-anchor';
 import { loadConfig } from '../config/config-loader';
 import { resolveProjectAssistant } from '../config/project-assistant';
+import { resolveProjectReference } from '../services/project-reference';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -237,14 +239,15 @@ function assignments(
 /**
  * List the conversations `visibility` lets the caller reach, ordered by recent activity.
  * `userId` is a narrowing filter on every platform, unlike `visibility`, which
- * leaves chat and forge rows reachable by everyone.
+ * leaves chat and forge rows reachable by everyone. `codebaseId` null lists only
+ * conversations without a project; left out, it does not filter.
  */
 export async function listConversations(
   visibility: ConversationVisibility,
   filter: {
     limit?: number;
     platformType?: string;
-    codebaseId?: string;
+    codebaseId?: string | null;
     excludeEmpty?: boolean;
     userId?: string;
   } = {}
@@ -264,7 +267,9 @@ export async function listConversations(
     sql += ` AND platform_type = $${String(params.length)}`;
   }
 
-  if (codebaseId) {
+  if (codebaseId === null) {
+    sql += ' AND codebase_id IS NULL';
+  } else if (codebaseId) {
     params.push(codebaseId);
     sql += ` AND codebase_id = $${String(params.length)}`;
   }
@@ -330,7 +335,12 @@ export type ConversationDetachResult =
   | { status: 'detached'; projectName: string }
   | {
       status: 'refused';
-      reason: 'parent-bound' | 'parent-changed' | 'neutral' | 'name';
+      reason: 'parent-bound' | 'parent-changed' | 'neutral' | 'not-bound';
+    }
+  | {
+      status: 'refused';
+      reason: 'ambiguous';
+      candidates: readonly Pick<Codebase, 'id' | 'name' | 'default_cwd'>[];
     }
   | {
       status: 'blocked';
@@ -340,7 +350,8 @@ export type ConversationDetachResult =
 
 export async function detachConversationProject(input: {
   conversationId: string;
-  projectName: string;
+  /** The id, name or key of the project the conversation is bound to. */
+  project: string;
   platformType: string;
   parentPlatformId?: string;
 }): Promise<ConversationDetachResult> {
@@ -365,15 +376,22 @@ export async function detachConversationProject(input: {
     const conversation = result.rows[0];
     if (!conversation) throw new ConversationNotFoundError(input.conversationId);
     if (!conversation.codebase_id) return { status: 'refused', reason: 'neutral' };
-    if (!input.projectName.trim()) return { status: 'refused', reason: 'name' };
-    const projects = await query<{ id: string; name: string }>(
-      'SELECT id, name FROM remote_agent_codebases WHERE name = $1',
-      [input.projectName]
+    const projects = await query<ProjectKeyRow & { id: string }>(
+      `SELECT id, ${PROJECT_KEY_COLUMNS} FROM remote_agent_codebases`
     );
-    // Both dialects compare names byte-for-byte, so case-only mismatches already miss here.
-    if (projects.rows.length !== 1 || projects.rows[0].id !== conversation.codebase_id) {
-      return { status: 'refused', reason: 'name' };
-    }
+    const reference = resolveProjectReference(projects.rows, input.project);
+    if (reference.kind === 'ambiguous')
+      return {
+        status: 'refused',
+        reason: 'ambiguous',
+        candidates: reference.candidates.map(({ id, name, default_cwd }) => ({
+          id,
+          name,
+          default_cwd,
+        })),
+      };
+    if (reference.kind === 'not_found' || reference.project.id !== conversation.codebase_id)
+      return { status: 'refused', reason: 'not-bound' };
     const runs = await listConversationDetachBlockers(query, conversation.id);
     if (runs.length || conversation.isolation_env_id !== null) {
       return { status: 'blocked', runs, environmentId: conversation.isolation_env_id };
@@ -391,6 +409,6 @@ export async function detachConversationProject(input: {
       [conversation.id]
     );
     if (cleared.rowCount !== 1) throw new ConversationNotFoundError(conversation.id);
-    return { status: 'detached', projectName: projects.rows[0].name };
+    return { status: 'detached', projectName: reference.project.name };
   });
 }

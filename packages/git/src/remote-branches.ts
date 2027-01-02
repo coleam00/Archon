@@ -15,9 +15,10 @@ export interface RemoteUnavailable {
   failure?: Error;
 }
 export type RemoteDefaultBranch =
-  | { status: 'available'; defaultBranch: BranchName | null }
-  | RemoteUnavailable;
+  { status: 'available'; defaultBranch: BranchName | null } | RemoteUnavailable;
 export type RemoteBranchPresence = { status: 'available'; exists: boolean } | RemoteUnavailable;
+/** The commit every branch on the remote is at. */
+export type RemoteHeads = { status: 'available'; commits: string[] } | RemoteUnavailable;
 
 /**
  * The remote, or with no remote (`remote` null) the local repository, does not have the base
@@ -131,6 +132,14 @@ export async function inspectRemoteBranch(
   return { status: 'available', exists };
 }
 
+/** The commits the remote's branches are at now, read from the remote and not a tracking ref. */
+export async function inspectRemoteHeads(target: RemoteBranchTarget): Promise<RemoteHeads> {
+  const read = await lsRemote(target, source => ['--heads', '--quiet', '--', source]);
+  if (read.status === 'unavailable') return read;
+  const commits = read.stdout.split('\n').map(line => line.split('\t')[0]);
+  return { status: 'available', commits: commits.filter(commit => COMMIT.test(commit)) };
+}
+
 const COMMIT = /^[0-9a-f]+$/;
 
 /**
@@ -143,7 +152,7 @@ async function lsRemote(
   lsArgs: (source: string) => string[],
   timeoutMs = REMOTE_READ_TIMEOUT_MS
 ): Promise<{ status: 'read'; stdout: string } | RemoteUnavailable> {
-  const { prefix, source, credentials, httpUrl } = await resolveRemoteTarget(target);
+  const { prefix, source, credentials, httpUrl } = resolveRemoteTarget(target);
   const { args, env } = gitCredentialOptions(
     httpUrl,
     credentials,
@@ -159,6 +168,13 @@ async function lsRemote(
   } catch (error) {
     const err = error as Error & { code?: string | number; killed?: boolean };
     if (typeof err.code !== 'number' && !err.killed) throw error;
+    // Git exits 128 alike for a remote it cannot reach and a local repository it cannot read,
+    // and no failure kind covers every broken repository. So the repository is asked on its
+    // own, and its error is thrown when it is the broken one.
+    if (target.kind === 'local' && typeof err.code === 'number')
+      await execFileAsync('git', ['-C', target.repoPath, 'rev-parse', '--git-dir'], {
+        timeout: 10000,
+      });
     // `source` is a remote name or a URL `validateCloneUrl` accepted, so it holds no
     // credentials; stderr can, so the evidence passes through the mask.
     return {
@@ -186,15 +202,12 @@ function unreadableEvidence(
   return `${command} exited with code ${error.code}${stderr ? `: ${stderr}` : ''}`;
 }
 
-async function resolveRemoteTarget(target: RemoteBranchTarget) {
+function resolveRemoteTarget(target: RemoteBranchTarget) {
   let prefix: string[];
   let source: string;
   let credentials: CloneCredentials | undefined;
   let httpUrl: URL | null = null;
   if (target.kind === 'local') {
-    await execFileAsync('git', ['-C', target.repoPath, 'rev-parse', '--git-dir'], {
-      timeout: 10000,
-    });
     prefix = ['-C', target.repoPath];
     source = target.remote;
   } else {

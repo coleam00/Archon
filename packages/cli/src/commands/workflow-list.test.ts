@@ -335,7 +335,10 @@ describe('workflowListCommand', () => {
       workflowListCommand('/test/path', { name: 'missing', json: true })
     );
 
-    expect(error).toMatchObject({ loadErrors: [loadError] });
+    expect(error).toMatchObject({
+      refusal: { code: 'unknown_workflow' },
+      print: { beside: { errors: [loadError] } },
+    });
   });
 
   it('fails when a requested workflow name is not exact', async () => {
@@ -387,7 +390,11 @@ describe('workflowListCommand', () => {
 
     // After the globalSearchPath refactor, discovery reads ~/.archon/workflows/
     // on every call with no option — every caller inherits home-scope for free.
-    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith('/test/path', expect.any(Function));
+    expect(discoverWorkflowsWithConfig).toHaveBeenCalledWith(
+      '/test/path',
+      expect.any(Function),
+      undefined
+    );
   });
 
   it('should throw error when discoverWorkflows fails', async () => {
@@ -543,7 +550,8 @@ describe('workflowTestCommand', () => {
     expect(gitModule.findRepoRoot).toHaveBeenCalledWith('/test/repository/tools');
     expect(mockDiscoverWorkflowsWithConfig).toHaveBeenCalledWith(
       '/test/repository',
-      expect.any(Function)
+      expect.any(Function),
+      undefined
     );
     expect(fixtureRunner.runFixtures).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: '/test/repository', targetCwd: '/test/repository/tools' })

@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { randomUUID } from 'node:crypto';
 import type { ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { DagNode } from './schemas/dag-node';
@@ -17,6 +18,7 @@ import {
   type NodeInvocation,
 } from './schemas/node-execution';
 import type { RunCredentialSource } from './run-preflight';
+import { maskFailureText } from './failure-text';
 
 export function describeExecutionNode(node: DagNode): NodeDescriptor {
   const meta = readComposedMeta(node);
@@ -39,8 +41,6 @@ export function describeExecutionNode(node: DagNode): NodeDescriptor {
       };
     case 'exec':
       return { ...base, kind, runtime: node.runtime };
-    case 'loop':
-      return { ...base, kind, ...(node.loop.command ? { command: node.loop.command } : {}) };
     case 'workflow':
       return { ...base, kind, ...(node.fan_out !== undefined ? { fanOut: true } : {}) };
     default:
@@ -83,7 +83,7 @@ function defaultNodeAccounting(node: NodeDescriptor): NodeExecutionRecord['accou
   switch (node.kind) {
     case 'compose_fan_out_instance':
       return 'instance';
-    case 'loop_group':
+    case STORED_LOOP_KIND:
     case 'compose_fan_out':
       return 'aggregate';
     default:
@@ -152,6 +152,7 @@ export function startNodeExecution(input: {
         : hasProvider
           ? { sessionOrigin: 'fresh' as const }
           : {}),
+      ...(caps !== undefined ? { takesMessages: caps.turnMessages === true } : {}),
     },
     timing: { startedAt: now },
     spend: {
@@ -176,7 +177,25 @@ export interface ExecutionObservations {
   resolvedModel?: string;
 }
 
-/** Close or suspend a captured start; omitted observations never become zero. */
+function maskedFailure(
+  failed: Extract<NodeExecutionRecord['lifecycle'], { status: 'failed' }>
+): typeof failed {
+  const { providerFailure } = failed;
+  const masked = { ...failed, error: maskFailureText(failed.error) };
+  if (providerFailure === undefined) return masked;
+  const evidence = maskFailureText(providerFailure.evidence);
+  // A loop forwards the failure of one of its nodes as the same object, and its sampled
+  // resume deadline is found by that object, so only a changed text makes a new one.
+  return evidence === providerFailure.evidence
+    ? masked
+    : { ...masked, providerFailure: { ...providerFailure, evidence } };
+}
+
+/**
+ * Close or suspend a captured start; omitted observations never become zero. Every failed
+ * record is made here, so its error is masked here: the event, the transcript, the live
+ * event and the run's own error are all written from the record.
+ */
 export function finishNodeExecution(
   start: NodeExecutionRecord,
   lifecycle: Exclude<NodeExecutionRecord['lifecycle'], { status: 'started' }>,
@@ -213,7 +232,7 @@ export function finishNodeExecution(
   return {
     ...start,
     binding,
-    lifecycle,
+    lifecycle: lifecycle.status === 'failed' ? maskedFailure(lifecycle) : lifecycle,
     timing: {
       startedAt: start.timing.startedAt,
       durationMs: result.durationMs ?? Math.max(0, Date.now() - Date.parse(start.timing.startedAt)),

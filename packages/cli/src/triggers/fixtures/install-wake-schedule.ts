@@ -12,6 +12,6 @@ const { path } = await installNativeSchedule(workflowWakeScheduleConfig(37), {
   platform: 'darwin',
   uid: 501,
   launchAgentsDirectory: process.argv[2],
-  runCommand: async () => undefined,
+  runCommand: async () => '',
 });
 console.log(path);

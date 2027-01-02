@@ -1,8 +1,9 @@
 /**
  * The persisted wait a paused run sits at (`metadata.wait`): time, event, quota and
- * attention waits owned by a node or a loop_group body, a node's wait on its sub-runs,
+ * attention waits owned by a node or a loop body, a node's wait on its sub-runs,
  * and the readers that answer what an attention wait accepts.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
@@ -16,6 +17,7 @@ import {
   type AttentionLabels,
   type AttentionOption,
 } from './wait-node';
+import { questionArtifactSchema } from './artifact-pointer';
 import { ENGINE_RECORD_SURFACE, recordSurfaceSchema } from './record-surface';
 import { pauseContextsAreHistory } from './pause-cause';
 import type { WorkflowRun } from './workflow-run';
@@ -86,7 +88,7 @@ export const declaredAnswererNameSchema = z
 
 const declaredAnswererFields = {
   declared: declaredAnswererNameSchema.describe(
-    "The operator's name: the name of the operator token the request was made with; else the name given with `--as`; else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
+    "The operator's name: the name of the operator token the request was made with; else the name the caller gave for itself (on the CLI: `--as`); else the install operator (`ARCHON_USER_ID`, else `$USER`, else `operator`). Whether a token proved it is recorded beside the answerer (`attentionAnswererProofSchema`). It is attribution: authorization never reads it."
   ),
 };
 const userAnswererFields = {
@@ -126,7 +128,7 @@ export const storedAttentionAnswererSchema = z.union([
 export const attentionAnswererProofSchema = z
   .enum(['token', 'declared'])
   .describe(
-    "`token`: the request carried an operator token and the name is that token's name. `declared`: the name came from `--as`, or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
+    "`token`: the request carried an operator token and the name is that token's name. `declared`: the caller gave the name for itself (on the CLI: `--as`), or it is the install operator, and nothing checked it. Null or absent: the record does not say, as for an older record or a `userId` answerer, whom Archon resolved itself. Attribution: authorization never reads it."
   );
 export type AttentionAnswererProof = z.infer<typeof attentionAnswererProofSchema>;
 
@@ -156,7 +158,8 @@ export type AttentionAnsweringRun = z.infer<typeof attentionAnsweringRunSchema>;
  * (`attentionAnswererProofSchema`). `labels` holds the
  * node's resolved labels merged with every label write since, and `revision` counts those
  * writes from 1; a wait without them has no labels and is at revision 1. `other` marks a
- * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `deadlineAt` is when a
+ * wait whose last option is the reserved `OTHER_ATTENTION_OPTION`. `artifacts` are the files
+ * it names, as the pause found them. `deadlineAt` is when a
  * question with a deadline expires. It is a key of its own because a binary from before it
  * drops an unknown top-level key, but cannot read an attention wait that has `resumeAt`.
  */
@@ -169,6 +172,7 @@ const workflowWaitAttentionFields = {
   options: z.array(attentionOptionSchema).optional(),
   other: z.literal(true).optional(),
   recommendation: attentionRecommendationSchema.optional(),
+  artifacts: z.array(questionArtifactSchema).optional(),
   deadlineAt: z.string().datetime().optional(),
   answer: attentionAnswerSchema.optional(),
   answeredVia: recordSurfaceSchema.optional(),
@@ -179,6 +183,8 @@ const workflowWaitAttentionFields = {
   revision: z.number().int().positive().optional(),
   loopQuestionReferences: z.record(z.string(), z.string()).optional(),
   reaskedFrom: z.string().min(1).optional(), // occurrence whose answer was discarded as stale
+  // A resume that does steps again leaves the question open (`resumeTransition`); gone once it pauses.
+  staysOpen: z.literal(true).optional(),
 } as const;
 /**
  * A `workflow:` node whose sub-run is unfinished, or a `fan_out` node holding unfinished
@@ -199,7 +205,7 @@ const workflowWaitNodeOwnerFields = {
   owner: z.literal('node'),
   nodeId: z.string().min(1),
 } as const;
-/** One session a named-resume session descends from: the handle key it was forked under. */
+/** One session a named-resume session descends from: the handle key it started under. */
 export const sessionLineageEntrySchema = z.object({
   key: z.string().min(1),
   sessionId: z.string().min(1),
@@ -214,12 +220,16 @@ export const sessionCursorSchema = z.object({
   // The model the session ran on, when it resolved one. A `context: same` node does not
   // continue a session from another model. Absent in metadata written by older binaries.
   model: z.string().min(1).optional(),
-  // The sessions a named-resume session was forked from, oldest first (#6470). Every named
-  // turn forks, so each recorded id is immutable and a shared entry is a real shared turn.
+  // The turn the session ended on when its node completed. A later fork names it, so turns
+  // another node added since stay out. Absent when the provider reports no turns.
+  turnId: z.string().min(1).optional(),
+  // The sessions a named-resume session started from, oldest first (#6470). Nodes that
+  // continued one session in place repeat its id, one entry per node. Nothing branches
+  // between those entries (`isOnlyConsumer`), so a shared id is still a real shared turn.
   // Absent for other sessions and in metadata written by older binaries.
   lineage: z.array(sessionLineageEntrySchema).optional(),
   // Sessions of parallel resumer branches this session's chain joined and gave up, as the
-  // top-level rule gives them up at a join: a group never exports them past it.
+  // top-level rule gives them up at a join: a loop never exports them past it.
   resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
@@ -237,7 +247,7 @@ export const bodySessionCursorAncestrySchema = z.record(
 export type BodySessionCursorAncestry = z.infer<typeof bodySessionCursorAncestrySchema>;
 
 const workflowWaitLoopOwnerFields = {
-  owner: z.literal('loop_group'),
+  owner: z.literal(STORED_LOOP_KIND),
   nodeId: z.string().min(1),
   bodyWaitId: z.string().min(1),
   iteration: z.number().int().positive(),
@@ -315,15 +325,26 @@ export function isWorkflowWaitContext(value: unknown): value is WorkflowWaitCont
 }
 
 export function workflowWaitStepName(wait: WorkflowWaitContext): string {
-  return wait.owner === 'loop_group' ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
+  return wait.owner === STORED_LOOP_KIND ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
+}
+
+/**
+ * The wait a paused run sits at, or undefined when it sits at none: what its row records no longer
+ * describes the pause once an operator paused the run or asked it to stop (`pauseContextsAreHistory`).
+ */
+export function pausedWait(run: {
+  status: WorkflowRun['status'];
+  metadata: Record<string, unknown>;
+}): WorkflowWaitContext | undefined {
+  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
+  return readWorkflowWaitContext(run.metadata.wait);
 }
 
 /** The attention wait a paused run sits at, answered or not, if it sits at one. */
 export function pausedAttentionWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowAttentionWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'attention' ? wait : undefined;
 }
 
@@ -331,8 +352,7 @@ export function pausedAttentionWait(
 export function pausedEventWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowEventWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'event' ? wait : undefined;
 }
 
@@ -340,8 +360,7 @@ export function pausedEventWait(
 export function pausedUsageLimitWait(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowUsageLimitWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   return wait?.kind === 'quota' ? wait : undefined;
 }
 
@@ -515,8 +534,7 @@ export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeA
 export function pendingWorkflowWaitDeadline(
   run: Pick<WorkflowRun, 'status' | 'metadata'>
 ): WorkflowDeadlineWaitContext | undefined {
-  if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
-  const wait = readWorkflowWaitContext(run.metadata.wait);
+  const wait = pausedWait(run);
   if (wait === undefined || !('resumeAt' in wait)) return undefined;
   return wait.kind === 'event' && wait.pauseId === undefined ? undefined : wait;
 }

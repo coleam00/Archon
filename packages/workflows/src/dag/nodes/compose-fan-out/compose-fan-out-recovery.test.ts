@@ -51,6 +51,47 @@ describe('composed fan-out resume, claims and pauses (#2512)', () => {
       })
     );
 
+  const RUN = 'resumed-instances';
+  type FanNode = Extract<DagNode, { kind: 'compose_fan_out' }>;
+  const fanNode = (
+    items: readonly string[],
+    over: Partial<FanNode['fan_out']> = {},
+    include = 'compose-blk'
+  ): FanNode => ({
+    id: 'fan',
+    kind: 'compose_fan_out',
+    include,
+    fan_out: {
+      items: JSON.stringify(items),
+      as: 'item',
+      max_parallel: 1,
+      join: 'all_success',
+      ...over,
+    },
+  });
+  /** Runs `nodes` over what `store` already holds, as a resume by hand does. */
+  const resume = async (
+    store: ReturnType<typeof createMockStore>,
+    nodes: DagNode[],
+    runChildWorkflow?: RunChildWorkflowFn
+  ): Promise<void> => {
+    store.getDagResumeSnapshot.mockImplementation(async id =>
+      foldDagResumeSnapshot(persistedEvents(store), id)
+    );
+    const snapshot = await store.getDagResumeSnapshot(RUN);
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflowRun: makeWorkflowRun(RUN),
+        priorUsage: snapshot,
+        priorCompletedNodes: snapshot.completedNodeOutputs,
+        workflow: { name: 'parent', nodes },
+        runChildWorkflow,
+      })
+    );
+  };
+
   beforeEach(async () => {
     testDir = join(
       tmpdir(),
@@ -77,13 +118,10 @@ describe('composed fan-out resume, claims and pauses (#2512)', () => {
     'carries prior loop cost proof through an instance: %j',
     async ({ priorCost, partial, exit }) => {
       await writeBlock(`name: compose-blk
-description: prior loop and new work
+description: prior and new work
 nodes:
   - id: prior
-    loop:
-      prompt: Already completed.
-      until_bash: "true"
-      max_iterations: 1
+    prompt: Already completed.
   - id: work
     prompt: New work.
     depends_on: [prior]
@@ -100,16 +138,7 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
             startNodeExecution({
               runId,
               path: composeInnerStep(instance.identity, 'prior'),
-              node: {
-                id: 'prior',
-                kind: 'loop',
-                loop: {
-                  prompt: 'Prior',
-                  until_bash: 'true',
-                  max_iterations: 1,
-                  fresh_context: false,
-                },
-              },
+              node: { id: 'prior', kind: 'agent', source: { kind: 'inline', prompt: 'Prior' } },
               invocation: newNodeInvocation(),
               provider: 'claude',
             }),
@@ -144,8 +173,9 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
       const realRunLayers = runLayersModule.runLayers;
       let aggregatePartial: boolean | undefined;
       const layers = spyOn(runLayersModule, 'runLayers').mockImplementation(async ctx => {
-        await realRunLayers(ctx);
+        const finished = await realRunLayers(ctx);
         if (ctx.stepNamePrefix === '') aggregatePartial = ctx.totalCostPartial;
+        return finished;
       });
       const source = spyOn(nodeSource, 'assertNodeSourceReadable').mockImplementation(
         async (_roots, path) => {
@@ -241,10 +271,7 @@ ${exit === 'interrupted' || exit === 'unreadable' ? '  - id: more\n    script: n
 description: repeated loop recovery
 nodes:
   - id: prior
-    loop:
-      prompt: Prior work.
-      until_bash: "true"
-      max_iterations: 1
+    prompt: Prior work.
   - id: work
     prompt: New work.
     depends_on: [prior]
@@ -265,16 +292,7 @@ nodes:
               startNodeExecution({
                 runId,
                 path: composeInnerStep(instance.identity, 'prior'),
-                node: {
-                  id: 'prior',
-                  kind: 'loop',
-                  loop: {
-                    prompt: 'Prior',
-                    until_bash: 'true',
-                    max_iterations: 1,
-                    fresh_context: false,
-                  },
-                },
+                node: { id: 'prior', kind: 'agent', source: { kind: 'inline', prompt: 'Prior' } },
                 invocation: newNodeInvocation(),
                 provider: 'claude',
               }),
@@ -958,45 +976,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
     expect(wrapper?.data.structured_output).toEqual(['persisted:a']);
   });
 
-  describe('an instance a killed process left started', () => {
-    const RUN = 'interrupted-instances';
-    type FanNode = Extract<DagNode, { kind: 'compose_fan_out' }>;
-    const fanNode = (
-      items: readonly string[],
-      over: Partial<FanNode['fan_out']> = {},
-      include = 'compose-blk'
-    ): FanNode => ({
-      id: 'fan',
-      kind: 'compose_fan_out',
-      include,
-      fan_out: {
-        items: JSON.stringify(items),
-        as: 'item',
-        max_parallel: 1,
-        join: 'all_success',
-        ...over,
-      },
-    });
-    /** Runs `nodes` over what `store` already holds, as a resume by hand does. */
-    const resume = async (
-      store: ReturnType<typeof createMockStore>,
-      nodes: DagNode[]
-    ): Promise<void> => {
-      store.getDagResumeSnapshot.mockImplementation(async id =>
-        foldDagResumeSnapshot(persistedEvents(store), id)
-      );
-      const snapshot = await store.getDagResumeSnapshot(RUN);
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          cwd: testDir,
-          workflowRun: makeWorkflowRun(RUN),
-          priorUsage: snapshot,
-          priorCompletedNodes: snapshot.completedNodeOutputs,
-          workflow: { name: 'parent', nodes },
-        })
-      );
-    };
+  describe('an instance an interrupted pass left started', () => {
     /**
      * The rows of a first pass whose process died: `nodes` runs to its end, then every row
      * after the first one `lost` matches is dropped, with that row.
@@ -1123,13 +1103,13 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
       expect(fanOutput(store)).toEqual([['x', 'y']]);
     });
 
-    it('runs again inside a loop_group', async () => {
+    it('runs again inside a loop', async () => {
       await twoSteps();
       const nodes: DagNode[] = [
         {
           id: 'grp',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'exit 0',
             max_iterations: 1,
             fresh_context: true,
@@ -1154,9 +1134,311 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
         eventsOf(store).some(e => e.step_name === 'grp' && e.event_type === 'node_completed')
       ).toBe(true);
     });
+
+    /** Item `b` runs its last step; every other item skips it. */
+    const maySkipLast = (): Promise<void> =>
+      writeBlock(
+        `name: compose-blk
+description: block whose last step may skip
+mutates_checkout: false
+nodes:
+  - id: classify
+    bash: 'echo classify-$INPUTS.item >> ran; test $INPUTS.item = b && echo yes || echo no'
+  - id: read
+    depends_on: [classify]
+    bash: 'echo read-$INPUTS.item >> ran'
+  - id: gated
+    depends_on: [read, classify]
+    when: "$classify.output == 'yes'"
+    bash: 'echo gated-$INPUTS.item >> ran; echo gated'
+`
+      );
+    const fanThenAfter = (rule: FanNode['fan_out']['join']): DagNode[] => [
+      fanNode(['a', 'b', 'c'], { join: rule }),
+      {
+        id: 'after',
+        kind: 'exec',
+        runtime: 'sh',
+        script: 'echo after >> ran',
+        depends_on: ['fan'],
+      },
+    ];
+    const instanceTerminals = (store: ReturnType<typeof createMockStore>) =>
+      eventsOf(store).filter(
+        e => e.data.type === 'compose_fan_out_instance' && e.event_type !== 'node_started'
+      );
+
+    it.each(['all_success', 'all_done'] as const)(
+      'finishes an item whose last step was skipped, and does not run it again (%s)',
+      async rule => {
+        await maySkipLast();
+        const nodes = fanThenAfter(rule);
+        const store = await crashedStore(nodes, isTerminalOf('fan'));
+        expect(await ran()).toEqual([
+          ...['classify-a', 'read-a', 'classify-b', 'read-b', 'gated-b', 'classify-c', 'read-c'],
+          'after',
+        ]);
+        await writeFile(join(testDir, 'ran'), '');
+
+        await resume(store, nodes);
+
+        expect(await ran()).toEqual(['after']);
+        expect(fanOutput(store)).toEqual(['', 'gated', '']);
+        expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+      }
+    );
+
+    it('completes a run an older version failed over a skipped last step', async () => {
+      await maySkipLast();
+      const nodes = fanThenAfter('all_success');
+      const first = createMockStore();
+      await resume(first, nodes);
+      const store = createMockStore();
+      for (const row of persistedEvents(first)) {
+        const skippedItem =
+          row.data?.type === 'compose_fan_out_instance' &&
+          row.event_type === 'node_completed' &&
+          row.data.node_output === '';
+        const settledLater =
+          row.step_name === 'after' ||
+          (row.step_name === 'fan' &&
+            (row.event_type === 'node_completed' || row.event_type === 'node_failed'));
+        if (!skippedItem && !settledLater) await store.persistWorkflowEvent(row);
+      }
+      expect(instanceTerminals(store)).toHaveLength(1);
+      await store.persistWorkflowEvent({
+        workflow_run_id: RUN,
+        step_name: 'fan',
+        event_type: 'node_failed',
+        data: {
+          error:
+            'composed instance a stopped without a terminal state; resuming the run runs the instance again',
+          failure_kind: 'unknown',
+        },
+      });
+      await writeFile(join(testDir, 'ran'), '');
+
+      await resume(store, nodes);
+
+      expect(await ran()).toEqual(['after']);
+      expect(fanOutput(store)).toEqual(['', 'gated', '']);
+      expect(store.completeWorkflowRun).toHaveBeenCalledTimes(1);
+    });
+
+    /** Resumes `store` while the run reads cancelled once `step` has settled in this pass. */
+    const resumeCancelledAfter = async (
+      store: ReturnType<typeof createMockStore>,
+      nodes: DagNode[],
+      step: string
+    ): Promise<void> => {
+      const before = eventsOf(store).length;
+      store.getWorkflowRunStatus.mockImplementation(async () =>
+        eventsOf(store)
+          .slice(before)
+          .some(e => e.step_name.endsWith(`__${step}`) && e.event_type !== 'node_started')
+          ? 'cancelled'
+          : 'running'
+      );
+      await resume(store, nodes);
+      store.getWorkflowRunStatus.mockImplementation(async () => 'running');
+    };
+
+    it.each([
+      ['skipped', 'no', ''],
+      ['completed', 'yes', 'early'],
+    ])(
+      'keeps a cancelled item open when its result step was %s before the last layer',
+      async (_state, gate, result) => {
+        await writeBlock(
+          `name: compose-blk
+description: the result comes before the last step
+mutates_checkout: false
+returns: result
+nodes:
+  - id: gate
+    bash: echo ${gate}
+  - id: result
+    depends_on: [gate]
+    when: "$gate.output == 'yes'"
+    bash: echo early
+  - id: later
+    depends_on: [result]
+    trigger_rule: all_done
+    bash: 'echo later >> ran'
+`
+        );
+        await writeFile(join(testDir, 'ran'), '');
+        const nodes = [fanNode(['a'])];
+        const store = createMockStore();
+
+        await resumeCancelledAfter(store, nodes, 'result');
+
+        expect(await readFile(join(testDir, 'ran'), 'utf8')).toBe('');
+        expect(instanceTerminals(store)).toEqual([]);
+
+        await resume(store, nodes);
+
+        expect(await ran()).toEqual(['later']);
+        expect(fanOutput(store)).toEqual([result]);
+      }
+    );
+
+    it('does not store a prior result when a resume is cancelled before reaching its step', async () => {
+      await writeBlock(
+        `name: compose-blk
+description: the result is outdated by a step that always runs
+mutates_checkout: false
+nodes:
+  - id: src
+    always_run: true
+    bash: 'echo src >> ran; grep -c src ran'
+  - id: later
+    depends_on: [src]
+    bash: echo $src.output
+`
+      );
+      const nodes = [fanNode(['a'])];
+      const store = await crashedStore(
+        nodes,
+        e => e.data?.type === 'compose_fan_out_instance' && e.event_type === 'node_completed'
+      );
+
+      await resumeCancelledAfter(store, nodes, 'src');
+
+      expect(instanceTerminals(store)).toEqual([]);
+
+      await resume(store, nodes);
+
+      expect(fanOutput(store)).toEqual(['3']);
+    });
   });
 
-  it('does not reuse a composed child workflow from an earlier loop_group iteration', async () => {
+  describe('an instance whose step failed once', () => {
+    const inLoop = (node: DagNode): DagNode => ({
+      id: 'grp',
+      kind: 'loop_group',
+      loop: {
+        until_bash: 'exit 0',
+        max_iterations: 1,
+        fresh_context: true,
+        nodes: [node],
+      },
+    });
+    /** The rows of the inner step `id`, in the order they were written. */
+    const rowsOf = (store: ReturnType<typeof createMockStore>, id: string) =>
+      eventsOf(store).filter(e => e.step_name.endsWith(`__${id}`));
+    /** The output `id` completed with last; undefined when its last row is not a completion. */
+    const lastOutput = (store: ReturnType<typeof createMockStore>, id: string): unknown => {
+      const last = rowsOf(store, id).at(-1);
+      return last?.event_type === 'node_completed' ? last.data.node_output : undefined;
+    };
+
+    it.each([
+      ['at the top level', (node: DagNode) => node],
+      ['inside a loop', inLoop],
+    ])('reads the same declared fields as an uninterrupted run, %s', async (_where, place) => {
+      await writeBlock(
+        `
+name: compose-blk
+description: a declared output with a null and an absent field
+mutates_checkout: false
+nodes:
+  - id: classify
+    bash: 'echo classify >> ran; echo "{\\"note\\":null,\\"d\\":{}}"'
+    output_format:
+      type: object
+      properties:
+        note: { type: [string, "null"] }
+        d: { type: object, properties: { x: { type: string } } }
+      required: [note, d]
+  - id: read
+    depends_on: [classify]
+    bash: 'echo "note=[$classify.output.note]"; test -f ok'
+  - id: gated
+    depends_on: [read]
+    when: "$classify.output.note == ''"
+    bash: echo gated-ran
+  - id: nested
+    depends_on: [read]
+    bash: 'echo "x=[$classify.output.d.x]"'
+`
+      );
+      const nodes = [place(fanNode(['a']))];
+      const outputs = (store: ReturnType<typeof createMockStore>): unknown[] =>
+        ['read', 'gated', 'nested'].map(id => lastOutput(store, id));
+
+      const resumed = createMockStore();
+      await resume(resumed, nodes);
+      expect(rowsOf(resumed, 'read').at(-1)?.event_type).toBe('node_failed');
+      await writeFile(join(testDir, 'ok'), '');
+      await resume(resumed, nodes);
+
+      expect(await readFile(join(testDir, 'ran'), 'utf8')).toBe('classify\n');
+
+      const uninterrupted = createMockStore();
+      await resume(uninterrupted, nodes);
+
+      // Bash references are shell-quoted, so an empty value reads as ''.
+      expect(outputs(uninterrupted)).toEqual(["note=['']", 'gated-ran', "x=['']"]);
+      expect(outputs(resumed)).toEqual(outputs(uninterrupted));
+      // A second resume reads the declared fields from this row.
+      expect(
+        rowsOf(resumed, 'classify').find(e => e.event_type === 'node_skipped_prior_success')?.data
+          .declared_output_paths
+      ).toEqual([['note'], ['d'], ['d', 'x']]);
+    });
+
+    it.each([
+      ['reads the stored fields of a workflow: step', false, "note=['']"],
+      ['resumes from an older workflow: row without declared fields', true, "note=['null']"],
+    ])('%s', async (_name, olderRow, expected) => {
+      await writeBlock(
+        `
+name: compose-blk
+description: reads a child workflow's result
+mutates_checkout: false
+nodes:
+  - id: child
+    workflow: child-workflow
+  - id: read
+    depends_on: [child]
+    bash: 'echo "note=[$child.output.note]"; test -f ok'
+`
+      );
+      await writeBlock(
+        'name: child-workflow\ndescription: child\nnodes:\n  - id: work\n    bash: echo unused',
+        'child-workflow'
+      );
+      const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
+        childRunId: 'child-1',
+        status: 'completed',
+        output: '{"note":null}',
+        structuredOutput: { note: null },
+        declaredOutputPaths: [['note']],
+      }));
+      const nodes = [fanNode(['a'])];
+      const first = createMockStore();
+      await resume(first, nodes, runChildWorkflow);
+      expect(rowsOf(first, 'read').at(-1)?.event_type).toBe('node_failed');
+
+      const store = createMockStore();
+      for (const row of persistedEvents(first)) {
+        const {
+          declared_output_paths: _paths,
+          declared_fields: _fields,
+          ...older
+        } = row.data ?? {};
+        await store.persistWorkflowEvent(olderRow ? { ...row, data: older } : row);
+      }
+      await writeFile(join(testDir, 'ok'), '');
+      await resume(store, nodes, runChildWorkflow);
+
+      expect(lastOutput(store, 'read')).toBe(expected);
+      expect(runChildWorkflow).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('does not reuse a composed child workflow from an earlier loop iteration', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1206,7 +1488,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash:
                   'n=$(cat .compose-child-loop 2>/dev/null || echo 0); ' +
                   'n=$((n + 1)); echo "$n" > .compose-child-loop; test "$n" -eq 2',
@@ -1464,15 +1746,15 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
     expect(finalWrapper?.data.structured_output).toEqual([['x'], ['x']]);
   });
 
-  it('carries a claimed pause policy into a deterministic loop_group body', async () => {
+  it('carries a claimed pause policy into a deterministic loop body', async () => {
     await writeBlock(
       [
         'name: compose-blk',
-        'description: loop group block',
+        'description: loop block',
         'mutates_checkout: false',
         'nodes:',
         '  - id: group',
-        '    loop_group:',
+        '    loop:',
         "      until_bash: 'exit 0'",
         '      max_iterations: 1',
         '      nodes:',
@@ -1637,10 +1919,10 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
     ).toBe(false);
   });
 
-  it('does not resume-skip instances inside a loop_group from another iteration’s rows', async () => {
+  it('does not resume-skip instances inside a loop from another iteration’s rows', async () => {
     // Rows outside the engine-owned scope must not satisfy
     // iteration N's identity lookup: the whole-run snapshot has no iteration filter, so
-    // the instance prefix carries the group + iteration disambiguator.
+    // the instance prefix carries the loop + iteration disambiguator.
     await writeBlock(
       [
         'name: compose-blk',
@@ -1681,7 +1963,7 @@ ${fanOut ? "    fan_out:\n      items: '[1]'\n      as: item\n      join: all_su
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash:
                   'n=$(cat .compose-loop-iteration 2>/dev/null || echo 0); ' +
                   'n=$((n + 1)); echo "$n" > .compose-loop-iteration; test "$n" -eq 2',

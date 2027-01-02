@@ -11,21 +11,16 @@ import {
 const owner = { source: 'project' as const, pack: 'author-pack', workflow: 'workflow-x' };
 
 describe('packaged workflow resource qualification (#2527)', () => {
-  it('qualifies command, loop command, and loop-group named resources', () => {
+  it('qualifies named resources in and outside a loop', () => {
     const workflow = {
       name: 'test',
       description: 'test',
       nodes: [
         { id: 'command', kind: 'agent', source: { kind: 'command', name: 'review' } },
         {
-          id: 'loop',
-          kind: 'loop',
-          loop: { prompt: 'again', command: 'iterate', max_iterations: 2 },
-        },
-        {
           id: 'group',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             control: { max_iterations: 2 },
             nodes: [
               { id: 'child-command', kind: 'agent', source: { kind: 'command', name: 'child' } },
@@ -38,15 +33,13 @@ describe('packaged workflow resource qualification (#2527)', () => {
 
     qualifyWorkflowResources(workflow, owner);
     const command = workflow.nodes[0] as { source: { name: string } };
-    const loop = workflow.nodes[1] as { loop: { command: string } };
-    const group = workflow.nodes[2];
+    const group = workflow.nodes[1];
     if (group?.kind !== 'loop_group') throw new Error('Expected the group');
-    const [childCommand, childScript] = group.loop_group.nodes;
+    const [childCommand, childScript] = group.loop.nodes;
     if (childCommand?.kind !== 'agent' || childCommand.source.kind !== 'command')
       throw new Error('Expected the command node');
     if (childScript?.kind !== 'exec') throw new Error('Expected the script node');
     expect(parsePackagedResourceReference(command.source.name)?.name).toBe('review');
-    expect(parsePackagedResourceReference(loop.loop.command)?.name).toBe('iterate');
     expect(parsePackagedResourceReference(childCommand.source.name)?.name).toBe('child');
     expect(parsePackagedResourceReference(childScript.script)?.name).toBe('transform');
   });

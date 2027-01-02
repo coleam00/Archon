@@ -1,13 +1,15 @@
 /**
- * Which start an id names (`startNamed`) and where a start stands (`startStateOf`): the one place
- * that decides each, for the follow of `archon workflow run`, the by-id reads, the run verbs
- * (`resolveRunTarget`), `archon start` and what `trigger fire` answers (`currentStart`).
+ * Which run or start an id names (`readNamedRun`, `startNamed`) and where a start stands
+ * (`startStateOf`): the one place that decides each, for the follow of `archon workflow run`, the
+ * by-id reads, the run verbs (`resolveRunTarget`), `archon start` and what `trigger fire` answers
+ * (`currentStart`).
  *
  * Its receipt's binding says where it stands, not its request: an operator's withdrawal leaves a
  * request `withdrawn`, and so does a drain that sends a queued start back to preparation
  * (`returnQueuedStartToPreparation`), whose start goes on.
  */
 import { bindingRefusalText, refusalFixLines } from '@archon/workflows/attention-text';
+import { replacedStartText } from '@archon/workflows/start-commands';
 import type {
   ResourceStartRequestInspection,
   StartBindingInspection,
@@ -15,6 +17,7 @@ import type {
 } from '@archon/workflows/resource-start-store';
 import { type BindingRefusal, withoutSourceText } from '@archon/workflows/schemas/binding-refusal';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import {
   OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
@@ -38,18 +41,22 @@ export interface RefusedStart {
 export type StartState =
   /**
    * A drain of its host still has to prepare it; `preparing` when a process does so now.
-   * `problem` is the fault that stopped its last try, null when none did.
+   * `problem` is the fault that stopped its last try, null when none did. `retry` is set when that
+   * try is repeated by itself: no drain prepares the start before its time.
    */
   | ({
       status: 'pending';
       preparing: boolean;
       problem: string | null;
+      retry: PreparationRetry | null;
     } & ResourceStartRunMetadata)
   | { status: 'queued'; requestId: string }
   | { status: 'admitted'; runId: string }
   | { status: 'withdrawn' }
   | { status: 'skipped' }
   | { status: 'refused'; refused: RefusedStart }
+  /** It was refused, and later work ended it: run or start `by`. */
+  | { status: 'replaced'; by: string }
   | { status: 'unmatched'; reason: string | null }
   /** Its record is damaged or gone, so nothing runs it and where it stood is not known. */
   | { status: 'unreadable'; error: string };
@@ -65,13 +72,12 @@ export function refusedStart(
 ): RefusedStart {
   const { refusal: recorded, error = null } = rejected ?? {};
   const refusal = recorded && withoutSourceText(recorded);
-  // The detail a refusal at the hand-off stored, such as the branch a checkout is on; a
-  // refusal in preparation stores only the stage there, and the typed refusal says it with
-  // what failed (`problem`).
+  // What failed, for a hand-off an older binary refused: its typed refusal did not record it. A
+  // refusal that does (`problem`, or its `binding`'s reason) says it already, and one in
+  // preparation stores only its stage here.
+  const said = refusal?.problem ?? refusal?.binding ?? refusal?.fault;
   const detail =
-    error === null || refusal?.fault !== undefined || isPreparationStageFailure(error)
-      ? undefined
-      : error;
+    error === null || said !== undefined || isPreparationStageFailure(error) ? undefined : error;
   if (refusal === undefined)
     return { reason: detail ?? receipt.reason ?? 'no reason was recorded' };
   const text = bindingRefusalText(refusal);
@@ -101,7 +107,9 @@ export function startStateOf(
       bindingId,
       preparing: status === 'preparing',
       problem: binding.error,
+      retry: binding.retry,
     };
+  if (binding.replaced) return { status: 'replaced', by: binding.replaced.by };
   if (binding.withdrawn) return { status: 'withdrawn' };
   if (status === 'rejected') return { status: 'refused', refused: refusedStart(receipt, binding) };
   if (status === 'unmatched')
@@ -198,10 +206,13 @@ async function replacementOf(
 /** The receipt and binding that made a start; both null for one no receipt made. */
 export type StartOrigin = ResourceStartRunMetadata | { receiptId: null; bindingId: null };
 
-/** The start an id names, and where it stands now (`startNamed`). */
-export type NamedStart = {
+/**
+ * A start, and where it stands now (`startNamed`, `startMadeBy`). `startId` is null only for one
+ * an older binary recorded without an id, which no id names.
+ */
+export type NamedStart<Id extends string | null = string> = {
   /** The id it is printed by (`startIdOf`). */
-  startId: string;
+  startId: Id;
   start: StartState;
   /** Null when its record does not read. */
   workflow: string | null;
@@ -212,7 +223,8 @@ export type NamedStart = {
   request: ResourceStartRequestInspection | null;
 } & StartOrigin;
 
-type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getResourceStartRequest'>;
+type StartRecordReads = Pick<IWorkflowStore, 'getStartReceipt' | 'getResourceStartRequest'>;
+type StartReads = StartRecordReads & Pick<IWorkflowStore, 'findStart'>;
 
 /**
  * The start `id` names, or null: the one lookup of a start by id. A start keeps its id until its
@@ -224,8 +236,17 @@ type StartReads = Pick<IWorkflowStore, 'findStart' | 'getStartReceipt' | 'getRes
 export async function startNamed(store: StartReads, id: string): Promise<NamedStart | null> {
   if (!isFullRunId(id)) return null;
   const origin = await store.findStart(id);
-  if (origin === null) return requestedStart(await store.getResourceStartRequest(id));
-  const { receiptId, bindingId } = origin;
+  return origin === null
+    ? requestedStart(await store.getResourceStartRequest(id))
+    : startMadeBy(store, origin, id);
+}
+
+/** The start the binding `origin` names made, and where it stands now; `id` when it records none. */
+export async function startMadeBy<Id extends string | null>(
+  store: StartRecordReads,
+  { receiptId, bindingId }: ResourceStartRunMetadata,
+  id: Id
+): Promise<NamedStart<string | Id>> {
   const receipt = await store.getStartReceipt(receiptId);
   const isIt = (binding: { bindingId: string }): boolean => binding.bindingId === bindingId;
   const binding = receipt?.bindings.find(isIt);
@@ -242,6 +263,98 @@ export async function startNamed(store: StartReads, id: string): Promise<NamedSt
     request,
   };
 }
+
+/** The states a start ends in without a run. */
+type EndedStart = Exclude<StartState, { status: 'pending' | 'queued' | 'admitted' }>;
+
+/** A start that waits to be prepared; `startId` is null for one an older binary recorded. */
+export type UnpreparedStart<Id extends string | null = string | null> = Pick<
+  NamedStart<Id>,
+  'startId' | 'workflow' | 'hostId' | 'codebaseId'
+> & {
+  start: Extract<StartState, { status: 'pending' }>;
+};
+
+/**
+ * A start that waits, queued or to be prepared, one no id names included unless `Id` is `string`.
+ * `codebaseId` is its project.
+ */
+export type StartInWait<Id extends string | null = string | null> =
+  | { kind: 'queued'; request: ResourceStartRequestInspection; codebaseId: string | null }
+  | ({ kind: 'pending' } & UnpreparedStart<Id>);
+
+/** `named` as a start that waits; null when it does not wait, or its queued request is gone. */
+export function startInWait<Id extends string | null>(
+  named: NamedStart<Id>
+): StartInWait<Id> | null {
+  const { start, request, codebaseId } = named;
+  if (start.status === 'pending') return { kind: 'pending', ...named, start };
+  return start.status === 'queued' && request !== null
+    ? { kind: 'queued', request, codebaseId }
+    : null;
+}
+
+/**
+ * What a full id names: a run, a start that still waits, or no run, with how the start that had
+ * the id ended. `codebaseId` is the start's project.
+ */
+export type NamedRun =
+  | { kind: 'run'; run: WorkflowRun }
+  | StartInWait<string>
+  | {
+      kind: 'missing';
+      start?: { state: EndedStart; receiptId: string | null };
+      codebaseId?: string | null;
+    };
+
+/** What `readNamedRun` reads. */
+export type NamedRunReads = StartReads & Pick<IWorkflowStore, 'getWorkflowRun'>;
+
+/** The run or start `id` names: the one place that decides it for every read of a run by its id. */
+export async function readNamedRun(store: NamedRunReads, id: string): Promise<NamedRun> {
+  const run = await store.getWorkflowRun(id);
+  if (run) return { kind: 'run', run };
+  const named = await startNamed(store, id);
+  if (named === null) return { kind: 'missing' };
+  const { receiptId, start, codebaseId } = named;
+  switch (start.status) {
+    case 'pending':
+    case 'queued':
+      // Null only when it left the queue between the reads, which the next read tells.
+      return startInWait(named) ?? readNamedRun(store, id);
+    case 'admitted': {
+      // Admitted between the two reads, or run by an older binary under an id of its own.
+      const admitted = await store.getWorkflowRun(start.runId);
+      return admitted ? { kind: 'run', run: admitted } : { kind: 'missing', codebaseId };
+    }
+    default:
+      return { kind: 'missing', start: { state: start, receiptId }, codebaseId };
+  }
+}
+
+/** How a start that has no run ended, as every surface that finds one says it. */
+export function endedStartText(state: EndedStart): string {
+  switch (state.status) {
+    case 'withdrawn':
+      return 'The start was withdrawn before it ran.';
+    case 'replaced':
+      return `The start ${replacedStartText(state.by)}.`;
+    case 'skipped':
+      return 'The start was skipped, so it will not run.';
+    case 'refused':
+      return `The start was refused: ${state.refused.reason}`;
+    case 'unmatched':
+      return `The start matched nothing to run: ${state.reason ?? 'no reason was recorded'}`;
+    case 'unreadable':
+      return `The start does not read: ${state.error}`;
+  }
+}
+
+/** The `start` a refusal of an id with no run gains when a start had the id. */
+export const missingStartField = ({
+  start,
+}: Pick<Extract<NamedRun, { kind: 'missing' }>, 'start'>) =>
+  start === undefined ? {} : { start: { status: start.state.status, receiptId: start.receiptId } };
 
 /** A start as an operator names it, `bindingId` undefined while its receipt may have made several. */
 export interface StartTarget {
@@ -279,7 +392,7 @@ export async function startTarget(
 }
 
 /** The start of a request no receipt made, by its own status. */
-function requestedStart(request: ResourceStartRequestInspection | null): NamedStart | null {
+export function requestedStart(request: ResourceStartRequestInspection | null): NamedStart | null {
   if (request === null) return null;
   const { id, status, hostId, launch } = request;
   return {

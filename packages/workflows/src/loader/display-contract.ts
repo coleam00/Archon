@@ -8,7 +8,12 @@
  */
 import type { AuthoredNode, WorkflowDefinition } from '../schemas';
 import type { WorkflowDisplay } from '../schemas/display';
-import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
+import {
+  isComposeFanOutNode,
+  isIncludeDirective,
+  isLoopNode,
+  outputContractNode,
+} from '../schemas';
 import { declaredOutcome, outcomeValues } from '../completed-outcome';
 import { loopBodyStepNamePrefix } from '../graph-plan';
 
@@ -20,7 +25,7 @@ type DisplayWorkflow = Pick<
 };
 
 /**
- * The step ids the engine records a workflow's nodes under: a loop group's body nodes under
+ * The step ids the engine records a workflow's nodes under: a loop's body nodes under
  * `loopBodyStepNamePrefix`, as the pack graph serves them (`pack-graph-nodes.ts`). Undefined
  * while an include is still a directive (a fan-out include stays one node, so it counts).
  */
@@ -30,8 +35,8 @@ export function recordedStepIds(nodes: readonly AuthoredNode[], prefix = ''): st
     if (isIncludeDirective(node) && !isComposeFanOutNode(node)) return undefined;
     const id = prefix + node.id;
     ids.push(id);
-    if (!isIncludeDirective(node) && isLoopGroupNode(node)) {
-      const body = recordedStepIds(node.loop_group.nodes, loopBodyStepNamePrefix(id));
+    if (!isIncludeDirective(node) && isLoopNode(node)) {
+      const body = recordedStepIds(node.loop.nodes, loopBodyStepNamePrefix(id));
       if (body === undefined) return undefined;
       ids.push(...body);
     }
@@ -51,8 +56,9 @@ function outcomesProblem(workflow: DisplayWorkflow): string | null {
   if (workflow.result?.outcome === undefined)
     return 'display.outcomes names outcomes, but the workflow declares no returns.outcome';
   const selected = workflow.nodes.find(node => node.id === workflow.returns);
-  // Deferred, like the result contract, while the returns node is an include alias.
-  if (selected === undefined || isIncludeDirective(selected)) return null;
+  // Deferred, like the result contract, while the returns node is an include alias, or a loop that ends in one.
+  const producer = selected && outputContractNode(selected);
+  if (producer === undefined || isIncludeDirective(producer)) return null;
   const outcome = declaredOutcome(workflow);
   if (outcome === undefined) return null;
   const values = outcomeValues(outcome.form);

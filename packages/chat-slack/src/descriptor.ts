@@ -9,11 +9,11 @@ export const descriptor = {
   capabilities: {
     attentionNotices: true,
     canDetachProject: true,
+    files: true,
     resultFooter: true,
     runEvents: true,
     stallNotices: true,
   },
-  workflowCommand: { prefix: '/archon-workflow ' },
   policy: {
     workspaceRetention: 'age-based',
     streaming: { defaultMode: 'batch', envVar: 'SLACK_STREAMING_MODE' },

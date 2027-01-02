@@ -3,6 +3,7 @@
  */
 import {
   platformStreamingSchema,
+  settingsBaseSchema,
   type SafeConfig,
   type SafeProjectConfig,
 } from '@archon/core/config';
@@ -96,9 +97,11 @@ export const projectConfigResponseSchema = z
   .object({
     config: safeConfigSchema,
     envKeys: z.array(z.string()),
+    baseBranch: settingsBaseSchema.optional(),
   } satisfies {
     config: typeof safeConfigSchema;
     envKeys: z.ZodType<SafeProjectConfig['envKeys']>;
+    baseBranch: z.ZodType<SafeProjectConfig['baseBranch']>;
   })
   .openapi('ProjectConfigResponse');
 

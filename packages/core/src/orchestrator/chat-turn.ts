@@ -2,6 +2,7 @@
  * One direct-chat turn: send the prompt to the provider, stream or batch its reply, and
  * report its telemetry through `reportChatTurn`.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { captureChatTurn, type TelemetryUsageProperties } from '@archon/paths';
 import type { IPlatformAdapter, Conversation } from '../types';
 import type { ResultChunk, SendQueryOptions, TokenUsage } from '@archon/providers/types';
@@ -46,6 +47,9 @@ async function tryPersistSessionId(
       },
       'session_id_persist_failed'
     );
+    tellOperator(
+      `The chat session was not saved, so the next message may not continue it: ${(error as Error).message}`
+    );
   }
 }
 
@@ -58,10 +62,8 @@ export interface ChatTurn {
   readonly startedAt: number;
   reported: boolean;
   result?: TurnResult;
-  /** A failed turn drops any launch queued during it. */
+  /** The turn ended in failure, which `handleMessage` returns as its outcome. */
   failed: boolean;
-  /** The operator stopped the turn; it drops a queued launch as a failed one does. */
-  stopped: boolean;
 }
 
 /**
@@ -89,7 +91,6 @@ export function reportChatTurn(
 ): void {
   turn.reported = true;
   turn.failed = props.outcome === 'failed';
-  turn.stopped = props.outcome === 'cancelled';
   captureChatTurn({
     ...props,
     costUsd: turn.result?.cost,
@@ -279,6 +280,7 @@ function persistReply(input: ChatTurnInput, text: string): void {
         { err, errorType: err.constructor.name, conversationId },
         'orchestrator.assistant_message_persist_failed'
       );
+      tellOperator(`The reply was not saved to the conversation: ${err.message}`);
     });
   }
 }
@@ -538,6 +540,8 @@ export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
       },
       'batch_mode_chunks_truncated'
     );
+    if (assistantChunksTruncated)
+      tellOperator('The reply was too long to keep whole, so its beginning is missing.');
   }
 
   getLog().debug(

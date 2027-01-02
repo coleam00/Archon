@@ -1,240 +1,201 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
+import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
+import { NodeEventWriteError } from '../../../node-event-write';
+import type { ReadExecutionEvent } from '../../../node-record-reader';
+import type { NodeExecutionResult } from '../../../node-record-serialization';
+import type { FailureSource } from '../../../executor-shared';
+import type { LoopCheckpoint, NodeExecutionRecord } from '../../../schemas/node-execution';
 import type {
-  IAgentProvider,
-  ProviderCapabilities,
-  ProviderFailure,
-  ResolvedModel,
-  SendQueryOptions,
-  TokenUsage,
-} from '@archon/provider-contract';
-import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
+  DagNode,
+  LoopNode,
+  NodeOutput,
+  SessionCursor,
+  WaitNode,
+  WorkflowWaitContext,
+} from '../../../schemas';
 import {
-  serializeDeferredNodeUsage,
-  type NodeExecutionResult,
-} from '../../../node-record-serialization';
-import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node-execution';
-import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
-import type { LoopNode } from '../../../schemas';
-import type { AttemptEventSequence } from '../../../provider-events';
-import type { getEffectiveNodeRetryConfig } from '../../retry';
+  isWorkflowWaitContext,
+  loopRoundOutputNodes,
+  loopSoleTerminalSink,
+} from '../../../schemas';
+import type { ModelAliasPreset, TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import type { SavedLoopCheckpoint } from '../../loop-checkpoint';
-import type { RunLayersContext, SessionCheckpoint } from '../../run-context';
+import { RunSourceUnreadableError } from '../../node-source';
+import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 
-/** What one loop node execution holds fixed across its iterations. */
+export type LoopResult = NodeExecutionResult &
+  (
+    | ({ state: 'failed'; loopIterations: number } & FailureSource)
+    | { state: Exclude<NodeExecutionResult['state'], 'failed'> }
+  ) & {
+    suspensionPoint?: 'wait' | 'iteration';
+    /** Set with `suspensionPoint: 'iteration'`. */
+    loopCheckpoint?: LoopCheckpoint;
+    /** The iteration limit the loop ran out at; set only when it exhausted. */
+    maxIterations?: number;
+    /** Owner branches a completed loop's export gave up (`resolveLoopExport`). */
+    sessionDroppedBranches?: string[];
+    /** What a completed nested loop carried into its enclosing body (`publishLoopExports`). */
+    sessionExports?: Record<string, SessionCursor>;
+  };
+
+export interface LoopProgress {
+  usage: Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'>;
+  lastStartedIteration: number;
+}
+
+/**
+ * The latest execution record of each body node, by body node id, in each round of one loop
+ * invocation. A round that ran again keeps only its last run's records.
+ */
+export type BodyRounds = ReadonlyMap<number, ReadonlyMap<string, ReadExecutionEvent>>;
+
+/**
+ * The round a failed, interrupted or operator-paused loop invocation stopped in, read from
+ * its body rows.
+ */
+export interface InterruptedIteration {
+  iteration: number;
+  /** Every body node finished in it, so its body does not run again. */
+  finished: boolean;
+  /**
+   * The round's completion check already ran and did not pass, so it does not run again: the
+   * loop failed because it ran out of rounds, or an operator paused it after the round.
+   */
+  checked: boolean;
+  /** The conversation an operator's pause kept; a failure or kill keeps none. */
+  session?: SequentialSessionCursor;
+  rounds: BodyRounds;
+}
+
+/**
+ * Where a loop starts. Two resume shapes are recognized:
+ *  - a body terminal wait this loop owns; its answer flows to the next iteration via
+ *    `$LOOP_PREV.<waitId>.output`, like any other body node's output.
+ *  - a loop that failed, was interrupted outside any pause, or was paused by an operator
+ *    between two rounds (`interruptedRound`):
+ *    earlier rounds stay done and the rounds already used count against max_iterations.
+ *    max_iterations is raised to the round the run reached, which an answer authorized.
+ *    A round whose body did not finish runs again in full, with `$LOOP_PREV` read from
+ *    the round before. A round whose body finished re-runs only its completion check, unless
+ *    that is known to have run (`checked`), and the loop goes on to the next round.
+ */
+export interface LoopResume {
+  loopOwnedWaitMeta: Extract<WorkflowWaitContext, { owner: typeof STORED_LOOP_KIND }> | undefined;
+  isEscalatedWaitResume: boolean;
+  /**
+   * Set only for the failure, kill or operator-pause shape; `done` means the round does not
+   * run again.
+   */
+  interruptedRound: (Omit<InterruptedIteration, 'rounds'> & { done: boolean }) | undefined;
+  /** Named owner sessions of body nodes that resume a session context; undefined when none do. */
+  bodySessionCursors: Map<string, SessionCursor> | undefined;
+  bodySessionCursorAncestry: Map<string, Map<string, SessionCursor>>;
+  /** The iteration the run paused, failed or was interrupted in. */
+  resumeIteration: number;
+  startIteration: number;
+  iterationLimit: number;
+}
+
+/** What one loop execution holds fixed across its iterations. */
 export interface LoopRun {
   ctx: RunLayersContext;
   node: LoopNode;
-  /** Namespaced persisted step_name ('' prefix → node.id at top level, #2090). */
+  bodyNodes: readonly DagNode[];
+  /**
+   * This loop's OWN persisted step_name — namespaced by any enclosing loop so nested
+   * loops compose (e.g. `outer.inner`); '' → node.id at the top level (#2090).
+   */
   stepName: string;
+  /**
+   * Body nodes are namespaced under THIS loop's (already-namespaced) step name so the
+   * prefix composes across nested loops: `<enclosing>.<groupId>.<bodyNodeId>`.
+   */
+  bodyStepNamePrefix: string;
+  /**
+   * THIS loop's immediate body ids: the resume snapshot is keyed by them, and until_bash
+   * resolves `$LOOP_PREV` against them (#2142).
+   */
+  directBodyIds: Set<string>;
   msgContext: { workflowId: string; nodeName: string };
-  workflowProvider: string;
-  resolvedOptions: SendQueryOptions | undefined;
-  aiClient: IAgentProvider;
-  capabilities: ProviderCapabilities;
-  iterationEnv: Record<string, string>;
-  /** Iterations share the loop's attempt, so they share its provider-event sequence. */
-  attemptEvents: AttemptEventSequence;
-  promptTemplate: string;
-  retryConfig: ReturnType<typeof getEffectiveNodeRetryConfig>;
-  checkpointSession: SessionCheckpoint | undefined;
-  /** When run activity was last written; every iteration's turn shares it. */
-  activity: { at: number };
+  execution: NodeExecutionRecord;
+  /** Progress retained by the caller when the body throws. */
+  progress: LoopProgress;
+  workflowProvider: string | undefined;
+  workflowModel: string | undefined;
+  workflowTier: TierName | undefined;
+  workflowPreset: ModelAliasPreset | undefined;
+  resume: LoopResume;
 }
 
-/** What a loop node accumulates across iterations; its failure and completion records read it. */
+/** What a loop carries from one iteration to the next. */
 export interface LoopState {
-  execution: NodeExecutionRecord;
-  lastStartedIteration: number;
-  /** Whether this invocation dispatched a call. */
-  providerCalled: boolean;
-  sessionId: string | undefined;
-  stopReason: string | undefined;
-  numTurns: number | undefined;
-  /**
-   * Concrete model the provider resolved to (#2314). Last-seen wins, like stopReason:
-   * every iteration runs on the same resolved provider and model, so the final
-   * iteration's report is the node's report.
-   */
-  resolvedModel: ResolvedModel | undefined;
-  costUsd: number | undefined;
-  /** Every consumed attempt and result reported finite nonnegative cost. */
-  costKnown: boolean;
-  tokens: TokenUsage | undefined;
-  tokensUnknown: boolean;
-  /**
-   * The previous iteration's output: $LOOP_PREV_OUTPUT, until_bash's LOOP_PREV_OUTPUT and,
-   * after the loop ends, the node's output.
-   */
+  /** The previous iteration's body outputs, for $LOOP_PREV.*; undefined on iteration 1. */
+  loopPrevOutputs: Map<string, NodeOutput> | undefined;
   lastOutput: string;
+  /**
+   * The terminal sink's structured payload for the same iteration (#2637) — tracked
+   * beside the text so the loop's completed NodeOutput carries the logical value.
+   */
   lastStructuredOutput: unknown;
   /**
-   * Union of task ids still live when ANY iteration's stream ended abnormally
-   * (idle timeout / operator cutoff / subprocess death) — #2083. Union rather than last-iteration:
-   * a mid-loop iteration that lost its background tasks may have produced
-   * incomplete artifacts even when a later iteration finishes cleanly and
-   * signals completion — last-iteration-only reporting would hide that.
-   * Recorded on the node_completed event so an incomplete node never
-   * masquerades as a clean success (mirrors the AI-node path in
-   * executeAgentNode).
+   * Loop-level session cursor: threaded across iterations when fresh_context is false
+   * (so a body AI node resumes the prior iteration's session), reset to undefined when
+   * fresh_context is true or on iteration 1. runLayers mutates the iteration's copy in
+   * place each call.
    */
-  backgroundTasksIncomplete: Set<string>;
-}
-
-export interface LoopFailureExtras {
-  failureKind: NodeFailureKind;
-  providerFailure?: ProviderFailure;
-  output?: string;
-  costUsd?: number;
-  tokens?: TokenUsage;
-  tokensUnknown?: boolean;
-  loopIterations?: number;
-  data?: Pick<
-    NonNullable<NodeExecutionRecord['diagnostics']>,
-    'command' | 'iteration' | 'status' | 'maxIterations'
-  >;
-}
-
-/** The loop's failed execution record, with the spend it has consumed so far. */
-export function loopFailureRecord(
-  state: LoopState,
-  error: string,
-  extras: LoopFailureExtras
-): NodeExecutionRecord {
-  const { execution } = state;
-  return finishNodeExecution(
-    execution,
-    {
-      status: 'failed',
-      error,
-      failureKind: extras.failureKind,
-      ...(extras.providerFailure !== undefined ? { providerFailure: extras.providerFailure } : {}),
-    },
-    {
-      output: { text: extras.output ?? '' },
-      tokens: extras.tokens,
-      tokensUnknown:
-        (execution.spend.tokens.source === 'unavailable' &&
-          execution.spend.tokens.reason === 'incomplete') ||
-        extras.tokensUnknown,
-      costUsd: extras.costUsd,
-      costPartial: !state.costKnown,
-      stopReason: state.stopReason,
-      numTurns: state.numTurns,
-      resolvedModel: state.resolvedModel?.id,
-      sessionId: state.sessionId,
-      providerNotCalled: !state.providerCalled,
-      diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
-    }
-  );
-}
-
-export async function failLoopNode(
-  ctx: RunLayersContext,
-  nodeId: string,
-  state: LoopState,
-  error: string,
-  extras: LoopFailureExtras
-): Promise<NodeExecutionResult> {
-  getLog().error({ nodeId, error, ...extras.data }, 'loop_node.failed');
-  return recordNodeState(
-    { store: ctx.deps.store, logDir: ctx.logDir },
-    loopFailureRecord(state, error, extras)
-  );
+  lastSequentialSession: SequentialSessionCursor | undefined;
 }
 
 /**
- * Keep the spend of a loop that stops without a terminal row, as a usage-only row
- * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
- * failed status read, one stopped during an iteration's retry backoff, and one an operator
- * paused end this way: the node stays unresolved, as an agent node between attempts does.
+ * Only a sole terminal wait can resume through its enclosing loop.
+ * The loader rejects other placements, which have no unambiguous owner.
  */
-export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
-  const { ctx } = run;
-  try {
-    await persistNodeEvent(
-      ctx.deps.store,
-      serializeDeferredNodeUsage({
-        ...state.execution,
-        spend: observeExecutionSpend(state.execution.spend, {
-          ...loopSpend(state),
-          tokensUnknown: state.tokensUnknown,
-          costPartial: !state.costKnown,
-        }),
-      })
-    );
-  } catch (usageError) {
-    getLog().error(
-      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
-      'loop_node.interrupted_usage_write_failed'
-    );
-  }
+export function findLoopTerminalSuspendNode(bodyNodes: readonly DagNode[]): WaitNode | undefined {
+  const sink = loopSoleTerminalSink(bodyNodes);
+  return sink?.kind === 'wait' ? sink : undefined;
 }
 
-/**
- * Stop the loop before round `nextIteration` for an operator's pause. The spend row goes
- * first: a suspended row's own spend is never counted, so a crash between the two loses none.
- */
-export async function suspendLoop(
+/** An iteration's output: the first completed, non-empty one among its output nodes. */
+export function loopIterationOutput(
+  bodyNodes: readonly DagNode[],
+  outputs: ReadonlyMap<string, NodeOutput>
+): NodeOutput | undefined {
+  return loopRoundOutputNodes(bodyNodes)
+    .map(n => outputs.get(n.id))
+    .find(o => o?.state === 'completed' && o.output.trim().length > 0);
+}
+
+/** Interruptions that leave the loop's lifecycle, and its round's, to run recovery. */
+export function leftToRecovery(error: unknown): boolean {
+  return (
+    isWorkflowExecutionInterruption(error) ||
+    error instanceof NodeEventWriteError ||
+    error instanceof RunSourceUnreadableError
+  );
+}
+
+export function logLoopIterationEventError(nodeId: string, err: Error, iteration: number): void {
+  getLog().error({ err, nodeId, iteration }, 'loop.iteration_event_failed');
+}
+
+export async function ownsTerminalWait(
   run: LoopRun,
-  state: LoopState,
-  nextIteration: number
-): Promise<NodeExecutionResult> {
-  await preserveInterruptedLoopUsage(run, state);
-  const { sessionId } = state;
-  return recordNodeState(
-    { store: run.ctx.deps.store, logDir: run.ctx.logDir },
-    finishNodeExecution(
-      state.execution,
-      { status: 'suspended', point: 'iteration' },
-      {
-        output: { text: state.lastOutput, structured: state.lastStructuredOutput },
-        ...loopSpend(state),
-        costPartial: !state.costKnown,
-        diagnostics: {
-          loopIterations: nextIteration - 1,
-          ...(state.backgroundTasksIncomplete.size > 0
-            ? { backgroundTasksIncomplete: [...state.backgroundTasksIncomplete] }
-            : {}),
-        },
-        loopCheckpoint: {
-          nextIteration,
-          ...(sessionId !== undefined
-            ? { session: { sessionId, provider: run.workflowProvider } }
-            : {}),
-        },
-      }
-    )
+  iteration: number,
+  bodyWaitId: string
+): Promise<boolean> {
+  const boundary = run.ctx.containerPause;
+  const wait =
+    boundary === undefined
+      ? (await run.ctx.deps.store.getWorkflowRun(run.ctx.workflowRun.id))?.metadata.wait
+      : boundary.selected?.kind === 'wait'
+        ? boundary.selected.context
+        : undefined;
+  return (
+    isWorkflowWaitContext(wait) &&
+    wait.owner === STORED_LOOP_KIND &&
+    wait.nodeId === run.node.id &&
+    wait.bodyWaitId === bodyWaitId &&
+    wait.iteration === iteration
   );
-}
-
-/**
- * Put back what the finished rounds left for the next one. Their spend stays in the row
- * {@link suspendLoop} wrote, so the resumed loop reports only its own. A session of another
- * provider is not continued.
- */
-export function restoreCheckpoint(
-  state: LoopState,
-  { record, session, nextIteration }: SavedLoopCheckpoint,
-  provider: string
-): void {
-  state.lastStartedIteration = nextIteration - 1;
-  state.lastOutput = record.node_output ?? '';
-  state.lastStructuredOutput = record.structured_output;
-  state.backgroundTasksIncomplete = new Set(record.background_tasks_incomplete);
-  if (session?.provider === provider) state.sessionId = session.sessionId;
-}
-
-/** The usage the loop has consumed so far, as a failure record reports it. */
-export function loopSpend(
-  state: LoopState
-): Pick<LoopFailureExtras, 'costUsd' | 'tokens' | 'tokensUnknown'> {
-  return {
-    costUsd: state.costUsd,
-    ...(state.tokens !== undefined ? { tokens: state.tokens } : {}),
-    ...(state.tokensUnknown ? { tokensUnknown: true } : {}),
-  };
-}
-
-export function logIterationEventError(nodeId: string, err: Error, iteration: number): void {
-  getLog().error({ err, nodeId, iteration }, 'loop_node.iteration_event_failed');
 }

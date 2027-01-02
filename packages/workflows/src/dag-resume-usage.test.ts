@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'bun:test';
+import { serializeDeferredNodeUsage, startStoredLoop } from './test-utils';
 import { foldDagResumeSnapshot, type DagResumeEvent } from './dag-resume-snapshot';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
-import {
-  NODE_REPLAY_EVENT_TYPES,
-  serializeNodeStateRecord,
-  serializeDeferredNodeUsage,
-} from './node-record-serialization';
+import { NODE_REPLAY_EVENT_TYPES, serializeNodeStateRecord } from './node-record-serialization';
 import { WORKTREE_SETUP_EVENT_TYPES } from './schemas/worktree-setup';
 
 const valid: DagResumeEvent = {
@@ -221,17 +218,7 @@ describe('composed instance accounting segments', () => {
       event_type: 'node_failed',
       data: terminalData,
     };
-    const leaf = startNodeExecution({
-      runId: 'run',
-      path,
-      provider: 'claude',
-      invocation: newNodeInvocation(),
-      node: {
-        id: 'leaf',
-        kind: 'loop',
-        loop: { prompt: 'Work', until_bash: 'false', max_iterations: 1, fresh_context: false },
-      },
-    });
+    const leaf = startStoredLoop(path);
     const rows: DagResumeEvent[] = [
       {
         step_name: path,
@@ -278,17 +265,7 @@ describe('loop configuration failure accounting', () => {
     ] as const)(
       `reconciles only the same invocation configuration restatement (exit=${exit}): %j`,
       async ({ failureKind, sameInvocation, expected }) => {
-        const first = startNodeExecution({
-          runId: 'run',
-          path: 'loop',
-          provider: 'claude',
-          invocation: newNodeInvocation(),
-          node: {
-            id: 'loop',
-            kind: 'loop',
-            loop: { prompt: 'Work', until_bash: 'false', max_iterations: 2, fresh_context: false },
-          },
-        });
+        const first = startStoredLoop();
         const failed = serializeNodeStateRecord(
           finishNodeExecution(
             first,

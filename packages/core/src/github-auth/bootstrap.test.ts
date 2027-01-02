@@ -1,33 +1,31 @@
 // @archon-test-isolated
-import { afterEach, expect, mock, test } from 'bun:test';
+import { afterAll, afterEach, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 
-const mint = mock(async () => 'stub-installation-credential');
-const request = mock(async (route: string) => {
-  if (route.startsWith('GET ')) return { data: { id: 42 } };
-  return {
-    data: { token: await mint(), expires_at: new Date(Date.now() + 3600000).toISOString() },
-  };
-});
-const construct = mock(() => undefined);
-mock.module('@octokit/rest', () => ({
-  Octokit: class {
-    constructor() {
-      construct();
-    }
-    request = request;
+/** The routes the GitHub server in this process was asked for. */
+const requested: string[] = [];
+const github = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch(request) {
+    const route = `${request.method} ${new URL(request.url).pathname}`;
+    requested.push(route);
+    return route.startsWith('GET ')
+      ? Response.json({ id: 42 })
+      : Response.json({
+          token: 'stub-installation-credential',
+          expires_at: new Date(Date.now() + 3600000).toISOString(),
+        });
   },
-}));
+});
+afterAll(() => github.stop(true));
 import { loadGitHubAppConfig } from './config';
-import {
-  initializeWorkflowGitHubAppAuth,
-  registerGitHubAppAuthProvider,
-  createWorkflowDeps,
-} from '../workflows/store-adapter';
+import { initializeWorkflowGitHubAppAuth, registerGitHubAppAuthProvider } from './process-app';
+import { createWorkflowDeps } from '../workflows/store-adapter';
 
 const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
   .privateKey.export({
@@ -39,9 +37,7 @@ const config = { GITHUB_APP_ID: '123', GITHUB_APP_PRIVATE_KEY: privateKey };
 const roots: string[] = [];
 afterEach(async () => {
   registerGitHubAppAuthProvider(null);
-  construct.mockClear();
-  mint.mockClear();
-  request.mockClear();
+  requested.length = 0;
   for (const root of roots.splice(0)) await removeTempTree(root);
 });
 
@@ -55,7 +51,6 @@ test('absent bot configuration does not construct a provider or change dependenc
   expect(loadGitHubAppConfig(env)).toBeNull();
   expect(initializeWorkflowGitHubAppAuth(env)).toBeNull();
   expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
-  expect(construct).not.toHaveBeenCalled();
 });
 
 test('valid inline or file configuration needs no webhook secret and preserves inline precedence', () => {
@@ -131,7 +126,6 @@ test('partial, malformed and conflicting local configuration fails without crede
     ).toBe(false);
     expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
   }
-  expect(construct).not.toHaveBeenCalled();
 });
 
 test('deps built before the App is registered find it afterwards, and mint only on resolution', async () => {
@@ -139,23 +133,16 @@ test('deps built before the App is registered find it afterwards, and mint only 
   // Hosts spread the deps to replace the store.
   const spread = { ...before };
   expect(before.githubApp?.()).toBeUndefined();
-  const provider = initializeWorkflowGitHubAppAuth(config);
+  const provider = initializeWorkflowGitHubAppAuth({ ...config, GITHUB_URL: github.url.origin });
   expect(initializeWorkflowGitHubAppAuth({})).toBe(provider);
-  expect(construct).toHaveBeenCalledTimes(1);
   const apps = [before, spread].map(deps => deps.githubApp?.());
-  expect(mint).not.toHaveBeenCalled();
+  expect(requested).toEqual([]);
   for (const app of apps)
     expect(
       (await app?.resolveInstallationToken('owner', 'repo')) === 'stub-installation-credential'
     ).toBe(true);
-  expect(mint).toHaveBeenCalledTimes(1);
-});
-
-test('provider construction failure leaves registration empty and allows a corrected retry', () => {
-  construct.mockImplementationOnce(() => {
-    throw new Error('Stub construction failure');
-  });
-  expect(() => initializeWorkflowGitHubAppAuth(config)).toThrow('Stub construction failure');
-  expect(createWorkflowDeps().githubApp?.()).toBeUndefined();
-  expect(initializeWorkflowGitHubAppAuth(config)).not.toBeNull();
+  expect(requested).toEqual([
+    'GET /api/v3/repos/owner/repo/installation',
+    'POST /api/v3/app/installations/42/access_tokens',
+  ]);
 });

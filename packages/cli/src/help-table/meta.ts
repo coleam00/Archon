@@ -1,3 +1,4 @@
+import { operationEntry } from './options';
 import type { HelpGroup } from './types';
 
 export const metaHelp: HelpGroup = {
@@ -18,19 +19,24 @@ export const metaHelp: HelpGroup = {
       spec: 'validate workflows [name] [--json]',
       description: "Validate one workflow, or the project's and the Archon home's own",
       prints:
-        'each workflow with its problems, then the totals and how many workflows were not checked;\nwith --json, { results, summary }, and with --workflow-source also its source',
+        'the commit and how many uncommitted files it read, each workflow with its problems, then the totals and how many workflows were not checked;\nwith --json, { checked, results, summary }, and with --workflow-source also its source',
       scopedFlags: [
         {
           spec: '--all',
-          description: 'Also validate the bundled and installed workflows',
+          description:
+            "Also validate the bundled and installed workflows; outside a project, those and the home's,\nand what only a project supplies is listed as not checked",
         },
         {
           spec: '--workflow-source <dir>',
           description:
-            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them; config and pack settings stay with the project",
+            "Validate this directory's own workflows, with their commands, scripts and manifest,\nas workflow try --source reads them, without those Git ignores in a pack folder;\nconfig and pack settings stay with the project, and outside a project are not checked",
         },
       ],
     },
+    operationEntry(
+      'workflowValidate',
+      "Validate a registered project's workflows, from any directory"
+    ),
     {
       kind: 'command',
       command: 'validate',

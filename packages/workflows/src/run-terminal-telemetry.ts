@@ -2,11 +2,11 @@ import { captureWorkflowTerminal, createLogger, isTelemetryDisabled } from '@arc
 import type { WorkflowTerminalProperties } from '@archon/paths';
 import type { DagResumeSnapshot } from './store';
 import { decodeEventData, readNodeRecordData } from './node-record-reader';
+import { readRunDispatchSource } from './schemas/dispatch-source';
 import { nodeDescriptorSchema } from './schemas/node-execution';
 import { runCancelReasonSchema, runExitReasonSchema } from './schemas/run-terminal-reason';
 import { terminalStatusSchema } from './schemas/terminal-record';
 import {
-  readRunDispatchMetadata,
   TERMINAL_RUN_EVENT_TYPE,
   TERMINAL_RUN_EVENT_TYPES,
   type WorkflowRun,
@@ -62,7 +62,7 @@ export function buildRunTerminalTelemetry(input: {
   const exitReason = runExitReasonSchema.safeParse(terminalData.exit_reason);
   const cancelReason = runCancelReasonSchema.safeParse(terminalData.cancel_reason);
   const loopIterations = events.filter(e => e.event_type === 'loop_iteration_completed').length;
-  const source = readRunDispatchMetadata(run.metadata)?.source;
+  const source = readRunDispatchSource(run.metadata);
 
   return {
     outcome: status.data,

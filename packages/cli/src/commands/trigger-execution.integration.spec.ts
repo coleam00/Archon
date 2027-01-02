@@ -3,7 +3,7 @@
 import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { expect, mock, spyOn, test } from 'bun:test';
-import { mkdtemp, writeFile, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -17,6 +17,7 @@ import {
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
+import { startStateOf } from '@archon/core/workflows/start-state';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
 import {
@@ -33,6 +34,7 @@ import {
 import { registerFolder } from '@archon/core/handlers/clone';
 import { startCommand } from './start';
 import { triggerCommand } from './trigger';
+import { printStartWarnings } from './workflow-run-preflight';
 
 const isolation = await import('@archon/isolation');
 
@@ -503,6 +505,98 @@ test('a triggered run pauses at two attention waits and continues after each ans
   } finally {
     if (previousHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = previousHome;
+  }
+});
+
+test('a triggered run records the keys Archon ignored, and a start prints them and its removal notice also while queued', async () => {
+  const { host, project, userId, restore } = await fireFixture();
+  await writeFile(
+    join(project, '.archon/workflows/portable.yaml'),
+    'name: portable\ndescription: Ignored key\ndeprecated: { message: Use new-flow instead. }\nworktree:\n  enabled: false\nnodes:\n  - id: result\n    env: { R: dropped }\n    bash: echo done\n'
+  );
+  const warned: string[] = [];
+  const warn = spyOn(console, 'warn').mockImplementation((line: unknown) => {
+    warned.push(String(line));
+  });
+  const printedFor = async (requestId: string): Promise<string> => {
+    warned.length = 0;
+    await printStartWarnings(host, requestId);
+    return warned.join('\n');
+  };
+  try {
+    const receipts = ['first', 'second'].map(delivery =>
+      acceptance(
+        {
+          bindingId: 'ignored',
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: userId,
+          resource: 'portable',
+          capacity: 1,
+          overlap: 'queue',
+          launch: {
+            cwd: project,
+            workflowName: 'portable',
+            inputs: {},
+            isolation: { kind: 'in-place' },
+          },
+        },
+        delivery
+      )
+    );
+    for (const receipt of receipts) await host.deps.store.acceptStartReceipt(receipt);
+    const admitted: string[] = [];
+    await drainResourceStartHost({
+      ...host,
+      hostId: 'host',
+      startAdmitted: async id => {
+        admitted.push(id);
+        return null;
+      },
+    });
+    const [runId] = admitted;
+    const queued = startStateOf(
+      await host.deps.store.getStartReceipt(receipts[1].receipt.id),
+      'ignored'
+    );
+    if (!runId || queued.status !== 'queued')
+      throw new Error('Expected one admitted and one queued start');
+
+    const key = "Node 'result': unknown key 'env' will be ignored.";
+    const notice =
+      '`portable` is deprecated and will be removed in an upcoming release. Use new-flow instead.';
+    for (const requestId of [runId, queued.requestId]) {
+      const printed = await printedFor(requestId);
+      expect(printed).toContain(key);
+      expect(printed.split(notice)).toHaveLength(2);
+    }
+
+    const run = await startAdmittedResourceStart({
+      host,
+      hostId: 'host',
+      requestId: runId,
+      createDelivery: async (row, conversationId) => ({
+        platform: new HeadlessPlatform(),
+        conversationId,
+        run: row,
+      }),
+    });
+    expect(run.success).toBe(true);
+    const recorded = (await host.deps.store.listWorkflowEvents(runId)).filter(
+      event => event.event_type === 'workflow_parse_warnings'
+    );
+    expect(recorded.map(event => event.data)).toEqual([
+      { workflowName: 'portable', warnings: [expect.stringContaining(key)] },
+    ]);
+
+    // The start is recorded whatever this read finds, so it reports and does not throw.
+    const request = await host.deps.store.getResourceStartRequest(queued.requestId);
+    const source = request?.launch.run.metadata?.workflow_source as { root: string };
+    await rm(source.root, { recursive: true, force: true });
+    expect(await printedFor(queued.requestId)).toContain(queued.requestId);
+  } finally {
+    warn.mockRestore();
+    restore();
   }
 });
 

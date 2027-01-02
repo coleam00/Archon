@@ -76,7 +76,7 @@ describe('assertProviderRegistrationAllowed', () => {
     const entry = registration('invalid-fork');
     entry.capabilities.sessionFork = true;
     expect(() => assertProviderRegistrationAllowed(entry, [])).toThrow(
-      "Provider 'invalid-fork' cannot advertise sessionFork without sessionResume"
+      "Provider 'invalid-fork': sessionFork requires sessionResume"
     );
     entry.capabilities.sessionResume = true;
     expect(() => assertProviderRegistrationAllowed(entry, [])).not.toThrow();

@@ -81,6 +81,11 @@ export function sessionPreview(sessionId: string): string {
 export const providerResultSchema = z.object({
   /** Required on every non-failing turn of a provider that declares `sessionResume`. */
   sessionId: z.string().optional(),
+  /**
+   * The turn of `sessionId` this result ended on. A later fork can name it
+   * (`forkAtTurnId`), so turns added to the session since stay out of the fork.
+   */
+  turnId: z.string().min(1).optional(),
   /** Complete reply for this result, when the runtime reports it. */
   text: z.string().optional(),
   /** Usage of this result; consumers sum it unless any result reports tokensUnknown. */

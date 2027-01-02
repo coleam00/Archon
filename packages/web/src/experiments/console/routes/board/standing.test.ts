@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../../skills/items';
 import { itemStartWait } from '../../lib/start-wait';
-import { decisionReason, stageAt, startHolder, stateChip } from './standing';
+import { CANNOT_CONTINUE_LABEL } from '../../primitives/run';
+import { decisionReason, queuedWait, stageAt, startHolderId, stateChip } from './standing';
 
 const STAGES = ['plan', 'build'].map(workflow => ({ name: `acme/flow:${workflow}`, workflow }));
 
@@ -77,29 +78,9 @@ test('an item with a lost run and a lost preparation names the lost run it stand
       { id: 'r1', workflow: 'build', pack: null, outcome: null },
       { id: 'r2', workflow: 'plan', pack: null, outcome: null },
     ],
-    questions: [{ kind: 'preparation_lost' }, { kind: 'owner_lost', run: { id: 'r1' } }],
-  } as unknown as ItemRead;
-  const reason = decisionReason(
-    read,
-    run => run.workflow,
-    (_run, outcome) => outcome
-  );
-  expect(reason).toBe('build lost the process running it');
-});
-
-test('an item a refused start stopped names that start, not a run that ended', () => {
-  const read = {
-    standing: { runId: null, state: 'stopped', pack: null },
-    runs: [],
     questions: [
-      {
-        kind: 'refused_start',
-        start: {
-          workflow: 'stage-ai',
-          reason: 'no_default_provider',
-          reasonText: 'no default AI provider is set',
-        },
-      },
+      { kind: 'preparation_lost' },
+      { kind: 'owner_lost', run: { id: 'r1' }, cause: 'its owner is gone' },
     ],
   } as unknown as ItemRead;
   const reason = decisionReason(
@@ -107,8 +88,61 @@ test('an item a refused start stopped names that start, not a run that ended', (
     run => run.workflow,
     (_run, outcome) => outcome
   );
-  expect(reason).toBe('The start of stage-ai was refused: no default AI provider is set');
+  expect(reason).toBe('build: its owner is gone');
 });
+
+const HOLDER = '11111111-2222-3333-4444-555555555555';
+const ON_ITEM = 'start of build on item issue-1 (binding build) was refused';
+const held = (waitingFor: string, extra: object = {}) => ({
+  checkoutHeld: { runId: HOLDER, waitingFor, ...extra },
+});
+
+// Each start carries the typed facts a console could word itself, beside the server's sentence.
+test.each([
+  ['a plain reason', {}, ': no default AI provider is set'],
+  [
+    'a limit',
+    { limit: { name: 'rounds', starts: 2, granted: 1, used: 3 } },
+    " at start limit 'rounds': 3 of 3 starts used",
+  ],
+  [
+    'preparation',
+    held('preparation'),
+    `: run ${HOLDER} had handed the checkout to a start that was being prepared`,
+  ],
+  [
+    'capacity',
+    held('capacity', { requestId: 'q1' }),
+    `: run ${HOLDER} had handed the checkout to start request q1, which was queued (archon start withdraw --start q1 releases it)`,
+  ],
+  [
+    'asks',
+    held('asks', { itemKey: 'issue-1' }),
+    `: run ${HOLDER} had left open asks that will hand the checkout to another start (answer or withdraw them; archon item get --run ${HOLDER} lists them)`,
+  ],
+  [
+    'waits',
+    held('waits', { itemKey: 'issue-1' }),
+    `: run ${HOLDER} had left open waits that will hand the checkout to another start (archon item get --run ${HOLDER} lists them)`,
+  ],
+])(
+  "an item a refused start stopped says the server's words, and links its holder: %s",
+  (_, facts, why) => {
+    const start = { workflow: 'build', reasonText: 'the bare reason', ...facts };
+    const read = {
+      standing: { runId: null, state: 'stopped', pack: null },
+      runs: [],
+      questions: [{ kind: 'refused_start', start, cause: `the ${ON_ITEM}${why}` }],
+    } as unknown as ItemRead;
+    const reason = decisionReason(
+      read,
+      run => run.workflow,
+      (_run, outcome) => outcome
+    );
+    expect(reason).toBe(`The ${ON_ITEM}${why}`);
+    expect(startHolderId(read)).toBe('checkoutHeld' in facts ? HOLDER : undefined);
+  }
+);
 
 /** Why an item stopped at its one run needs a decision, for the question attention lists. */
 function reasonFor(question: object): string {
@@ -128,7 +162,11 @@ test("a stop appends the engine's cause, and its summary", () => {
   const stop = { kind: 'stopped', stoppedIn: { runId: 'r1', workflow: 'build', outcome: 'ready' } };
   const cause = 'the start of attend was refused: no default AI provider is set';
   expect(reasonFor({ ...stop, summary: 'Two findings are open.', cause })).toBe(
-    `build ended (ready), but ${cause}: Two findings are open.`
+    'build ended (ready), but the start of attend was refused: no default AI provider is set. Two findings are open.'
+  );
+  // A cause that already ends its sentence gets no second full stop.
+  expect(reasonFor({ ...stop, summary: 'Two findings are open.', cause: `${cause}.` })).toBe(
+    'build ended (ready), but the start of attend was refused: no default AI provider is set. Two findings are open.'
   );
   expect(reasonFor({ ...stop, summary: null })).toBe('build ended (ready) and nothing followed');
 });
@@ -144,10 +182,12 @@ test('a cancelled run says it was cancelled, not that it ended', () => {
 });
 
 test('an item whose run no host continues says what the server says about it', () => {
-  const detail = 'the worktree it runs in was removed. Abandon it, then start it again.';
-  expect(
-    reasonFor({ kind: 'unreadable', reason: 'continuation_given_up', detail, run: { id: 'r1' } })
-  ).toContain(detail);
+  const cause = 'the worktree it runs in was removed';
+  for (const reason of Object.keys(CANNOT_CONTINUE_LABEL))
+    expect(reasonFor({ kind: 'unreadable', reason, cause, run: { id: 'r1' } })).toBe(
+      `build cannot continue: ${cause}`
+    );
+  expect(reasonFor({ kind: 'owner_lost', cause, run: { id: 'r1' } })).toBe(`build: ${cause}`);
 });
 
 test('a queued item reads as preparing only while nothing else of it waits to start', () => {
@@ -169,8 +209,8 @@ test('a queued item reads as preparing only while nothing else of it waits to st
   // and the card shows what that step waits for.
   const beside = read({ queued: [{ requestId: 'obs', movesItem: false }] });
   expect(stateChip(beside)).toBe('preparing');
-  expect(startHolder(beside)).not.toBeNull();
-  expect(startHolder(beside)).toEqual(itemStartWait(beside));
+  expect(queuedWait(beside)).not.toBeNull();
+  expect(queuedWait(beside)).toEqual(itemStartWait(beside));
   expect(stateChip(read({ runs: [{ id: 'r1', status: 'pending', observes: false }] }))).toBe(
     'queued'
   );
@@ -189,7 +229,7 @@ test('a queued item reads as preparing only while nothing else of it waits to st
     ],
   });
   expect(stateChip(watched)).toBe('preparing');
-  expect(startHolder(watched)?.text).toBe('Being prepared');
+  expect(queuedWait(watched)?.text).toBe('Being prepared');
   // Its preparer is gone: the engine stands it stopped, and the card says why.
   expect(stateChip(read({ standing: { runId: 'r1', state: 'stopped', pack: null } }))).toBe(
     'stopped'
@@ -215,5 +255,5 @@ test('a stopped item names the refused start its stop shows, and the run that he
       },
     ],
   } as unknown as ItemRead;
-  expect(startHolder(read)?.holderRunId).toBe('r0000000-held');
+  expect(startHolderId(read)).toBe('r0000000-held');
 });

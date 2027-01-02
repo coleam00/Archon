@@ -137,9 +137,9 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     expect(result.trace[0]?.resolvedText).toBe('Review D1 as strict');
   });
 
-  test('keeps $INPUTS text literal in bash bodies — env vars are the only shell channel', async () => {
+  test('renders $INPUTS in a bash body as an environment read, never as its value', async () => {
     const workflow = makeTestWorkflow({
-      name: 'inputs-shell-literal',
+      name: 'inputs-shell-read',
       inputs: { work: { default: 'W' } },
       nodes: [{ id: 'code', bash: 'echo $INPUTS.work' }],
     });
@@ -148,7 +148,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
       stubs: { code: 'stubbed' },
     });
 
-    expect(result.trace[0]?.resolvedText).toBe('echo $INPUTS.work');
+    expect(result.trace[0]?.resolvedText).toBe('echo ${INPUTS_WORK+"$INPUTS_WORK"}');
   });
 
   test('keeps passthrough semantics for a workflow that declares no inputs', async () => {
@@ -165,7 +165,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     expect(result.trace[0]?.resolvedText).toBe('Got b');
   });
 
-  test('resolves $INPUTS in a loop.command body during simulated iterations', async () => {
+  test('resolves $INPUTS in a loop body command during simulated iterations', async () => {
     const cwd = commandFiles({
       'loop-impl': 'Work on $INPUTS.work',
     });
@@ -173,14 +173,21 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
       name: 'inputs-loop-command',
       inputs: { work: { default: '' } },
       nodes: [
-        { id: 'impl', loop: { command: 'loop-impl', until_bash: 'true', max_iterations: 2 } },
+        {
+          id: 'impl',
+          loop: {
+            until_bash: 'true',
+            max_iterations: 2,
+            nodes: [{ id: 'step', command: 'loop-impl' }],
+          },
+        },
       ],
     });
 
     const result = await dryRunWorkflow({
       workflow,
       cwd,
-      stubs: { impl: 'DONE' },
+      stubs: { step: 'DONE' },
       inputs: { work: 'ship it' },
     });
 
@@ -188,7 +195,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     expect(result.trace[0]?.resolvedText).toBe('Work on ship it');
   });
 
-  test('uses the input-bound compiled prompt for a nested included loop command', async () => {
+  test('uses the input-bound compiled prompt for an included loop body command', async () => {
     const cwd = temporaryDirectory();
     mkdirSync(join(cwd, '.archon', 'commands'), { recursive: true });
     // The raw source keeps the middle workflow's input name. Loading it at simulation time
@@ -199,7 +206,14 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
       name: 'implement',
       inputs: { work: { required: true } },
       nodes: [
-        { id: 'implement', loop: { command: 'loop-impl', until_bash: 'true', max_iterations: 1 } },
+        {
+          id: 'implement',
+          loop: {
+            until_bash: 'true',
+            max_iterations: 1,
+            nodes: [{ id: 'step', command: 'loop-impl' }],
+          },
+        },
       ],
     });
     const deliver = makeTestWorkflow({
@@ -225,7 +239,7 @@ describe('dryRunWorkflow — declared inputs (#2610)', () => {
     const result = await dryRunWorkflow({
       workflow: workflows.get('fix')!,
       cwd,
-      stubs: { deliver__impl__implement: 'DONE' },
+      stubs: { step: 'DONE' },
       inputs: { target: 'issue 2629' },
     });
 
@@ -669,7 +683,7 @@ describe('dryRunWorkflow — substituted values are previewed verbatim (#4046)',
         nodes: [
           {
             id: 'grp',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 2,
               nodes: [{ id: 'draft', prompt: 'Prior: [$LOOP_PREV.draft.output]' }],

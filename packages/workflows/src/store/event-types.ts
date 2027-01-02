@@ -13,6 +13,7 @@ import {
 } from '../run-budget';
 import type { ProviderEvent } from '@archon/provider-contract';
 import type { NodeState } from '../schemas/node-state';
+import { RERUN_REQUESTED_EVENT_TYPE } from '../schemas/run-rerun';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
 import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
@@ -24,7 +25,8 @@ export const NODE_STATE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
   ...Object.values(NODE_REPLAY_EVENT_TYPES),
   // Follows the failed attempt's own `node_failed`. `data` carries `nodeId`, `retry_class`,
-  // `retry_attempt`, `max_retries`, `delay_ms` and, for a loop iteration, `iteration`.
+  // `retry_attempt`, `max_retries`, `delay_ms`, for a loop iteration `iteration`, and for an
+  // agent attempt `checkout_recovery`.
   NODE_RETRY_SCHEDULED_EVENT_TYPE,
 ] as const;
 
@@ -111,9 +113,7 @@ export const DURABLE_WORKFLOW_EVENT_TYPES = [
 ] as const;
 export type DurableWorkflowEventType = (typeof DURABLE_WORKFLOW_EVENT_TYPES)[number];
 export type DurableNodeEventInput =
-  | NodeStateEventInput
-  | SerializedDeferredNodeUsageEvent
-  | RunBudgetWorkUnitEvent;
+  NodeStateEventInput | SerializedDeferredNodeUsageEvent | RunBudgetWorkUnitEvent;
 
 export const WORKFLOW_EVENT_TYPES = [
   'run_attention_changed',
@@ -128,6 +128,10 @@ export const WORKFLOW_EVENT_TYPES = [
   // The resume CAS moved a paused run back to running, with or without an answer. Every
   // resume of a paused run writes it, so a pause that closes reaches the event feed.
   'workflow_unpaused',
+  // An operator's resume named finished steps to do again. Run-level, written in the resume's
+  // claim before the `node_prior_cache_invalidated` row of each step that runs again; `data` is
+  // `rerunRequestSchema` (`schemas/run-rerun.ts`): the steps, the reason and who asked.
+  RERUN_REQUESTED_EVENT_TYPE,
   // Between-run continuation (#2747) — written on the ADOPTING run's log when it
   // starts with `--adopt`/`--supersedes`, so the chain renders from events alone.
   'workflow.run_adopted',
@@ -201,7 +205,7 @@ export const WORKFLOW_EVENT_TYPES = [
   'node_session_not_continued',
   // Container isolation backend lifecycle (folder-project container runs).
   // `container_created`/`container_destroyed` bracket the run; `container_stopped`/
-  // `container_resumed` bracket a suspend/resume across a pause (Phase C).
+  // `container_resumed` bracket a suspend/resume across a pause or a failure.
   'container_created',
   'container_stopped',
   'container_resumed',
@@ -250,9 +254,12 @@ export const WORKFLOW_EVENT_TYPES = [
   // or a trigger fire is skipped. `data` is `workflowNoticeDataSchema`: `text`, `labels` and
   // the emitting `node`, null for the engine's; the row's timestamp is when.
   'workflow_notice',
-  // The engine sent a stalled session a message, or found its provider cannot take one.
+  // The engine's message to a stalled session: handed over, or why it was not.
   // `data` is `stallMessageEventDataSchema` (`schemas/workflow-event.ts`).
   'stall_message',
+  // An operator's message to a running step, and what became of it. `data` is
+  // `operatorMessageEventDataSchema` (`schemas/workflow-event.ts`).
+  'operator_message',
   // #2512 — audit snapshot of a composed fan-out's ordered instance set (identity +
   // item per ordinal), written before the first instance schedules.
   'fan_out_instances',

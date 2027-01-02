@@ -18,10 +18,14 @@ import {
   chatEmptySchema,
   chatInboundSchema,
   chatInboundResponseSchema,
+  chatReadFileSchema,
+  chatReadFileResponseSchema,
   chatSendSchema,
   chatResultFooterSchema,
   type ChatInbound,
   type ChatInboundResponse,
+  type ChatReadFile,
+  type ChatReadFileResponse,
   type ChatSend,
   type ChatResultFooter,
 } from './wire';
@@ -44,6 +48,7 @@ export interface ChatPlugin {
   descriptor: ChatPluginDescriptor;
   start(ctx: ChatContext): Promise<void>;
   send(params: ChatSend): Promise<void>;
+  readFile?(params: ChatReadFile): Promise<ChatReadFileResponse>;
   resultFooter?(params: ChatResultFooter): Promise<void>;
   onRunEvent?(event: ChatRunEvent): void | Promise<void>;
   attentionNotice?(params: ChatAttentionNoticeRequest): Promise<ChatAttentionNoticeResponse>;
@@ -57,9 +62,12 @@ export async function serveChat(
   }
 ): Promise<void> {
   const descriptor = chatPluginDescriptorSchema.parse(plugin.descriptor);
+  const readFile = plugin.readFile?.bind(plugin);
   const resultFooter = plugin.resultFooter?.bind(plugin);
   const onRunEvent = plugin.onRunEvent?.bind(plugin);
   const attentionNotice = plugin.attentionNotice?.bind(plugin);
+  if (Boolean(descriptor.capabilities.files) !== Boolean(readFile))
+    throw new Error('files capability must match its handler');
   if (Boolean(descriptor.capabilities.resultFooter) !== Boolean(resultFooter))
     throw new Error('resultFooter capability must match its handler');
   if (Boolean(descriptor.capabilities.runEvents) !== Boolean(onRunEvent))
@@ -76,6 +84,7 @@ export async function serveChat(
   }
   const ctx: ChatContext = {
     async inbound(message) {
+      if (message.files && !readFile) throw new Error('files is not declared');
       return rpc.parse(
         chatInboundResponseSchema,
         await rpc.request('chat/inbound', chatInboundSchema.parse(message))
@@ -113,6 +122,17 @@ export async function serveChat(
     await plugin.send(chatSendSchema.parse(raw));
     return {};
   });
+  if (readFile) {
+    rpc.handle('chat/read_file', async raw => {
+      requireInitialized();
+      const params = chatReadFileSchema.parse(raw);
+      const file = chatReadFileResponseSchema.parse(await readFile(params));
+      // An answer over the RPC message limit would end the connection, so it fails here instead.
+      if (file.status === 'read' && Buffer.byteLength(file.data, 'base64') > params.maxBytes)
+        throw new Error('readFile returned more than maxBytes');
+      return file;
+    });
+  }
   if (resultFooter) {
     rpc.handle('chat/result_footer', async raw => {
       requireInitialized();

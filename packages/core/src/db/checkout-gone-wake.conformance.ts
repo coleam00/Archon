@@ -26,6 +26,7 @@ import {
 import {
   create as registerCheckout,
   updateMetadata as updateCheckoutMetadata,
+  updateStatus as updateCheckoutStatus,
   withCheckoutRemoval,
 } from './isolation-environments';
 import { itemDeps, type Harness } from './item-asks.conformance';
@@ -213,10 +214,14 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
     }
   });
 
-  test('a sub-run on a gone checkout is sent to its parent, not restarted alone', async () => {
+  test.each([
+    ['its restart', {}, true],
+    ["no restart when it is on a pull request's head", { pr_head: { pr: { number: 7 } } }, false],
+  ])('a sub-run on a gone checkout is sent to its parent, with %s', async (_, record, restarts) => {
     const harness = await makeHarness();
     try {
       const parent = await seed(harness, 'parent', 'paused');
+      await harness.store.updateWorkflowRun(parent.runId, { metadata: record });
       const child = await seed(harness, 'child', 'paused', parent.runId);
       await withCheckoutRemoval(child.checkout, { force: true }, destroyed => destroyed());
       await pass(harness, new Date(Date.parse(due) + 1000));
@@ -224,8 +229,48 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       const [listed] = (await reads(harness, child.runId)).listed;
       for (const advice of [refusal?.message, listed && 'detail' in listed ? listed.detail : '']) {
         expect(advice).toContain(`archon workflow abandon --run ${parent.runId}`);
-        expect(advice).not.toContain(`--supersedes ${child.runId}`);
+        if (restarts) expect(advice).toContain(`archon workflow restart --run ${parent.runId}`);
+        else expect(advice).not.toContain('workflow restart');
       }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a failed container run is refused once its own container is gone', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      // Every run of a folder project works at the same path, each in its own container.
+      const working_path = '/conformance/folder';
+      const seedContainer = async (key: string) => {
+        const env = await registerCheckout({
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          workflow_type: 'task',
+          workflow_id: key,
+          provider: 'container',
+          working_path,
+          branch_name: '' as never,
+        });
+        const run = await store.createWorkflowRun({
+          workflow_name: 'build',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          working_path,
+          metadata: { isolation: 'container', isolation_env_id: env.id },
+        });
+        await store.claimPendingWorkflowRun(run.id);
+        await store.failWorkflowRun(run.id, 'boom');
+        return { env, run };
+      };
+      const gone = await seedContainer('container-gone');
+      const kept = await seedContainer('container-kept');
+      await updateCheckoutStatus(gone.env.id, 'destroyed');
+      await expect(store.resumeWorkflowRun(gone.run.id)).rejects.toMatchObject({
+        name: 'ResumeCheckoutReleasedError',
+        gone: true,
+      });
+      expect((await store.resumeWorkflowRun(kept.run.id)).status).toBe('running');
     } finally {
       await harness.close();
     }

@@ -3,7 +3,8 @@ import type { CliCommandHost } from './command-host';
 // A CLI command holds the store and host records as readers: each write below fails
 // type-check, so type-check fails here if the command host ever exposes one. Never called; it
 // is only type-checked.
-export function commandHostRefusesWrites({ deps, records, operations }: CliCommandHost): void {
+export function commandHostRefusesWrites(host: CliCommandHost): void {
+  const { deps, records } = host;
   // @ts-expect-error a command cannot create a run
   void deps.store.createWorkflowRun;
   // @ts-expect-error a command cannot fail a run
@@ -23,7 +24,7 @@ export function commandHostRefusesWrites({ deps, records, operations }: CliComma
   // @ts-expect-error a command cannot create a user but through its writer
   void records.users.findOrCreateUserByPlatformIdentity;
   // @ts-expect-error a command cannot cancel a run but through the operator table
-  void operations.cancelWorkflow;
+  void host.operations;
   // @ts-expect-error a command reaches no engine callback that writes
   void deps.runEndedStarts;
 }

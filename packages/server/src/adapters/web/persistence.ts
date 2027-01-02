@@ -3,6 +3,7 @@ import { createLogger } from '@archon/paths';
 import type { PlatformStructuredEvent } from '@archon/workflows/deps';
 import type { MessageMetadata } from '@archon/core';
 import { toPersistedMessageMetadata } from '@archon/core/types';
+import type { MessagesStoredSseEvent, WarningSseEvent } from './conversation-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -36,13 +37,30 @@ interface AssistantBuffer {
   segments: BufferedSegment[];
 }
 
+/**
+ * Why a chat is saved. A `final` save (the end of a turn, shutdown) stores every tool call, also
+ * one that never got a result. An `interim` save keeps a running call, and the reply after it,
+ * in memory until the result arrives.
+ */
+export type SaveKind = 'interim' | 'final';
+
+/**
+ * Messages about a run, which stand alone: each is saved as it arrives and never enters the
+ * buffer of the reply being written. A run is not tied to a turn, so the end of one may never
+ * come to save them.
+ */
+const STANDS_ALONE: ReadonlySet<MessageMetadata['category']> = new Set([
+  'workflow_status',
+  'workflow_dispatch_status',
+  'workflow_result',
+]);
+
 export class MessagePersistence {
   private assistantBuffer = new Map<string, AssistantBuffer>();
-  /**
-   * Each web conversation's database id by its platform id, read on its first save. The read
-   * itself is kept, so saves that start during it stay in order.
-   */
-  private databaseIds = new Map<string, Promise<string>>();
+  /** Each web conversation's database id by its platform id, read on its first save. */
+  private databaseIds = new Map<string, string>();
+  /** The last save of each conversation still being written; the next one waits for it. */
+  private saves = new Map<string, Promise<void>>();
 
   constructor(private emitEvent: (conversationId: string, event: string) => Promise<void>) {}
 
@@ -57,20 +75,21 @@ export class MessagePersistence {
       return;
     }
 
+    if (STANDS_ALONE.has(metadata?.category)) {
+      const card = { content: message, toolCalls: [], metadata };
+      void this.save(conversationId, [...this.takeReadySegments(conversationId, 'card'), card]);
+      return;
+    }
+
     // Buffer assistant text for persistence (segment-based to preserve message structure)
     const buf = this.assistantBuffer.get(conversationId) ?? { segments: [] };
     const lastSeg = buf.segments[buf.segments.length - 1];
-    const isWorkflowStatus =
-      metadata?.category === 'workflow_status' || metadata?.category === 'workflow_dispatch_status';
-
     const segmentDirective = metadata?.segment ?? 'auto';
 
     // Start a new segment when:
     // 1. No segments yet
     // 2. Previous segment has tool calls (text after tool = new message in live view)
-    // 3. This is a workflow status message (🚀/✅ should be its own bubble)
-    // 4. Previous segment was a workflow status (next text should be separate)
-    // 5. The relayed node text changes owner (another node's text, or an engine notice
+    // 3. The relayed node text changes owner (another node's text, or an engine notice
     //    after a relay): a segment keeps its first send's metadata, so merging them
     //    would mislabel the rest. Chat text is never marked, so chat is unaffected.
     const needsNewSegment =
@@ -78,9 +97,6 @@ export class MessagePersistence {
       segmentDirective === 'new' ||
       (segmentDirective === 'auto' &&
         (lastSeg.toolCalls.length > 0 ||
-          isWorkflowStatus ||
-          lastSeg.metadata?.category === 'workflow_status' ||
-          lastSeg.metadata?.category === 'workflow_dispatch_status' ||
           metadata?.nodeText?.stepName !== lastSeg.metadata?.nodeText?.stepName));
 
     if (needsNewSegment) {
@@ -94,19 +110,14 @@ export class MessagePersistence {
     }
     this.assistantBuffer.set(conversationId, buf);
 
-    // Prevent unbounded buffer growth — force flush if too many segments
-    if (buf.segments.length > 50) {
+    // Bound the buffer: save what is ready once it holds too many segments
+    if (needsNewSegment && buf.segments.length > 50) {
       getLog().warn({ conversationId, segments: buf.segments.length }, 'assistant_buffer_overflow');
-      this.flush(conversationId).catch((e: unknown) => {
-        getLog().error({ conversationId, err: e }, 'buffer_overflow_flush_failed');
-      });
+      void this.flush(conversationId, 'interim');
     }
   }
 
-  /**
-   * Buffer a tool call for persistence (direct chat path).
-   * Finalizes duration on the previous running tool when a new one arrives.
-   */
+  /** Buffer a tool call for persistence (direct chat path). */
   appendToolCall(
     conversationId: string,
     tool: {
@@ -120,17 +131,11 @@ export class MessagePersistence {
       buf.segments.push({ content: '', toolCalls: [] });
     }
     const lastSeg = buf.segments[buf.segments.length - 1];
-    // Finalize duration on previous running tool
-    const now = Date.now();
-    const prevTool = lastSeg.toolCalls[lastSeg.toolCalls.length - 1];
-    if (prevTool && prevTool.duration === undefined) {
-      prevTool.duration = now - prevTool.startedAt;
-    }
     lastSeg.toolCalls.push({
       toolCallId: tool.toolCallId,
       name: tool.name,
       input: tool.input,
-      startedAt: now,
+      startedAt: Date.now(),
     });
     this.assistantBuffer.set(conversationId, buf);
   }
@@ -169,30 +174,38 @@ export class MessagePersistence {
   }
 
   /**
-   * Finalize all running tools in the buffer for a conversation.
-   * Called on lock release to ensure the last tool gets a duration.
+   * Save what is buffered for a conversation, as far as `kind` allows. Resolves once that and
+   * every earlier save of the conversation is written; a failed save is reported, not thrown.
    */
-  finalizeRunningTools(conversationId: string): void {
-    const buf = this.assistantBuffer.get(conversationId);
-    if (!buf) return;
-    const now = Date.now();
-    for (const seg of buf.segments) {
-      const lastTool = seg.toolCalls[seg.toolCalls.length - 1];
-      if (lastTool && lastTool.duration === undefined) {
-        lastTool.duration = now - lastTool.startedAt;
-      }
-    }
+  flush(conversationId: string, kind: SaveKind): Promise<void> {
+    return this.save(conversationId, this.takeReadySegments(conversationId, kind));
   }
 
   /**
-   * Flush buffered assistant segments to the database as individual message rows.
-   * Each segment maps to one ChatMessage in the frontend, preserving the same
-   * structure as the live streaming view (text+tools interleaving).
+   * Write one conversation's saves one after another: messages are read back in the order they
+   * were inserted.
    */
-  async flush(conversationId: string): Promise<void> {
-    const ready = this.takeReadySegments(conversationId);
-    if (ready.length === 0) return;
+  private save(conversationId: string, ready: BufferedSegment[]): Promise<void> {
+    const earlier = this.saves.get(conversationId) ?? Promise.resolve();
+    if (ready.length === 0) return earlier;
+    const saved = earlier
+      .then(() => this.store(conversationId, ready))
+      .finally(() => {
+        if (this.saves.get(conversationId) === saved) this.saves.delete(conversationId);
+      });
+    this.saves.set(conversationId, saved);
+    return saved;
+  }
 
+  /**
+   * Insert segments as individual message rows. Each segment maps to one ChatMessage in the
+   * frontend, preserving the same structure as the live streaming view (text+tools interleaving).
+   *
+   * Reports the outcome on the conversation's stream: `messages_stored` when it stored
+   * something, which is what the console reads messages on, and `warning` when a save failed.
+   */
+  private async store(conversationId: string, ready: BufferedSegment[]): Promise<void> {
+    let stored = false;
     try {
       const dbId = await this.databaseId(conversationId);
       const { routeWriters } = await import('../../services/route-writers');
@@ -211,6 +224,7 @@ export class MessagePersistence {
           ...(toolCalls.length > 0 ? { toolCalls } : {}),
         };
         await routeWriters.addMessage(dbId, 'assistant', seg.content, metadata);
+        stored = true;
       }
     } catch (e: unknown) {
       getLog().error({ conversationId, err: e }, 'message_persistence_failed');
@@ -220,102 +234,66 @@ export class MessagePersistence {
           type: 'warning',
           message: 'Assistant response could not be saved to history',
           timestamp: Date.now(),
-        })
+        } satisfies WarningSseEvent)
+      );
+    }
+    if (stored) {
+      void this.emitEvent(
+        conversationId,
+        JSON.stringify({
+          type: 'messages_stored',
+          timestamp: Date.now(),
+        } satisfies MessagesStoredSseEvent)
       );
     }
   }
 
-  private databaseId(conversationId: string): Promise<string> {
+  private async databaseId(conversationId: string): Promise<string> {
     const known = this.databaseIds.get(conversationId);
     if (known) return known;
-    const read = this.readDatabaseId(conversationId);
-    this.databaseIds.set(conversationId, read);
-    // The flush that waits for this read reports its failure; the next one reads again.
-    read.catch(() => this.databaseIds.delete(conversationId));
-    return read;
-  }
-
-  private async readDatabaseId(conversationId: string): Promise<string> {
     const { getConversationByPlatformId } = await import('@archon/core/db/conversations');
     const conversation = await getConversationByPlatformId(webPolicy.id, conversationId);
     if (!conversation) throw new Error(`Web conversation ${conversationId} has no database row`);
+    this.databaseIds.set(conversationId, conversation.id);
     return conversation.id;
   }
 
-  private takeReadySegments(conversationId: string): BufferedSegment[] {
-    // Snapshot and clear the buffer synchronously before any async work.
-    // This prevents a race where concurrent appendText calls push segments
-    // onto the same buf reference that is mid-flush: once the map entry is
-    // cleared here, new appendText calls create a fresh buffer entry and
-    // those segments won't be dropped when this flush completes.
-    const buf = this.assistantBuffer.get(conversationId);
-    if (!buf || buf.segments.length === 0) {
-      this.assistantBuffer.delete(conversationId);
-      return [];
+  /**
+   * Take the segments a save may store out of the buffer. A segment is open while one of its
+   * tool calls has no result, and, when a message that stands alone arrives (`card`), while it is
+   * the text being written: that text must not be split. An open segment and everything after it
+   * stay, so `appendToolResult` and `appendText` still find them; a `final` save takes all.
+   *
+   * Synchronous, so what arrives during the write goes into what is left or a fresh buffer.
+   */
+  private takeReadySegments(conversationId: string, kind: SaveKind | 'card'): BufferedSegment[] {
+    const segments = this.assistantBuffer.get(conversationId)?.segments ?? [];
+    const firstOpen =
+      kind === 'final'
+        ? -1
+        : segments.findIndex(
+            (seg, i) =>
+              seg.toolCalls.some(tc => tc.output === undefined) ||
+              (kind === 'card' && i === segments.length - 1 && seg.toolCalls.length === 0)
+          );
+    const ready = segments.splice(0, firstOpen === -1 ? segments.length : firstOpen);
+    if (segments.length === 0) this.assistantBuffer.delete(conversationId);
+
+    for (const tc of ready.flatMap(seg => seg.toolCalls)) {
+      tc.duration ??= Date.now() - tc.startedAt;
     }
-
-    // Pre-set `duration` on the last tool in each segment so terminal tool calls
-    // (those that never receive an appendToolResult) don't satisfy the
-    // `output === undefined && duration === undefined` in-flight condition below.
-    this.finalizeRunningTools(conversationId);
-
-    // Split: keep segments with in-flight tools (output pending) in the buffer
-    // so appendToolResult can still find them. Only flush completed segments.
-    const ready: BufferedSegment[] = [];
-    const pending: BufferedSegment[] = [];
-    for (const seg of buf.segments) {
-      const hasInflightTool = seg.toolCalls.some(
-        tc => tc.output === undefined && tc.duration === undefined
-      );
-      if (hasInflightTool) {
-        pending.push(seg);
-      } else {
-        ready.push(seg);
-      }
-    }
-
-    if (ready.length === 0) {
-      // All segments have in-flight tools — nothing to flush yet
-      return [];
-    }
-
-    if (pending.length > 0) {
-      // Keep pending segments in the buffer for appendToolResult to find
-      buf.segments = pending;
-    } else {
-      this.assistantBuffer.delete(conversationId);
-    }
-
     return ready;
   }
 
   /**
-   * Remove the last segment from the persistence buffer.
-   * Called when emitRetract fires so retracted text doesn't get written to DB.
+   * Flush every conversation with something buffered or still being written. Used by shutdown
+   * and periodic flush.
    */
-  retractLastSegment(conversationId: string): void {
-    const buf = this.assistantBuffer.get(conversationId);
-    if (!buf || buf.segments.length === 0) return;
-    const lastSeg = buf.segments[buf.segments.length - 1];
-    if (lastSeg.toolCalls.length > 0) {
-      // Preserve tool call records — only clear the text content
-      lastSeg.content = '';
-    } else {
-      buf.segments.pop();
-      if (buf.segments.length === 0) {
-        this.assistantBuffer.delete(conversationId);
-      }
-    }
-  }
-
-  /**
-   * Flush all buffered conversations. Used by shutdown and periodic flush.
-   */
-  async flushAll(): Promise<void> {
-    const ids = [...this.assistantBuffer.keys()];
+  async flushAll(kind: SaveKind): Promise<void> {
+    const ids = [...new Set([...this.assistantBuffer.keys(), ...this.saves.keys()])];
     if (ids.length === 0) return;
     getLog().info({ count: ids.length }, 'flush_all_started');
-    await Promise.allSettled(ids.map(id => this.flush(id)));
+    await Promise.allSettled(ids.map(id => this.flush(id, kind)));
     getLog().info({ count: ids.length }, 'flush_all_completed');
   }
 
@@ -323,12 +301,12 @@ export class MessagePersistence {
 
   /**
    * Start a periodic timer that flushes all buffered conversations every 30s.
-   * Ensures messages are persisted even if the lock-release flush is missed.
+   * Ensures text and finished tool calls are persisted even if the lock-release flush is missed.
    */
   startPeriodicFlush(): void {
     if (this.periodicFlushTimer) return;
     this.periodicFlushTimer = setInterval(() => {
-      this.flushAll().catch((e: unknown) => {
+      this.flushAll('interim').catch((e: unknown) => {
         getLog().error({ err: e }, 'periodic_flush_failed');
       });
     }, 30_000);

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { hostname } from 'node:os';
 import { readRunEndUsage } from '@archon/workflows/run-end-usage';
@@ -7,7 +8,6 @@ import {
   isContainerRun,
   isRunBlockedOnChild,
   readExecutionOwner,
-  SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/workflow-run';
 import type { ExecutionOwnerRecord, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ReleasedWorktree } from '../../services/cleanup/run-worktree';
@@ -19,20 +19,13 @@ import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { z } from 'zod';
 import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold, type Hold } from '@archon/workflows/schemas/hold';
-import type { RunStopRequest } from '@archon/workflows/schemas/run-stop-request';
+import {
+  inheritedStopRequest,
+  type RunStopRequest,
+} from '@archon/workflows/schemas/run-stop-request';
 import type { RunActor } from '../run-authorization';
 import { getLog, type OperationContext } from './context';
 import { executorRefusal, probeRunExecutor } from './run-executor-probe';
-
-/**
- * Whether a run is a `workflow:` sub-run. Deleting the parent clears `parent_run_id`, but
- * the spawning node's id stays in the metadata, so a child stays a child.
- */
-export function isSubrun(run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>): boolean {
-  return (
-    run.parent_run_id !== null || Object.hasOwn(run.metadata, SUBRUN_METADATA_KEYS.parentNodeId)
-  );
-}
 
 /**
  * What abandon found at the run's live-owner endpoint before it recorded `cancelled`.
@@ -218,8 +211,12 @@ async function recordSubrunCancelled(
     if (current && CANCELLATION_NOOP_WORKFLOW_STATUSES.includes(current.status))
       return { kind: 'completed' };
     getLog().warn({ childId }, 'operations.workflow_abandon_cascade_cancel_failed');
+    tellOperator(
+      `Sub-run ${childId} was not cancelled: its status is '${current?.status ?? 'missing'}'.`
+    );
   } catch (err) {
     getLog().warn({ err, childId }, 'operations.workflow_abandon_cascade_cancel_failed');
+    tellOperator(`Sub-run ${childId} was not cancelled: ${(err as Error).message}`);
   }
   return { kind: 'failed' };
 }
@@ -248,6 +245,9 @@ export async function findParentBlockedOn(
       { err, runId: run.id, parentRunId: run.parent_run_id },
       'operations.workflow_abandon_parent_lookup_failed'
     );
+    tellOperator(
+      `Whether run ${run.parent_run_id} waits on run ${run.id} could not be read: ${(err as Error).message}`
+    );
     return null;
   }
 }
@@ -267,6 +267,7 @@ export async function reclaimCancelledRunContainer(
     );
   } catch (err) {
     getLog().warn({ err, runId: run.id }, 'operations.workflow_abandon_container_reclaim_failed');
+    tellOperator(`The container of run ${run.id} could not be removed: ${(err as Error).message}`);
     return [
       `Could not reclaim container environment ${run.metadata[ISOLATION_ENV_ID_METADATA_KEY]} for run ${run.id}; resources may remain allocated. Inspect the managed containers before retrying cleanup.`,
     ];
@@ -626,9 +627,10 @@ async function findProcesses(ctx: OperationContext, leases: OwnerLeases): Promis
 }
 
 /**
- * Leave `ask` on every live run of the tree, the root first: its executor stops the sub-runs a
- * request has not reached yet. A sub-run nobody executes is recorded cancelled here, which
- * releases what it used, except one whose row reads running: only abandon calls that dead.
+ * Leave `ask` on every live run of the tree, the root first and inherited by the sub-runs: the
+ * root's executor stops those a request has not reached yet. A sub-run nobody executes is
+ * recorded cancelled here, which releases what it used, except one whose row reads running: only
+ * abandon calls that dead.
  */
 async function askMembers(
   ctx: OperationContext,
@@ -642,9 +644,10 @@ async function askMembers(
     try {
       if (run.status === 'pending' && (await cancelPending(ctx, run.id))) continue;
       const idle = process.kind === 'gone' && run.status === 'paused';
-      if (!idle && (await ctx.store.requestRunStop(run.id, ask)) !== undefined) continue;
+      if (!idle && (await ctx.store.requestRunStop(run.id, inheritedStopRequest(ask)))) continue;
     } catch (err) {
       getLog().warn({ err, childId: run.id }, 'operations.workflow_subrun_stop_request_failed');
+      tellOperator(`Sub-run ${run.id} could not be asked to stop: ${(err as Error).message}`);
       failures++;
       continue;
     }

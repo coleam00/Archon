@@ -138,12 +138,29 @@ function choiceEntry({ label, does, command }: CliAnswer['choices'][number]): st
   return `${truncate(does === undefined ? label : `${label}: ${does}`, room)}\n${commandLine}`;
 }
 
+/** The files a question names, whole lines only, with a count of those that do not fit. */
+function filesBlock({ artifacts = [], see }: CliAnswer): KnownBlock[] {
+  if (artifacts.length === 0) return [];
+  const more = (count: number): string => `${String(count)} more to read: \`${see}\``;
+  const room = SECTION_TEXT_MAX - more(artifacts.length).length - 1;
+  const shown: string[] = [];
+  for (const line of artifacts) {
+    if ([...shown, line].join('\n').length > room) break;
+    shown.push(line);
+  }
+  const hidden = artifacts.length - shown.length;
+  return [contextBlock([...shown, ...(hidden === 0 ? [] : [more(hidden)])].join('\n'))];
+}
+
 /**
  * How to answer a pause from the CLI, in at most `budget` blocks. The answer command and the
- * command listing every choice always lead; whole choices follow while blocks remain, and a
- * last block counts the choices not shown and says where to see them. No command is cut.
+ * command listing every choice always show; whole choices follow while blocks remain, and a
+ * last block counts the choices not shown and says where to see them. The files the question
+ * names come first, in one block, when there is room for it. No command is cut.
  */
-function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
+function cliAnswerBlocks(answer: CliAnswer, blocks: number): KnownBlock[] {
+  const files = blocks > 2 ? filesBlock(answer) : [];
+  const budget = blocks - files.length;
   const texts: string[] = [];
   let shown = 0;
   for (const choice of answer.choices) {
@@ -159,6 +176,7 @@ function cliAnswerBlocks(answer: CliAnswer, budget: number): KnownBlock[] {
   }
   const hidden = answer.choices.length - shown;
   return [
+    ...files,
     contextBlock(
       `Answer from the CLI: \`${answer.command}\` with a choice below; \`${answer.see}\` lists every choice.`
     ),
@@ -388,7 +406,15 @@ function noticeControls(notice: OpenNotice): KnownBlock[] | undefined {
       ]);
     case 'approval':
     case 'select':
-      return actionBlocks([...choices(notice.options, id => answer([id])), cancel]);
+      return actionBlocks([
+        ...choices(notice.options, id => answer([id])),
+        ...(notice.other === undefined
+          ? []
+          : [
+              noticeButton(decisionButton(notice.other), NOTICE_COMPOSE, answer([notice.other.id])),
+            ]),
+        cancel,
+      ]);
     case 'multi_select': {
       const submit = noticeButton(plainButton('Submit', 'primary'), NOTICE_SUBMIT, answer([]));
       // Slack allows 100 options per menu and 150 characters per option value.
@@ -426,7 +452,7 @@ function noticeChoices(notice: OpenNotice): string {
       : [
           `*Recommended:* ${recommendation.option}${recommendation.confidence === undefined ? '' : ` (${recommendation.confidence} confidence)`}. ${recommendation.why}`,
         ]),
-    ...notice.options.flatMap(option =>
+    ...[...notice.options, ...(notice.other === undefined ? [] : [notice.other])].flatMap(option =>
       option.does === undefined ? [] : [`• *${option.label ?? option.id}*: ${option.does}`]
     ),
   ];
@@ -459,7 +485,7 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
     controls !== undefined && 1 + controls.length + 2 <= MESSAGE_BLOCKS_MAX
       ? controls
       : [contextBlock('Too many choices to answer in Slack; answer in Archon.')];
-  // How to answer from the CLI, including what no control offers (an answer in words).
+  // How to answer from the CLI, including what no control offers (text with a declared option).
   const answers =
     notice.cliAnswer === undefined
       ? []
@@ -562,7 +588,11 @@ export function buildNoticeTerminalBlocks(notice: TerminalNotice): {
   };
 }
 
-/** The free-text answer form. `private_metadata` carries the clicked control back. */
+/**
+ * The free-text answer form. `private_metadata` carries the clicked control back. The form
+ * accepts an empty answer: the host decides whether text is missing, and its refusal is the
+ * one the person reads.
+ */
 export function buildComposeView(metadata: string): types.ModalView {
   return {
     type: 'modal',
@@ -575,7 +605,9 @@ export function buildComposeView(metadata: string): types.ModalView {
       {
         type: 'input',
         block_id: NOTICE_COMPOSE,
+        optional: true,
         label: { type: 'plain_text', text: 'Your answer' },
+        hint: { type: 'plain_text', text: 'An empty answer is refused.' },
         element: { type: 'plain_text_input', action_id: NOTICE_COMPOSE, multiline: true },
       },
     ],

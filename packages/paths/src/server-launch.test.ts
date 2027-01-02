@@ -17,13 +17,20 @@ test('unsupported targets fail clearly', () => {
 });
 
 test('launch arguments round-trip paths with spaces and optional overrides', () => {
-  const options = { cliVersion: 'dev', port: 8080, webDistPath: '/web dist', noWake: true };
+  const options = {
+    cliVersion: 'dev',
+    port: 8080,
+    webDistPath: '/web dist',
+    noWake: true,
+    logLevel: 'warn',
+  } as const;
   expect(parseServerLaunchArgv(serverLaunchArgv(options))).toEqual(options);
   expect(parseServerLaunchArgv(serverLaunchArgv({ cliVersion: 'dev' }))).toEqual({
     cliVersion: 'dev',
     port: undefined,
     webDistPath: undefined,
     noWake: undefined,
+    logLevel: undefined,
   });
 });
 
@@ -39,6 +46,7 @@ test.each(
     ['--cli-version', ''],
     ['--cli-version', 'dev', '--unknown'],
     ['--cli-version', 'dev', '--no-wake=1'],
+    ['--cli-version', 'dev', '--log-level', 'loud'],
     ['positional'],
   ].map(args => ({
     args,

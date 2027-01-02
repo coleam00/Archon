@@ -74,9 +74,8 @@ export const itemEndRefusals = refusalSet({
 });
 
 /**
- * A refused start on the ended item. It leaves attention while the end holds. Work that opens
- * the item usually clears it too (`refusalStanding`), but not a step a sibling binding of the
- * same event started: that step opens the end and leaves the refusal outstanding again.
+ * A refused start on the ended item. It leaves attention while the end holds. Work that opens the
+ * item brings it back, unless a run of its workflow stands in for it (`refusalStanding`).
  */
 const endedRefusedStartSchema = z.object({
   ref: z.string(),
@@ -116,7 +115,7 @@ const itemEnd = operation(operatorDeclarations.itemEnd, {
     const found = await store.getItemRuns(project.project.key, input.item);
     if (found === null)
       return itemEndRefusals.refuse(unknownItemRefusal(project.project, input.item));
-    // Read before the write: the refused starts that still stop the item, which the end hides.
+    // Read before the write: the refused starts that stand on the item, which the end hides.
     // After it, the store lists none, since the end holds over each of them.
     const refusedStarts = (await store.listRefusedStarts())
       .filter(start => start.item?.id === found.item.id)

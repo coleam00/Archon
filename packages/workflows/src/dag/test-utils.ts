@@ -1,5 +1,6 @@
 import { inMemoryEventRows, workflowStoreDouble } from '../test-utils';
 import { afterEach, mock, spyOn, type Mock } from 'bun:test';
+import type { LogLevel } from '@archon/paths';
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as git from '@archon/git';
@@ -42,9 +43,9 @@ const levelProbe = actualPaths.createLogger('test.dag');
 
 export const mockLogFn = mock((_data: unknown, _message?: string): void => undefined);
 export const mockLogger = {
-  level: 'info',
-  // Pino's level setter replaces log methods; keep it off the double that owns the spies.
-  isLevelEnabled: (level: string): boolean => {
+  level: 'info' as LogLevel,
+  // The real level order, asked of a real logger.
+  isLevelEnabled: (level: LogLevel): boolean => {
     levelProbe.level = mockLogger.level;
     return levelProbe.isLevelEnabled(level);
   },
@@ -113,18 +114,18 @@ registerProvider({
 
 export function composeScope(
   nodeId = 'fan',
-  loopGroupPath: readonly { groupId: string; iteration: number }[] = []
+  loopPath: readonly { groupId: string; iteration: number }[] = []
 ): string {
-  return composeFanOutScopeSegment(nodeId, loopGroupPath);
+  return composeFanOutScopeSegment(nodeId, loopPath);
 }
 
 export function composeInnerStep(
   identity: string,
   innerNodeId: string,
   nodeId = 'fan',
-  loopGroupPath: readonly { groupId: string; iteration: number }[] = []
+  loopPath: readonly { groupId: string; iteration: number }[] = []
 ): string {
-  const scope = composeScope(nodeId, loopGroupPath);
+  const scope = composeScope(nodeId, loopPath);
   return `${scope}__${identity}__${nodeId}__${identity}__${innerNodeId}`;
 }
 
@@ -202,7 +203,7 @@ export function createMockStore(): MockWorkflowStore {
         async (ids, types) => new Map(ids.map(id => [id, runEvents(id, types)]))
       ),
       listMetricRecords: mock<IWorkflowStore['listMetricRecords']>(async () => []),
-      listAttentionWaitStarts: mock<IWorkflowStore['listAttentionWaitStarts']>(async () => []),
+      listWaitStarts: mock<IWorkflowStore['listWaitStarts']>(async () => []),
       listWorkflowNoticeRows: mock<IWorkflowStore['listWorkflowNoticeRows']>(async () => []),
       findWorkflowRunsByIdPrefix: mock<IWorkflowStore['findWorkflowRunsByIdPrefix']>(
         async () => []
@@ -589,7 +590,7 @@ export function node(id: string, depends_on?: string[], opts?: Partial<AgentNode
   };
 }
 
-/** Substitution outside any loop_group: no enclosing loop scope. */
+/** Substitution outside any loop: no enclosing loop scope. */
 export function substituteNodeOutputRefs(
   prompt: string,
   nodeOutputs: Map<string, NodeOutput>,

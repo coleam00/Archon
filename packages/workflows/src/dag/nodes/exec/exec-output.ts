@@ -3,8 +3,9 @@ import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { validateStructuredOutput } from '../../../structured-output';
-import type { ExecNode, SkipCause, WorkflowRun } from '../../../schemas';
+import { validateNodeOutput } from '../../../structured-output';
+import type { ArtifactPointerRun } from '../../../artifact-pointer';
+import type { ExecNode, SkipCause } from '../../../schemas';
 import {
   declaredOutputPathsFromSchema,
   type DeclaredOutputPaths,
@@ -71,8 +72,8 @@ export interface CertifiedExecOutput {
  * Certify a `bash:`/`script:` node's stdout against the schema it declared (#2453).
  *
  * A deterministic producer that declares `output_format` owns a result contract exactly
- * like an AI producer does: its stdout must parse as ONE strict JSON document, satisfy the
- * shared ajv gate, and become the same logical-value + canonical-text + declared-fields
+ * like an AI producer does: its stdout must parse as ONE strict JSON document, pass the
+ * shared output check (`validateNodeOutput`), and become the same logical-value + canonical-text + declared-fields
  * triple `executeAgentNode` returns. There is no fence stripping, no `jsonrepair` tier and
  * no reask — those exist because a model improvises; stdout that does not match the script's
  * own declaration is a bug in the script, and retrying it would only cost time.
@@ -92,10 +93,10 @@ export function certifyExecOutput(
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
-  } catch (parseErr) {
-    const diagnostic = redactCredentialValues((parseErr as Error).message, credentialValues);
+  } catch {
+    // The parser's message quotes a part of the value, which no mask of whole values catches.
     throw new ExecOutputContractError(
-      `${label} declares an output_format, so its stdout must be a single JSON document, but it did not parse: ${diagnostic}. stdout began: ${execStdoutPreview(stdout, credentialValues)}`
+      `${label} declares an output_format, so its stdout must be a single JSON document, but its ${String(stdout.length)} characters are not JSON. stdout began: ${execStdoutPreview(stdout, credentialValues)}`
     );
   }
   // `JSON.parse` can only yield a JsonValue — no undefined, no non-finite number, no
@@ -103,7 +104,7 @@ export function certifyExecOutput(
   const value = parsed as JsonValue;
 
   let schemaCompileError: string | undefined;
-  const validation = validateStructuredOutput(value, node.output_format, compileMsg => {
+  const validation = validateNodeOutput(node, value, compileMsg => {
     schemaCompileError = compileMsg;
   });
   if (schemaCompileError !== undefined) {
@@ -148,12 +149,12 @@ export function certifyExecOutput(
  * @throws ExecOutputContractError when the stdout value names an artifact it cannot address.
  */
 export async function assertExecArtifactPointers(
-  workflowRun: WorkflowRun,
+  run: ArtifactPointerRun,
   node: ExecNode,
   value: JsonValue | undefined
 ): Promise<void> {
   if (value === undefined) return;
-  const badPointer = await rejectedArtifactPointer(workflowRun, value);
+  const badPointer = await rejectedArtifactPointer(run, value);
   if (badPointer === null) return;
   const label = execNodeLabel(node);
   throw new ExecOutputContractError(`${label}: ${badPointer}.`);
@@ -161,9 +162,9 @@ export async function assertExecArtifactPointers(
 
 export async function recordExecTimeoutSkip(
   ctx: RunLayersContext,
-  execution: NodeExecutionRecord
+  execution: NodeExecutionRecord,
+  cause: Extract<SkipCause, { kind: 'timeout' }>
 ): Promise<NodeExecutionResult> {
-  const cause: SkipCause = { kind: 'timeout' };
   getLog().info({ nodeId: execution.node.id }, 'dag_node_skipped_timeout');
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },

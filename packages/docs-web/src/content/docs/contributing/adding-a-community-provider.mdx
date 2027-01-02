@@ -43,7 +43,7 @@ directory, `user` roots relative to the user directory, and an optional
 its home-relative fallback. Such a provider must refuse a named skill whose directory
 exists but is not loadable from its enabled roots, and workflow validation reports that
 case as an error. With the `settingSources` capability, the `project` and `user` setting
-sources gate those roots. A provider without `skillDiscovery` is validated against
+sources gate those roots; `local` gates none. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
 A request's `systemPrompt` uses the provider's native system-instruction behavior. It is
@@ -246,13 +246,13 @@ an env. Do not refresh a delivered OAuth grant yourself: when it would need a re
 `currentUserCredential` request option with its vendor (`serveProvider` sends it as
 `_archon/current_credential`) and use the grant it returns. The host refreshes it once and saves
 the rotation, so concurrent turns holding the same grant never spend one refresh token twice. A provider that declares the
-`turnMessages` capability receives the engine's message to a stalled session as
-`_archon/turn_message` notifications, which `serveProvider` hands to `sendQuery` as
-`turnMessages`; it delivers each text into the live session without interrupting the
-turn. A text its runtime refuses must be reported as a `warning` whose `code` is
-`TURN_MESSAGE_REFUSED_WARNING_CODE` (from `@archon/provider-contract`) and whose `message`
-is the runtime's error; only that code makes the engine record the refusal, so status and
-logs do not show the message as delivered. Dynamic credential catalogs
+`turnMessages` capability receives messages for the running agent, from the engine to a stalled
+session and from an operator (`archon workflow steer`), as `_archon/turn_message`
+notifications, which `serveProvider` hands to `sendQuery` as `turnMessages`; it delivers each
+message's `text` into the live session without interrupting the turn. It must call the
+message's `delivered()` once its runtime has the text, or `refused(error)` with the runtime's
+error. `serveProvider` sends that report to the host, and the run's record is written from it: a
+message with no report when the turn ends is recorded as not handed over. Dynamic credential catalogs
 and mid-run permission requests remain unsupported. A dynamic catalog is rejected.
 `_archon/log` carries structured metadata logs (`level`, `msg`, JSON `bindings`).
 `serveProvider` supplies an awaitable log sink to `create(log)`; `connectProvider` accepts

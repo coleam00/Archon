@@ -8,11 +8,20 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { readSubrunMetadata } from '@archon/workflows/schemas/run-metadata';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import { loadWorkflowCommands } from '../routes/workflow';
 import { runResumeOwner } from '../routes/workflow-run';
 import { type CliRoute, route } from '../test-support/cli-route';
-import { detail, itemRuns, makeFixture, run } from '../test-support/item-results-fixture';
+import {
+  detail,
+  itemRuns,
+  makeFixture,
+  reader,
+  run,
+  STAGE_A,
+  terminalRecordOf,
+} from '../test-support/item-results-fixture';
 import { readArchonDb } from '../test-support/archon-db';
 
 const track = trackTempRoots();
@@ -27,7 +36,7 @@ test('a reader gets the latest result of the workflow it names, from the databas
   await fixture.start(run('stage-a', 'tag=r2', 'size=40000'));
   const [, , secondA] = await itemRuns(fixture);
   // The reader has no access to the run's artifacts directory, as on a second host.
-  const { artifacts } = (await detail(fixture, secondA?.id)).terminal_record;
+  const { artifacts } = terminalRecordOf(fixture, secondA?.id);
   expect(artifacts.root).not.toBeNull();
   rmSync(String(artifacts.root), { recursive: true, force: true });
   expect(existsSync(String(artifacts.root))).toBe(false);
@@ -41,8 +50,28 @@ test('a reader gets the latest result of the workflow it names, from the databas
     ['stage-a', true],
     ['stage-c', true],
   ]);
-  const { returns } = (await detail(fixture, runs[3]?.id)).terminal_record;
-  expect(returns.value).toEqual({ read: { tag: 'r2', pad: 'x'.repeat(40_000) } });
+  const { result } = await detail(fixture, runs[3]?.id);
+  expect(result.value).toEqual({ read: { tag: 'r2', pad: 'x'.repeat(40_000) } });
+});
+
+test('a run that supersedes a reader keeps its inputs, and reads the item again', async () => {
+  const noted = reader('noted', 'stage-a').replace(
+    'inputs:',
+    'inputs:\n  note: { required: true }\n  past: { history_of: stage-a }'
+  );
+  const fixture = await makeFixture(track, 'superseded', { 'stage-a': STAGE_A, noted });
+  await fixture.start(run('stage-a', 'tag=r1'));
+  // Supplied by hand, as a restart supplies every value its run recorded.
+  await fixture.start(run('noted', 'note=kept', 'prior="old"', 'past=[]'));
+  await fixture.start(run('stage-a', 'tag=r2'));
+  const [, first] = await itemRuns(fixture);
+  await fixture.start([...run('noted'), '--supersedes', String(first?.id)]);
+  const metadata = JSON.parse(fixture.rows().at(-1)?.metadata ?? '{}') as Record<string, unknown>;
+  expect(readSubrunMetadata(metadata).inputs).toMatchObject({
+    note: 'kept',
+    prior: { tag: 'r2', pad: '' },
+    past: [{ result: { tag: 'r1' } }, { result: { tag: 'r2' } }],
+  });
 });
 
 test('a history reader gets every completed run of its workflow since the reset, oldest first', async () => {
@@ -58,8 +87,8 @@ test('a history reader gets every completed run of its workflow since the reset,
     `2 completed runs of \`stage-a\` since \`stage-b\` last completed (run \`${String(reset?.id)}\`)`
   );
   const runs = await itemRuns(fixture);
-  const { returns } = (await detail(fixture, runs[4]?.id)).terminal_record;
-  const { rounds } = returns.value as {
+  const { result } = await detail(fixture, runs[4]?.id);
+  const { rounds } = result.value as {
     rounds: { run_id: string; completed_at: string; result: unknown; asks: unknown[] }[];
   };
   expect(rounds.map(({ run_id, result, asks }) => ({ run_id, result, asks }))).toEqual([
@@ -78,7 +107,7 @@ test('a run that failed after its returns node completed has no result for a rea
     ['fails-late', 'failed', false],
     ['reads-failed', 'completed', true],
   ]);
-  expect((await detail(fixture, runs[1]?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, runs[1]?.id)).result.value).toEqual({
     read: null,
   });
 });
@@ -116,7 +145,7 @@ test('a resumed run preserves a result_of input that resolved to null at start (
     ['fails-late', 'failed', false],
     ['resumes-null', 'completed', true],
   ]);
-  expect((await detail(fixture, runs[1]?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, runs[1]?.id)).result.value).toEqual({
     read: null,
   });
 });
@@ -160,10 +189,10 @@ test('a damaged record of a run that is only ordered does not stop a reader', as
   await fixture.start(run('stage-c'));
   await fixture.start(run('stage-d'));
   const runs = await itemRuns(fixture);
-  expect((await detail(fixture, runs[3]?.id)).terminal_record.returns.value).toEqual({
+  expect((await detail(fixture, runs[3]?.id)).result.value).toEqual({
     read: { tag: 'r2', pad: '' },
   });
-  const { rounds } = (await detail(fixture, runs[4]?.id)).terminal_record.returns.value as {
+  const { rounds } = (await detail(fixture, runs[4]?.id)).result.value as {
     rounds: { run_id: string }[];
   };
   expect(rounds.map(round => round.run_id)).toEqual([String(latest?.id)]);
@@ -174,8 +203,8 @@ test('a stage reads the latest result of its own workflow on the item', async ()
   await fixture.start(run('again'));
   await fixture.start(run('again'));
   const runs = await itemRuns(fixture);
-  expect((await detail(fixture, runs[0]?.id)).terminal_record.returns.value).toEqual({ round: 1 });
-  expect((await detail(fixture, runs[1]?.id)).terminal_record.returns.value).toEqual({ round: 2 });
+  expect((await detail(fixture, runs[0]?.id)).result.value).toEqual({ round: 1 });
+  expect((await detail(fixture, runs[1]?.id)).result.value).toEqual({ round: 2 });
 });
 
 // Returns a result and ends with the outcome it names.
@@ -218,6 +247,39 @@ nodes:
     output_format: { type: object, properties: { read: {}, self: {} }, required: [read, self] }
 `;
 
+// Returns the item of its own run, null on none, and what a refused read throws.
+const READ_ITEM = `name: read-item
+description: Read this run's item and an unknown run through archon:script.
+mutates_checkout: false
+returns: read
+nodes:
+  - id: read
+    runtime: bun
+    script: |
+      import { emit, item, runResult } from 'archon:script';
+      let refused;
+      try {
+        runResult('${crypto.randomUUID()}');
+      } catch (error) {
+        refused = { exitCode: error.exitCode, unknown: error.message.includes(': unknown_run: ') };
+      }
+      emit({ item: item()?.item.key ?? null, refused });
+    output_format: { type: object, properties: { item: {}, refused: {} }, required: [item, refused] }
+`;
+
+test('a script reads its item, null on a run with none, and a refusal by its code', async () => {
+  const fixture = await makeFixture(track, 'read-item', { 'read-item': READ_ITEM });
+  const read = async (args: string[]) => {
+    await fixture.start(args);
+    const id = fixture.rows().at(-1)?.id;
+    return (await detail(fixture, id)).result.value;
+  };
+  const refused = { exitCode: 2, unknown: true };
+  expect(await read(run('read-item'))).toEqual({ item: 'issue-1', refused });
+  const onNone = ['workflow', 'run', '--workflow', 'read-item', '--no-worktree'];
+  expect(await read(onNone)).toEqual({ item: null, refused });
+});
+
 test("a script reads another run's result and outcome by id, only in its own project", async () => {
   const fixture = await makeFixture(track, 'run-result', {
     give: GIVE,
@@ -230,7 +292,7 @@ test("a script reads another run's result and outcome by id, only in its own pro
   const reads = async (id: string | undefined) => {
     await fixture.start(run('read-result', `run=${String(id)}`));
     const reader = (await itemRuns(fixture)).at(-1);
-    const value = (await detail(fixture, reader?.id)).terminal_record.returns.value;
+    const value = (await detail(fixture, reader?.id)).result.value;
     return value as { read: Record<string, unknown>; self: Record<string, unknown> };
   };
   const read = async (id: string | undefined) => (await reads(id)).read;
@@ -271,14 +333,36 @@ test("a script reads another run's result and outcome by id, only in its own pro
     ['workflow', 'result', String(otherRun?.id), '--project-of', String(given?.id), '--json'],
     other
   );
-  expect(refused.exitCode).toBe(1);
+  expect(refused.exitCode).toBe(2);
   expect(JSON.parse(refused.stdout)).toEqual({
     ok: false,
     runId: otherRun?.id,
-    error: 'other_project',
+    refusal: {
+      code: 'other_project',
+      message: `${String(otherRun?.id)}: the run is not in the project of the run --project-of names`,
+    },
   });
 
-  // A selected chat project holds the read, as it holds `workflow get`: another project's
+  // Either id may name no run, and the run --project-of names may be in no project.
+  const result = (id: string | undefined, of: string | undefined) =>
+    fixture.attempt(route.result, [
+      ...['workflow', 'result', String(id), '--project-of', String(of), '--json'],
+    ]);
+  const unknown = crypto.randomUUID();
+  for (const [id, of] of [
+    [unknown, given?.id],
+    [given?.id, unknown],
+  ]) {
+    const answer = await result(id, of);
+    expect(answer.exitCode).toBe(2);
+    expect(JSON.parse(answer.stdout)).toEqual({
+      ok: false,
+      runId: id,
+      refusal: { code: 'unknown_run', message: `${unknown}: no run has this id` },
+    });
+  }
+
+  // A selected chat project holds the read, as it holds `workflow artifacts`: another project's
   // run is refused even when `--project-of` names a run of that same project.
   const ownProject = readArchonDb(
     fixture.home,

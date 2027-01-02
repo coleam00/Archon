@@ -45,7 +45,7 @@ export const PACKAGE_LAYERING: Layering = {
   'chat-contract': { runtime: ['provider-contract'] },
   'plugin-manifest': { runtime: ['chat-contract', 'paths', 'provider-contract'] },
   git: { runtime: ['paths'] },
-  forge: { runtime: ['paths'] },
+  forge: { runtime: ['paths', 'provider-contract'] },
   providers: { runtime: ['paths', 'provider-contract'] },
   workflows: {
     runtime: ['forge', 'git', 'paths', 'plugin-manifest', 'provider-contract', 'script-api'],
@@ -73,6 +73,7 @@ export const PACKAGE_LAYERING: Layering = {
       'git',
       'isolation',
       'paths',
+      'provider-contract',
       'providers',
       'workflows',
     ],

@@ -24,7 +24,8 @@ import { RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
 import { WebAdapter } from './web';
 import { SSETransport, type SSEWriter } from './web/transport';
 import { MessagePersistence } from './web/persistence';
-import type { WorkflowEventBridge } from './web/workflow-bridge';
+import { WorkflowEventBridge } from './web/workflow-bridge';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import type { Conversation } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
 
@@ -54,6 +55,7 @@ function makeAdapter(persistence?: MessagePersistence): {
     emit: mock(async (_id: string, event: string) => {
       emitted.push(event);
     }),
+    stop: mock(() => {}),
   } as unknown as SSETransport;
 
   const mockPersistence = {
@@ -63,7 +65,6 @@ function makeAdapter(persistence?: MessagePersistence): {
     appendToolCall: mock(() => {}),
     appendText: mock(() => {}),
     flush: mock(async () => {}),
-    finalizeRunningTools: mock(() => {}),
   } as unknown as MessagePersistence;
 
   const mockBridge = {
@@ -156,7 +157,7 @@ test('structured tool calls and results survive the persistence flush', async ()
     status: 'completed',
     output: 'out-a',
   });
-  await persistence.flush('conv-1');
+  await persistence.flush('conv-1', 'final');
   expect(mockAddMessage).toHaveBeenCalledTimes(1);
   expect(mockAddMessage).toHaveBeenCalledWith('db-1', 'assistant', '', {
     toolCalls: [
@@ -324,6 +325,161 @@ test('background preparation bridges the worker and releases the bridge before a
   expect(calls).toEqual(['unsubscribe', 'lock']);
 });
 
+test('the end of a turn says the reply is stored before it releases the lock', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const transport = new SSETransport();
+  const { bridge } = makeAdapter();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    bridge
+  );
+  const received: { type: string; stored: number }[] = [];
+  adapter.registerStream('conv-1', {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      received.push({ type: JSON.parse(data).type, stored: mockAddMessage.mock.calls.length });
+    },
+  });
+
+  await adapter.sendMessage('conv-1', 'the reply');
+  await adapter.emitLockEvent('conv-1', false);
+
+  expect(received).toEqual([
+    { type: 'text', stored: 0 },
+    { type: 'messages_stored', stored: 1 },
+    { type: 'conversation_lock', stored: 1 },
+  ]);
+});
+
+describe('a conversation saved while tools run', () => {
+  const calls = [
+    { toolCallId: 'a', output: 'REAL OUTPUT', exitCode: 1 },
+    { toolCallId: 'b', output: 'OTHER OUTPUT', exitCode: 2 },
+  ];
+  test.each([
+    ['the periodic save', 1],
+    ['the periodic save', 2],
+    ['a result card', 1],
+    ['a result card', 2],
+  ] as const)('%s keeps how each of %i running tools ended', async (save, count) => {
+    using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+      id: 'db-1',
+    } as Conversation);
+    const persistence = new MessagePersistence(async () => {});
+    const { adapter } = makeAdapter(persistence);
+    const running = calls.slice(0, count);
+    const end = ({ toolCallId, output, exitCode }: (typeof calls)[number]): Promise<void> =>
+      adapter.sendStructuredEvent('conv-1', {
+        type: 'tool_call_update',
+        toolCallId,
+        status: 'failed',
+        exitCode,
+        output,
+      });
+
+    await adapter.sendMessage('conv-1', 'Running.');
+    for (const { toolCallId } of running)
+      await adapter.sendStructuredEvent('conv-1', { type: 'tool_call', toolCallId, name: 'Bash' });
+    // With two, the second has ended by the save: the first is the one still running.
+    for (const call of running.slice(1)) await end(call);
+    if (save === 'the periodic save') await persistence.flushAll('interim');
+    else await adapter.sendMessage('conv-1', 'Done: r-1', { category: 'workflow_result' });
+    await end(calls[0]!);
+    await adapter.sendMessage('conv-1', 'It failed.');
+    await adapter.emitLockEvent('conv-1', false);
+
+    expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual([
+      ...(save === 'a result card' ? ['Done: r-1'] : []),
+      'Running.',
+      'It failed.',
+    ]);
+    expect(mockAddMessage.mock.calls.at(-2)?.[3]).toMatchObject({
+      toolCalls: running.map(({ output, exitCode }) => ({ output, status: 'failed', exitCode })),
+    });
+  });
+});
+
+test.each([
+  ['the end of the turn', (adapter: WebAdapter) => adapter.emitLockEvent('conv-1', false)],
+  ['shutdown', (adapter: WebAdapter) => adapter.stop()],
+] as const)('a tool call that never got a result is stored at %s', async (_when, end) => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const { adapter } = makeAdapter(new MessagePersistence(async () => {}));
+  await adapter.sendMessage('conv-1', 'Running.');
+  await adapter.sendStructuredEvent('conv-1', { type: 'tool_call', toolCallId: 'a', name: 'Bash' });
+
+  await end(adapter);
+
+  expect(mockAddMessage.mock.calls).toEqual([
+    [
+      'db-1',
+      'assistant',
+      'Running.',
+      { toolCalls: [{ name: 'Bash', input: {}, duration: expect.any(Number) }] },
+    ],
+  ]);
+});
+
+test('a start announced after the turn is stored, and said to be, with no further save', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const saved = Promise.withResolvers<string>();
+  const persistence = new MessagePersistence(async (_id, event) => saved.resolve(event));
+  const { adapter } = makeAdapter(persistence);
+  await adapter.emitLockEvent('conv-1', false);
+
+  await adapter.sendMessage('conv-1', 'Started r-1', {
+    category: 'workflow_dispatch_status',
+    segment: 'new',
+  });
+
+  expect(JSON.parse(await saved.promise).type).toBe('messages_stored');
+  expect(mockAddMessage.mock.calls.map(call => call[2])).toEqual(['Started r-1']);
+});
+
+test("the end of a run's node saves the worker's messages and says so", async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
+  const transport = new SSETransport();
+  const adapter = new WebAdapter(
+    transport,
+    new MessagePersistence((id, event) => transport.emit(id, event)),
+    new WorkflowEventBridge(transport)
+  );
+  const saved = Promise.withResolvers<unknown[][]>();
+  adapter.registerStream('worker', {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      if (JSON.parse(data).type === 'messages_stored') saved.resolve(mockAddMessage.mock.calls);
+    },
+  });
+  const emitter = getWorkflowEventEmitter();
+  await adapter.start();
+  emitter.registerRun('run-1', 'worker');
+  try {
+    await adapter.prepareBackgroundConversation({
+      workerConversationId: 'worker',
+      parentConversationId: 'parent',
+    });
+    await adapter.sendMessage('worker', 'node output');
+    emitter.emit({ type: 'node_completed', runId: 'run-1', nodeId: 'build', nodeName: 'build' });
+
+    expect(await saved.promise).toEqual([['db-1', 'assistant', 'node output', {}]]);
+  } finally {
+    emitter.unregisterRun('run-1');
+    await adapter.stop();
+  }
+});
+
 describe('WebAdapter.removeStream — tool tracking', () => {
   test('a stale writer disconnecting after a replacement registers keeps tool tracking', async () => {
     const transport = new SSETransport();
@@ -340,7 +496,6 @@ describe('WebAdapter.removeStream — tool tracking', () => {
       appendToolCall: mock(() => {}),
       appendText: mock(() => {}),
       flush: mock(async () => {}),
-      finalizeRunningTools: mock(() => {}),
     } as unknown as MessagePersistence;
     const bridge = {
       setStepTransitionCallback: mock(() => {}),

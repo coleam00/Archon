@@ -22,7 +22,7 @@ import type { DagNode, ResolvedWorkflow, WorkflowExecutionResult, WorkflowSource
 import {
   CONTINUATION_MODES,
   continuationInheritsEstate,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   readContinuationMode,
   readRunDispatchMetadata,
@@ -33,6 +33,7 @@ import {
 import type { JsonValue } from './output-ref';
 import { resolveRunStartInputs, type MisnamedPackSettings } from './pack-settings';
 import { includeOnlyRefusal } from './workflow-inputs';
+import { givenInputNames } from './schemas/given-inputs';
 import { isContainerRun, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { executionClaim } from './store';
@@ -150,11 +151,6 @@ export async function resolveRunDispatch(
   logRunModelOverrides(workflow, prepared);
   await resolveWorkflowProvider(deps, platform, conversationId, workflow, prepared);
 
-  const configuredCommandFolder = config.commands.folder;
-  if (configuredCommandFolder) {
-    getLog().debug({ configuredCommandFolder }, 'command_folder_configured');
-  }
-
   return {
     stopped: false,
     value: {
@@ -209,6 +205,7 @@ async function resolveRunPacks(
   const supplied =
     (opts.preCreatedRun ? readSubrunMetadata(opts.preCreatedRun.metadata).inputs : undefined) ??
     opts.inputs;
+  const given = givenInputNames(opts.preCreatedRun?.metadata) ?? Object.keys(supplied ?? {});
   // A row accepted before launch records its capture; a run handed one (a `workflow:` child)
   // records it only once it is adopted, after this.
   const settings = opts.preparedSource
@@ -226,9 +223,7 @@ async function resolveRunPacks(
         ? { pack: workflow.pack.key, pack_workflow: workflow.pack.workflow }
         : {}),
       inputs_resolved: true,
-      ...(supplied !== undefined && Object.keys(supplied).length > 0
-        ? { supplied_inputs: Object.keys(supplied) }
-        : {}),
+      ...(given.length > 0 ? { supplied_inputs: given } : {}),
     },
     startInputs: inputs,
     ...(settingsMismatch ? { settingsMismatch } : {}),
@@ -266,7 +261,7 @@ function refuseInvalidDispatch(
   const containsWait = (nodes: readonly DagNode[]): boolean =>
     nodes.some(node => {
       if (isWaitNode(node)) return true;
-      return isLoopGroupNode(node) && containsWait(node.loop_group.nodes);
+      return isLoopNode(node) && containsWait(node.loop.nodes);
     });
   // Fresh dispatch only — a resume of a run that already committed to this shape has
   // nothing left to refuse. `isContinuation`, not `preCreatedRun === undefined`: a row

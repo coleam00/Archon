@@ -7,6 +7,7 @@ import type { ResolvedWorkflowPolicy } from '@archon/workflows/schemas/run-confi
  * - Repository: .archon/config.yaml (project settings)
  */
 import { z } from '@hono/zod-openapi';
+import type { SettingsBase } from '@archon/isolation/worktree-config';
 import { identityPlatformSchema } from '../schemas/user';
 import type {
   containerConfigSchema,
@@ -50,7 +51,7 @@ const trackerKeyRuleSchema = z.object({
   kind: z.enum(['issue', 'pr']),
 });
 const trackedProjectSchema = z.object({
-  /** The engine's project key, as `GET /api/items` shows it. */
+  /** The engine's project key, as `itemGet` shows it. */
   project: z.string().min(1),
   /** The repository on the forge; the forge plugin contract validates its form. */
   repo: z.object({ host: z.string().min(1), path: z.string().min(1) }),
@@ -238,6 +239,8 @@ export interface MergedConfig {
    * Undefined when no tiers are configured anywhere.
    */
   tiers?: RawTiersConfig;
+  /** The names in `aliases` and `tiers` that the repo config sets; the others are global. */
+  projectBindings: string[];
   streaming: PlatformStreaming;
   attentionNotices: AttentionNoticeRoute[];
   itemTracker?: ItemTrackerConfig;
@@ -321,4 +324,9 @@ export interface SafeConfig {
 export interface SafeProjectConfig {
   config: SafeConfig;
   envKeys: string[];
+  /**
+   * The base branch in effect for new worktrees and the setting that named it. Absent when
+   * none is set, and for a folder project.
+   */
+  baseBranch?: SettingsBase;
 }

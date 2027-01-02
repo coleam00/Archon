@@ -19,12 +19,13 @@ const names = new Map([
   ['INPUTS_BIG', 'big'],
   ['INPUTS_SMALL', 'small'],
 ]);
+const declaration = { names: ['big', 'small'], open: false };
 const bun = (text: string): ExecInputSource => ({ text, label: 'script', runtime: 'bun' });
 
 function deliver(bag: NodeJS.ProcessEnv, source: ExecInputSource, scratchDir?: string) {
   return deliverNodeEnvironment(
     { [ENV_FILES_KEY]: '{}', ...bag },
-    { nodeId: 'n', source, names, scratchDir }
+    { nodeId: 'n', source, names, declaration, scratchDir }
   );
 }
 
@@ -78,6 +79,12 @@ describe('deliverNodeEnvironment', () => {
       'sh',
       'echo ok\necho "${#INPUTS_BIG}"',
       'bash line 2',
+      '"$(cat "$(jq -r .INPUTS_BIG <<<"$ARCHON_ENV_FILES")")"',
+    ],
+    [
+      'sh',
+      'echo "$INPUTS.big"',
+      'bash line 1',
       '"$(cat "$(jq -r .INPUTS_BIG <<<"$ARCHON_ENV_FILES")")"',
     ],
     [
@@ -143,6 +150,7 @@ describe('input() conformance', () => {
         nodeId: 'n',
         source: bun(''),
         names: new Map(['big-one', 'small'].map(name => [inputEnvKey(name), name])),
+        declaration,
         scratchDir: scratch(),
       }
     );

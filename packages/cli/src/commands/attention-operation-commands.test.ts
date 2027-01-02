@@ -56,7 +56,7 @@ test.each([
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--choose', 'keep'], '--choose'],
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--text', 'why'], '--text'],
   [['workflow', 'attention', '--ref', 'ask:a1', '--all'], '--all'],
-  [['workflow', 'answer', '--ref', 'ask:a1', '--occurrence', 'p1'], '--occurrence'],
+  [['workflow', 'answer', '--ref', 'ask:a1', '--reason', 'p1'], '--reason'],
   // A ref is read across the install: a project scope would be silently ignored.
   [['workflow', 'withdraw', '--ref', 'ask:a1', '--chat-project-id', 'p1'], '--chat-project-id'],
   // A wait answers once; the stream and the list are other modes, never merged into it.
@@ -83,7 +83,7 @@ test.each([
   [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd']],
   [['workflow', 'signal', '0a63be1c-4c53-44d3-9126-e6db59d126fd', '--event', 'ready']],
   [['workflow', 'signal', '--ref', 'r', '--event', 'ready']],
-  [['workflow', 'signal', '--ref', 'r', '--occurrence', 'p1']],
+  [['workflow', 'signal', '--ref', 'r', '--reason', 'p1']],
   [['workflow', 'signal', '--ref', 'r', '--resume-at', '2026-12-11T10:00:00.000Z']],
   [['workflow', 'signal', '--ref', 'r', '--data', '{}']],
 ])('%p is refused, and no signal runs', async argv => {

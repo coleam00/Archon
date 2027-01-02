@@ -57,7 +57,7 @@ interface WorkflowFailedEvent {
 interface LoopIterationStartedEvent {
   type: 'loop_iteration_started';
   runId: string;
-  nodeId?: string; // present when loop runs as a DAG node
+  nodeId: string;
   iteration: number;
   maxIterations: number;
 }
@@ -65,7 +65,7 @@ interface LoopIterationStartedEvent {
 interface LoopIterationCompletedEvent {
   type: 'loop_iteration_completed';
   runId: string;
-  nodeId?: string; // present when loop runs as a DAG node
+  nodeId: string;
   iteration: number;
   duration: number;
   completionDetected: boolean;
@@ -74,7 +74,7 @@ interface LoopIterationCompletedEvent {
 interface LoopIterationFailedEvent {
   type: 'loop_iteration_failed';
   runId: string;
-  nodeId?: string; // present when loop runs as a DAG node
+  nodeId: string;
   iteration: number;
   error: string;
 }

@@ -25,7 +25,7 @@ export const isolationDeclarations = declareOperations({
     permission: 'admin',
     readOnly: false,
     deletes:
-      'The worktrees, with the git-ignored files in them, and the local branches Archon made for them.\nThe containers, with every change not yet written back to the project.\nA worktree with uncommitted changes, or with commits that are not on the remote, is kept.',
+      'The worktrees, with the git-ignored files in them, and the local branches Archon made for them.\nThe containers, with every change not yet written back to the project.\nA worktree with uncommitted changes, or with commits that are not on the remote, is kept.\nSo is one whose pull request is open or could not be looked up, or whose last commit is newer than <n> days.',
     cli: {
       command: ['isolation', 'cleanup'],
       input: {

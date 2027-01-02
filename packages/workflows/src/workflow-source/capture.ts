@@ -1,14 +1,15 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { copyFile, mkdir, rename, rm, stat } from 'fs/promises';
 import { dirname, join, relative, sep } from 'path';
 import * as archonPaths from '@archon/paths';
 import { BUNDLED_VERSION } from '@archon/paths/bundled-build';
+import type {
+  InstalledFolderPackRecord,
+  InstalledPluginRecord,
+} from '../schemas/installed-pack-record';
 import type { WorkflowSourceConfig } from '../schemas/workflow-run';
 import { resolveBundledScope, writeBundledScope } from './bundled-scope';
-import {
-  listInstalledPacks,
-  type InstalledFolderPackRecord,
-  type InstalledPluginRecord,
-} from './installed-packs';
+import { listInstalledPacks } from './installed-packs';
 import { isSystemError, WorkflowSourceUnavailableError } from './integrity';
 import {
   digestEntries,
@@ -87,7 +88,6 @@ type UnavailablePackFile = NonNullable<WorkflowSourceManifest['unavailable_pack_
 export async function captureWorkflowSource(opts: {
   sourceRoot: string;
   captureRoot: string;
-  commandFolder?: string;
   sourceConfig?: WorkflowSourceConfig;
   /**
    * Where installed packs are copied from. Omitted, the live installs. A `workflow:`
@@ -109,20 +109,19 @@ export async function captureWorkflowSource(opts: {
    */
   packSettingsRoot?: string;
 }): Promise<WorkflowSourceCapture> {
-  const {
-    sourceRoot,
-    captureRoot,
-    commandFolder,
-    sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG,
-  } = opts;
+  const { sourceRoot, captureRoot, sourceConfig = DEFAULT_WORKFLOW_SOURCE_CONFIG } = opts;
   const origin = opts.origin ?? sourceRoot;
 
   // The bundled scope is not among the jobs: it is this build's own, read once into a
   // {@link BundledScope} and written from there.
-  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot).installed;
+  const installedFrom = opts.installedFrom ?? liveSourceRoots(sourceRoot, sourceConfig).installed;
   // Decided before any job lists a file, so no walk reads what the pack lookup refuses.
   const gaps = await packGaps(sourceRoot, installedFrom);
-  const jobs = await mutableScopeJobs(sourceRoot, commandFolder, new Set(gaps.keys()));
+  const jobs = await mutableScopeJobs(
+    sourceRoot,
+    sourceConfig.command_folder,
+    new Set(gaps.keys())
+  );
   const installed = await installedCapture(installedFrom);
   jobs.push(...installed.jobs);
   if (opts.packSettingsRoot !== undefined) {
@@ -375,6 +374,9 @@ function logCaptured(
     getLog().warn(
       { sourceRoot, captureRoot, fileCount, byteCount, limitBytes: CAPTURE_WARN_BYTES },
       'workflow.source_capture_large'
+    );
+    tellOperator(
+      `The workflow source at ${sourceRoot} is large: each run copies ${String(fileCount)} files, ${String(byteCount)} bytes.`
     );
   }
   getLog().debug(

@@ -9,10 +9,13 @@ import type {
   StartWithdrawResult,
   startOperationEntries,
 } from '@archon/core/operations/start-operations';
+import type { WithdrawnSource } from '@archon/core/workflows/queued-launch-source';
 import { snapshotNote } from '@archon/core/operations/start-retry';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
 import {
   inspectStartCommand,
   refusalRetryCommand,
+  replacedStartText,
   type StartName,
   startText,
 } from '@archon/workflows/start-commands';
@@ -59,7 +62,13 @@ function withdrawnBinding(start: Extract<StartWithdrawResult, { receiptId: strin
     : `Withdrew ${startText(start)} before it was prepared; it had captured no source.`;
 }
 
-function withdrawnSource(result: Extract<StartWithdrawResult, { requestId: string }>): string {
+/** That a queued start a command refused was withdrawn, and a source it left on disk. */
+export const withdrawnText = (withdrawn: WithdrawnSource): string =>
+  withdrawn.source === 'left'
+    ? `It was withdrawn, but ${withdrawnSource(withdrawn)}`
+    : 'It was withdrawn.';
+
+function withdrawnSource(result: WithdrawnSource): string {
   switch (result.source) {
     case 'released':
       return 'its captured source was released.';
@@ -143,13 +152,13 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
   const subject = `The start of ${binding.workflow ?? 'its workflow'} (binding ${binding.bindingId})`;
   switch (binding.status) {
     case 'complete':
-      return binding.withdrawn
-        ? `${subject} was ${binding.refusal === null ? '' : 'refused, then '}withdrawn before it ran.`
-        : admissionLine(subject, name, binding.disposition);
+      return endedLine(subject, binding) ?? admissionLine(subject, name, binding.disposition);
     case 'pending':
     case 'failed':
       if (binding.error !== null)
-        return `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`;
+        return binding.retry === null
+          ? `${subject} did not begin: ${binding.error}. Its host's next drain prepares it again.`
+          : `${subject} did not begin: ${binding.error}. It is ${preparationRetryText(binding.retry)}.`;
       return binding.hostId === null
         ? `${subject} waits to be prepared, but its binding names no host.`
         : `${subject} waits for host '${binding.hostId}' to prepare it on its next drain.`;
@@ -160,6 +169,16 @@ function bindingLine(receiptId: string, binding: AttentionStart['bindings'][numb
     case 'unmatched':
       return `${subject} was not started: no binding matched.`;
   }
+}
+
+/** A start that ended without a run, withdrawn or replaced; undefined for one that was prepared. */
+function endedLine(
+  subject: string,
+  { replacedBy, withdrawn, refusal }: AttentionStart['bindings'][number]
+): string | undefined {
+  if (replacedBy !== null) return `${subject} ${replacedStartText(replacedBy)}.`;
+  if (!withdrawn) return undefined;
+  return `${subject} was ${refusal === null ? '' : 'refused, then '}withdrawn before it ran.`;
 }
 
 /**

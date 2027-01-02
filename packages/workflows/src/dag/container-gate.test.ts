@@ -337,17 +337,17 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       { until: '2099-01-01T00:00:00.000Z' },
       { event: 'ready', deadline_ms: 60_000 },
     ])(
-      `keeps an unresolved loop-group wait paused at the iteration cap (container=${container}, %j)`,
+      `keeps an unresolved loop wait paused at the iteration cap (container=${container}, %j)`,
       async wait => {
-        const group = dagNodeSchema.parse({
+        const loop = dagNodeSchema.parse({
           id: 'group',
-          loop_group: {
+          loop: {
             nodes: [{ id: 'delay', wait }],
             until_bash: 'false',
             max_iterations: 1,
           },
         });
-        const { options, backend, store, run } = await realPauseFixture([group]);
+        const { options, backend, store, run } = await realPauseFixture([loop]);
         if (!container) {
           options.execContext = { kind: 'host' };
           options.containerCtx = undefined;
@@ -375,11 +375,11 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   it('a nested wait pause stops before completion checks or another iteration', async () => {
     const outer = dagNodeSchema.parse({
       id: 'outer',
-      loop_group: {
+      loop: {
         nodes: [
           {
             id: 'inner',
-            loop_group: {
+            loop: {
               nodes: [{ id: 'delay', wait: { duration_ms: 60_000 } }],
               until_bash: 'false',
               max_iterations: 2,
@@ -538,7 +538,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   it.each(['time', 'event', 'attention'] as const)(
-    'records only the selected loop-group terminal %s wait as suspended',
+    'records only the selected loop terminal %s wait as suspended',
     async kind => {
       const wait =
         kind === 'time'
@@ -550,7 +550,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
         ['selected', 'deferred'].map(id =>
           dagNodeSchema.parse({
             id,
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 1,
               nodes: [{ id: 'hold', wait }],
@@ -1631,7 +1631,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       );
       expect(mockLogger.error).toHaveBeenCalledWith(
         expect.objectContaining({ runId: 'warning-run' }),
-        'dag.container_suspend_warning_persist_failed'
+        'dag.container_cleanup_warning_persist_failed'
       );
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
     }
@@ -1695,13 +1695,14 @@ describe('executeDagWorkflow -- container write-back gate', () => {
 describe('releaseRunContainer', () => {
   function release(
     run: Promise<WorkflowRun>,
-    ended: 'ending' | 'if-ended',
-    destroy = mock(async (_envId: string) => undefined)
+    ending: Parameters<typeof releaseRunContainer>[3],
+    destroy = mock(async (_envId: string) => undefined),
+    suspend = mock(async (_envId: string) => undefined)
   ) {
     const store = createMockStore();
     store.getWorkflowRun = mock(() => run);
     const backend = {
-      suspend: mock(async () => undefined),
+      suspend,
       prepareSuspend: mock(async () => async () => undefined),
       finalize: mock(async () => ({ requiresApproval: false })),
       finalizeForApproval: mock(async () => ({
@@ -1712,24 +1713,40 @@ describe('releaseRunContainer', () => {
       discardChanges: mock(async () => undefined),
       destroy,
     };
-    const done = releaseRunContainer({ store }, 'run-1', { envId: 'env-1', backend }, ended);
+    const done = releaseRunContainer({ store }, 'run-1', { envId: 'env-1', backend }, ending);
     return { done: done.then(() => destroy), store };
   }
   const running = () => Promise.resolve(makeWorkflowRun('run-1', { status: 'running' }));
 
   it('keeps the container when the run cannot be read', async () => {
-    const { done } = release(Promise.reject(new Error('store gone')), 'ending');
+    const { done } = release(Promise.reject(new Error('store gone')), 'completed');
     expect(await done).not.toHaveBeenCalled();
   });
 
   it('keeps the container of a paused run, which continues in it', async () => {
     const paused = Promise.resolve(makeWorkflowRun('run-1', { status: 'paused' }));
-    expect(await release(paused, 'ending').done).not.toHaveBeenCalled();
+    expect(await release(paused, 'completed').done).not.toHaveBeenCalled();
   });
 
   it('removes it for a run about to end, and only once ended for if-ended', async () => {
-    expect(await release(running(), 'ending').done).toHaveBeenCalledWith('env-1');
+    expect(await release(running(), 'completed').done).toHaveBeenCalledWith('env-1');
     expect(await release(running(), 'if-ended').done).not.toHaveBeenCalled();
+  });
+
+  it('removes it for a run that fails before it started, which has nothing to keep', async () => {
+    const pending = Promise.resolve(makeWorkflowRun('run-1', { status: 'pending' }));
+    expect(await release(pending, 'failed').done).toHaveBeenCalledWith('env-1');
+  });
+
+  it('records a stop that fails and keeps the container', async () => {
+    const suspend = mock(async (_envId: string): Promise<undefined> => {
+      throw new Error('docker daemon gone');
+    });
+    const { done, store } = release(running(), 'failed', undefined, suspend);
+    expect(await done).not.toHaveBeenCalled();
+    expect(persistedEvents(store).map(event => event.event_type)).toEqual([
+      'workflow_cleanup_warning',
+    ]);
   });
 
   describe('a failed removal', () => {
@@ -1753,7 +1770,7 @@ describe('releaseRunContainer', () => {
       const destroy = mock(async (_envId: string): Promise<undefined> => {
         throw new Error('docker daemon gone');
       });
-      const { done, store } = release(running(), 'ending', destroy);
+      const { done, store } = release(running(), 'completed', destroy);
       await done;
       expect(destroy).toHaveBeenCalledTimes(CONTAINER_TEARDOWN_RETRY_DELAYS_MS.length + 1);
       expect(delays).toEqual([...CONTAINER_TEARDOWN_RETRY_DELAYS_MS]);
@@ -1775,7 +1792,7 @@ describe('releaseRunContainer', () => {
         if (++attempts === 1) throw new Error('volume busy');
         return undefined;
       });
-      const { done, store } = release(running(), 'ending', destroy);
+      const { done, store } = release(running(), 'completed', destroy);
       await done;
       expect(delays).toEqual([CONTAINER_TEARDOWN_RETRY_DELAYS_MS[0]]);
       expect(destroy).toHaveBeenCalledTimes(2);

@@ -69,8 +69,9 @@ By default a run gets its own git worktree on a new branch, so it does not touch
 
 - `--branch` never resets a branch that exists. It is refused when another path has the branch checked out.
 - `--base` must exist on the remote.
+- `--from` must name a commit or branch that the project's checkout has. Otherwise the start is refused.
 - `--no-worktree` uses the checkout the project is registered with, not your folder. It takes no `--branch`, `--base` or `--from`.
-- `--adopt` also keeps the models of the earlier run. `--supersedes` for the same workflow takes over its inputs, and any `--input` you pass replaces that one.
+- `--adopt` also keeps the models of the earlier run. `--supersedes` for the same workflow takes over its inputs, and any `--input` you pass replaces that one. Inputs filled from the item (`result_of`, `history_of`) are read again.
 
 Without `--base`, the base is the first of these that is set: the item's landing branch, `worktree.baseBranch` in the project's `.archon/config.yaml`, the branch stored with the project, the default branch of the remote. When the remote names no default branch, the start is refused.
 
@@ -102,12 +103,12 @@ archon workflow try --workflow my-draft --project my-app --source ../my-app-draf
 
 ## When the start waits or is refused
 
-A start waits when its slot is full, or when another run has the item or the checkout. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting.
+A start waits when its slot is full, when another run has the item or the checkout, or when it would begin a new item on a resource whose [items limit](/reference/capacity/#limit-the-items-in-work) is reached. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting; the refusal says what the start would have waited for.
 
-A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. [Starts](/guides/starts/) covers holds, capacity and refused starts.
+A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. While the command follows its start, exit 2 means that the start ended without a run, with the reason on stderr; exit 1 means that the run failed or the command did. [Starts](/guides/starts/) covers holds, capacity and refused starts.
 
 ## Start a workflow from a workflow
 
-Use a `workflow:` node, not a shell node that calls `archon workflow run`. A run started that way on the same checkout waits for its parent to end, and a parent that follows it waits forever. See [composition](/guides/composition/).
+Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource, the item, the only place in the run limit (`concurrency.runs`) or every place in an items limit (`concurrency.items`) that its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start, prints the reason and exits 2. It checks the calling run and the runs that one is a sub-run of, not a run whose node only follows the calling run: such a chain can still wait forever. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
 
 Next: [watch runs and answer their questions](/getting-started/operate/).

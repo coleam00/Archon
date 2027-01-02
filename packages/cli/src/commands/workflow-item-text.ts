@@ -1,9 +1,10 @@
 /**
- * The text of an item read (`workflow runs --item`): its runs, its starts waiting to start
+ * The text of an item read (`item get`): its runs, its starts waiting to start
  * and its refused starts, links, open questions, and answers with rulings, each oldest
  * first. Built from the same `ItemRead` that `--json` prints.
  */
-import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { ownerLostMovesText } from '@archon/workflows/owner-lost-text';
 import { startCauseText } from '@archon/workflows/schemas/start-origin-text';
 import {
   describeAwaited,
@@ -14,8 +15,10 @@ import {
   type HoldUntil,
 } from '@archon/workflows/schemas/hold';
 import { projectLabel } from '@archon/workflows/schemas/registered-project';
+import type { ItemPullRequest } from '@archon/workflows/schemas/item-pull-request';
 import type { ItemReadLink } from '@archon/workflows/schemas/item-link';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
+import { describeItemsLimit } from '@archon/workflows/schemas/items-limit';
 import { describeRunLimit, fullRunLimit } from '@archon/workflows/schemas/run-limit';
 import type {
   ItemAnswer,
@@ -28,12 +31,13 @@ import type {
   ItemSkippedStart,
 } from '@archon/workflows/item-read';
 import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause';
+import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
+import { drainCommand } from '@archon/workflows/trigger-commands';
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
-import { runStopRecordLines } from '@archon/workflows/attention-text';
+import { cannotEndLines, runStopRecordLines } from '@archon/workflows/attention-text';
 import {
-  executeStartCommand,
   inspectStartCommand,
   recoverPreparationCommand,
   startText,
@@ -106,39 +110,53 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
 
 /**
  * The run a start is held behind. When that run's owner is gone, only an operator moves
- * it, so both actions are printed; the engine never ends it.
+ * it, so its moves are printed; the engine never ends it. A paused holder that is not itself
+ * among the item's lost runs (`questions`) waits on a sub-run whose process is gone, and
+ * attention names that one.
  */
-function heldBehindLines(verb: string, held: ItemHeldBehind): string[] {
+function heldBehindLines(
+  verb: string,
+  held: ItemHeldBehind,
+  questions: WindowItem['questions']
+): string[] {
   const lines = [
     `            ${verb} run ${held.runId.slice(0, 8)} (${held.workflow}, ${held.status}): one run of a workflow works an item at a time.`,
   ];
-  if (held.owner === 'unreachable')
-    lines.push(
-      `            Run ${held.runId.slice(0, 8)} has lost its owner. Continue it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'resume', held.runId)}, or end it with ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'abandon', held.runId)}.`
-    );
-  return lines;
+  if (held.owner !== 'unreachable') return lines;
+  const waitsOnLost =
+    held.status === 'paused' &&
+    held.stopRequested === undefined &&
+    !questions.some(item => item.kind === 'owner_lost' && item.run.id === held.runId);
+  const moves = waitsOnLost
+    ? `waits on a sub-run whose process is gone; what moves it on: ${spellWorkflowCommand(CLI_WORKFLOW_SURFACE, `attention ${held.runId}`)}`
+    : `has lost its owner; ${ownerLostMovesText({ ...held, id: held.runId })}`;
+  return [...lines, `            Run ${held.runId.slice(0, 8)} ${moves}`];
 }
 
-function skippedLines(start: ItemSkippedStart): string[] {
+function skippedLines(start: ItemSkippedStart, questions: WindowItem['questions']): string[] {
   const lines = [
     `  ${start.requestId}  ${start.workflow ?? '(launch unreadable)'}  on ${start.resource}, skipped`,
   ];
-  if (start.heldBehind) lines.push(...heldBehindLines('refused, held by', start.heldBehind));
+  if (start.heldBehind)
+    lines.push(...heldBehindLines('refused, held by', start.heldBehind, questions));
   return lines;
 }
 
 /**
- * An admitted start whose run has not begun. Only a start nobody runs gets the command that
- * starts it; one this process cannot observe points to the inspection instead.
+ * An admitted start whose run has not begun. Only a start nobody runs gets the commands that
+ * move it on; one this process cannot observe points to the inspection instead.
  */
-function awaitingExecutionText(waiting: NonNullable<ItemRun['awaitingExecution']>): string {
+function awaitingExecutionText(
+  runId: string,
+  waiting: NonNullable<ItemRun['awaitingExecution']>
+): string {
   const { executor } = waiting;
   switch (waiting.state) {
     case 'starting':
       // The owner endpoint proves it; the recorded pid is only who it was handed to.
       return 'admitted, starting';
     case 'unowned':
-      return `admitted, not started, and no process is running it. Start it: ${executeStartCommand(waiting.requestId, waiting.hostId)}`;
+      return `admitted, not started, and no process is running it; ${ownerLostMovesText({ id: runId, status: 'pending', start: waiting })}`;
     case 'unknown': {
       const where = executor
         ? ` (handed to process ${String(executor.pid)} on ${executor.host})`
@@ -159,14 +177,14 @@ function spendLines(
 }
 
 /**
- * One run, how to read its result when it has one, and how to start it when it was admitted
+ * One run, how to read its result when it has one, and what moves it on when it was admitted
  * but no process is running it.
  */
-function runLines(run: ItemRun | WindowItemRun): string[] {
+function runLines(run: ItemRun | WindowItemRun, questions: WindowItem['questions']): string[] {
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
-    `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
+    `  ${run.id}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${run.cause === null ? '' : ` · ${startCauseText(run.cause)}`}`,
     ...spendLines(run.spend, 'run'),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
@@ -182,20 +200,24 @@ function runLines(run: ItemRun | WindowItemRun): string[] {
       `            change: ${files} file${files === 1 ? '' : 's'}, +${added} -${removed} at ${commit.slice(0, 12)} from ${base.slice(0, 12)}`
     );
   }
-  return [...lines, ...runStandingLines(run)];
+  return [...lines, ...runStandingLines(run, questions)];
 }
 
 /** What holds a run, or what its end may have left undone: a pause, a wait, a lost hand-off. */
-function runStandingLines(run: ItemRun | WindowItemRun): string[] {
+function runStandingLines(
+  run: ItemRun | WindowItemRun,
+  questions: WindowItem['questions']
+): string[] {
   const lines: string[] = [];
   if (run.operatorPause) lines.push(`            ${describeOperatorPause(run.operatorPause)}`);
   if (run.awaitingExecution)
-    lines.push(`            ${awaitingExecutionText(run.awaitingExecution)}`);
+    lines.push(`            ${awaitingExecutionText(run.id, run.awaitingExecution)}`);
   if (run.heldBehind)
     lines.push(
       ...heldBehindLines(
         run.status === 'cancelled' ? 'refused, held by' : 'waits behind',
-        run.heldBehind
+        run.heldBehind,
+        questions
       )
     );
   const record = { ...run.stopRecord, handOffIncomplete: run.handOffIncomplete };
@@ -223,20 +245,26 @@ export function admittedByText(hostId: string, served: ReadonlySet<string>): str
  */
 function queuedLines(
   start: ItemQueuedStart,
-  runLimit: ItemRead['runLimit'],
+  { runLimit, questions }: Pick<WindowItem, 'runLimit' | 'questions'>,
   served: ReadonlySet<string>,
   held: boolean
 ): string[] {
+  const limit =
+    start.waitsForItemsLimit !== null
+      ? describeItemsLimit(start.waitsForItemsLimit, start.resource)
+      : start.waitsForRunLimit && runLimit
+        ? `the run limit (${describeRunLimit(runLimit)})`
+        : undefined;
   const waits =
-    start.waitsForRunLimit && runLimit
-      ? `waits for the run limit (${describeRunLimit(runLimit)}) on host ${start.hostId}`
+    limit !== undefined
+      ? `waits for ${limit} on host ${start.hostId}`
       : start.ahead === 0
         ? `next for a free slot on host ${start.hostId}`
         : `${String(start.ahead)} ahead on host ${start.hostId}`;
   const lines = [
     `  ${start.requestId}  ${start.workflow ?? '(launch unreadable)'}  on ${start.resource}, ${waits}, queued ${minute(start.queuedAt)}`,
   ];
-  if (start.heldBehind) lines.push(...heldBehindLines('waits behind', start.heldBehind));
+  if (start.heldBehind) lines.push(...heldBehindLines('waits behind', start.heldBehind, questions));
   // Admission keeps queue order: nothing admits it while an unreadable request is ahead.
   if (start.blockedBy !== null)
     lines.push(
@@ -249,12 +277,18 @@ function queuedLines(
 /** A start not yet prepared: kept by the install hold, or waiting for its host's drain. */
 function heldLines(start: ItemHeldStart, served: ReadonlySet<string>, held: boolean): string[] {
   const head = `  ${startText(start)}  ${start.workflow ?? '(binding unreadable)'}  binding ${start.bindingId}, received ${minute(start.receivedAt)}`;
-  if (held) return [`${head}, waits for the holds above`];
+  const failed =
+    start.problem === null ? [] : [`            Its last preparation failed: ${start.problem}`];
+  if (held) return [`${head}, waits for the holds above`, ...failed];
   if (start.hostId === null)
     return [`${head}, names no host; ${inspectStartCommand(start)} shows it`];
+  const prepared = start.retry === null ? 'prepared' : preparationRetryText(start.retry);
   return [
-    `${head}, waits to be prepared on host ${start.hostId}`,
-    `            ${admittedByText(start.hostId, served)}`,
+    `${head}, waits to be ${prepared} on host ${start.hostId}`,
+    ...failed,
+    start.retry === null
+      ? `            ${admittedByText(start.hostId, served)}`
+      : `            A drain of the host does that; by hand, from then on: ${drainCommand(start.hostId)}`,
   ];
 }
 
@@ -301,9 +335,12 @@ function startSectionLines(read: WindowItem, served: ReadonlySet<string>): strin
     unplaced.length === 0
   )
     lines.push('  none');
-  for (const start of read.queued) lines.push(...queuedLines(start, read.runLimit, served, held));
+  for (const start of read.queued) lines.push(...queuedLines(start, read, served, held));
   lines.push(
-    ...optionalSection('Refused starts:', read.skipped.flatMap(skippedLines)),
+    ...optionalSection(
+      'Refused starts:',
+      read.skipped.flatMap(start => skippedLines(start, read.questions))
+    ),
     ...optionalSection('Withdrawn starts:', read.withdrawn.map(withdrawnLine)),
     ...optionalSection('Start limits:', read.startLimits.map(startLimitLine))
   );
@@ -370,16 +407,16 @@ export function openConditionText(
 }
 
 /**
- * What the item waits for: the events its runs wait for, each with when it falls due, then the
- * conditions that hold it, its own and those of the items it is part of, then each run that is
- * ready to continue but kept out of its resource. A hold only a person ends waits for nothing; the
- * item's facts name it.
+ * What the item waits for: the events its runs wait for, each with when it falls due and why it
+ * cannot end at the moment, then the conditions that hold it, its own and those of the items it is
+ * part of, then each run that is ready to continue but kept out of its resource. A hold only a
+ * person ends waits for nothing; the item's facts name it.
  */
 function waitLines(read: WindowItem): string[] {
-  const events = read.waits.map(
-    wait =>
-      `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`
-  );
+  const events = read.waits.flatMap(wait => [
+    `  '${wait.event}' about ${waitAboutText(wait.about)}${wait.subject === null ? '' : ` on ${wait.subject.kind} ${String(wait.subject.number)}`}${wait.sinceCommit === null ? '' : `, green at ${wait.sinceCommit} or newer`}, since ${minute(wait.waitingSince)}, ${wait.overdue ? 'overdue since' : 'due'} ${minute(wait.deadline)} (left by ${wait.workflow} run ${wait.runId.slice(0, 8)})`,
+    ...cannotEndLines(wait).map(line => `    ${line}`),
+  ]);
   const conditions = read.holds.flatMap(hold =>
     hold.until === null ? [] : [`  ${openConditionText(hold, hold.until)}`]
   );
@@ -445,9 +482,13 @@ function dependsOnLines(read: WindowItem): string[] {
   return [`Depends on: ${deps.join(', ')}`];
 }
 
+/** An item's pull request in one phrase. Never "open": Archon knows only what it recorded. */
+export const pullRequestText = ({ url, number, merged }: ItemPullRequest): string =>
+  `${number === null ? '' : `#${String(number)} `}${url}, ${merged ? 'merged' : 'no merge recorded'}`;
+
 /**
- * The facts under the item's name: its end, its merge, its work order, what it depends on,
- * the branch it lands on and the run config it carries.
+ * The facts under the item's name: its end, its pull request, its merge, its work order, what it
+ * depends on, the branch it lands on and the run config it carries.
  */
 function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
@@ -457,6 +498,7 @@ function itemFactLines(read: WindowItem): string[] {
     );
   if (read.degraded.some(report => report.reason === 'end_unreadable'))
     lines.push('The end recorded on this item could not be read.');
+  if (read.pullRequest !== null) lines.push(`Pull request: ${pullRequestText(read.pullRequest)}`);
   if (read.merged !== null) lines.push(`Merged ${minute(read.merged.at)}: ${read.merged.change}`);
   if (read.degraded.some(report => report.reason === 'merge_unreadable'))
     lines.push('The merge recorded on this item could not be read.');
@@ -490,7 +532,7 @@ export function itemReadLines(read: ItemRead | WindowItem, served: ReadonlySet<s
   ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
-  for (const run of read.runs) lines.push(...runLines(run));
+  for (const run of read.runs) lines.push(...runLines(run, read.questions));
   lines.push(...startSectionLines(read, served));
   lines.push('', 'Links:');
   // Active links first; an ended one stays readable below them.

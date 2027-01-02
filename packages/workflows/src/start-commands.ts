@@ -38,6 +38,10 @@ export function startSubject(name: StartName): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+/** How a refused start that later work ended reads, after its subject: `by` is that run or start. */
+export const replacedStartText = (by: string): string =>
+  `was refused, and later work replaced it: ${by}`;
+
 /**
  * The command that makes the start of binding `bindingId` anew when an operator's command, not a
  * trigger file or a source, made it; undefined for any other start.
@@ -108,9 +112,9 @@ export function retryLine(
 }
 
 /**
- * `archon start withdraw`: a start that has not run is dropped. A refused one is too, unless it
- * stops an item. With `sameFault`, so is every message its rule refused for the same fault that
- * came no later than it.
+ * `archon start withdraw`: a start that has not run is dropped. A refused one is too, unless it is
+ * the newest thing on a quiet item (`withdrawable`). With `sameFault`, so is every message its rule
+ * refused for the same fault that came no later than it.
  */
 export function withdrawCommand(
   name: StartName,

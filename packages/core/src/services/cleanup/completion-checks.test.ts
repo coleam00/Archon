@@ -5,6 +5,7 @@ import type * as Git from '@archon/git';
 import type { CheckoutHolder } from '@archon/isolation/types';
 import type * as ConfigLoader from '../../config/config-loader';
 import type * as EnvUsers from '../../db/isolation-env-users';
+import type * as GitLanding from './git-landing';
 import type * as MergeVerdict from './merge-verdict';
 import { createMockLogger } from '../../test/mocks/logger';
 
@@ -15,8 +16,6 @@ const mockReadRemovalWork = mock<typeof Git.readRemovalWork>();
 const mockChooseRemote = mock<typeof Git.chooseRemote>();
 const mockWorktreeExists = mock<typeof Git.worktreeExists>();
 const mockGetUniqueCommitCount = mock<typeof Git.getUniqueCommitCount>();
-const mockGetDefaultBranch = mock<typeof Git.getDefaultBranch>();
-const mockIsPatchEquivalent = mock<typeof Git.isPatchEquivalent>();
 mock.module('@archon/git', () => ({
   ...git,
   // `./run-lock` is not mocked: these tests read the remote through the owner cleanup uses.
@@ -25,8 +24,6 @@ mock.module('@archon/git', () => ({
   readRemovalWork: mockReadRemovalWork,
   worktreeExists: mockWorktreeExists,
   getUniqueCommitCount: mockGetUniqueCommitCount,
-  getDefaultBranch: mockGetDefaultBranch,
-  isPatchEquivalent: mockIsPatchEquivalent,
 }));
 
 const mockReadCheckoutHolders = mock<typeof EnvUsers.readCheckoutHolders>();
@@ -36,19 +33,26 @@ mock.module('../../db/isolation-env-users', () => ({
   readCheckoutHolders: mockReadCheckoutHolders,
 }));
 
-const NO_OPEN_PR: MergeVerdict.BranchPrEvidence = {
-  state: 'NO_OPEN',
-  branchPr: { state: 'NONE' },
-  candidates: [],
-  hasUnknownCommit: false,
-};
-const mockReadLocalTips = mock<typeof MergeVerdict.readLocalTips>();
-const mockReadBranchPrEvidence = mock<typeof MergeVerdict.readBranchPrEvidence>();
+const UNLANDED = { lookedIn: ['origin/dev'], unread: [], unlanded: ['abc1234 wip'] };
+const UNMERGED: MergeVerdict.MergeVerdict = { kind: 'unmerged', ...UNLANDED };
+const mockJudge = mock<typeof MergeVerdict.judgeBranchForRemoval>();
+const mockReadSettingsBase = mock<typeof MergeVerdict.readSettingsBase>();
 const mergeVerdict = await import('./merge-verdict');
 mock.module('./merge-verdict', () => ({
   ...mergeVerdict,
-  readLocalTips: mockReadLocalTips,
-  readBranchPrEvidence: mockReadBranchPrEvidence,
+  judgeBranchForRemoval: mockJudge,
+  readSettingsBase: mockReadSettingsBase,
+}));
+const mockLandedByContent = mock<typeof GitLanding.landedByContent>();
+const gitLanding = await import('./git-landing');
+mock.module('./git-landing', () => ({
+  ...gitLanding,
+  readLocalTips: async () => ({ refExists: true, hasWorktree: true }),
+  landingBases: async () => ({
+    found: [{ name: 'refs/heads/dev', commit: 'a'.repeat(40) }],
+    unread: [],
+  }),
+  landedByContent: mockLandedByContent,
 }));
 
 const mockLoadRepoConfig = mock<typeof ConfigLoader.loadRepoConfig>();
@@ -80,16 +84,6 @@ const env: CompletionEnvironment = {
   metadata: {},
 };
 
-const missingRef = (): Error => Object.assign(new Error('missing ref'), { code: 1 });
-
-/** The remote branch is gone: show-ref says so, and the unpushed log ignores the missing ref. */
-function remoteBranchGone(): void {
-  mockExecFileAsync.mockImplementation(async (_cmd, args) => {
-    if (args.includes('show-ref')) throw missingRef();
-    return { stdout: '', stderr: '' };
-  });
-}
-
 async function reasons(): Promise<string[]> {
   return (await readCompletionBlockers(env)).blockers.map(blocker => blocker.reason);
 }
@@ -104,26 +98,32 @@ beforeEach(() => {
   mockReadRemovalWork.mockReset().mockResolvedValue('none');
   mockWorktreeExists.mockReset().mockResolvedValue(true);
   mockGetUniqueCommitCount.mockReset().mockResolvedValue(0);
-  mockGetDefaultBranch.mockReset().mockResolvedValue(git.toBranchName('dev'));
-  mockIsPatchEquivalent.mockReset().mockResolvedValue(false);
   mockReadCheckoutHolders.mockReset().mockResolvedValue({ holder: null, releasedRun: null });
-  mockReadLocalTips.mockReset().mockResolvedValue({ refExists: true, hasWorktree: true });
-  mockReadBranchPrEvidence.mockReset().mockResolvedValue(NO_OPEN_PR);
+  mockJudge.mockReset().mockResolvedValue(UNMERGED);
+  mockReadSettingsBase.mockReset().mockResolvedValue({ branch: 'dev' });
+  mockLandedByContent.mockReset().mockResolvedValue({ base: null, unread: [] });
   mockLoadRepoConfig.mockReset().mockResolvedValue({});
 });
 
 describe('readCompletionBlockers', () => {
-  it('finds nothing for a clean, pushed branch, asking the PR evidence about its checkout', async () => {
+  it('lets an unmerged branch through when every commit survives elsewhere', async () => {
     expect(await readCompletionBlockers(env)).toEqual({ blockers: [], notes: [] });
-    expect(mockReadBranchPrEvidence).toHaveBeenCalledWith(
-      {
-        repoPath: '/test/repo',
-        branchName: 'feature-branch',
-        remote: 'origin',
-        worktreePath: '/test/worktree',
-      },
-      { refExists: true, hasWorktree: true }
-    );
+  });
+
+  it('lets landed work through with the proof, whatever is unpushed or unique', async () => {
+    mockJudge.mockResolvedValueOnce({ kind: 'merged', proof: 'its work is on origin/dev' });
+    mockGetUniqueCommitCount.mockResolvedValue(2);
+    mockExecFileAsync.mockResolvedValue({ stdout: 'abc1234 wip\n', stderr: '' });
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [],
+      notes: [expect.stringContaining('origin/dev')],
+    });
+  });
+
+  it('still refuses uncommitted work when the commits have landed', async () => {
+    mockJudge.mockResolvedValueOnce({ kind: 'merged', proof: 'its work is on origin/dev' });
+    mockReadRemovalWork.mockResolvedValueOnce('status');
+    expect(await reasons()).toEqual(['uncommitted_work']);
   });
 
   it('does not query status for an absent checkout', async () => {
@@ -160,7 +160,7 @@ describe('readCompletionBlockers', () => {
 
   it('refuses an open PR on the configured remote', async () => {
     mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
-    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'OPEN' });
+    mockJudge.mockResolvedValueOnce({ kind: 'kept', cause: 'open_pr', reason: 'PR is open' });
     mockExecFileAsync.mockImplementation(async (_cmd, args) => {
       if (args.includes('upstream/feature-branch..feature-branch'))
         return { stdout: '', stderr: '' };
@@ -181,111 +181,38 @@ describe('readCompletionBlockers', () => {
     );
   });
 
-  it('refuses PR evidence it could not read', async () => {
-    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
-    expect(await messages()).toEqual([
-      'could not check for open PRs on origin — refusing to delete unverified',
-    ]);
-    mockReadBranchPrEvidence.mockRejectedValueOnce(new Error('rev-parse failed'));
+  it('refuses a pull request lookup that could not run', async () => {
+    const reason = 'forge plugin timed out';
+    mockJudge.mockResolvedValueOnce({ kind: 'kept', cause: 'pr_unverified', reason });
     expect((await readCompletionBlockers(env)).blockers).toEqual([
-      {
-        reason: 'pull_request_unverified',
-        message:
-          'could not check for open PRs on origin (rev-parse failed) — refusing to delete unverified',
-      },
+      { reason: 'pull_request_unverified', message: expect.stringContaining(reason) },
     ]);
   });
 
-  it('refuses unpushed commits and commits unique to the branch', async () => {
+  it('refuses a landing check that could not run, and still counts the commits', async () => {
+    mockJudge.mockRejectedValueOnce(new Error('could not resolve host'));
+    mockGetUniqueCommitCount.mockResolvedValueOnce(2);
+    const { blockers } = await readCompletionBlockers(env);
+    expect(blockers.map(({ reason }) => reason)).toEqual(['landing_unverified', 'unique_commits']);
+    expect(blockers[0]?.message).toContain('could not resolve host');
+  });
+
+  it('refuses unpushed commits', async () => {
     mockExecFileAsync.mockResolvedValueOnce({ stdout: 'abc1234 wip\n', stderr: '' });
     expect(await messages()).toEqual(['1 commit(s) not pushed to origin']);
+  });
+
+  it.each([
+    UNMERGED,
+    { kind: 'kept', cause: 'unknown_commit', reason: 'not found', ...UNLANDED },
+  ] as const)('names what did not land and what it could not read: $kind', async verdict => {
     mockGetUniqueCommitCount.mockResolvedValueOnce(2);
-    expect((await readCompletionBlockers(env)).blockers).toEqual([
-      { reason: 'unique_commits', message: '2 commit(s) unique to this branch or its worktree' },
-    ]);
+    mockJudge.mockResolvedValueOnce({ ...verdict, unread: ['this Git has no merge-tree'] });
+    const { blockers } = await readCompletionBlockers(env);
+    expect(blockers.map(({ reason }) => reason)).toEqual(['unique_commits']);
+    for (const named of ['origin/dev', 'abc1234 wip', 'this Git has no merge-tree'])
+      expect(blockers[0]?.message).toContain(named);
   });
-
-  it('lets a branch with no remote branch through, with a note, when the remote base has its patches', async () => {
-    mockGetUniqueCommitCount.mockResolvedValueOnce(1);
-    mockIsPatchEquivalent.mockImplementation(
-      async (_repo, _branch, baseRef) => baseRef === 'origin/dev'
-    );
-    remoteBranchGone();
-    expect(await readCompletionBlockers(env)).toEqual({
-      blockers: [],
-      notes: [
-        'no origin/feature-branch on the remote; content is already on origin/dev (squash-merged, or merged locally and never pushed).',
-      ],
-    });
-  });
-
-  it('refuses a branch with no remote branch whose patches are only on the local base', async () => {
-    mockGetUniqueCommitCount.mockResolvedValueOnce(1);
-    mockIsPatchEquivalent.mockImplementation(async (_repo, _branch, baseRef) => baseRef === 'dev');
-    remoteBranchGone();
-    expect((await readCompletionBlockers(env)).blockers).toEqual([
-      {
-        reason: 'remote_branch_missing',
-        message:
-          'no origin/feature-branch on the remote (deleted or never pushed) and content not found on origin/dev',
-      },
-    ]);
-  });
-
-  it("refuses a branch on the remote base whose worktree's HEAD is not, unless the worktree is gone", async () => {
-    mockGetUniqueCommitCount.mockResolvedValue(1);
-    mockIsPatchEquivalent.mockImplementation(async (_path, rev) => rev !== 'HEAD');
-    remoteBranchGone();
-    expect(await readCompletionBlockers(env)).toEqual({
-      blockers: [
-        {
-          reason: 'remote_branch_missing',
-          message:
-            'no origin/feature-branch on the remote (deleted or never pushed) and content not found on origin/dev',
-        },
-      ],
-      notes: [],
-    });
-    expect(mockIsPatchEquivalent).toHaveBeenCalledWith('/test/worktree', 'HEAD', 'origin/dev', {
-      throwOnExpectedError: true,
-    });
-    mockWorktreeExists.mockResolvedValue(false);
-    expect(await reasons()).toEqual([]);
-  });
-
-  it('refuses a branch with no remote branch when the remote base cannot be read', async () => {
-    mockGetUniqueCommitCount.mockResolvedValueOnce(1);
-    mockIsPatchEquivalent.mockRejectedValueOnce(new Error('unknown revision origin/dev'));
-    remoteBranchGone();
-    expect((await readCompletionBlockers(env)).blockers).toEqual([
-      {
-        reason: 'remote_branch_unverified',
-        message:
-          "could not verify whether feature-branch's content is already on the base branch of origin " +
-          '(unknown revision origin/dev)',
-      },
-    ]);
-  });
-
-  it('lets a never-pushed branch with no unique commits through', async () => {
-    remoteBranchGone();
-    expect(await reasons()).toEqual([]);
-  });
-
-  it.each([0, 128, null])(
-    'keeps unique commits when the remote ref is present or unverifiable (code=%s)',
-    async code => {
-      mockGetUniqueCommitCount.mockResolvedValueOnce(1);
-      mockIsPatchEquivalent.mockResolvedValue(true);
-      mockExecFileAsync.mockImplementation(async (_cmd, args) => {
-        if (args.includes('show-ref') && code !== 0)
-          throw Object.assign(new Error('ref probe failed'), { code });
-        return { stdout: '', stderr: '' };
-      });
-      expect(await reasons()).toEqual(['unique_commits']);
-      expect(mockIsPatchEquivalent).not.toHaveBeenCalled();
-    }
-  );
 
   // A log that failed for an unknown reason is not evidence of a squash merge.
   it.each([
@@ -294,16 +221,8 @@ describe('readCompletionBlockers', () => {
     new GitFailure('not_repository', 'repository missing'),
   ])('refuses commits it could not verify when the unpushed log fails: %s', async logError => {
     mockGetUniqueCommitCount.mockResolvedValueOnce(2);
-    mockIsPatchEquivalent.mockResolvedValue(true);
-    mockExecFileAsync.mockImplementation(async (_cmd, args) => {
-      if (args.includes('log')) throw logError;
-      throw missingRef();
-    });
-    expect(await reasons()).toEqual(['unique_commits', 'commits_unverified']);
-    expect(await messages()).toContain(
-      `could not verify commits not pushed to origin (${logError.message}) — refusing to delete unverified`
-    );
-    expect(mockIsPatchEquivalent).not.toHaveBeenCalled();
+    mockExecFileAsync.mockRejectedValue(logError);
+    expect(await reasons()).toEqual(['commits_unverified', 'unique_commits']);
   });
 
   it('refuses when the unique commits cannot be counted', async () => {
@@ -319,7 +238,7 @@ describe('readCompletionBlockers', () => {
       throw new Error('fatal: unknown revision origin/feature-branch');
     });
     expect(await readCompletionBlockers(env)).toEqual({ blockers: [], notes: [] });
-    expect(mockReadBranchPrEvidence.mock.calls[0]?.[0].remote).toBe('upstream');
+    expect(mockJudge.mock.calls[0]?.[0].remote).toBe('upstream');
     expect(mockGetUniqueCommitCount).toHaveBeenCalledWith(
       '/test/repo',
       'feature-branch',
@@ -335,8 +254,7 @@ describe('readCompletionBlockers', () => {
       blockers: [
         {
           reason: 'unique_commits',
-          message:
-            '2 commit(s) unique to this branch or its worktree, and the repository has no remote',
+          message: expect.stringContaining('the repository has no remote'),
         },
       ],
       notes: [],
@@ -353,7 +271,19 @@ describe('readCompletionBlockers', () => {
       null,
       '/test/worktree'
     );
-    expect(mockReadBranchPrEvidence).not.toHaveBeenCalled();
+    expect(mockJudge).not.toHaveBeenCalled();
+  });
+
+  it('lets work that landed on a local base through when there is no remote', async () => {
+    mockChooseRemote.mockResolvedValue({ kind: 'none' });
+    mockGetUniqueCommitCount.mockResolvedValue(2);
+    mockLandedByContent.mockResolvedValueOnce({ base: 'refs/heads/dev' });
+    expect(await readCompletionBlockers(env)).toEqual({
+      blockers: [],
+      notes: [expect.stringContaining('refs/heads/dev')],
+    });
+    mockLandedByContent.mockRejectedValueOnce(new Error('git failed'));
+    expect(await reasons()).toEqual(['landing_unverified', 'unique_commits']);
   });
 
   it('refuses several remotes with none chosen, listing them and the setting that chooses', async () => {
@@ -367,7 +297,7 @@ describe('readCompletionBlockers', () => {
     ]);
     mockGetUniqueCommitCount.mockResolvedValueOnce(1);
     expect(await reasons()).toEqual(['remote_ambiguous', 'unique_commits']);
-    expect(mockReadBranchPrEvidence).not.toHaveBeenCalled();
+    expect(mockJudge).not.toHaveBeenCalled();
   });
 
   it('refuses when the remotes or the repo config cannot be read', async () => {
@@ -385,7 +315,11 @@ describe('readCompletionBlockers', () => {
       holder: { reason: 'live_run', display: 'run r is failed', runId: 'r', runStatus: 'failed' },
       releasedRun: null,
     });
-    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
+    mockJudge.mockResolvedValueOnce({
+      kind: 'kept',
+      cause: 'pr_unverified',
+      reason: 'no login',
+    });
     mockGetUniqueCommitCount.mockResolvedValue(2);
     expect(await reasons()).toEqual([
       'uncommitted_work',

@@ -222,7 +222,7 @@ test.each([
     const result = splitAttentionRead(
       await listAttentionQueue({
         store: {
-          listAttentionQueueRows: workflows.listAttentionQueueRows,
+          listAttentionQueueRows: () => workflows.listAttentionQueueRows(),
           getWorkflowRun: workflows.getWorkflowRun,
           getWorkflowRunForAttention: workflows.getWorkflowRunForAttention,
           getProjectIdentity: async () => null,

@@ -8,16 +8,17 @@ import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { peerAdmissions } from '../interaction-admission';
 import { findFanOutChildRuns } from './nodes/workflow/fan-out-children';
 import { finishNodeExecution, describeExecutionNode } from '../node-execution';
-import { NodeEventWriteError, recordNodeState } from '../node-event-write';
+import { NodeEventWriteError, recordNodeState, recordedNodeError } from '../node-event-write';
 import type { DagNode, SessionCursor, SkipCause } from '../schemas';
 import {
   canSuspend,
-  isLoopGroupNode,
+  isLoopNode,
   nodeUsesPersistedScope,
   readSubrunMetadata,
   isNodeContextResume,
   startsSequentialSession,
 } from '../schemas';
+import { checksSettings } from '../schemas/given-inputs';
 import type { PersistedNodeOutput } from '../store';
 import type { NodeExecutionResult } from '../node-record-serialization';
 import { RunBudgetRefusedError } from '../run-budget';
@@ -37,11 +38,11 @@ import {
   walkInvocation,
 } from './run-context';
 import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
-import { resolveRunInputs } from './references';
-import { clearGroupExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
+import { clearLoopExports, deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { isCheckoutGuarded } from './checkout-guard';
+import { hasMixedCheckoutGuards, isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
+import { assertIncludeSettings } from './include-settings';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
 import { nodePackDir } from '../pack-dir';
@@ -51,28 +52,36 @@ import { priorSuccessFate, replayedFailureOutput } from './replay-plan';
 /**
  * Walk the topological `layers` of a DAG (or subgraph), executing each layer's nodes
  * concurrently within each admission phase, aggregating results into `ctx.nodeOutputs` and usage into
- * `ctx`. Stops early (returns) on a non-running run state (paused/cancelled/deleted) or once a
+ * `ctx`. Stops early on a non-running run state (paused/cancelled/deleted) or once a
  * node failed over an unknown outcome — the caller always proceeds to its own terminal tally.
  * The top-level walk also stops at `ctx.operatorPause`: before each layer dispatches, before
  * the next node of a layer it runs one node at a time, or once a loop or list in the layer
  * stopped there.
  *
- * Shared by the top-level DAG, `executeLoopGroupNode`'s per-iteration body and each
+ * Returns whether the walk reached the end of the graph with no node left running. Only the
+ * walk knows: on a resume `ctx.nodeOutputs` starts with the prior pass's results, so a full
+ * map does not show that this pass got to every node.
+ *
+ * Shared by the top-level DAG, `executeLoopNode`'s per-iteration body and each
  * composed fan-out instance; `ctx.stepNamePrefix` is empty for the top-level DAG.
  */
-export async function runLayers(ctx: RunLayersContext): Promise<void> {
+export async function runLayers(ctx: RunLayersContext): Promise<boolean> {
   // nodeOutputs + accumulators + lastSequentialSession are mutated in place on `ctx`.
 
   for (let layerIdx = 0; layerIdx < ctx.layers.length; layerIdx++) {
     if (ctx.containerPause?.publish && ctx.claimedWorkPausePolicy !== 'finish_through_parent_pause')
-      break;
+      return false;
     await ctx.toolAttention.refresh();
-    if (await ctx.operatorPause?.stopsHere()) break;
+    if (await ctx.operatorPause?.stopsHere()) return false;
     const layer = ctx.layers[layerIdx];
     const stopped = await runLayer(ctx, layer, layerIdx);
 
-    if (stopped || ctx.operatorPause?.reached || (await stopsBetweenLayers(ctx, layerIdx))) break;
+    if (stopped || ctx.operatorPause?.reached) return false;
+    // Also asked after the last layer, for its notice: a stop there leaves nothing undone.
+    const stops = await stopsBetweenLayers(ctx, layerIdx);
+    if (stops && layerIdx < ctx.layers.length - 1) return false;
   }
+  return !ctx.layers.flat().some(node => ctx.nodeOutputs.get(node.id)?.state === 'running');
 }
 
 async function runLayer(
@@ -89,14 +98,13 @@ async function runLayer(
   // Build a thunk per node so the layer can run either concurrently or strictly
   // sequentially within an admission phase. The `mutates_checkout: false` assertion snapshots before and
   // asserts after a node's own execution, so when a guarded node shares the layer
-  // with any node that isn't checkout-guarded (including loop/loop_group/workflow
+  // with any node that isn't checkout-guarded (including loop/workflow
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would fail the guarded node: such a mixed layer runs
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in
   // it may write: the writer still sees its own write and fails, and a sibling
   // whose window overlapped fails with it, its error naming the siblings.
-  const guardedCount = layer.filter(isCheckoutGuarded).length;
-  const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
+  const serializeLayer = hasMixedCheckoutGuards(layer);
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
@@ -134,7 +142,9 @@ async function runLayerPhase(
       : undefined;
   // Mixed checkout guards still require sequential execution within each phase.
   const sequential = serializeLayer && layer.some(isCheckoutGuarded);
-  const mayRun = sequential ? undefined : new Set(layer.map(node => node.id));
+  // The nodes that were dispatched or whose admission has not settled: a skipped one leaves.
+  const mayRun = new Set(sequential ? [] : layer.map(node => node.id));
+  const besideOthers = (id: string): boolean => [...mayRun].some(other => other !== id);
   let stopped = false; // a node failed over an unknown outcome: nothing queued starts
   const nodeThunks = layer.map(
     (node, index): (() => Promise<LayerNodeResult>) =>
@@ -145,12 +155,14 @@ async function runLayerPhase(
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
           guardedLayerSnapshots,
+          // A body's node also runs beside whatever its loop runs beside.
+          besideOthers: () => ctx.besideOthers?.() === true || besideOthers(node.id),
           nodeInvocation: invocation,
         };
         let settled: LayerNodeResult;
         try {
           const admitted = await admitNode(nodeCtx, node);
-          if (admitted !== undefined) mayRun?.delete(node.id);
+          if (admitted !== undefined) mayRun.delete(node.id);
           if (admitted !== undefined) {
             await releaseAdmittedScratch(
               nodeCtx,
@@ -169,7 +181,7 @@ async function runLayerPhase(
               )
             ));
           if (admitted === undefined)
-            await observeReturnsCheckout(nodeCtx, node.id, result.output, mayRun);
+            await observeReturnsCheckout(nodeCtx, node.id, result.output, besideOthers(node.id));
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);
           settled = result;
         } catch (error) {
@@ -181,13 +193,13 @@ async function runLayerPhase(
         } finally {
           peers?.[index].finished();
         }
-        // A nested loop_group that skips or fails in this round must not leave an earlier
+        // A nested loop that skips or fails in this round must not leave an earlier
         // round's exported session visible to later resumers in the same outer iteration.
         if (
-          isLoopGroupNode(node) &&
+          isLoopNode(node) &&
           (settled.output.state === 'skipped' || settled.output.state === 'failed')
         ) {
-          clearGroupExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
+          clearLoopExports(node, nodeCtx.nodeSessionHandles, nodeCtx.bodySessionCursors);
         }
         // Outside the handler: never over the node's record. Only true assigns: no peer clears it.
         if (await reachedUnknownOutcome(ctx, node, settled)) stopped = true;
@@ -245,14 +257,9 @@ async function admitNode(
     }
     return replayCachedSuccess(ctx, node, priorCompletedNodes);
   }
-  const composedBoundaryDecision = checkComposedBlockBoundaries(
-    node,
-    ctx.nodeOutputs,
-    resolveRunInputs(ctx.workflowRun),
-    {
-      loopBodyScopes: ctx.loopBodyScopes,
-    }
-  );
+  const composedBoundaryDecision = checkComposedBlockBoundaries(node, ctx.nodeOutputs, ctx.inputs, {
+    loopBodyScopes: ctx.loopBodyScopes,
+  });
 
   // 0. A node the plan could not settle may still reuse its prior success once its
   // dependencies' values are known.
@@ -274,6 +281,7 @@ async function admitNode(
   if (triggerDecision.decision === 'skip') {
     return skipNode(ctx, node, triggerDecision.cause, triggerDecision.error);
   }
+  assertIncludeSettings(node, ctx, () => checksSettings(ctx.workflowRun));
 
   // 2. Evaluate when: condition
   if (node.when !== undefined) {
@@ -284,7 +292,7 @@ async function admitNode(
     const { result: conditionPasses, parsed: conditionParsed } = evaluateCondition(
       node.when,
       ctx.nodeOutputs,
-      resolveRunInputs(ctx.workflowRun),
+      ctx.inputs,
       { loopPrevOutputs: ctx.loopPrevOutputs }
     );
     if (!conditionParsed) {
@@ -320,7 +328,7 @@ async function suppressFailedLoopInteraction(
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
-  if (origin !== undefined && node.kind !== 'loop_group' && canSuspend(node)) {
+  if (origin !== undefined && !isLoopNode(node) && canSuspend(node)) {
     const output = await recordNodeState(
       { store: ctx.deps.store, logDir: ctx.logDir },
       finishNodeExecution(beginExecution(ctx, node), {
@@ -565,7 +573,7 @@ async function recordPreExecutionFailure(
   await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Node '${node.id}' failed before execution: ${err.message}`,
+    `Node '${node.id}' failed before execution: ${recordedNodeError(failed)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   return {
@@ -642,6 +650,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
+    ...(output.turnId !== undefined ? { turnId: output.turnId } : {}),
     ...sessionRecord,
   };
 }
@@ -654,6 +663,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
+  if (session.turnId !== undefined) ctx.latestTurns?.set(session.sessionId, session.turnId);
   if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }
@@ -665,7 +675,7 @@ function recordSessionCursors(
 // Typed artifact: when a node declares `output_type`, persist its output
 // as a typed sidecar so other nodes and later runs can locate it by type.
 // The writer keeps top-level node paths stable and qualifies loop body
-// paths with ctx.loopGroupPath. Best-effort — a metadata write must never
+// paths with ctx.loopPath. Best-effort — a metadata write must never
 // fail an otherwise-successful node.
 async function writeTypedArtifacts(
   ctx: RunLayersContext,
@@ -678,7 +688,7 @@ async function writeTypedArtifacts(
     outputType,
     runId: ctx.workflowRun.id,
     producedAt: new Date().toISOString(),
-    ...(ctx.loopGroupPath.length > 0 ? { loopGroupPath: ctx.loopGroupPath } : {}),
+    ...(ctx.loopPath.length > 0 ? { loopGroupPath: ctx.loopPath } : {}),
   };
   try {
     await writeNodeArtifact(ctx.artifactsDir, meta, content);

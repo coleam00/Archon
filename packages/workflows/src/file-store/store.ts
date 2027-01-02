@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import {
@@ -13,14 +14,8 @@ import {
   type ResourceCapacityOverride,
   resumeRefusal,
 } from '../resource-start-store';
-import {
-  NODE_STATE_EVENT_TYPES,
-  WorkflowResourceBusyError,
-  foldActiveNodeIds,
-  foldQueuedNodes,
-  queuedNodesOf,
-  pauseCursorMatches,
-} from '../store';
+import { WorkflowResourceBusyError, pauseCursorMatches, takeDue } from '../store';
+import { createFileRunList, listedRuns } from './run-list';
 import { createFileStateDocumentStore } from './state-documents';
 import { fileStoreEventRetention } from './snapshot';
 import { createHash } from 'node:crypto';
@@ -29,8 +24,8 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
+import { readParentRecord } from '../item-of-run';
 import type { IWorkflowStore } from '../store';
-import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -99,7 +94,11 @@ export async function createFileWorkflowStore(
     path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
     (await options.isCheckoutReleased?.(run, path))
-      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      ? new ResumeCheckoutReleasedError(
+          run,
+          await readParentRecord({ getWorkflowRun: id => readRun(root, id) }, run),
+          true
+        )
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
@@ -276,11 +275,15 @@ export async function createFileWorkflowStore(
       return kept;
     } catch (error) {
       log.warn({ err: error }, 'file_store.continuation_slots_unreadable');
+      tellOperator(
+        `Which runs wait for a free slot could not be read: ${(error as Error).message}`
+      );
       return new Set();
     }
   }
   const store: IWorkflowStore = {
     ...createFileEventFeed(root),
+    ...createFileRunList(root, getCodebase),
     getCodebase,
     // The host's codebase document is validated whole, so this read has no laxer form.
     getProjectIdentity: getCodebase,
@@ -325,7 +328,7 @@ export async function createFileWorkflowStore(
             workingPath: path,
           });
           if (heldBy && decideStart({ checkoutHolder: heldBy.runId }))
-            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
+            throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
           checkout = claimed;
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);
@@ -342,7 +345,7 @@ export async function createFileWorkflowStore(
     recordOwnerSeen: id => write([id], view => view.recordOwnerSeen(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
-    resumeWorkflowRun: async (id, cursor, use) => {
+    resumeWorkflowRun: async (id, cursor, use, rerun) => {
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
@@ -352,7 +355,8 @@ export async function createFileWorkflowStore(
         if (refusal) throw refusal;
         const { heldBy, ...checkout } = await checkoutOf(admission, run, use);
         const blocker = await admission.resume(run, heldBy?.runId);
-        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), ...checkout };
+        if (!blocker)
+          return { ...(await view.resumeWorkflowRun(id, cursor, use, rerun)), ...checkout };
         if (blocker.holds === 'checkout')
           throw new ResumeCheckoutHeldError(run.id, run.status, blocker.id);
         const busy = new WorkflowResourceBusyError(
@@ -430,6 +434,9 @@ export async function createFileWorkflowStore(
         await write([id], view => view.releaseWritebackClaim(id));
       } catch (err) {
         log.warn({ err, runId: id }, 'file_store.writeback_release_failed');
+        tellOperator(
+          `The claim on applying the changes of run ${id} could not be released: ${(err as Error).message}`
+        );
       }
     },
     setToolCallAttention: async (id, streamId, calls) => {
@@ -451,6 +458,9 @@ export async function createFileWorkflowStore(
           { err, runId: input.workflow_run_id, eventType: input.event_type },
           'file_store.event_dropped'
         );
+        tellOperator(
+          `A '${input.event_type}' event of run ${input.workflow_run_id} was not recorded: ${(err as Error).message}`
+        );
       }
     },
     persistWorkflowEvent: input =>
@@ -461,8 +471,9 @@ export async function createFileWorkflowStore(
       query([id], view => view.listWorkflowEvents(id, options), true),
     listEventsForRuns: (ids, types, options) =>
       query(ids, view => view.listEventsForRuns(ids, types, options), true),
-    listMetricRecords: () => query('all', view => view.listMetricRecords(), true),
-    listAttentionWaitStarts: () => query('all', view => view.listAttentionWaitStarts(), true),
+    listMetricRecords: metricQuery =>
+      query('all', view => view.listMetricRecords(metricQuery), true),
+    listWaitStarts: waits => query('all', view => view.listWaitStarts(waits), true),
     listWorkflowNoticeRows: () => query('all', view => view.listWorkflowNoticeRows(), true),
     getDagResumeSnapshot: id => query([id], view => view.getDagResumeSnapshot(id), true),
     listUsageHistories: (ids, types) =>
@@ -474,7 +485,6 @@ export async function createFileWorkflowStore(
     findWorkflowRunsByIdPrefix: (prefix, codebase) =>
       query('all', view => view.findWorkflowRunsByIdPrefix(prefix, codebase)),
     findAdoptingRuns: id => query('all', view => view.findAdoptingRuns(id)),
-    findOpenWorkRuns: options => query('all', view => view.findOpenWorkRuns(options)),
     getItemRuns: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -522,6 +532,9 @@ export async function createFileWorkflowStore(
     getItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },
+    listItemPullRequests: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     recordItemChange: async () => {
       throw new FileStoreUnsupportedError('items');
     },
@@ -529,6 +542,9 @@ export async function createFileWorkflowStore(
       throw new FileStoreUnsupportedError('items');
     },
     getItemPriority: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
+    listItemPriorities: async () => {
       throw new FileStoreUnsupportedError('items');
     },
     setItemPriority: async () => {
@@ -569,6 +585,9 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
+    recordItemWaitReason: async () => {
+      throw new FileStoreUnsupportedError('items');
+    },
     // A scoped read opens only the named runs' files, so it costs what the scope does.
     listStoppedItemRuns: async scope =>
       scope?.runs.length === 0
@@ -578,55 +597,39 @@ export async function createFileWorkflowStore(
     listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
-      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
-      const admission = createAdmissionTransaction(root);
-      result.runs = await Promise.all(
-        result.runs.map(async run => {
-          const events = await eventsFor([run.id]);
-          const active = new Set<string>();
-          const queued = new Map<string, string>();
-          for (const event of events) {
-            const type = NODE_STATE_EVENT_TYPES.find(type => type === event.event_type);
-            if (type) foldActiveNodeIds(active, event.step_name, type);
-            foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
-          }
-          // The receipt stays the one owner of why a start happened; this only reads it.
-          const origin = readResourceStartOrigin(run.metadata);
-          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
-          return {
-            ...run,
-            start_origin: origin
-              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
-              : null,
-            active_nodes: [...active],
-            queued_nodes: queuedNodesOf(queued, active),
-          };
-        })
-      );
-      return result;
+      const listed = listedRuns(root);
+      return { ...result, runs: await Promise.all(result.runs.map(listed)) };
     },
-    listDueWorkflowContinuations: async (now, limit = 25) => {
+    // Its files are in this home.
+    canBeShared: () => false,
+    listDueWorkflowContinuations: async (now, limit = 25, takes) => {
       const due = await query('all', view => view.listDueWorkflowContinuations(now));
       const kept = await keptFromSlot(due);
-      return due.filter(run => !kept.has(run.id)).slice(0, limit);
+      return takeDue(
+        due.filter(run => !kept.has(run.id)),
+        limit,
+        takes
+      );
     },
-    deferWorkflowContinuation: (id, retry, cursor) =>
-      write([id], view => view.deferWorkflowContinuation(id, retry, cursor)),
+    deferWorkflowContinuation: (id, retry, cursor, refused) =>
+      write([id], view => view.deferWorkflowContinuation(id, retry, cursor, refused)),
     answerAttentionWait: (id, answered) =>
       write([id], view => view.answerAttentionWait(id, answered)),
     expireAttentionWait: (id, pauseId, now) =>
       write([id], view => view.expireAttentionWait(id, pauseId, now)),
     labelAttentionWait: (id, labelWrite) =>
       write([id], view => view.labelAttentionWait(id, labelWrite)),
-    listAttentionQueueRows: () => query('all', view => view.listAttentionQueueRows()),
+    listAttentionQueueRows: runIds => query('all', view => view.listAttentionQueueRows(runIds)),
     listEndedRuns: ended => query('all', view => view.listEndedRuns(ended)),
-    listUnfinishedRuns: () => query('all', view => view.listUnfinishedRuns()),
+    listUnfinishedRuns: runIds => query('all', view => view.listUnfinishedRuns(runIds)),
     signalWorkflowWait: (id, wait, payload) =>
       write([id], view => view.signalWorkflowWait(id, wait, payload)),
     // Cleanup archives logs without hydrating current-state events.
-    deleteOldWorkflowRuns: days =>
-      write('all', view => view.deleteOldWorkflowRuns(days), { events: false }),
+    deleteOldWorkflowRuns: (days, options) =>
+      write('all', view => view.deleteOldWorkflowRuns(days, options), { events: false }),
     listOldWorkflowRuns: days => query('all', view => view.listOldWorkflowRuns(days)),
+    countDeletedRunEvents: fileStoreEventRetention,
+    deleteOrphanedArchivedEvents: fileStoreEventRetention,
     listRunFilesRetention: days => query('all', view => view.listRunFilesRetention(days)),
     retireRunFiles: (ids, days) =>
       write('all', view => view.retireRunFiles(ids, days), { events: false }),

@@ -11,9 +11,19 @@
  * Naming note: "adopt" already exists in the executor for capture staging
  * (`withCapturedSource`); these run-level names are deliberately distinct.
  */
-import { sameWorktreeRegistration, type IsolationEnvironmentRow } from '@archon/isolation/types';
+import {
+  readWorktreeBranchRemovedAt,
+  sameWorktreeRegistration,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation/types';
 import { existsSync } from 'fs';
-import { getCurrentBranchStrict, localBranchExists, toBranchName, toRepoPath } from '@archon/git';
+import {
+  getCurrentBranchStrict,
+  localBranchExists,
+  toBranchName,
+  toRepoPath,
+  toWorktreePath,
+} from '@archon/git';
 import {
   recordWorktreeAdoption,
   type IIsolationStore,
@@ -21,12 +31,17 @@ import {
 } from '@archon/isolation';
 import { offBranchPhrase } from '@archon/workflows/schemas/start-checkout';
 import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { readWorktreeDisposition } from '@archon/workflows/terminal-record';
+import {
+  explainWorktreeLink,
+  WorktreeUnlinkedError,
+  type LinkedProject,
+} from '../services/worktree-link';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { readOffBranch } from '../workflows/ended-checkout';
+import { operatorDeclarations } from './operator-declarations';
 
 /** Refusal reasons carry the operator's next action, not just the failure. */
 export class WorkflowAdoptionError extends Error {
@@ -94,24 +109,6 @@ export interface ResolvedWorkflowAdoption {
   lane: AdoptionLane;
 }
 
-/**
- * A lane other than in-place inherits a worktree or branch estate; a workflow that opted out of
- * worktrees runs in the parent checkout and has nothing to inherit, so honoring the adoption
- * would mean silently dropping the lane. `workflow` is the definition this start resolved, so
- * every surface that starts a run refuses the same adoption with the same reason.
- */
-export function assertAdoptionWorktreePolicy(
-  { adoptedRun, lane }: ResolvedWorkflowAdoption,
-  workflow: Pick<ResolvedWorkflow, 'name' | 'worktree'>
-): void {
-  if (lane.kind === 'in-place' || workflow.worktree?.enabled !== false) return;
-  throw new WorkflowAdoptionError(
-    `Cannot adopt run '${adoptedRun.id}': workflow '${workflow.name}' disables ` +
-      'worktrees, so there is no worktree or branch estate to inherit. ' +
-      'Drop the adoption or run a worktree-isolated workflow.'
-  );
-}
-
 export interface ResolveWorkflowAdoptionArgs {
   adoptedRunId: string;
   deps: {
@@ -142,7 +139,9 @@ async function defaultBranchExists(repoPath: string, branch: string): Promise<bo
  *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is.
  *     Whether another live run works there is the admission decision's to refuse.
  *  3. Else its branch still exists → check out that exact branch in a worktree.
- *  4. Else refuse, naming what is missing.
+ *  4. Else refuse, naming what is missing, or how to bring back a branch removed because its
+ *     commits were held elsewhere. Only a run whose clean worktree was released with nothing
+ *     recorded on its branch gets a fresh worktree.
  */
 export async function resolveWorkflowAdoption(
   args: ResolveWorkflowAdoptionArgs
@@ -169,7 +168,13 @@ export async function resolveWorkflowAdoption(
   if (environment?.status === 'active' && workingPath && pathExists(workingPath)) {
     return {
       adoptedRun,
-      lane: await reuseWorktreeLane(args, adoptedRun.id, workingPath, environment),
+      lane: await reuseWorktreeLane(
+        args,
+        { id: codebaseId, default_cwd: args.codebasePath },
+        adoptedRun.id,
+        workingPath,
+        environment
+      ),
     };
   }
   return {
@@ -185,7 +190,9 @@ async function loadAdoptableRun(
   const adoptedRun = await args.deps.getRun(args.adoptedRunId);
   if (!adoptedRun) {
     throw new WorkflowAdoptionError(
-      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. Check the id with \`workflow runs\`.`
+      `Cannot adopt: no workflow run '${args.adoptedRunId}' exists. ` +
+        `${operatorDeclarations.runList.name} lists each run with its id ` +
+        '(on the CLI: `archon workflow runs`).'
     );
   }
   if (!TERMINAL_WORKFLOW_STATUSES.includes(adoptedRun.status)) {
@@ -215,6 +222,7 @@ async function loadAdoptableRun(
  */
 async function reuseWorktreeLane(
   args: ResolveWorkflowAdoptionArgs,
+  project: LinkedProject,
   adoptedRunId: string,
   workingPath: string,
   environment: IsolationEnvironmentRow
@@ -225,7 +233,14 @@ async function reuseWorktreeLane(
       `Cannot adopt run '${adoptedRunId}': its surviving worktree has no recorded branch identity.`
     );
   }
-  const off = await readOffBranch(workingPath, historicalBranch, args.deps.currentBranch);
+  const off = await readOffBranch(workingPath, historicalBranch, args.deps.currentBranch).catch(
+    async (error: unknown) => {
+      const explained = await explainWorktreeLink(error, toWorktreePath(workingPath), project);
+      throw explained instanceof WorktreeUnlinkedError
+        ? new WorkflowAdoptionError(`Cannot adopt run '${adoptedRunId}': ${explained.message}`)
+        : explained;
+    }
+  );
   if (off) {
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +
@@ -258,6 +273,15 @@ async function checkoutBranchLane(
   }
   const branchExists = args.deps.branchExists ?? defaultBranchExists;
   if (!(await branchExists(codebasePath, branch))) {
+    const removedAt = readWorktreeBranchRemovedAt(environment.metadata);
+    if (removedAt) {
+      throw new WorkflowAdoptionError(
+        `Cannot adopt run '${adoptedRunId}': its local branch '${branch}' was removed once its ` +
+          'commits were on the remote or on the branch of the run that started it. Bring it back ' +
+          `in '${codebasePath}' with \`git branch ${branch} ${removedAt}\`, then adopt again. If ` +
+          'Git does not know that commit, fetch the branch that holds it first.'
+      );
+    }
     if (releasedCleanWorktree) return { kind: 'fresh-worktree' };
     throw new WorkflowAdoptionError(
       `Cannot adopt run '${adoptedRunId}': neither its worktree nor its branch '${branch}' ` +

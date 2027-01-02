@@ -9,6 +9,7 @@
  */
 import { z } from 'zod';
 import { RUN_ID_PATTERN } from '@archon/paths/archon-paths';
+import { isoTime } from '@archon/provider-contract/iso-time';
 
 export const metricNameSchema = z
   .string()
@@ -34,7 +35,7 @@ const metricDimensionValueSchema = z
 
 const MAX_DIMENSIONS = 8;
 
-const offsetTimeSchema = z.iso.datetime({ offset: true });
+const offsetTimeSchema = isoTime({ offset: true });
 
 /**
  * An ISO time with an offset. Published as `format: date-time` (RFC 3339, which requires

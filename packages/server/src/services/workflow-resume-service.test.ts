@@ -94,6 +94,11 @@ const mockWorkflowDeps = {
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
   resolveRunWorkflow: mockResolveRunWorkflow,
 }));
+const realResumeAi = { ...(await import('@archon/core/workflows/resume-ai')) };
+mock.module('@archon/core/workflows/resume-ai', () => ({
+  ...realResumeAi,
+  assertResumeAiReady: async () => {},
+}));
 const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
   ...realRunLiveOwner,
@@ -144,6 +149,7 @@ const TEST_WORKTREE = import.meta.dir;
 /** Another directory that exists, for a run row that moved since it was selected. */
 const REFRESHED_WORKTREE = dirname(import.meta.dir);
 
+const { InProcessWorkflowEngine } = await import('@archon/workflows/in-process-engine');
 const host = {
   deps: mockWorkflowDeps,
   records: {
@@ -151,9 +157,7 @@ const host = {
     conversations: { getConversationById: async (id: string) => mockGetConversationById(id) },
     messages: { addMessage: mockAddMessage },
   },
-  engine: new (await import('@archon/workflows/in-process-engine')).InProcessWorkflowEngine(
-    mockWorkflowDeps
-  ),
+  engine: new InProcessWorkflowEngine(mockWorkflowDeps),
 } as unknown as import('@archon/core/workflows/host-store').WorkflowHost;
 
 function run(
@@ -198,6 +202,7 @@ function resolvable(row: WorkflowRun): void {
   mockResolveRunWorkflow.mockResolvedValueOnce({
     ok: true,
     workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    source: undefined,
   });
 }
 
@@ -564,11 +569,17 @@ describe('workflow continuation scanner', () => {
 
     expect(mockResumeWorkflow).toHaveBeenCalledWith(selected.id);
     expect(mockResolveRunWorkflow.mock.calls[0]?.[1]).toBe(refreshed);
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
-      mutatesCheckout: true,
-      workingPath: REFRESHED_WORKTREE,
-      spellings: [REFRESHED_WORKTREE],
-    });
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(
+      expect.anything(),
+      refreshed,
+      undefined,
+      {
+        mutatesCheckout: true,
+        workingPath: REFRESHED_WORKTREE,
+        spellings: [REFRESHED_WORKTREE],
+      },
+      undefined
+    );
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');
@@ -621,7 +632,15 @@ describe('workflow continuation scanner', () => {
     mockListDueWorkflowContinuations.mockResolvedValue([paused]);
     const updateWorkflowRun = mock(async () => undefined);
     const store = {
-      listDueWorkflowContinuations: mockListDueWorkflowContinuations,
+      canBeShared: () => false,
+      listDueWorkflowContinuations: async (
+        _now: Date,
+        _limit?: number,
+        takes: (run: WorkflowRun) => Promise<boolean> = async () => true
+      ) => {
+        const [due] = await mockListDueWorkflowContinuations();
+        return due !== undefined && (await takes(due)) ? [due] : [];
+      },
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
       expireAttentionWait: async () => ({ expired: false }),
       updateWorkflowRun,
@@ -787,10 +806,36 @@ describe('workflow continuation scanner', () => {
     });
   });
 
+  test("a resume over HTTP or in chat is refused for the run's user, not for who asks", async () => {
+    const paused = { ...run('unconnected', 'paused', {}), user_id: 'user-a' };
+    mockResumeWorkflow.mockResolvedValueOnce(paused);
+    mockResolveRunWorkflow.mockResolvedValueOnce({
+      ok: true,
+      workflow: makeTestResolvedWorkflow({ name: 'deliver', requires: ['github'] }),
+      source: undefined,
+    });
+    const deps = {
+      ...mockWorkflowDeps,
+      isPerUserGitHubEnabled: () => true,
+      getUserGithubToken: async (userId: string) => (userId === 'user-b' ? 'token' : undefined),
+    };
+    const connecting = {
+      ...host,
+      deps,
+      engine: new InProcessWorkflowEngine(deps),
+    } as unknown as typeof host;
+
+    await expect(resumeWorkflowRunFromServer(connecting, paused, 'user-b')).resolves.toMatchObject({
+      kind: 'refused',
+      refusal: { kind: 'requirement_unmet', requirement: 'github', userId: 'user-a' },
+    });
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+  });
+
   test('a released checkout reports checkout_released with its message', async () => {
     const failed = run('checkout-released', 'failed', {});
     resolvable(failed);
-    const released = new ResumeCheckoutReleasedError(failed.id, 'failed', true, null);
+    const released = new ResumeCheckoutReleasedError(failed, undefined, true);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
@@ -895,7 +940,7 @@ describe('workflow continuation scanner', () => {
         },
       })
     ).resolves.toEqual({ kind: 'resumed' });
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
 
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('web-worker-conv');
     expect(resultCards(platform.sendMessage.mock.calls as unknown[][])).toEqual([
@@ -1033,6 +1078,7 @@ describe('workflow continuation scanner', () => {
     mockResolveRunWorkflow.mockResolvedValueOnce({
       ok: true,
       workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      source: undefined,
     });
     mockHydrateResumableRun.mockResolvedValueOnce({
       preCreatedRun: { ...paused, status: 'running' },

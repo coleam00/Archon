@@ -23,6 +23,7 @@ import type {
   StartBindingInspection,
   StartReceiptInspection,
 } from '@archon/workflows/resource-start-store';
+import type { PreparationRetry } from '@archon/workflows/schemas/preparation-retry';
 import type {
   ResourceStartBindingIntent,
   ResourceStartDisposition,
@@ -33,6 +34,7 @@ import {
   checkoutHandoffSchema,
   checkoutPrSchema,
   forgeRefusalSchema,
+  OWED_START_BINDING_STATUSES,
   readResourceStartOrigin,
   resourceStartRequestStatusSchema,
   sourceReceiptInputSchema,
@@ -172,16 +174,26 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
       launch: null,
     });
   }
+  const retriedBy = textOrNull(row.retried_by);
+  const replaced =
+    row.replaced_at == null
+      ? undefined
+      : { at: toIsoTimestamp(row.replaced_at as string | Date), by: String(row.replaced_by) };
   return {
     receiptId: String(row.receipt_id),
     bindingId: String(row.binding_id),
     bindingRevision: textOrNull(row.binding_revision),
     hostId: textOrNull(row.host_id),
-    status: row.preparation_status as StartBindingInspection['status'],
+    // A retry that committed beside the close stands: the start reads as refused and retried.
+    status:
+      replaced && retriedBy !== null
+        ? 'rejected'
+        : (row.preparation_status as StartBindingInspection['status']),
     startId: rowStartId(row),
     codebaseId: textOrNull(row.codebase_id),
     ownerId: textOrNull(row.preparation_owner),
     error: textOrNull(row.preparation_error),
+    retry: storedRetry(row),
     forgeRefusal: readForgeRefusal(row.forge_refusal),
     intent: row.intent == null ? null : readStoredIntent(row),
     requestId,
@@ -189,8 +201,24 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     disposition: requestDisposition,
     withdrawn: startWithdrawn({ withdrawnAt: row.withdrawn_at, requestStatus }),
     ...withdrawalOf(row),
-    retriedBy: textOrNull(row.retried_by),
+    ...(replaced && retriedBy === null ? { replaced } : {}),
+    retriedBy,
     ...refusalOf(row.refusal),
+  };
+}
+
+/** When an owed start is prepared again after a preparation that failed; null for any other. */
+export function storedRetry(row: {
+  preparation_status?: unknown;
+  preparation_attempts?: unknown;
+  preparation_retry_at?: unknown;
+}): PreparationRetry | null {
+  const { preparation_status: status, preparation_attempts: attempts } = row;
+  if (attempts == null || row.preparation_retry_at == null) return null;
+  if (!OWED_START_BINDING_STATUSES.some(owed => owed === status)) return null;
+  return {
+    attempts: Number(attempts),
+    at: toIsoTimestamp(row.preparation_retry_at as string | Date),
   };
 }
 

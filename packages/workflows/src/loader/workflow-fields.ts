@@ -1,7 +1,8 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
 import { effortLevelSchema, betasSchema } from '../schemas/dag-node';
-import { INPUT_NAME_PATTERN, inputEnvKey } from '../schemas/node-bindings';
+import { INPUT_NAME_PATTERN, INPUT_NAME_RULE, inputEnvKey } from '../schemas/node-bindings';
 import type { EffortLevel } from '../schemas/effort';
 import { modelRefSchema, type WorkflowModelRef } from '../schemas/model-binding';
 import { workflowDisplaySchema, type WorkflowDisplay } from '../schemas/display';
@@ -26,7 +27,10 @@ import type {
   WorkflowInputSpec,
   WorkflowResultContract,
 } from '../schemas/workflow';
+import type { PackSettingSpec } from '../schemas/pack-settings';
 import { messageInput } from '../workflow-inputs';
+import { packSettingValue } from '../pack-setting-value';
+import type { numbersAsWritten } from './yaml';
 import { getLog } from './log';
 
 /**
@@ -35,13 +39,29 @@ import { getLog } from './log';
  */
 export type ParsedField<T> = { readonly value: T | undefined } | { readonly error: string };
 
+/** Why a field was dropped: the schema's own words, or what it held and, where known, what it takes. */
+type DropReason =
+  | { readonly error: string; readonly name: string }
+  | { readonly value: unknown; readonly valid?: readonly string[]; readonly expected?: string };
+
+function dropReasonText(reason: DropReason): string {
+  if ('error' in reason) return reason.error;
+  const takes = reason.valid === undefined ? reason.expected : `one of ${reason.valid.join(', ')}`;
+  return `${JSON.stringify(reason.value)} is not ${takes ?? 'valid'}`;
+}
+
+/** Report a field the workflow runs without, because what it holds is not valid. */
+function warnDropped(filename: string, field: string, event: string, reason: DropReason): void {
+  getLog().warn({ filename, ...reason }, event);
+  tellOperator(`${filename}: '${field}': ${dropReasonText(reason)}. The workflow runs without it.`);
+}
+
 /**
  * Parse an optional, schema-validated workflow field with warn-and-drop
  * semantics: a present-but-invalid value is logged and dropped (returns
  * undefined) rather than rejecting the whole workflow, so a typo in one field
  * doesn't abort the discovery pass. Mirrors the policy used for `tags` /
- * `interactive`. `extra` merges into the warning payload (e.g. the list of
- * valid enum options).
+ * `interactive`. `valid` lists what the field takes, for the warning.
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
@@ -51,13 +71,14 @@ export function parseOptionalField<S extends z.ZodType>(
   raw: unknown,
   schema: S,
   filename: string,
+  field: string,
   event: string,
-  extra?: Record<string, unknown>
+  valid?: readonly string[]
 ): z.output<S> | undefined {
   const result = schema.safeParse(raw);
   if (result.success) return result.data;
   if (raw !== undefined) {
-    getLog().warn({ filename, value: raw, ...extra }, event);
+    warnDropped(filename, field, event, { value: raw, ...(valid && { valid }) });
   }
   return undefined;
 }
@@ -69,14 +90,16 @@ export function parseWorktreePolicy(
 ): z.infer<typeof workflowWorktreePolicySchema> | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    getLog().warn({ filename, value: raw }, 'invalid_worktree_block_ignored');
+    warnDropped(filename, 'worktree', 'invalid_worktree_block_ignored', { value: raw });
     return undefined;
   }
   const shape = workflowWorktreePolicySchema.shape;
   const catchInvalidField = <S extends z.ZodType>(key: string, field: S): z.ZodType<z.output<S>> =>
     field.catch(ctx => {
       if (ctx.input !== undefined) {
-        getLog().warn({ filename, value: ctx.input }, `invalid_worktree_${key}_value_ignored`);
+        warnDropped(filename, `worktree.${key}`, `invalid_worktree_${key}_value_ignored`, {
+          value: ctx.input,
+        });
       }
       return field.parse(undefined);
     });
@@ -102,7 +125,7 @@ export function parseContainerPolicy(
 ): z.infer<typeof workflowContainerPolicySchema> | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    getLog().warn({ filename, value: raw }, 'invalid_container_block_ignored');
+    warnDropped(filename, 'container', 'invalid_container_block_ignored', { value: raw });
     return undefined;
   }
   const rawContainer = raw as Record<string, unknown>;
@@ -110,12 +133,14 @@ export function parseContainerPolicy(
     rawContainer.enabled,
     workflowContainerPolicySchema.shape.enabled,
     filename,
+    'container.enabled',
     'invalid_container_enabled_value_ignored'
   );
   const writeBack = parseOptionalField(
     rawContainer.write_back,
     workflowContainerPolicySchema.shape.write_back,
     filename,
+    'container.write_back',
     'invalid_container_write_back_value_ignored'
   );
   const policy: z.infer<typeof workflowContainerPolicySchema> = {};
@@ -165,7 +190,9 @@ export function parseDeprecation(raw: unknown): ParsedField<WorkflowDeprecation>
 export function parseMutatesCheckout(raw: unknown, filename: string): boolean | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw === 'boolean') return raw;
-  getLog().warn({ filename, value: raw }, 'invalid_mutates_checkout_value_ignored');
+  warnDropped(filename, 'mutates_checkout', 'invalid_mutates_checkout_value_ignored', {
+    value: raw,
+  });
   return undefined;
 }
 
@@ -194,15 +221,15 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
     ];
   }
   if (raw !== undefined) {
-    getLog().warn({ filename, value: raw }, 'invalid_tags_block_ignored');
+    warnDropped(filename, 'tags', 'invalid_tags_block_ignored', { value: raw });
   }
   return undefined;
 }
 
 /**
  * Parse optional requires — the external-capability enum list (today only
- * `github`) that hard-blocks invocation when the originating user hasn't connected
- * that identity (see assertWorkflowRequirementsMet). Same warn-and-drop policy as
+ * `github`) that refuses a start or a resume when the run's user hasn't connected
+ * that identity (see unmetRequirement). Same warn-and-drop policy as
  * `tags`: invalid entries are dropped with a warning; an absent/empty list leaves
  * `requires` undefined. Without this parser the field is silently discarded at load and
  * the capability gate can never fire for a discovered workflow.
@@ -210,7 +237,7 @@ export function parseTags(raw: unknown, filename: string): string[] | undefined 
 export function parseRequires(raw: unknown, filename: string): WorkflowRequirement[] | undefined {
   if (!Array.isArray(raw)) {
     if (raw !== undefined) {
-      getLog().warn({ filename, value: raw }, 'invalid_workflow_requires_block_ignored');
+      warnDropped(filename, 'requires', 'invalid_workflow_requires_block_ignored', { value: raw });
     }
     return undefined;
   }
@@ -218,99 +245,146 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
   for (const entry of raw) {
     const parsed = workflowRequirementSchema.safeParse(entry);
     if (parsed.success) valid.push(parsed.data);
-    else getLog().warn({ filename, value: entry }, 'invalid_workflow_requires_entry_ignored');
+    else
+      warnDropped(filename, 'requires', 'invalid_workflow_requires_entry_ignored', {
+        value: entry,
+      });
   }
   const deduped = [...new Set(valid)];
   return deduped.length > 0 ? deduped : undefined;
 }
 
+/** What reading the default of an input that is also a setting of the workflow's pack needs. */
+interface PackSettingInputs {
+  /** Undefined without a pack, or when the pack declares none. */
+  readonly settings: Readonly<Record<string, PackSettingSpec>> | undefined;
+  /** Of the workflow file. */
+  readonly asWritten: ReturnType<typeof numbersAsWritten>;
+  /** See `ParseContext.admittedRun`. */
+  readonly admittedRun: boolean | undefined;
+}
+
 /**
- * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
- * an invalid spec, a non-identifier name (env mangling needs identifier names), or
- * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
- * filled from the item (`result_of`, `history_of`) that also declares `required`,
- * `default`, `from` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
- * is a load error: either reading would silently pick one meaning. An input that declares
- * `from` is never dropped: every mistake in it is a load error, since dropping it would let
- * the workflow start without the message it needs. The
- * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
+ * Parse optional inputs — the declared signature (#2470). A declaration that cannot be honoured
+ * is a load error: dropping it would let the workflow start without a value its author requires.
+ * Only a run already admitted drops a block that is not a mapping, and the inputs `readInput`
+ * marks, with a warning. The default of an input that is also a setting of the workflow's pack
+ * is checked by {@link checkedSettingDefaults}. An absent or empty block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
 export function parseInputs(
   raw: unknown,
-  filename: string
+  filename: string,
+  packSettings: PackSettingInputs
 ): ParsedField<Record<string, WorkflowInputSpec>> {
-  if (raw === undefined) return { value: undefined };
+  if (raw === undefined || raw === null) return { value: undefined };
   if (
     typeof raw !== 'object' ||
-    raw === null ||
     Array.isArray(raw) ||
     (Object.getPrototypeOf(raw) !== Object.prototype && Object.getPrototypeOf(raw) !== null)
   ) {
-    getLog().warn({ filename, value: raw }, 'invalid_workflow_inputs_block_ignored');
+    if (packSettings.admittedRun !== true)
+      return {
+        error:
+          "'inputs:' must be a mapping of input names to their declarations, such as 'inputs: { areas: { required: true } }'",
+      };
+    warnDropped(filename, 'inputs', 'invalid_workflow_inputs_block_ignored', { value: raw });
     return { value: undefined };
   }
-  const valid = validInputSpecs(raw as Record<string, unknown>, filename);
+  const authored = checkedSettingDefaults(raw as Record<string, unknown>, packSettings);
+  if ('error' in authored) return authored;
+  const valid = validInputSpecs(authored.inputs, filename, packSettings.admittedRun);
   if (typeof valid === 'string') return { error: valid };
   const collision = inputEnvKeyCollision(Object.keys(valid));
   if (collision !== null) return { error: collision };
   return { value: Object.keys(valid).length > 0 ? valid : undefined };
 }
 
+/**
+ * The authored inputs, with the default of each pack setting as its checked text. A number is
+ * first read as it was written, as in the pack's declaration and the project's file. A run
+ * already admitted keeps a default that is refused now: a refusal would strand it.
+ */
+function checkedSettingDefaults(
+  rawInputs: Record<string, unknown>,
+  { settings = {}, asWritten, admittedRun }: PackSettingInputs
+): { inputs: Record<string, unknown> } | { error: string } {
+  const inputs = { ...rawInputs };
+  for (const [name, setting] of Object.entries(settings)) {
+    const spec = Object.hasOwn(inputs, name) ? inputs[name] : undefined;
+    if (spec === null || typeof spec !== 'object' || !('default' in spec)) continue;
+    const written = asWritten(spec.default, 'inputs', name, 'default');
+    const checked = packSettingValue(setting, written);
+    if ('error' in checked && admittedRun !== true)
+      return {
+        error:
+          `Input '${name}' is a setting of this workflow's pack, and its ` +
+          (typeof written === 'number'
+            ? 'number default cannot be read as written: the file uses a YAML alias or merge for it, or has a YAML error such as a duplicated key. Write the default in quotes'
+            : `default ${checked.error}`),
+      };
+    inputs[name] = { ...spec, default: 'error' in checked ? written : checked.value };
+  }
+  return { inputs };
+}
+
 function validInputSpecs(
   rawInputs: Record<string, unknown>,
-  filename: string
+  filename: string,
+  admittedRun: boolean | undefined
 ): Record<string, WorkflowInputSpec> | string {
   const valid: Record<string, WorkflowInputSpec> = {};
-  for (const [name, spec] of Object.entries(rawInputs)) {
-    const mistake = messageInputMistake(name, spec, valid);
-    if (mistake !== null) return mistake;
-    if (!INPUT_NAME_PATTERN.test(name)) {
-      getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
+  for (const [name, authored] of Object.entries(rawInputs)) {
+    const read = readInput(name, authored);
+    if ('error' in read) {
+      if (admittedRun !== true || !read.admittedRunDrops) return read.error;
+      // The run was admitted without this input: a refusal now would strand it.
+      warnDropped(filename, `inputs.${name}`, 'invalid_workflow_input_ignored', {
+        name,
+        error: read.error,
+      });
       continue;
     }
-    const sessionConflict = sessionInputContradiction(name, spec);
-    if (sessionConflict !== null) return sessionConflict;
-    const parsed = workflowInputSpecSchema.safeParse(spec);
-    if (!parsed.success) {
-      getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
-      continue;
-    }
-    const contradiction = itemInputContradiction(name, parsed.data);
-    if (contradiction !== null) return contradiction;
-    if (parsed.data.required === true && parsed.data.default !== undefined) {
-      getLog().warn(
-        { filename, name },
-        'contradictory_workflow_input_required_with_default_ignored'
-      );
-      continue;
-    }
-    valid[name] = parsed.data;
+    const other = read.spec.from === undefined ? undefined : messageInput(valid);
+    if (other !== undefined)
+      return `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+    valid[name] = read.spec;
   }
   return valid;
 }
 
 /**
- * What is wrong with an input that declares `from`, where another input would be dropped
- * with a warning; null for an input without it. `earlier` are the inputs read before it.
+ * One input's declaration, or what is wrong with it. `admittedRunDrops` marks the mistakes that
+ * older versions dropped with a warning, so a run may have been admitted with one; the others
+ * have always refused the workflow.
  */
-function messageInputMistake(
+function readInput(
   name: string,
-  spec: unknown,
-  earlier: Readonly<Record<string, WorkflowInputSpec>>
-): string | null {
-  if (spec === null || typeof spec !== 'object' || !Object.hasOwn(spec, 'from')) return null;
+  authored: unknown
+): { spec: WorkflowInputSpec } | { error: string; admittedRunDrops: boolean } {
   if (!INPUT_NAME_PATTERN.test(name))
-    return `Input '${name}' declares 'from', but its name is invalid: a name must start with a letter or underscore and contain only letters, digits, underscores, and hyphens`;
-  const parsed = workflowInputSpecSchema.safeParse(spec);
+    return {
+      error: `Input '${name}' has an invalid name: ${INPUT_NAME_RULE}`,
+      admittedRunDrops: true,
+    };
+  const sessionConflict = sessionInputContradiction(name, authored);
+  if (sessionConflict !== null) return { error: sessionConflict, admittedRunDrops: false };
+  // A name with nothing after it is an input without keys, as in pack.yaml. Read here and not
+  // in the schema: the API's types are generated from it and would gain a null.
+  const parsed = workflowInputSpecSchema.safeParse(authored ?? {});
   if (!parsed.success)
-    return `Input '${name}' declares 'from', but is invalid (${z.prettifyError(parsed.error)})`;
+    return {
+      error: `Input '${name}' is invalid (${z.prettifyError(parsed.error)})`,
+      admittedRunDrops: true,
+    };
+  const itemConflict = itemInputContradiction(name, parsed.data);
+  if (itemConflict !== null) return { error: itemConflict, admittedRunDrops: false };
   if (parsed.data.required === true && parsed.data.default !== undefined)
-    return `Input '${name}' declares both 'required' and 'default': with a default the message is optional, so keep one`;
-  const other = messageInput(earlier);
-  return other === undefined
-    ? null
-    : `Inputs '${other.name}' and '${name}' both declare 'from: message': the message fills one input`;
+    return {
+      error: `Input '${name}' declares both 'required' and 'default': with a default the input is optional, so keep one`,
+      admittedRunDrops: true,
+    };
+  return { spec: parsed.data };
 }
 
 function sessionInputContradiction(name: string, spec: unknown): string | null {
@@ -414,7 +488,7 @@ const returnsObjectSchema = workflowResultContractSchema.extend({
  * too; dropping it would fall back to positional sink selection.
  *
  * `returns` must name a top-level node id. Checked here (not in validateDagStructure,
- * which takes nodes and is reused for loop_group bodies / the expander with no
+ * which takes nodes and is reused for loop bodies / the expander with no
  * `returns` in scope) against the parsed top-level nodes. The outcome's schema is
  * checked on the assembled workflow, and again after include expansion when the node
  * is an include alias.
@@ -527,8 +601,9 @@ export function parseWorkflowEffort(raw: unknown, filename: string): EffortLevel
     raw,
     effortLevelSchema,
     filename,
+    'effort',
     'invalid_workflow_effort_value_ignored',
-    { valid: effortLevelSchema.options }
+    effortLevelSchema.options
   );
 }
 
@@ -559,10 +634,10 @@ export function parseFallbackModel(raw: unknown, filename: string): string | und
   const fallbackModelTrimmed = typeof raw === 'string' ? raw.trim() : '';
   const fallbackModel = fallbackModelTrimmed.length > 0 ? fallbackModelTrimmed : undefined;
   if (raw !== undefined && fallbackModel === undefined) {
-    getLog().warn(
-      { filename, value: raw, expected: 'non-empty string' },
-      'invalid_workflow_fallback_model_value_ignored'
-    );
+    warnDropped(filename, 'fallbackModel', 'invalid_workflow_fallback_model_value_ignored', {
+      value: raw,
+      expected: 'a non-empty string',
+    });
   }
   return fallbackModel;
 }
@@ -584,6 +659,6 @@ export function parseBetas(raw: unknown, filename: string): string[] | undefined
     : [];
   const betasResult = betasSchema.safeParse(cleaned);
   if (betasResult.success) return betasResult.data;
-  getLog().warn({ filename, value: raw }, 'invalid_workflow_betas_value_ignored');
+  warnDropped(filename, 'betas', 'invalid_workflow_betas_value_ignored', { value: raw });
   return undefined;
 }

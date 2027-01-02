@@ -83,7 +83,7 @@ export interface Fixture {
   bind: (
     name: string,
     file: Record<string, unknown>,
-    launch?: { workflowName?: string; cwd?: string },
+    launch?: { workflowName?: string; cwd?: string; isolation?: { kind: 'default' } },
     /** More binding fields, such as `limit` or `grants`. */
     binding?: Record<string, unknown>
   ) => void;
@@ -163,6 +163,17 @@ nodes:
     bash: echo "building"
 `;
 
+// Its `issue` is optional, so a start that lost it would run without it.
+const REPAIR = `name: repair
+description: Repair what the run left.
+mutates_checkout: false
+inputs:
+  issue: { required: false }
+nodes:
+  - id: work
+    bash: echo "repairing $INPUTS_ISSUE"
+`;
+
 // Holds a slot of resource 'pool' until the test writes \`release\`.
 const HELD = `name: held
 description: Hold the pool slot until released.
@@ -200,6 +211,7 @@ export async function makeFixture(
   writeFileSync(join(workflows, 'quick.yaml'), QUICK);
   writeFileSync(join(workflows, 'ask-plan.yaml'), ASK_PLAN);
   writeFileSync(join(workflows, 'build-answers.yaml'), BUILD_ANSWERS);
+  writeFileSync(join(workflows, 'repair.yaml'), REPAIR);
   expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: projectRoot }).exitCode).toBe(0);
 
   // A suite run inside a workflow node inherits its run identity; no command here may act
@@ -331,7 +343,7 @@ export interface RunRow {
   metadata: string;
 }
 
-// The order `workflow runs --item` reads: start time, then the order the rows were written.
+// The order `item get` reads: start time, then the order the rows were written.
 export const RUNS_SQL =
   'SELECT id, workflow_name, status, metadata FROM remote_agent_workflow_runs ORDER BY started_at, rowid';
 

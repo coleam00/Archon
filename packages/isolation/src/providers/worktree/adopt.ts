@@ -6,13 +6,11 @@
 import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   addSafeDirectory,
-  execFileAsync,
-  findWorktreeByBranch,
+  commitOf,
   getCurrentBranchStrict,
-  isAncestorOf,
+  isAncestor,
   listWorktrees,
   mergeBase,
-  toBranchName,
   toRepoPath,
   toWorktreePath,
   verifyWorktreeOwnership,
@@ -21,38 +19,27 @@ import {
 import type { BranchName, RepoPath, WorktreePath } from '@archon/git';
 import { IsolationFailure } from '../../errors';
 import type { IsolationRequest, WorktreeCreationEnvironment } from '../../types';
-import { isPRIsolationRequest } from '../../types';
+import { requestedStartPoint } from './branches';
 import { markSafeDirectoryGrant, refuseUnfinishedWorktree } from './setup-lock';
-import { getForkReviewBranch, getLog } from './shared';
+import { getLog } from './shared';
 
 /**
  * Find existing worktree for adoption
  */
 export async function findExisting(
   request: IsolationRequest,
-  branchName: string,
+  branchName: BranchName,
   worktreePath: string
 ): Promise<WorktreeCreationEnvironment | null> {
-  const exactTaskBranch =
-    request.workflowType === 'task' && request.taskBranch?.kind === 'existing'
-      ? request.taskBranch.branch
-      : undefined;
-  const exactBranch = isPRIsolationRequest(request)
-    ? request.isForkPR
-      ? getForkReviewBranch(request.identifier)
-      : request.prBranch
-    : exactTaskBranch;
   // Check if worktree already exists at expected path
   if (await worktreeExists(toWorktreePath(worktreePath))) {
-    return adoptAtPath(request, branchName, toWorktreePath(worktreePath), exactBranch);
+    return adoptAtPath(request, branchName, toWorktreePath(worktreePath));
   }
 
-  // Exact-branch requests also search Git's registered worktrees because an
-  // external tool may have created the checkout at a non-Archon path.
-  if (exactBranch) {
-    const requireExactBranch =
-      exactTaskBranch !== undefined || (isPRIsolationRequest(request) && request.isForkPR);
-    return findRegisteredWorktree(request, exactBranch, requireExactBranch);
+  // A request that continues an existing branch also searches Git's registered worktrees
+  // because an external tool may have created the checkout at a non-Archon path.
+  if (request.taskBranch?.kind === 'existing') {
+    return findRegisteredWorktree(request, branchName);
   }
 
   return null;
@@ -60,9 +47,8 @@ export async function findExisting(
 
 async function adoptAtPath(
   request: IsolationRequest,
-  branchName: string,
-  worktreePath: WorktreePath,
-  exactBranch: BranchName | undefined
+  branchName: BranchName,
+  worktreePath: WorktreePath
 ): Promise<WorktreeCreationEnvironment> {
   // Under the canonical path, the form destroy removes the entry by.
   const addedSafeDirectory = await addSafeDirectory(toRepoPath(await canonicalPath(worktreePath)));
@@ -73,31 +59,29 @@ async function adoptAtPath(
   await verifySameRepository(request, branchName, worktreePath);
   if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
 
-  const expectedBranch =
-    exactBranch ?? (request.workflowType === 'task' ? request.taskBranch?.branch : undefined);
-  if (expectedBranch) {
+  // Only a branch the request names is checked: a checkout of a generated name may be
+  // detached at a pull request's head.
+  if (request.taskBranch?.branch) {
     const actualBranch = await getCurrentBranchStrict(worktreePath);
-    if (actualBranch !== expectedBranch) {
+    if (actualBranch !== branchName) {
       throw new IsolationFailure(
         'adoption_refused',
         `Cannot adopt worktree at '${worktreePath}': expected branch ` +
-          `'${expectedBranch}', found '${actualBranch ?? 'detached HEAD'}'.`
+          `'${branchName}', found '${actualBranch ?? 'detached HEAD'}'.`
       );
     }
   }
-  if (request.workflowType === 'task' && request.taskBranch?.kind === 'new') {
-    const { fromBranch } = request.taskBranch;
-    if (fromBranch) {
-      await refuseUnappliedStartPoint(
-        request.canonicalRepoPath,
-        worktreePath,
-        expectedBranch ?? branchName,
-        fromBranch
-      );
-    }
+  const fromBranch = requestedStartPoint(request);
+  if (fromBranch) {
+    await refuseUnappliedStartPoint(
+      request.canonicalRepoPath,
+      worktreePath,
+      branchName,
+      fromBranch
+    );
   }
 
-  return adoptWorktree(worktreePath, exactBranch ?? toBranchName(branchName), request);
+  return adoptWorktree(worktreePath, branchName, request);
 }
 
 /**
@@ -115,13 +99,15 @@ export async function refuseUnappliedStartPoint(
   branch: string,
   fromBranch: string
 ): Promise<void> {
-  const { stdout } = await execFileAsync(
-    'git',
-    ['-C', repoPath, 'rev-parse', '--verify', '--end-of-options', `${fromBranch}^{commit}`],
-    { timeout: 10000 }
-  );
-  const fromCommit = stdout.trim();
-  if (await isAncestorOf(worktreePath, fromCommit)) return;
+  const fromCommit = await commitOf(repoPath, fromBranch);
+  if (fromCommit === undefined)
+    throw new IsolationFailure(
+      'start_commit_missing',
+      `Cannot continue branch '${branch}' in the worktree at ${worktreePath}: --from ` +
+        `'${fromBranch}' names no commit in ${repoPath}. Pass an existing commit or branch, ` +
+        'or omit --from to continue in this worktree.'
+    );
+  if (await isAncestor(worktreePath, fromCommit, 'HEAD')) return;
 
   const base = await mergeBase(worktreePath, 'HEAD', fromCommit);
   throw new IsolationFailure(
@@ -135,16 +121,13 @@ export async function refuseUnappliedStartPoint(
   );
 }
 
-export async function findRegisteredWorktree(
+async function findRegisteredWorktree(
   request: IsolationRequest,
-  branchName: BranchName,
-  requireExactBranch = false
+  branchName: BranchName
 ): Promise<WorktreeCreationEnvironment | null> {
-  const listedPath = requireExactBranch
-    ? ((await listWorktrees(request.canonicalRepoPath)).find(
-        worktree => worktree.branch === branchName
-      )?.path ?? null)
-    : await findWorktreeByBranch(request.canonicalRepoPath, branchName);
+  const listedPath = (await listWorktrees(request.canonicalRepoPath)).find(
+    worktree => worktree.branch === branchName
+  )?.path;
   if (!listedPath) {
     return null;
   }
@@ -191,7 +174,7 @@ async function verifySameRepository(
  */
 async function adoptWorktree(
   path: string,
-  branchName: string,
+  branchName: BranchName,
   request: IsolationRequest,
   adoptedFrom?: 'branch'
 ): Promise<WorktreeCreationEnvironment> {
@@ -201,7 +184,6 @@ async function adoptWorktree(
       worktreePath: path,
       branchName,
       codebaseId: request.codebaseId,
-      workflowType: request.workflowType,
       identifier: request.identifier,
     },
     'worktree_adopted'
@@ -210,7 +192,7 @@ async function adoptWorktree(
     id: path,
     provider: 'worktree',
     workingPath: path,
-    branchName: toBranchName(branchName),
+    branchName,
     status: 'active',
     createdAt: new Date(),
     metadata: {

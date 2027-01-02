@@ -13,12 +13,9 @@ import {
 } from '@archon/workflows/run-source';
 import { baseRefName } from '@archon/workflows/workflow-source';
 import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resource-start';
+import type { RunRecord } from '@archon/workflows/schemas/restart-from';
 import type { WorkflowLoadResult } from '@archon/workflows/schemas/workflow';
-import {
-  readWorkflowSourceState,
-  type WorkflowItem,
-  type WorkflowRun,
-} from '@archon/workflows/schemas/workflow-run';
+import { readWorkflowSourceState, type WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import {
   bindingDefinitionsPlan,
@@ -28,8 +25,7 @@ import {
   withLayeredDefinitions,
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
-import { LandingBranchRefusedError } from './item-landing';
-import { prepareLaunchBase } from './launch-base';
+import { LandingBranchRefusedError, resolveRunLanding } from './item-landing';
 import { type RemoteReadIdentity, remoteReadIdentity } from './remote-read';
 import { operatorBase } from './resource-start-landing';
 import { restartRefusalOf } from './run-restart';
@@ -142,7 +138,7 @@ async function captureSource(
  * The item's landing branch, for the base its definitions are read from and for the launch
  * to record. A branch that cannot be used is refused when the run starts (`landingLane`),
  * on the run with its reason, so here it only leaves the base to the binding. The lane is
- * not chosen yet, so the in-place refusal is left to the start too.
+ * not chosen yet, so whether an in-place run is refused is left to the start too.
  */
 async function preparedLanding(
   host: WorkflowHost,
@@ -151,8 +147,7 @@ async function preparedLanding(
   remoteIdentity: () => Promise<RemoteReadIdentity>
 ): Promise<string | undefined> {
   try {
-    const launch = { item, inPlace: false, remoteIdentity };
-    return (await prepareLaunchBase(host.deps.store, codebase, launch))?.branch;
+    return (await resolveRunLanding(host.deps.store, codebase, item, { remoteIdentity }))?.branch;
   } catch (error) {
     if (error instanceof LandingBranchRefusedError) return undefined;
     throw error;
@@ -209,7 +204,7 @@ export class BaseChangedRefusedError extends RunPreflightRefusedError {
  * run's user (`remoteIdentity`).
  */
 export async function definitionsStartCommit(
-  run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>,
+  run: RunRecord,
   codebase: Pick<Codebase, 'default_cwd' | 'default_branch'>,
   {
     baseOverride,
@@ -226,10 +221,11 @@ export async function definitionsStartCommit(
     remoteIdentity,
   });
   if (branch !== definitions.branch)
+    // A resource start, the only run this reads, is top-level, so it has no parent to read.
     throw new BaseChangedRefusedError(
       `Run '${run.id}' read its definitions from ${baseRefName(definitions)}, ` +
         `but its base is now '${branch}', so it was not started. ` +
-        (restartRefusalOf(run)?.message ??
+        (restartRefusalOf(run, undefined)?.message ??
           `Start it again on its current base: ${spellRunCommand(CLI_WORKFLOW_SURFACE, 'restart', run.id)}`)
     );
   return { commit: definitions.commit, branch: toBranchName(definitions.branch) };

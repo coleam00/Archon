@@ -251,17 +251,33 @@ describe('worktree removal claims on SQLite', () => {
     expect((await resumeWorkflowRun(runId)).status).toBe('running');
   });
 
-  test('a failed run resumed before the claim is read inside it, so removal keeps it', async () => {
-    const env = await createEnv('resume-first');
-    const runId = await seedRun(env.working_path, 'failed');
-    await resumeWorkflowRun(runId);
-    const remove = mock(async () => undefined);
-    expect(await withCheckoutRemoval(env, { release: { kind: 'settled' } }, remove)).toEqual({
-      kind: 'held',
-      holder: expect.objectContaining({ runId, runStatus: 'running' }),
-    });
-    expect(remove).not.toHaveBeenCalled();
-    expect((await getById(env.id))?.status).toBe('active');
+  test.each([
+    ['ordinary', {}],
+    ['sweep of settled runs', { release: { kind: 'settled' } }],
+  ] as const)(
+    'a removal that read the record before a resume keeps the checkout: %s',
+    async (name, lease) => {
+      const observed = await createEnv(`resume-first-${name}`);
+      const runId = await seedRun(observed.working_path, 'failed');
+      await resumeWorkflowRun(runId);
+      const remove = mock(async () => undefined);
+      expect(await withCheckoutRemoval(observed, lease, remove)).toEqual({
+        kind: 'held',
+        holder: expect.objectContaining({ runId, runStatus: 'running' }),
+      });
+      expect(remove).not.toHaveBeenCalled();
+      expect((await getById(observed.id))?.status).toBe('active');
+    }
+  );
+
+  // Force overrides every holder; the resume neither changes the record nor stops it.
+  test('a forced removal that read the record before a resume still removes the checkout', async () => {
+    const observed = await createEnv('resume-first-forced');
+    await resumeWorkflowRun(await seedRun(observed.working_path, 'failed'));
+    expect(
+      await withCheckoutRemoval(observed, { force: true }, markDestroyed => markDestroyed())
+    ).toEqual({ kind: 'claimed', result: undefined });
+    expect((await getById(observed.id))?.status).toBe('destroyed');
   });
 
   test('a failed run whose checkout was removed is refused on resume', async () => {
@@ -270,6 +286,15 @@ describe('worktree removal claims on SQLite', () => {
     await withCheckoutRemoval(env, { force: true }, markDestroyed => markDestroyed());
     await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
     expect(await runState(runId)).toEqual({ status: 'failed', resumedEvents: 0 });
+    // On a pull request's head the refusal names what starts its work again, not a restart.
+    const onHead = await seedRun(env.working_path, 'failed', { pr_head: { pr: { number: 7 } } });
+    const refusal: unknown = await resumeWorkflowRun(onHead).catch((error: unknown) => error);
+    expect(refusal).toMatchObject({
+      name: 'ResumeCheckoutReleasedError',
+      restartCommand: undefined,
+      message: expect.stringContaining('start its work again with a new event its binding matches'),
+    });
+    expect(String(refusal)).not.toContain('workflow restart');
   });
 
   test('a paused run resumed while the removal claim is held is refused and stays paused', async () => {

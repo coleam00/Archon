@@ -138,6 +138,14 @@ describe('event move', () => {
     });
   });
 
+  test('refuses two versions of one entry and writes neither', async () => {
+    await writeOldFile([github([]), { ...github([]), observe: { everySeconds: 90 } }]);
+    await expect(moveEventSources({ from: oldFile, dryRun: false })).rejects.toMatchObject({
+      refusal: { code: 'files_differ', message: expect.stringContaining('source github') },
+    });
+    expect(await owned()).toEqual({});
+  });
+
   test('carries ids that differ only in case to a file each', async () => {
     const [intake = {}] = projectBindings('web');
     const ids = ['web', 'Web', 'WEB'];
@@ -232,7 +240,7 @@ describe('event move', () => {
     const schedules = {
       launchAgentsDirectory: join(root, 'LaunchAgents'),
       systemdUserDirectory: join(root, 'systemd'),
-      runCommand: async () => undefined,
+      runCommand: async () => '',
     };
     // Task Scheduler counts in whole minutes, and 120 is no platform's default.
     const job = workflowWakeScheduleConfig(120);

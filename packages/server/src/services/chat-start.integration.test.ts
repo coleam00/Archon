@@ -1,21 +1,25 @@
 /**
- * A chat message's `/workflow` start, end to end on this server: core `handleMessage` starts it
- * through the operator table's `runStart`, the server's resource-start host drains it (admits,
+ * A run a chat message asks for, end to end on this server: the assistant's `runStart` tool
+ * starts it through the operator table, the server's resource-start host drains it (admits,
  * queues or refuses it, picks the checkout, binds it back to the conversation) and delivers
- * the run to the conversation's platform. Real SQLite, engine, drain and git. Chat has no
- * command that operates a run, so the tests abandon runs through the operations every
- * surface calls.
+ * the run to the conversation's platform. Real SQLite, engine, drain and git. The tests abandon
+ * runs through the operations every surface calls.
  */
-import { expect, test } from 'bun:test';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { expect, spyOn, test } from 'bun:test';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
+import { getRunArtifactsDirForRoot } from '@archon/paths/archon-paths';
+import * as engineFingerprint from '@archon/paths/engine-fingerprint';
 import { getTriggersPath } from '@archon/core/workflows/trigger-files';
 import { registerOperatorOperationRoutes } from '../routes/api.operator-operations';
 import { join } from 'node:path';
 import { createCodebase } from '@archon/core/db/codebases';
 import { getDatabase } from '@archon/core/db/connection';
-import { createSqlWorkflowOperations } from '@archon/core/workflows/sql-host';
+import {
+  createSqlWorkflowHost,
+  createSqlWorkflowOperations,
+} from '@archon/core/workflows/sql-host';
 import { invokeOperation } from '@archon/core/operations/operation';
 import { operatorOperations } from '@archon/core/operations/operator-operations';
 import {
@@ -28,6 +32,7 @@ import {
   resultCard,
   runOf,
   runsOf,
+  scriptStart,
   sentTo,
   THREAD,
   useChatStartFixture,
@@ -40,9 +45,9 @@ useChatStartFixture();
 
 const operations = createSqlWorkflowOperations();
 
-test("a thread's /workflow starts through runStart: announced with its link, run as the thread user, its question in the thread", async () => {
+test('a start asked for in a thread is announced with its link, run as the thread user, its question in the thread', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run gated');
+  await chat.start('gated');
   const run = await runOf('gated');
   const announcement = (await posted(chat, THREAD, `run \`${run.id}\``)).text;
   expect(announcement).toContain(`https://archon.example.test/console/r/${run.id}`);
@@ -56,13 +61,35 @@ test("a thread's /workflow starts through runStart: announced with its link, run
   await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
 }, 60_000);
 
+test('a run started from a message with a file has the file after the upload is gone', async () => {
+  const chat = await openChat();
+  const upload = join(chatStartPaths().project, '..', 'upload_spec.pdf');
+  await writeFile(upload, 'the spec');
+  scriptStart('gated');
+  await chat.type('run gated on this', 'web', [
+    { path: upload, name: 'spec.pdf', mimeType: 'application/pdf', size: 8 },
+  ]);
+  await rm(upload);
+  const run = await runOf('gated');
+  await paused(run.id, 'review');
+  const recorded = await createSqlWorkflowHost().deps.store.getWorkflowRun(run.id);
+  const folder = join(
+    getRunArtifactsDirForRoot(recorded?.output_root ?? '', run.id),
+    'message-files'
+  );
+  expect(recorded?.user_message).toContain(folder);
+  expect(await readFile(join(folder, '1-spec.pdf'), 'utf8')).toBe('the spec');
+  await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
+  await chat.settled();
+}, 60_000);
+
 test('a start on a checkout a paused run holds is queued behind it, and runs once the holder ends and the host drains', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run gated');
+  await chat.start('gated');
   const holder = (await runOf('gated')).id;
   await paused(holder, 'review');
 
-  await chat.type('/workflow run next');
+  await chat.start('next');
   // A queued start has no run row yet; it names the run it admits as.
   const start = chat.started.at(-1);
   expect(start?.status).toBe('queued');
@@ -82,11 +109,13 @@ test('a start on a checkout a paused run holds is queued behind it, and runs onc
   expect(card?.text).toContain('next-result-7f3a');
 }, 60_000);
 
-test('a start missing a required input is refused in the thread, and leaves no run and no checkout', async () => {
+test('a start missing a required input is refused to the assistant, and leaves no run and no checkout', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run needs-input');
-  // The table's refusal, sent as it words it, naming the input; nothing was started.
-  expect(chat.sent.at(-1)).toMatchObject({ to: THREAD, text: expect.stringContaining("'label'") });
+  // The table's refusal, as it words it, naming the input; nothing was started.
+  expect(await chat.start('needs-input')).toMatchObject({
+    ok: false,
+    refusal: { code: 'missing_inputs', message: expect.stringContaining("'label'") },
+  });
   expect(chat.started).toEqual([]);
   expect(await runsOf('needs-input')).toEqual([]);
   const { rows } = await getDatabase().query<{ n: number }>(
@@ -106,7 +135,7 @@ async function isolationEnvs(): Promise<
 
 test("an unbound thread's first start cuts a worktree and binds it back; it outlives a clean run, and the thread's next start runs in it", async () => {
   const chat = await openChat();
-  await chat.type('/workflow run clean-wt');
+  await chat.start('clean-wt');
   await chat.settled();
   const [first] = await runsOf('clean-wt');
   const [env] = await isolationEnvs();
@@ -119,7 +148,7 @@ test("an unbound thread's first start cuts a worktree and binds it back; it outl
   expect(thread.cwd).toBe(env?.working_path ?? 'none');
   expect(existsSync(env?.working_path ?? 'none')).toBe(true);
 
-  await chat.type('/workflow run clean-wt');
+  await chat.start('clean-wt');
   await chat.settled();
   const runs = await runsOf('clean-wt');
   expect(runs.map(run => [run.status, run.working_path])).toEqual([
@@ -133,7 +162,7 @@ test("an unbound thread's first start cuts a worktree and binds it back; it outl
 
 test('a web start runs in a worker conversation with its own worktree, announced in the parent, which stays unbound', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run mark-wt', 'web');
+  await chat.start('mark-wt', 'web');
   await chat.settled();
   const run = await runOf('mark-wt');
   const parent = await conversationRow(WEB);
@@ -162,7 +191,7 @@ test('a web start runs in a worker conversation with its own worktree, announced
 
 test('a web start that leaves its worktree clean has it released at completion', async () => {
   const chat = await openChat();
-  await chat.type('/workflow run clean-wt', 'web');
+  await chat.start('clean-wt', 'web');
   await chat.settled();
   expect((await runOf('clean-wt')).status).toBe('completed');
   expect((await isolationEnvs()).map(row => row.status)).toEqual(['destroyed']);
@@ -202,13 +231,13 @@ test("a workflow committed only on the checkout's branch is refused, and the ref
     expect(git.exitCode, git.stderr.toString()).toBe(0);
   }
   const chat = await openChat();
-  await chat.type('/workflow run feat');
+  const answer = await chat.start('feat');
 
-  const refusal = chat.sent.at(-1)?.text ?? '';
+  expect(answer.ok).toBe(false);
+  const refusal = JSON.stringify(answer.refusal);
   expect(refusal).toContain("workflow 'feat'");
   expect(refusal).toContain("base branch as fetched, with the checkout's uncommitted files on top");
   expect(refusal).toContain('a workflow committed only on another branch is not seen');
-  expect(refusal).toContain('archon start inspect');
   expect(chat.started).toEqual([]);
   expect(await runsOf('feat')).toEqual([]);
 }, 60_000);
@@ -226,7 +255,7 @@ test("a project switch typed while the thread's worktree is set up keeps the swi
   await mkdir(other, { recursive: true });
   const { id: otherId } = await createCodebase({ name: 'other', default_cwd: other });
   const chat = await openChat();
-  await chat.type('/workflow run mark-wt');
+  await chat.start('mark-wt');
   await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
   await chat.type('/setproject other');
   await writeFile(setupReleased, '');
@@ -263,7 +292,7 @@ test('a start a fault stopped is answered as not begun over HTTP and in chat, an
     retry: { by: 'this_server', command: 'archon trigger drain --host chat-start-host' },
   });
 
-  await chat.type('/workflow run next');
+  await chat.start('next');
   expect((await posted(chat, THREAD, 'it did not begin')).text).toContain('ENOTDIR');
 
   await rm(getTriggersPath());
@@ -272,5 +301,37 @@ test('a start a fault stopped is answered as not begun over HTTP and in chat, an
   await paused(run.id, 'review');
   await operations.abandonWorkflow(run.id, { kind: 'user', userId: chat.userId });
   await chat.serverStarts.drain();
+  await chat.settled();
+}, 60_000);
+
+test('a server whose engine was replaced answers that the installed version starts what it cannot load, and why', async () => {
+  const chat = await openChat();
+  const app = new OpenAPIHono();
+  registerOperatorOperationRoutes(app, {
+    ...chat.operatorDeps,
+    runStart: { ...chat.operatorDeps.runStart, runAs: async () => chat.userId },
+  });
+  await writeFile(
+    join(chatStartPaths().project, '.archon', 'workflows', 'newer.yaml'),
+    'name: newer\ndescription: New.\nnodes:\n  - id: a\n    bash: echo a\n  - id: b\n    bash: echo b\n    depends_on: [a]\n    trigger_rule: some_future_rule\n'
+  );
+  const changed = spyOn(engineFingerprint, 'engineChangedSinceLoad').mockReturnValue(true);
+  try {
+    const response = await app.request('/api/run/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workflow: 'newer', project: chat.codebaseId }),
+    });
+    expect(response.status).toBe(409);
+    const { refusal } = (await response.json()) as { refusal: { message: string } };
+    expect(refusal).toMatchObject({
+      code: 'start_not_prepared',
+      reason: expect.stringMatching(/Restart `archon serve`.* What failed: .*trigger_rule/s),
+      retry: { by: 'installed_version', command: 'archon trigger drain --host chat-start-host' },
+    });
+    expect(refusal.message).toContain('does not try it again');
+  } finally {
+    changed.mockRestore();
+  }
   await chat.settled();
 }, 60_000);

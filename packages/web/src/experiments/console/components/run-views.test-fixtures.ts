@@ -60,7 +60,8 @@ export function activeRuns() {
     id: '0f3a9c1e-run',
     projectId: null,
     projectName: 'Archon',
-    costUsd: null,
+    cost: null,
+    tokens: null,
     conversationId: null,
     conversationPlatformId: null,
     workerPlatformId: null,
@@ -79,14 +80,20 @@ export function activeRuns() {
     queuedNodes: [],
   };
 
-  /** A titled item, seven steps, at step 3 on one model, with a cost and a worktree. */
+  /** A titled item, seven steps, at step 3 on one model, with a worktree. A running list row has no cost. */
   const titledRun: Run = {
     ...bareRun,
     itemKey: 'issue-42',
     itemTitle: '#42 Fix the parser',
-    costUsd: 1.5,
     workingPath: '/work/trees/task-42',
     progress: progressOf(),
+  };
+
+  /** The same run paused, so its row has the total stored at the pause. */
+  const pausedRun: Run = {
+    ...titledRun,
+    status: 'paused',
+    cost: { usd: 1.5, certainty: 'may_be_partial' },
   };
 
   const keyOnlyRun: Run = { ...titledRun, itemTitle: null };
@@ -137,10 +144,9 @@ export function activeRuns() {
     progress: progressOf({ steps: [], last_message: null, last_observed_at: minutesAgo(0) }),
   };
 
-  /** No cost reported and no agent message, on a step that is not a shell command. */
+  /** No agent message, on a step that is not a shell command. */
   const unreportedRun: Run = {
     ...titledRun,
-    costUsd: null,
     progress: progressOf({ last_message: null }),
   };
 
@@ -169,6 +175,7 @@ export function activeRuns() {
   return {
     bareRun,
     titledRun,
+    pausedRun,
     keyOnlyRun,
     noItemRun,
     parallelRun,

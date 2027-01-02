@@ -2,6 +2,7 @@
  * CLI adapter for stdout output
  * Implements IPlatformAdapter to allow workflow execution via command line
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { cliPolicy } from '@archon/adapters/cli/policy';
 import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
@@ -47,6 +48,9 @@ export class CLIAdapter implements IPlatformAdapter {
         await this.recordMessage(conversationId, message, metadata);
       } catch (error) {
         getLog().warn({ err: error as Error }, 'cli_message_persist_failed');
+        tellOperator(
+          `The message above was not saved to its conversation: ${(error as Error).message}`
+        );
       }
     }
   }
@@ -68,10 +72,6 @@ export class CLIAdapter implements IPlatformAdapter {
 
   formatWorkflowCommand(command: string): string {
     return CLI_WORKFLOW_SURFACE.formatWorkflowCommand(command);
-  }
-
-  formatWorkflowChatCommand(command: string): string {
-    return CLI_WORKFLOW_SURFACE.formatWorkflowChatCommand(command);
   }
 
   async start(): Promise<void> {

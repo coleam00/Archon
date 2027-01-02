@@ -12,6 +12,7 @@
  * (routes + CLI). Stored tier and alias shapes are validated again on read so
  * legacy or corrupt JSON cannot escape as typed preferences.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { isRegisteredProvider } from '@archon/providers';
@@ -180,7 +181,9 @@ async function readPrefsForSettings(userId: string): Promise<StoredUserAiPrefs> 
   const stored = await readStoredUserAiPrefs(userId);
   for (const column of ['tiers', 'aliases'] as const) {
     const err = stored.problems[column]?.error;
-    if (err) getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
+    if (err === undefined) continue;
+    getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
+    tellOperator(`Some of your stored ${column} are not valid and are left out: ${err.message}`);
   }
   return stored;
 }
@@ -366,10 +369,4 @@ export async function setUserDefault(
     throw err;
   }
   getLog().debug({ userId, column: 'default' }, 'db.user_ai_prefs_set_completed');
-}
-
-/** Delete the user's prefs row entirely. Idempotent. */
-export async function clearUserAiPrefs(userId: string): Promise<void> {
-  await pool.query('DELETE FROM remote_agent_user_ai_prefs WHERE user_id = $1', [userId]);
-  getLog().debug({ userId }, 'db.user_ai_prefs_clear_completed');
 }

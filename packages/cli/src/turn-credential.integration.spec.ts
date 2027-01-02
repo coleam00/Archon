@@ -2,8 +2,8 @@
 /**
  * A chat member's assistant runs `archon` with its turn's credential, and the CLI acts as that
  * member: the operator table refuses what it refuses the member on HTTP, every command off the
- * table except the run reads is refused, and a credential that is gone is refused rather than
- * read as the operator. Runs `runCli` in process over a scratch SQLite home.
+ * table except reads of runs and the docs is refused, and a credential that is gone is refused
+ * rather than read as the operator. Runs `runCli` in process over a scratch SQLite home.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
@@ -79,17 +79,39 @@ test("a member's shell reads runs, and every other command off the table is refu
   const read = await asMember(['workflow', 'get', otherUsersRun, '--json']);
   expect(read.status).toBe(0);
   expect(JSON.parse(read.stdout)).toMatchObject({ id: otherUsersRun });
+  // `workflow items` reads one registered project.
+  expect(await captureCli(['project', 'add', '--path', root, '--folder'])).toMatchObject({
+    status: 0,
+  });
+  for (const argv of [['docs'], ['workflow', 'items', '--json']])
+    expect(await asMember(argv)).toMatchObject({ status: 0 });
+  // The command itself answers: this run is in no project.
+  const result = await asMember([
+    'workflow',
+    'result',
+    otherUsersRun,
+    '--project-of',
+    otherUsersRun,
+    '--json',
+  ]);
+  expect(JSON.parse(result.stdout)).toMatchObject({ refusal: { code: 'no_project' } });
 
   // `forge` routes before the project gate; `--internal-resume-run` names the `runStart`
   // command but runs a resume's owner, which continues any run unchecked.
+  const asJson = await asMember(['metrics', '--json']);
+  expect(asJson.status).toBe(2);
+  expect(JSON.parse(asJson.stdout)).toEqual({
+    ok: false,
+    refusal: { code: 'not_permitted', message: expect.stringMatching(/^'metrics' is not/) },
+  });
   for (const argv of [
     ['user', 'role', 'someone', 'admin'],
     ['forge', 'pr.view'],
     ['workflow', 'run', '--internal-resume-run', otherUsersRun],
   ]) {
     const refused = await asMember(argv);
-    expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('is not available under a chat turn');
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toMatch(/^Error: '.*' is not available under a chat turn/);
   }
 });
 

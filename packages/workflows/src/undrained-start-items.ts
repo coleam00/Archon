@@ -17,13 +17,15 @@ export type UndrainedStartItemStore = Pick<
 /**
  * The queued requests on a host outside `drained`, each on its item, and in that item's
  * project, when its item reads. A start on a drained host that waits for its slot is not one.
+ * With `itemId`, those on that item.
  */
 export async function undrainedStartItems(
   store: UndrainedStartItemStore,
-  drained: ReadonlySet<string>
+  drained: ReadonlySet<string>,
+  itemId?: string
 ): Promise<UndrainedStartQueueItem[]> {
   const items: UndrainedStartQueueItem[] = [];
-  for (const start of await store.listQueuedStartsOffHosts([...drained])) {
+  for (const start of await store.listQueuedStartsOffHosts([...drained], itemId)) {
     const { item, priority } = await queueItemOf(store, start.itemId);
     items.push({
       kind: 'undrained_start',

@@ -11,7 +11,6 @@ import { trackTempRoots } from '@archon/paths/test-utils';
 import { itemReadSchema } from '@archon/workflows/item-read';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { OPERATOR_START_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
-import { shellWord } from '@archon/paths/shell-word';
 import { route } from '../test-support/cli-route';
 import { failNextHandOff, queuedStarts } from '../test-support/in-process-executor';
 import {
@@ -24,6 +23,7 @@ import {
   runOn,
   STAGE_A,
   STAGE_B,
+  PROJECT,
 } from '../test-support/run-ended-fixture';
 import { writeArchonDb } from '../test-support/archon-db';
 
@@ -182,6 +182,7 @@ bindings:
           source: string;
           holders: unknown[];
           waiters: unknown[];
+          items: unknown;
           queued: unknown[];
         }[];
       };
@@ -201,7 +202,17 @@ bindings:
       inputs: { plan: 'planned: p1', issue: 'i1' },
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     // The item's path: the build was started by the plan's end, through the graph's arrow.
     expect(read.runs[1]?.cause).toEqual({
@@ -217,6 +228,7 @@ bindings:
         source: 'start',
         holders: [],
         waiters: [],
+        items: null,
         queued: [],
       },
     ]);
@@ -278,7 +290,17 @@ bindings:
       executor: null,
     };
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.runs.map(run => run.awaitingExecution)).toEqual([null, waiting]);
     // Nothing runs it, so the item needs someone: it stands stopped at that run, and its
@@ -291,9 +313,9 @@ bindings:
         start: { requestId: stranded.id, hostId: HOST },
       }),
     ]);
-    expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-      `archon start execute ${stranded.id} --host ${HOST}`
-    );
+    expect(
+      await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+    ).toContain(`archon start execute ${stranded.id} --host ${HOST}`);
     const listed = JSON.parse(await fixture.cli(route.trigger, ['trigger', 'list'])) as {
       awaitingExecution: unknown[];
     }[];
@@ -338,7 +360,17 @@ bindings:
     // The item read names the binding's own file, its pointer failure and the fix, once: on
     // the stop of the run whose end it was.
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject({
@@ -349,7 +381,7 @@ bindings:
           binding: {
             file: join(fixture.archonHome, 'triggers', 'build-after-plan.json'),
             reason: expect.stringContaining('/missing'),
-            fix: 'archon trigger remove build-after-plan',
+            fix: expect.stringContaining('then archon trigger add <copy>'),
           },
         },
       ],
@@ -371,7 +403,10 @@ bindings:
     const diagnostic = {
       file: gone,
       reason: "workflow 'missing-stage' is not in this project",
-      fix: 'archon trigger remove gone-after-plan',
+      // The repair first; the removal only as a choice.
+      fix: expect.stringMatching(
+        /^make workflow 'missing-stage' load .*; when nobody wants this rule any more, archon trigger remove gone-after-plan$/
+      ),
     };
 
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
@@ -423,15 +458,23 @@ bindings:
       files: expect.arrayContaining([expect.objectContaining({ file: broken })]),
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.filter(item => item.kind === 'refused_start')).toEqual([]);
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(stop);
 
-    // The fix the report printed removes the binding, past the files beside it that do not read.
-    const [command, ...args] = diagnostic.fix.split(' ');
-    expect(command).toBe('archon');
-    await fixture.cli(route.trigger, args);
+    // The removal the fix offers works past the files beside it that do not read.
+    await fixture.cli(route.trigger, ['trigger', 'remove', 'gone-after-plan']);
     expect(readdirSync(triggers).sort()).toEqual(['broken.json', 'opaque.json']);
   });
 
@@ -470,14 +513,31 @@ bindings:
       files: unread,
     });
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.questions.find(item => item.kind === 'stopped')).toMatchObject(refused);
     expect(read.runs.find(run => run.id === planRun?.id)).toMatchObject({
       handOffIncomplete: unread,
     });
     // The text prints it under the run, in the Runs section, which ends at its first blank line.
-    const text = await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1']);
+    const text = await fixture.cli(route.item, [
+      'item',
+      'get',
+      '--project',
+      PROJECT,
+      '--item',
+      'issue-1',
+    ]);
     const runsSection = text.slice(text.indexOf('Runs:\n')).split('\n\n')[0];
     expect(runsSection).toContain(broken);
     expect(runsSection).toContain(`fix the JSON in ${broken} or delete it`);
@@ -525,7 +585,7 @@ bindings:
   });
 
   // A file kept in the triggers directory that is no registration (not `.json`), such as a
-  // timer's config, is repaired as a fired file: `trigger remove` would reach the healthy
+  // timer's config, is repaired in place: `trigger remove` would reach the healthy
   // registration of the same binding id instead.
   test('a fired timer config in the triggers directory is not repaired by removing a registration', async () => {
     const fixture = await makeFixture(track, 'config-in-registry');
@@ -543,7 +603,7 @@ bindings:
     const binding = attention.items.find(item => item.kind === 'refused_start')?.start?.binding;
     expect(binding).toMatchObject({
       file: config,
-      fix: `fix ${config}, then fire it again: archon trigger fire --binding ${config}`,
+      fix: expect.stringContaining(`name another workflow in ${config}`),
     });
     expect(binding?.fix).not.toContain('trigger remove');
     expect(readdirSync(join(fixture.archonHome, 'triggers')).sort()).toEqual([
@@ -570,7 +630,7 @@ bindings:
       await fixture.cli(route.attention, ['workflow', 'attention', '--json'])
     ) as { items: { kind: string; start?: Record<string, unknown> }[] };
     const refused = attention.items.find(item => item.kind === 'refused_start');
-    const fix = `fix ${external}, then fire it again: archon trigger fire --binding ${external}`;
+    const fix = expect.stringMatching(/^make workflow 'missing-stage' load .* in \S+one\.json$/);
     expect(refused?.start).toMatchObject({
       bindingId: 'one',
       reason: 'workflow_unknown',
@@ -623,7 +683,7 @@ bindings:
     const report = (file: string) => ({
       file,
       reason: expect.stringContaining('missing-stage'),
-      fix: `fix ${file}, then fire it again: archon trigger fire --binding ${shellWord(file)}`,
+      fix: expect.stringContaining(`name another workflow in ${file}`),
     });
     expect(refused).toMatchObject([
       { bindingId: 'one', binding: report(first) },

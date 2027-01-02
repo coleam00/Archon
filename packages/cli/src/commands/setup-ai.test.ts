@@ -2,15 +2,32 @@
  * Tests for the AI step of `archon setup`
  */
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { clearConfigCache, loadConfig } from '@archon/core/config/config-loader';
+import { projectKeyOfCodebase } from '@archon/core/credentials/selection';
+import * as codebases from '@archon/core/db/codebases';
+import { createCodebase } from '@archon/core/db/codebases';
+import { closeDatabase } from '@archon/core/db/connection';
+import { removeCredential, saveCredential, setDefault } from '@archon/core/db/named-credentials';
+import * as users from '@archon/core/db/users';
+import { doctorChecks, runDoctor } from '@archon/core/doctor/run';
+import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
+import { PI_CREDENTIALS_CHECK_ID } from '@archon/provider-contract';
+import { assertRunCredentials, prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { setPlatformPolicies } from '@archon/core/platforms/registry';
+import { clearRegistry, registerProvider } from '@archon/providers';
+import { descriptor } from '@archon/providers/claude/descriptor';
 import { buildAiProfile, TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
 import {
   buildDefaultModelChoices,
   confirmModelTiers,
+  diagnoseWithSelectedModels,
   readInstallDefaultModel,
   readInstallTiersConfigured,
   selectSetupProviders,
@@ -216,6 +233,181 @@ describe('setup provider selection', () => {
     expect(install).not.toHaveBeenCalled();
     await expect(selectSetupProviders(['codex'], install)).rejects.toThrow('download failed');
   });
+});
+
+describe('diagnoseWithSelectedModels', () => {
+  const savedHome = process.env.ARCHON_HOME;
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'setup-diagnose-'));
+    process.env.ARCHON_HOME = join(root, 'home');
+    setPlatformPolicies([]);
+    clearConfigCache();
+    clearRegistry();
+  });
+
+  afterEach(async () => {
+    clearRegistry();
+    clearConfigCache();
+    if (savedHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = savedHome;
+    await removeTempTree(root);
+  });
+
+  // `archon setup --cwd` targets a repository other than the process directory.
+  it('diagnoses a provider with the model a tier of the setup target binds', async () => {
+    registerProvider({
+      ...descriptor,
+      id: 'fixture',
+      builtIn: false,
+      credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+      parseConfig: raw => raw,
+      factory: () => ({
+        diagnose: async ({ model }) => ({
+          checks: [{ id: 'model', label: 'Model', status: 'ok', message: `got ${String(model)}` }],
+        }),
+        checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+        listModels: async () => ({ state: 'unsupported' }),
+        getType: () => 'fixture',
+        getCapabilities: () => descriptor.capabilities,
+        async *sendQuery() {
+          throw new Error('unused');
+        },
+      }),
+    });
+    const target = join(root, 'target');
+    mkdirSync(join(target, '.archon'), { recursive: true });
+    writeFileSync(
+      join(target, '.archon/config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\ntiers:\n  large:\n    provider: fixture\n    model: x\n'
+    );
+    expect(await diagnoseWithSelectedModels(target)('fixture')).toEqual([
+      { label: 'fixture (x): Model', status: 'pass', message: 'got x' },
+    ]);
+  });
+
+  // The stored key is the project's own default, so each of the three must find the project.
+  it.each([
+    ['a tier', '    model: large\n', 'google/model'],
+    ["Pi's own default model", '    provider: pi\n', undefined],
+  ])(
+    'setup, doctor and run preflight agree on a stored Pi key for %s',
+    async (_case, node, tierModel) => {
+      const savedDatabaseUrl = process.env.DATABASE_URL;
+      process.env.DATABASE_URL = '';
+      registerProvider({
+        ...descriptor,
+        id: 'pi',
+        builtIn: false,
+        credentials: {
+          kind: 'static',
+          specs: [{ vendor: 'google', displayName: 'Google', kinds: ['api_key'] }],
+          vendorFor: model => (model?.startsWith('google/') ? 'google' : undefined),
+        },
+        parseConfig: raw => raw,
+        factory: () => ({
+          resolveCredentialModel: async () => 'google/native-default',
+          diagnose: async () => ({
+            checks: [
+              {
+                id: PI_CREDENTIALS_CHECK_ID,
+                label: 'Credentials',
+                status: 'fail',
+                message: 'no native login',
+                remedy: 'log in',
+              },
+            ],
+          }),
+          checkCredential: async () => ({ state: 'not_connected', source: 'native' }),
+          listModels: async () => ({ state: 'unsupported' }),
+          getType: () => 'pi',
+          getCapabilities: () => descriptor.capabilities,
+          async *sendQuery() {
+            throw new Error('unused');
+          },
+        }),
+      });
+      const home = join(root, 'home');
+      const target = join(root, 'target');
+      const inside = join(target, 'sub');
+      mkdirSync(inside, { recursive: true });
+      execFileSync('git', ['init', '--quiet', target]);
+      mkdirSync(join(home, 'workflows'), { recursive: true });
+      writeFileSync(
+        join(home, 'config.yaml'),
+        `defaults:\n  loadDefaultWorkflows: false\n${
+          tierModel ? `tiers:\n  large:\n    provider: pi\n    model: ${tierModel}\n` : ''
+        }`
+      );
+      writeFileSync(
+        join(home, 'workflows/probe.yaml'),
+        `name: probe\ndescription: Fixture\nnodes:\n  - id: ai\n    prompt: hello\n${node}`
+      );
+      try {
+        const project = await createCodebase({
+          name: 'target',
+          default_cwd: target,
+          repository_url: 'https://github.com/acme/target',
+        });
+        await saveCredential({
+          vendor: 'google',
+          name: 'work',
+          kind: 'api_key',
+          apiKey: 'not-a-real-key',
+        });
+        const projectKey = await projectKeyOfCodebase(project.id);
+        await setDefault({ vendor: 'google', projectKey, name: 'work', setBy: 'operator' });
+
+        const deps = createWorkflowDeps();
+        const { workflows } = await discoverWorkflowsWithConfig(target, () => loadConfig(target));
+        const probe = workflows.find(({ workflow }) => workflow.name === 'probe');
+        if (!probe) throw new Error('probe did not load');
+        const prepared = await prepareRunAiConfiguration(deps, probe.workflow, target, {
+          codebaseId: project.id,
+        });
+        const preflight = () => assertRunCredentials(deps, prepared, { cwd: target });
+        const doctor = async (cwd: string) => {
+          const all = doctorChecks({
+            host: {
+              readHolds: () => Promise.reject(new Error('unused')),
+              openRecords: async () => ({ codebases, users }),
+              forgeCredentialEnv: () => Promise.reject(new Error('unused')),
+            },
+            actor: { kind: 'operator' },
+            env: process.env,
+            version: '0.0.0',
+            folder: {
+              cwd,
+              cwdEnvStrip: { cwd, files: [], keys: [], installKeys: [], telemetryKeys: [] },
+              bundledSkillFiles: {},
+            },
+          });
+          return (
+            await runDoctor({} as Parameters<typeof runDoctor>[0], {
+              'provider-pi': all['provider-pi'],
+            })
+          ).healthy;
+        };
+        const setup = async () =>
+          (await diagnoseWithSelectedModels(target)('pi')).map(({ status }) => status);
+
+        expect((await preflight()).credentials).toEqual([]);
+        expect(await setup()).toEqual(['pass']);
+        expect(await doctor(target)).toBe(true);
+        expect(await doctor(inside)).toBe(true);
+
+        await removeCredential('google', 'work');
+        await expect(preflight()).rejects.toThrow('Credential preflight failed');
+        expect(await setup()).toEqual(['fail']);
+        expect(await doctor(target)).toBe(false);
+      } finally {
+        await closeDatabase();
+        if (savedDatabaseUrl === undefined) delete process.env.DATABASE_URL;
+        else process.env.DATABASE_URL = savedDatabaseUrl;
+      }
+    }
+  );
 });
 
 describe('confirmModelTiers', () => {

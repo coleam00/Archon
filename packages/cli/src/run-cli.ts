@@ -5,8 +5,18 @@
  * calls `runCli` with the env it loaded; a test calls it the same way.
  */
 import { writeJsonLine } from './utils/stdout';
-import { availableWords, rejectFlags, rejectInDryRun, rejectWords } from './dispatch-guards';
-import { declaredCommand } from './accepted-flags';
+import {
+  availableWords,
+  isVersionRequest,
+  rejectFlags,
+  rejectInDryRun,
+  rejectVersionFlags,
+  rejectWords,
+} from './dispatch-guards';
+import { declaredCommand, MEMBER_OPEN_READS, modeOf, openToMember } from './accepted-flags';
+import type { CallerRefusal } from './help-table/command-refusals';
+import { CommandRefused, printRefusal } from './utils/print-refusal';
+import { WrongUse } from './utils/wrong-use';
 import {
   commandExit,
   resolveCliExitCode,
@@ -15,6 +25,8 @@ import {
   type RunFailedExit,
 } from './utils/exit-codes';
 import { trackerExit } from './utils/tracker-exit';
+import { writesBackgroundLog } from './utils/background-log';
+import { applyOutputPolicy } from './output-policy';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
@@ -24,6 +36,7 @@ import { existsSync } from 'fs';
 import {
   type CliRouteContext,
   fail,
+  failWrongUse,
   getLog,
   printHelpFor,
   printUsageFor,
@@ -38,25 +51,23 @@ import {
 import * as routes from './routes/commands';
 import * as workflowRoutes from './routes/workflow';
 import {
-  operationOf,
   operatorCliOperations,
   runOperation,
   type CliOperations,
 } from './routes/operator-operations';
 import {
-  setLogDestination,
   setLogLevel,
-  getLogLevel,
   checkForUpdate,
   takeCachedUpdateNotice,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   shutdownTelemetry,
   captureArchonStarted,
-  isVerboseBoot,
+  getArchonHome,
   refreshCompiledInstallManifest,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { envLogLevel } from '@archon/paths/logger';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 import { type CliCaller, OPERATOR_CALLER } from './utils/cli-caller';
 
@@ -84,18 +95,6 @@ function printUpdateNotice(): void {
   }
 }
 
-/**
- * Detect a request for version output. Treats `--version`, `-V`, and the
- * single-dash typo `-version` as version flags anywhere in argv. `-v` keeps
- * its role as the short alias for `--verbose`, except when used alone — then
- * it falls back to version output to match the convention used by node, npm,
- * bun, and most other CLIs.
- */
-function isVersionRequest(args: string[]): boolean {
-  if (args.length === 1 && args[0] === '-v') return true;
-  return args.some(arg => arg === '--version' || arg === '-V' || arg === '-version');
-}
-
 interface ParsedCliArgs {
   values: Record<string, unknown>;
   positionals: string[];
@@ -111,6 +110,8 @@ export async function runCli(
   env: CliEnv,
   operations: CliOperations = operatorCliOperations
 ): Promise<number> {
+  // Until the output policy knows the command, and for the answers below that never reach it.
+  setLogLevel(envLogLevel() ?? 'silent');
   // Anonymous startup event (self-gates on opt-out, sent once per day). Emitted
   // before any early return so every invocation — including bare `archon`,
   // `--help`, and `--version` — can count; `serve` and detached run owners are counted
@@ -123,7 +124,7 @@ export async function runCli(
 
   // Version flag aliases bypass option parsing and the git-repo check so
   // `archon --version` works the same as `archon version` from any directory.
-  if (isVersionRequest(args)) return await runVersionRequest(args.includes('--json'));
+  if (isVersionRequest(args)) return await runVersionRequest(args);
 
   const parsed = await parseCliArgs(args, operations);
   if (typeof parsed === 'number') return parsed;
@@ -138,11 +139,10 @@ async function printIndexHelp(): Promise<PlainExit> {
   return 0;
 }
 
-async function runVersionRequest(json: boolean): Promise<PlainExit> {
+async function runVersionRequest(args: readonly string[]): Promise<PlainExit> {
   try {
-    // These spellings never reach the flag check, so it is asked here for `archon version`.
-    const refusal = json ? rejectFlags(['version'], { json }) : undefined;
-    if (refusal !== undefined) return await fail(json, refusal);
+    const refusal = rejectVersionFlags(args);
+    if (refusal !== undefined) return await fail(args.includes('--json'), refusal);
     refreshCompiledInstallManifest(BUNDLED_IS_BINARY, process.execPath, BUNDLED_VERSION);
     const { versionCommand } = await import('./commands/version');
     await versionCommand();
@@ -194,30 +194,6 @@ async function parseCliArgs(
 }
 
 /**
- * Commands default to warn: info records are engine internals that bury the
- * command's own output, even on stderr. `serve` is the exception: its logs are
- * its output, so they stay at info on stdout, as when the server runs directly.
- */
-function applyOutputPolicy(
-  values: Record<string, unknown>,
-  command: string | undefined,
-  subcommand: string | undefined
-): void {
-  const isServe = command === 'serve';
-  if (isServe) setLogDestination('stdout');
-  const suppressByDefault = !isServe && !values.verbose && !isVerboseBoot();
-  const rawTranscriptCommand = command === 'workflow' && subcommand === 'logs';
-  if (values.json || rawTranscriptCommand) {
-    setLogLevel('silent');
-  } else if (values.quiet || suppressByDefault) {
-    // Only ever quieter: an explicit LOG_LEVEL of error, fatal, or silent stays.
-    if (['trace', 'debug', 'info'].includes(getLogLevel())) setLogLevel('warn');
-  } else if (values.verbose) {
-    setLogLevel('debug');
-  }
-}
-
-/**
  * A compiled binary tells a human who starts or resumes a run that a newer release exists;
  * a source build, `--quiet` and `--json` output never carry the notice.
  */
@@ -252,7 +228,12 @@ async function runParsedCommand(
   const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
-  applyOutputPolicy(values, command, subcommand);
+  applyOutputPolicy({
+    path: modeOf(positionals, values, operations.declarations)?.path,
+    values,
+    explicit: envLogLevel(),
+    unattended: writesBackgroundLog(getArchonHome()),
+  });
   refreshInstallManifest(args);
 
   // Before help, so `--help` on a word that names no command does not answer as if it did.
@@ -272,8 +253,8 @@ async function runParsedCommand(
     return 0;
   }
 
-  // A flag the command does not read is refused before anything opens, as a parse error is,
-  // so a mistaken flag cannot start work with its value dropped.
+  // A flag or a word the command does not read is refused before anything opens, as a parse
+  // error is, so a mistaken one cannot start work with its value dropped.
   const refusal = rejectFlags(positionals, values, operations.declarations);
   if (refusal) {
     await fail(json, refusal);
@@ -303,7 +284,7 @@ async function runParsedCommand(
       caller,
     });
   } catch (error) {
-    return await reportCommandError(error as Error, json);
+    return await reportCommandError(error as Error, json, { values, positionals });
   } finally {
     if (showUpdateNotice) printUpdateNotice();
     // Before the database closes: a run this process changed may owe its item's tracker.
@@ -353,40 +334,18 @@ async function resolveCaller(
   );
 }
 
-/**
- * The commands off the operator table that a chat member's turn credential may run: reads of
- * runs, and the CLI's own version and help. This list is the only owner of what a member's
- * shell may run outside the table; every operation on the table runs, and the table decides
- * it, as the member. An entry without a subcommand allows any.
- */
-export const MEMBER_OPEN_READS: readonly (readonly [string, string?])[] = [
-  ...['runs', 'get', 'status', 'logs', 'wait', 'attention', 'artifacts', 'list'].map(
-    subcommand => ['workflow', subcommand] as const
-  ),
-  ['version'],
-  ['help'],
-];
-
-/** Why this invocation may not run its command, or undefined when it may: the operator may. */
-function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string | undefined {
+/** Why a chat member may not run this command, or undefined when they, or the operator, may. */
+function memberRefusal(operations: CliOperations, ctx: CliRouteContext): CallerRefusal | undefined {
   if (ctx.caller.kind === 'operator') return undefined;
-  // An operation counts only where dispatch routes to it: `workflow run --internal-resume-run`
-  // names `runStart` but runs a resume's owner, which continues any run it names unchecked.
-  if (
-    operationOf(operations.declarations, ctx.positionals, ctx.values) !== undefined &&
-    ungatedWorkflowRoute(ctx) === undefined
-  )
-    return undefined;
-  const open = MEMBER_OPEN_READS.some(
-    ([command, subcommand]) =>
-      command === ctx.command && (subcommand === undefined || subcommand === ctx.subcommand)
-  );
-  if (open) return undefined;
-  const reads = MEMBER_OPEN_READS.map(entry => `archon ${entry.join(' ')}`).join(', ');
-  return (
-    `Error: '${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
-    `A chat assistant may run the operations on the operator table, as the user it chats with, and these reads: ${reads}.`
-  );
+  const mode = modeOf(ctx.positionals, ctx.values, operations.declarations);
+  if (mode !== undefined && openToMember(mode)) return undefined;
+  const reads = MEMBER_OPEN_READS.map(read => `archon ${read}`).join(', ');
+  return {
+    code: 'not_permitted',
+    message:
+      `'${ctx.positionals.join(' ')}' is not available under a chat turn's credential (${TURN_CREDENTIAL_ENV}). ` +
+      `A chat assistant may run the operations on the operator table, as the user it chats with, and these reads: ${reads}.`,
+  };
 }
 
 /**
@@ -396,7 +355,7 @@ function memberRefusal(operations: CliOperations, ctx: CliRouteContext): string 
 async function callerRefusal(
   operations: CliOperations,
   ctx: CliRouteContext
-): Promise<string | undefined> {
+): Promise<CallerRefusal | undefined> {
   const refusal = memberRefusal(operations, ctx);
   if (refusal !== undefined || !process.env.ARCHON_NODE_EXECUTION) return refusal;
   // Imported here: the CLI startup import boundary keeps `@archon/core` out of startup.
@@ -405,7 +364,13 @@ async function callerRefusal(
   return rejectInDryRun(ctx.positionals, ctx.values, operations.declarations);
 }
 
-async function reportCommandError(err: Error, json: boolean | undefined): Promise<RunFailedExit> {
+async function reportCommandError(
+  err: Error,
+  json: boolean | undefined,
+  { values, positionals }: ParsedCliArgs
+): Promise<CliExit | RunFailedExit> {
+  if (err instanceof CommandRefused) return await printRefusal(err.refusal, json, err.print);
+  if (err instanceof WrongUse) return await failWrongUse(json, positionals, values, err.detail);
   // A detached child reports its run's own failure with a reserved status so its
   // launcher can tell that apart from a child that died before the run started.
   const exitCode = resolveCliExitCode(err);
@@ -446,7 +411,7 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
   const { command, subcommand } = ctx;
   // First: every route below, the early ones included, is one some callers may not reach.
   const refusal = await callerRefusal(operations, ctx);
-  if (refusal !== undefined) return await fail(ctx.json, refusal);
+  if (refusal !== undefined) return await printRefusal(refusal, ctx.json);
   await assertFileStoreIfNeeded(ctx);
 
   if (command === 'forge') return commandExit('forge', await routes.runForge(ctx));
@@ -473,9 +438,9 @@ async function dispatchCommand(operations: CliOperations, ctx: CliRouteContext):
   const ungated = ungatedWorkflowRoute(ctx);
   if (ungated !== undefined) return await ungated();
 
-  const effectiveCwd = await resolveEffectiveCwd(ctx, operations);
-  if (typeof effectiveCwd === 'number') return effectiveCwd;
-  return await dispatchGatedCommand(operations, { ...ctx, effectiveCwd });
+  const gate = await passProjectGate(ctx, operations);
+  if (typeof gate === 'number') return gate;
+  return await dispatchGatedCommand(operations, { ...ctx, ...gate });
 }
 
 /**
@@ -534,9 +499,6 @@ const NO_GIT_COMMANDS = [
   'isolation',
 ];
 
-/** Item reads and writes that take their item and project from `--item-of <run-id>`. */
-const ITEM_OF_SUBCOMMANDS = ['runs'];
-
 /**
  * Reads of one run by id. A full run id names one run in the whole store, and
  * `--chat-project-id` names the project, so either needs no directory and skips the gate.
@@ -559,31 +521,33 @@ function requiresGitRepo(
   // refused it on a command that does not read it. `workflow attention` resolves its own
   // scope: `--all`, `--project`, or the working directory's project, which need not be
   // registered or a git repository. `workflow notice` acts on the run its environment
-  // names, wherever the node runs, and so does an `--item-of` read or write or a `result
-  // --project-of` read, which `archon:script` makes from any directory.
+  // names, wherever the node runs, and so does a `result --project-of` read, which
+  // `archon:script` makes from any directory.
   if (NO_GIT_COMMANDS.includes(command ?? '')) return false;
   // An operator operation's scope is its input, never the working project.
-  if (operationOf(operations.declarations, positionals, values) !== undefined) return false;
+  if (modeOf(positionals, values, operations.declarations)?.kind === 'operation') return false;
   if (command !== 'workflow') return true;
   if (values.all === true) return false;
   if (subcommand === 'attention' || subcommand === 'notice') return false;
-  if (subcommand === 'result' && values['project-of'] !== undefined) return false;
-  return !(values['item-of'] !== undefined && ITEM_OF_SUBCOMMANDS.includes(subcommand ?? ''));
+  return !(subcommand === 'result' && values['project-of'] !== undefined);
 }
 
-/** The project gate: the directory a command acts on, or the exit code of its refusal. */
-async function resolveEffectiveCwd(
+/** What the project gate settles: the directory a command acts on, and whether it is in no project. */
+type GatedCwd = Pick<CliRouteContext, 'effectiveCwd' | 'outsideProject'>;
+
+/** The project gate: where a command acts, or the exit code of its refusal. */
+async function passProjectGate(
   ctx: CliRouteContext,
   operations: CliOperations
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   const { command, subcommand, values, cwd, json } = ctx;
-  if (!requiresGitRepo(ctx, operations)) return cwd;
+  if (!requiresGitRepo(ctx, operations)) return { effectiveCwd: cwd };
   if (isByIdRead(ctx)) {
     const runId = ctx.positionals[2];
-    if (values['chat-project-id'] !== undefined) return cwd;
+    if (values['chat-project-id'] !== undefined) return { effectiveCwd: cwd };
     // Imported here: the CLI startup import boundary keeps `@archon/core` out of startup.
     const { isFullRunId } = await import('@archon/core/workflows/run-id');
-    if (runId !== undefined && isFullRunId(runId)) return cwd;
+    if (runId !== undefined && isFullRunId(runId)) return { effectiveCwd: cwd };
   }
   if (!existsSync(cwd)) {
     return await fail(json, `Error: Directory does not exist: ${cwd}`);
@@ -593,7 +557,7 @@ async function resolveEffectiveCwd(
   // A dry run reads the workflows where it runs, registered or not: it starts nothing.
   if (command === 'workflow' && subcommand === 'dry-run') {
     const { resolveDiscoveryCwd } = await import('./utils/project-cwd');
-    return await resolveDiscoveryCwd(realCwd);
+    return { effectiveCwd: await resolveDiscoveryCwd(realCwd) };
   }
   return await resolveRegisteredCwd(ctx, realCwd);
 }
@@ -601,7 +565,7 @@ async function resolveEffectiveCwd(
 async function resolveRegisteredCwd(
   ctx: CliRouteContext,
   realCwd: string
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   const databaseLookup = await usesDatabaseStore();
   try {
     if (databaseLookup) markDatabaseRouteLoaded();
@@ -613,13 +577,26 @@ async function resolveRegisteredCwd(
     const { codebase, repoRoot } = await resolveCodebaseForPath(realCwd, host.records.codebases);
     if (!repoRoot && codebase?.kind !== 'folder') {
       if (isByIdRead(ctx)) return await refuseShortRunId(ctx);
+      // Its document says what it listed (`project: null`); the text stays refused here.
+      if (ctx.command === 'workflow' && ctx.subcommand === 'status' && ctx.json)
+        return { effectiveCwd: realCwd };
+      // `--all` still has the home's, the bundled and the installed workflows to check, and
+      // `--workflow-source` names its own.
+      if (
+        ctx.command === 'validate' &&
+        ctx.subcommand === 'workflows' &&
+        (ctx.values.all === true || ctx.values['workflow-source'] !== undefined)
+      )
+        return { effectiveCwd: realCwd, outsideProject: true };
       return await fail(
         ctx.json,
         'Error: Not in a git repository.\n' +
           'Register this folder as a project: archon project add --path <dir> --folder.'
       );
     }
-    return codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd);
+    return {
+      effectiveCwd: codebase?.kind === 'folder' ? codebase.default_cwd : (repoRoot ?? realCwd),
+    };
   } catch (error) {
     return await fallBackToRepoRoot(ctx, realCwd, error as Error);
   }
@@ -636,11 +613,11 @@ async function fallBackToRepoRoot(
   { command, subcommand, json }: CliRouteContext,
   realCwd: string,
   error: Error
-): Promise<string | PlainExit> {
+): Promise<GatedCwd | PlainExit> {
   if (command === 'validate' || (command === 'workflow' && subcommand === 'list')) {
     const { findRepoRoot } = await import('@archon/git');
     const repoRoot = await findRepoRoot(realCwd);
-    if (repoRoot) return repoRoot;
+    if (repoRoot) return { effectiveCwd: repoRoot };
   }
   return await fail(json, `Error: Could not verify project registration: ${error.message}`);
 }
@@ -652,10 +629,10 @@ async function dispatchGatedCommand(
   const { command, subcommand } = ctx;
   // Every operator operation is routed from its entry's CLI address, ahead of the commands,
   // each over a workflow host it builds.
-  const operation = operationOf(operations.declarations, ctx.positionals, ctx.values);
-  if (operation !== undefined) {
+  const mode = modeOf(ctx.positionals, ctx.values, operations.declarations);
+  if (mode?.kind === 'operation') {
     const route = await workflowRoutes.loadWorkflowCommands(ctx);
-    return await runOperation(route, operations, operation);
+    return await runOperation(route, operations, mode.name);
   }
   switch (command) {
     case 'state':
@@ -700,15 +677,13 @@ async function dispatchGatedCommand(
         case 'status':
           return await workflowRoutes.runWorkflowStatus(route);
         case 'get':
-          return await workflowRoutes.runWorkflowGet(route);
+          return await workflowRoutes.runWorkflowGetEvents(route);
         case 'artifacts':
           return await workflowRoutes.runWorkflowArtifacts(route);
         case 'logs':
           return await workflowRoutes.runWorkflowLogs(route);
         case 'wait':
           return commandExit('workflow wait', await workflowRoutes.runWorkflowWait(route));
-        case 'runs':
-          return await workflowRoutes.runWorkflowRuns(route);
         case 'attention':
           return commandExit(
             'workflow attention',

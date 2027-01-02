@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { existsSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import {
   chmod,
   lstat,
@@ -29,6 +30,7 @@ import {
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
+  removeRunPaths,
 } from './run-files';
 
 const roots = trackTempRoots();
@@ -114,6 +116,53 @@ test('a source captured for a recorded start is found and removed with its run, 
   expect([ofRun, ofNone].map(path => existsSync(path))).toEqual([false, true]);
 });
 
+test('the files of a start that waits are no orphans, and those of a withdrawn start are', async () => {
+  const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+  const { store } = host.deps;
+  const bindingId = 'b';
+  const starts = [id(1), id(2)].map(startId => ({ startId, receiptId: crypto.randomUUID() }));
+  const artifacts: string[] = [];
+  for (const { startId, receiptId } of starts) {
+    const [path = ''] = await writeRunFiles(projectRoot, startId);
+    artifacts.push(path);
+    await store.acceptStartReceipt({
+      receipt: {
+        id: receiptId,
+        sourceInstanceId: 'source',
+        deliveryId: null,
+        contentDigest: 'digest',
+        receivedAt: new Date().toISOString(),
+        occurredAt: null,
+        sourceActor: null,
+      },
+      outcome: 'matched',
+      startIds: { [bindingId]: startId },
+      bindings: [
+        {
+          bindingId,
+          bindingRevision: null,
+          hostId: 'host',
+          runAsUserId: 'operator',
+          resource: 'r',
+          overlap: 'queue',
+          launch: { cwd: '/p', workflowName: 'w', inputs: {}, isolation: { kind: 'in-place' } },
+        },
+      ],
+    });
+  }
+  await age(artifacts, ORPHAN_MIN_AGE_MS + 60_000);
+  const [, withdrawn] = starts;
+  await store.withdrawStartBinding({
+    receiptId: withdrawn?.receiptId ?? '',
+    bindingId,
+    from: 'unprepared',
+    act: { via: 'cli', by: null, byProof: null, fromRun: null },
+  });
+
+  const { orphans } = await findOrphanRunFiles(store);
+  expect(orphans.map(({ path }) => path)).toEqual(artifacts.slice(1));
+});
+
 test("locates a run without a recorded root through its project, and reports one it can't", async () => {
   const paths = await writeRunFiles(projectRoot, id(1));
   const report = await removeRunFiles(
@@ -169,6 +218,25 @@ test('a failed removal is reported with its path and the other paths are still r
   expect(report.failed).toEqual([{ path: artifacts ?? '', error: 'EACCES: permission denied' }]);
   expect(existsSync(artifacts ?? '')).toBe(true);
   for (const path of [...paths.slice(1), ...other]) expect(existsSync(path)).toBe(false);
+});
+
+test('removal refuses a tree it cannot fully read and reports the run path', async () => {
+  const [artifacts = ''] = await writeRunFiles(projectRoot, id(1));
+  const removed: string[] = [];
+  // Not a refused access, which removal answers by opening the run's locked folders.
+  const list = spyOn(fsPromises, 'readdir').mockRejectedValueOnce(
+    Object.assign(new Error('i/o error'), { code: 'EIO' })
+  );
+  try {
+    const report = await removeRunPaths([artifacts], async path => {
+      removed.push(path);
+    });
+    expect(removed).toEqual([]);
+    expect(report.failed).toEqual([{ path: artifacts, error: 'EIO: i/o error' }]);
+    expect(report.removedBytes).toBe(0);
+  } finally {
+    list.mockRestore();
+  }
 });
 
 test('the orphan sweep lists only old run-id paths without a row, and removes only those', async () => {
@@ -294,6 +362,50 @@ test('a recorded run whose link cannot be resolved is reported, and the scan goe
   expect(orphans.map(entry => entry.path).sort()).toEqual([...orphan].sort());
 });
 
+/** A folder of mode 0600 with a file, inside a run's artifacts. */
+async function lockFolder(artifacts: string): Promise<string> {
+  const locked = join(artifacts, 'locked');
+  await mkdir(locked);
+  await writeFile(join(locked, 'inside.txt'), 'x');
+  await chmod(locked, 0o600);
+  return locked;
+}
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'a deleted run that locked a folder in its files is removed whole',
+  async () => {
+    const paths = await writeRunFiles(projectRoot, id(1));
+    await lockFolder(paths[0] ?? '');
+    const report = await removeRunFiles(
+      [{ id: id(1), output_root: projectRoot, codebase_id: null }],
+      noCodebase
+    );
+    expect(report.failed).toEqual([]);
+    for (const path of paths) expect(existsSync(path)).toBe(false);
+  }
+);
+
+test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+  'the orphan sweep looks into a locked folder of an old orphan only, never of a run that may be live',
+  async () => {
+    const host = await createFileWorkflowHost(join(process.env.ARCHON_HOME ?? '', 'store'));
+    const live = await host.deps.store.createWorkflowRun({ workflow_name: 'w', user_message: '' });
+    const [orphan = ''] = await writeRunFiles(projectRoot, id(1));
+    const [recent = ''] = await writeRunFiles(projectRoot, id(2));
+    const [recorded = ''] = await writeRunFiles(projectRoot, live.id);
+    for (const artifacts of [orphan, recent, recorded]) await lockFolder(artifacts);
+    await age([orphan, recorded], DAY);
+
+    const { orphans, failed } = await findOrphanRunFiles(host.deps.store);
+    expect(orphans.map(({ path }) => path)).toEqual([orphan]);
+    expect(failed.map(({ path }) => path).sort()).toEqual([recent, recorded].sort());
+
+    const report = await removeOrphanRunFiles(orphans);
+    expect(report.failed).toEqual([]);
+    expect(existsSync(orphan)).toBe(false);
+  }
+);
+
 test('a link out of the workspace placed in an orphan after it was listed is not removed', async () => {
   const outside = roots(await mkdtemp(join(tmpdir(), 'run-files-outside-')));
   const external = join(outside, 'kept.txt');
@@ -330,7 +442,7 @@ test('cleanup keeps a run that a live run adopted, and its files', async () => {
   });
   await store.claimPendingWorkflowRun(adopter.id);
 
-  expect(await store.deleteOldWorkflowRuns(0)).toEqual({ runs: [] });
+  expect((await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs).toEqual([]);
   expect(await store.getWorkflowRunStatus(source.id)).toBe('completed');
   for (const path of paths) expect(existsSync(path)).toBe(true);
 });

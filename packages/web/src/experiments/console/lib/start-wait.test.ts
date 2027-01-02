@@ -1,12 +1,7 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
-import {
-  itemStartWait,
-  knownStartWait,
-  recordedStartWait,
-  refusedStartWords,
-  runStartWait,
-} from './start-wait';
+import { formatClock } from './format';
+import { itemStartWait, knownStartWait, recordedStartWait, runStartWait } from './start-wait';
 
 const HOLDER = '11111111-2222-3333-4444-555555555555';
 
@@ -95,6 +90,7 @@ test('a queued start says what keeps it, most specific first', () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    waitsForItemsLimit: null,
     movesItem: true,
     ...extra,
   });
@@ -113,6 +109,19 @@ test('a queued start says what keeps it, most specific first', () => {
   );
 });
 
+test('a start whose preparation failed says when it is tried again and why, after any hold', () => {
+  const retry = { attempts: 1, at: '2026-12-07T00:00:15.000Z' };
+  const held = [{ problem: 'git fetch failed', retry }];
+  const text = itemStartWait(read({ held }))?.text;
+  expect(text).toContain(formatClock(retry.at));
+  expect(text).toContain('git fetch failed');
+  const holds = [{ target: { scope: 'install' }, setBy: 'ops' }];
+  expect(itemStartWait(read({ held, holds }))?.text).toContain('the install hold (set by ops)');
+  expect(itemStartWait(read({ held: [{ problem: null, retry: null }] }))?.text).toBe(
+    "Waits for its host's next pass to prepare it"
+  );
+});
+
 test("an observer's queued start is not what the item waits for", () => {
   const start = (extra: Record<string, unknown>) => ({
     requestId: 'q1',
@@ -121,6 +130,7 @@ test("an observer's queued start is not what the item waits for", () => {
     blockedBy: null,
     heldBehind: null,
     waitsForRunLimit: false,
+    waitsForItemsLimit: null,
     ...extra,
   });
   const observer = start({ requestId: 'obs', movesItem: false, blockedBy: 'q0' });
@@ -139,40 +149,10 @@ test("an observer's pending run is not what the item waits for", () => {
   expect(itemStartWait(alone)).toBeNull();
   // The observer's own wait still reads where that run is named.
   expect(runStartWait(alone, 'o1')?.holderRunId).toBe(HOLDER);
-  const step = pending({ id: 's1', awaitingExecution: { hostId: 'mini' } });
+  const step = pending({ id: 's1', awaitingExecution: { state: 'unowned', hostId: 'mini' } });
   expect(itemStartWait(read({ runs: [observer, step] }))?.text).toBe(
     'Admitted; waits for a process on host mini to start it'
   );
-});
-
-test('a refused start names its limit or checkout holder, else the engine words', () => {
-  const start = {
-    workflow: 'build',
-    reason: 'checkout_refused',
-    reasonText: 'the checkout could not be handed on',
-  };
-  expect(
-    refusedStartWords({
-      ...start,
-      checkoutHeld: { runId: HOLDER, waitingFor: 'asks', itemKey: 'issue-1' },
-    } as never)
-  ).toEqual({
-    text: 'run 11111111 left open asks that promise its checkout to another start; answer or withdraw them on item issue-1',
-    holderRunId: HOLDER,
-  });
-  expect(refusedStartWords({ ...start, checkoutHeld: { runId: HOLDER } } as never).text).toBe(
-    'run 11111111 held its checkout'
-  );
-  expect(refusedStartWords(start as never)).toEqual({
-    text: 'the checkout could not be handed on',
-  });
-  expect(
-    refusedStartWords({
-      workflow: 'build',
-      reason: 'start_limit',
-      limit: { name: 'rounds', starts: 2, granted: 1, used: 3 },
-    } as never).text
-  ).toBe("it reached start limit 'rounds' (3 of 3 starts used)");
 });
 
 test('a recorded wait says what holds the start, and links the run when one does', () => {

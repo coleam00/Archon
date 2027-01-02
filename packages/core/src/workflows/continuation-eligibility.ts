@@ -1,9 +1,12 @@
 /**
- * Which due continuations a wake pass on this host takes: the store's due rows, past the
- * occurrences this host gave up on after repeated failures to read their source. The give-up
- * count lives in this process and resets on restart. Kept apart from `continuation-resume`,
- * which loads workflow sources and discovery, so the attention queue reads due runs cheaply.
+ * Which due continuations a wake pass on this host takes: the store's due rows, past the runs of
+ * another Archon home and the occurrences this host gave up on after repeated failures to read
+ * their source. The give-up count lives in this process and resets on restart. Kept apart from
+ * `continuation-resume`, which loads workflow discovery, so the attention queue reads due runs
+ * cheaply.
  */
+import { readContinuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
+import { locateRunSource } from '@archon/workflows/workflow-source';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   resumeCursorMatches,
@@ -19,29 +22,45 @@ export const CONTINUATION_PASS_SIZE = 25;
 
 /**
  * The due continuations a wake pass on this host would take, in the order it takes them,
- * past the occurrences this host gave up on: the first `limit` of them. A pass takes
- * `CONTINUATION_PASS_SIZE`; the attention queue's `no_waker` item reads them all. Both use
- * this one rule, so they cannot disagree.
+ * past the runs it leaves alone (`takenHere`): the first `limit` of them. A pass takes
+ * `CONTINUATION_PASS_SIZE`; the attention queue's `no_waker` item and the CLI's wait for its own
+ * run read them all. All use this one rule, so they cannot disagree.
  */
 export async function eligibleDueContinuations(
-  store: Pick<IWorkflowStore, 'listDueWorkflowContinuations'>,
+  store: Pick<IWorkflowStore, 'listDueWorkflowContinuations' | 'canBeShared'>,
   now: Date,
   limit: number
 ): Promise<WorkflowRun[]> {
-  const blockedCount = [...structuralFailures.values()].filter(
-    state => state.count >= MAX_SOURCE_FAILURES
-  ).length;
-  // Blocked rows remain due for other hosts; fetch past them so they cannot starve this host.
-  return (await store.listDueWorkflowContinuations(now, limit + blockedCount))
-    .filter(run => {
-      const state = structuralFailures.get(run.id);
-      if (state && !resumeCursorMatches(run, state.cursor)) {
-        structuralFailures.delete(run.id);
-        return true;
-      }
-      return (state?.count ?? 0) < MAX_SOURCE_FAILURES;
-    })
-    .slice(0, limit);
+  return store.listDueWorkflowContinuations(
+    now,
+    limit,
+    async run => !gaveUpOn(run) && (await takenHere(store, run))
+  );
+}
+
+/** Whether this host gave up on the occurrence `run` is due for; a newer one starts over. */
+function gaveUpOn(run: WorkflowRun): boolean {
+  const state = structuralFailures.get(run.id);
+  if (state === undefined) return false;
+  if (!resumeCursorMatches(run, state.cursor)) {
+    structuralFailures.delete(run.id);
+    return false;
+  }
+  return state.count >= MAX_SOURCE_FAILURES;
+}
+
+/**
+ * Whether `run` is this home's to continue. Another home's run is not. One whose files are
+ * missing here and that names no home is taken once, to record that for attention
+ * (`source_home_unknown`); after that it waits for the home that has the files.
+ */
+async function takenHere(
+  store: Pick<IWorkflowStore, 'canBeShared'>,
+  run: WorkflowRun
+): Promise<boolean> {
+  const { kind } = await locateRunSource(store, run);
+  if (kind === 'other_home') return false;
+  return kind !== 'home_unknown' || readContinuationRefusal(run)?.reason !== 'source_home_unknown';
 }
 
 /**

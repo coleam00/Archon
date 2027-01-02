@@ -31,6 +31,7 @@ const OPS = [
   'pr.ready',
   'pr.draft',
   'pr.close',
+  'pr.push',
   'comment.upsert',
   'pr.merge',
   'checks.rerun',
@@ -58,7 +59,7 @@ if (command === 'metadata') {
       capabilities:
         mode === 'no-field-capabilities'
           ? OPS
-          : [...OPS, 'pr.view:any-state', 'checks.commit:since'],
+          : [...OPS, 'pr.view:any-state', 'pr.view:any-head-repo', 'checks.commit:since'],
       mutationConditions: mode === 'no-conditions' ? undefined : { 'pr.merge': ['head'] },
       token_env: [],
     })
@@ -379,6 +380,7 @@ else {
     'pr.create': () => answer(repo, { pr }),
     'pr.ready': () => answer(ref, { pr }),
     'pr.draft': () => answer(ref, { pr }),
+    'pr.push': () => answer(ref, { pr: { ...pr, head_revision: input.commit } }),
     'pr.close': () => answer(ref, { pr: { ...pr, state: 'closed' } }),
     'comment.upsert': () => answer(ref, { comment, ...marked }),
     'workitem.comment.upsert': () => answer(ref, { workitem: subject, comment, ...marked }),

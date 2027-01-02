@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import * as skill from '../skills';
 import { errorDetail } from './http';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
 import { useReportResult } from './action-results';
+import { runChanged } from './changes';
 import { cancelRefusalOf, cancelRefusalNextIsAbandon } from './cancel-refusal';
-import { restartName, restartReplacing } from './open-restart';
+import { openStartName, whoseRestart, type RunRepair } from './run-repair';
 import { refusedResume, resumeRefusalOf, type RefusedResume } from './resume-refusal';
 
 export type RunAction = 'cancel' | 'pause' | 'resume' | 'restart' | 'abandon';
@@ -26,32 +25,45 @@ async function leftRestart(runId: string): Promise<string> {
     return ` The console could not check whether a restart of it is open; one that is keeps running. (${errorDetail(e)})`;
   }
   if (open === undefined) return '';
-  const restart = restartName(open);
+  const restart = openStartName(open);
   return open.withdrawCommand === undefined
     ? ` Its restart ${restart} keeps running.`
     : ` Its restart (${restart}) still waits to start and will run. To drop it: ${open.withdrawCommand}`;
 }
 
 /**
- * Throws when a restart of the failed run is open, since resuming it too would do, and pay for,
- * the work twice. Read at the click for the reason `leftRestart` gives. A failed read refuses as
- * well: unlike an abandon, a resume can wait until the console knows.
+ * Throws when something already does the failed run's work again or waits to, or nothing of it is left to do,
+ * since a resume or a restart would do, and pay for, the work twice. Read at the click for the
+ * reason `leftRestart` gives. A failed read refuses as well: unlike an abandon, both can wait until
+ * the console knows. A restart of a run whose own restart is open passes: the server answers it
+ * with that restart and starts nothing.
  */
-async function refuseBesideRestart(runId: string): Promise<void> {
+async function refuseNeedlessRepeat(action: 'resume' | 'restart', runId: string): Promise<void> {
+  const refused = action === 'resume' ? 'Not resumed' : 'Not restarted';
   let run: Run;
   try {
     run = (await skill.getRun(runId)).run;
   } catch (e: unknown) {
     throw new Error(
-      `Not resumed: the console could not check whether a restart of it is open. (${errorDetail(e)})`,
+      `${refused}: the console could not check whether its work is already done or being done again. (${errorDetail(e)})`,
       { cause: e }
     );
   }
-  const open = restartReplacing(run);
-  if (open !== undefined)
-    throw new Error(
-      `Not resumed: its restart (${restartName(open)}) was open, and both would have done the work.`
-    );
+  if (action === 'restart' && run.repair?.by === 'restart' && run.repair.of === run.id) return;
+  if (run.repair) throw new Error(`${refused}. ${besideRepair(run.id, run.repair)}`);
+  if (run.failureClosed) throw new Error(`${refused}: ${run.failureClosed}`);
+}
+
+/** Why a resume or a restart of run `runId` would do its work twice. */
+function besideRepair(runId: string, repair: RunRepair): string {
+  if (repair.by === 'run')
+    return `Run ${repair.runId} is already doing this run's work again, and both would have done it.`;
+  if (repair.by === 'start')
+    return `A superseding start (${openStartName(repair.start)}) waits to start, and both would have done this run's work.`;
+  const restart = `${whoseRestart(runId, repair)} (${openStartName(repair.restart)})`;
+  return repair.restart.withdrawCommand === undefined
+    ? `${restart} is already doing this run's work again, and both would have done it.`
+    : `${restart} is open and waits to start, and both would have done this run's work.`;
 }
 
 /**
@@ -113,8 +125,9 @@ const NO_RESULT: ActionResult = {
 };
 
 /**
- * Sends `action` to the server and returns what there is to show for it. A resume checks for an
- * open restart first, and sends nothing when there is one.
+ * Sends `action` to the server and returns what there is to show for it. A resume or a
+ * restart first checks whether the run's work is done or being done again, and sends nothing when
+ * it is.
  */
 async function perform(action: RunAction, runId: string): Promise<Partial<ActionResult>> {
   switch (action) {
@@ -127,9 +140,10 @@ async function perform(action: RunAction, runId: string): Promise<Partial<Action
           : 'Pause requested; the run pauses when its running nodes, loop rounds and list items finish.',
       };
     case 'resume':
-      await refuseBesideRestart(runId);
+      await refuseNeedlessRepeat(action, runId);
       return { notice: await skill.resumeRun(runId) };
     case 'restart':
+      await refuseNeedlessRepeat(action, runId);
       return { restarted: await skill.restartRun(runId) };
     case 'abandon':
       return { notice: await skill.abandonRun(runId) };
@@ -164,9 +178,9 @@ export function offeredEndings(
 /**
  * Cancel, pause, resume, restart and abandon for one run, with the state a surface shows around them.
  * Every surface that offers one of these goes through here, so each asks before ending a run,
- * checks for an open restart before resuming one, and reports a refusal the same way. The
- * result also goes to the card's keeper (`CardResults`), if there is one: the action may close
- * the card that shows it.
+ * checks that a run's work is neither done nor being done again before resuming or restarting it,
+ * and reports a refusal the same way. The result also goes to the card's keeper (`CardResults`), if
+ * there is one: the action may close the card that shows it.
  */
 export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);
@@ -207,9 +221,7 @@ export function useRunActions(run: ActionRun): RunActions {
       setBusy(null);
     }
     // After a refusal too: it can mean that what the page shows of the run is out of date.
-    invalidate('runs');
-    invalidate(K.railAttention);
-    invalidate(K.run(run.id));
+    runChanged(run.id);
   };
 
   return { busy, ...result, cancelOffersAbandon, call };

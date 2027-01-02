@@ -30,7 +30,7 @@ function resolveChildRunStub(
     const shellContext = bindingShellContext(ctx, outputs);
     const resolvedItems = resolveFanOutItems(node, shellContext, node.fan_out);
     if ('error' in resolvedItems) throw new Error(resolvedItems.error);
-    const resolvedInputs = resolveFanOutStaticInputs(node, shellContext, ctx.inputs);
+    const resolvedInputs = resolveFanOutStaticInputs(node, shellContext);
     if ('error' in resolvedInputs) throw new Error(resolvedInputs.error);
     itemCount = resolvedItems.items.length;
     if (itemCount === 0) return { stub: [], state: 'completed' };
@@ -48,7 +48,7 @@ function resolveChildRunStub(
     );
   }
   if (node.fan_out === undefined && node.with !== undefined) {
-    resolveChildRunInputs(node.id, node.with, bindingShellContext(ctx, outputs), ctx.inputs);
+    resolveChildRunInputs(node.id, node.with, bindingShellContext(ctx, outputs));
   }
   return { stub, state: 'stubbed' };
 }

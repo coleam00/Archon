@@ -15,11 +15,12 @@ import { parsePluginRef } from '@archon/core/plugins/source';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import * as telemetry from '@archon/paths/telemetry';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
-import { answerGitHttp, basicLogin, loginRequired } from '../test-support/git-http-backend';
+import { answerGitHttp, basicLogin, loginRequired } from '@archon/git/test-utils';
 import { createPluginRepo, fixtureGit } from '../test-support/plugin-fixture';
+import { withPluginMutationLock } from '@archon/core/plugins/mutation-lock';
 import { pluginCommand } from './plugin';
-import { installPlugin } from './plugin-install';
-import { reportInstalled } from './plugin-telemetry';
+import { installPlugin } from '@archon/core/plugins/install';
+import { reportInstalled } from '@archon/core/plugins/telemetry';
 
 const TOKEN = 'ghp_workingfixturetoken0123456789abcdef';
 const REJECTED = 'ghp_rejectedfixturetoken0123456789abcde';
@@ -259,7 +260,8 @@ test('an install says whether it was read without the sign-in', async () => {
   const readAnonymously = async (id: string, mode: 'install' | 'update'): Promise<boolean> => {
     const log = spyOn(console, 'log').mockImplementation(() => undefined);
     try {
-      return (await installPlugin(parsePluginRef(id), mode, env)).readAnonymously;
+      const install = () => installPlugin(parsePluginRef(id), mode, env);
+      return (await withPluginMutationLock(env.pluginsDir, install)).readAnonymously;
     } finally {
       log.mockRestore();
     }

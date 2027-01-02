@@ -1,5 +1,6 @@
-import { afterAll, beforeAll, expect, spyOn, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import type { CatalogPlugin } from '@archon/plugin-manifest/catalog';
+import { captureCommand } from '../test-support/command';
 import { pluginCommand } from './plugin';
 
 const entry = (id: string, extra: Partial<CatalogPlugin> = {}): CatalogPlugin => ({
@@ -28,10 +29,8 @@ async function search(
   words: string[],
   options: { kind?: string; json?: boolean } = {}
 ): Promise<{ code: number; out: string; err: string }> {
-  const log = spyOn(console, 'log').mockImplementation(() => undefined);
-  const error = spyOn(console, 'error').mockImplementation(() => undefined);
-  try {
-    const code = await pluginCommand(
+  const { status, stdout, stderr } = await captureCommand({}, () =>
+    pluginCommand(
       'search',
       words,
       {
@@ -42,12 +41,9 @@ async function search(
         projectDir: '/unused',
       },
       options
-    );
-    return { code, out: log.mock.calls.join('\n'), err: error.mock.calls.join('\n') };
-  } finally {
-    log.mockRestore();
-    error.mockRestore();
-  }
+    )
+  );
+  return { code: status, out: stdout.trimEnd(), err: stderr };
 }
 
 /** The ids of the result rows, in order. */
@@ -85,6 +81,18 @@ test('a result says when it is unvetted and when this Archon is outside its rang
   expect(out).toContain('runs code as your user');
 });
 
+test('a result whose latest release cannot be installed says so and why, on a line of its own', async () => {
+  answer = () =>
+    catalog([
+      entry('acme/stuck', { problems: ['acme/stuck has no\nrelease'] }),
+      entry('acme/ok', { problems: [] }),
+    ]);
+  const { out } = await search([]);
+  expect(out).toContain("acme/stuck  provider  unvetted, its latest release can't be installed\n");
+  expect(out).toContain('\n  acme/stuck has no release\n');
+  expect(out).toContain('acme/ok  provider  unvetted\n');
+});
+
 test('a description cannot print a second result row or a terminal code', async () => {
   answer = () =>
     catalog([
@@ -99,21 +107,9 @@ test('a description cannot print a second result row or a terminal code', async 
 
 test('--json prints each result with what add would need', async () => {
   answer = () => catalog([entry('acme/later', { archon: '>=99.0.0' })]);
-  let written = '';
-  const write = spyOn(process.stdout, 'write').mockImplementation(((
-    text: string,
-    done: (error?: Error) => void
-  ) => {
-    written += text;
-    done();
-    return true;
-  }) as typeof process.stdout.write);
-  try {
-    expect((await search([], { json: true })).code).toBe(0);
-  } finally {
-    write.mockRestore();
-  }
-  expect(JSON.parse(written)).toMatchObject({
+  const { code, out } = await search([], { json: true });
+  expect(code).toBe(0);
+  expect(JSON.parse(out)).toMatchObject({
     generatedAt: '2026-12-22T00:00:00Z',
     plugins: [
       { id: 'acme/later', compatible: false, installCommand: 'archon plugin add acme/later' },
@@ -132,6 +128,10 @@ test('an unlisted kind, an unreachable catalog and an unreadable one each fail w
   const unlisted = await search([], { kind: 'providr' });
   expect(unlisted.code).toBe(1);
   expect(unlisted.err).toContain('Listed kinds: provider');
+  const json = await search([], { kind: 'providr', json: true });
+  expect(json.code).toBe(1);
+  expect(json.err).toBe('');
+  expect(JSON.parse(json.out)).toEqual({ ok: false, error: unlisted.err.trimEnd() });
   answer = () => new Response('', { status: 503 });
   expect((await search([])).err).toContain('HTTP 503. archon plugin add');
   answer = () => catalog([], { schemaVersion: 2 });

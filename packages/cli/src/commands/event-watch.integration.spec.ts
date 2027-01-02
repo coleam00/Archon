@@ -114,7 +114,7 @@ test.concurrent.each(['watch', 'job'] as const)(
       const schedules: NativeScheduleOptions = {
         launchAgentsDirectory: join(user, 'Library', 'LaunchAgents'),
         systemdUserDirectory: join(user, '.config', 'systemd', 'user'),
-        runCommand: async () => undefined,
+        runCommand: async () => '',
       };
       const job = (
         await inspectInstalledSchedule(

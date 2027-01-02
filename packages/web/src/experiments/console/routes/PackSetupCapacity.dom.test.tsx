@@ -11,7 +11,7 @@ import { capacitySetLines, PackSetupPage } from './PackSetupPage';
 const { dom, mount, settle } = await installDom();
 
 const holder = { runId: 'run-1', workflowName: 'check' };
-const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check' };
+const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check', rank: 'new' as const };
 /** What `GET /api/capacity/list` answers now. */
 let listed: CapacityListResult;
 /** What `POST /api/capacity/set` answers. */
@@ -29,6 +29,7 @@ beforeEach(() => {
     capacity: [{ resource: 'checks', stages: ['check'], declared: 2 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -36,9 +37,18 @@ beforeEach(() => {
         source: 'install_config',
         holders: [holder],
         waiters: [],
+        items: null,
         queued: [waiting],
       },
-      { resource: 'elsewhere', limit: 3, source: 'start', holders: [], waiters: [], queued: [] },
+      {
+        resource: 'elsewhere',
+        limit: 3,
+        source: 'start',
+        holders: [],
+        waiters: [],
+        queued: [],
+        items: null,
+      },
     ],
   };
   posted = [];
@@ -113,8 +123,17 @@ test('a resource only paused runs wait for shows how many, and names them in the
   const since = '2026-12-28T21:39:22.000Z';
   const waiters = ['run-b', 'run-a'].map(runId => ({ runId, workflowName: 'check', since }));
   listed = {
+    attempts: [],
     resources: [
-      { resource: 'checks', limit: 1, source: 'start', holders: [], waiters, queued: [] },
+      {
+        resource: 'checks',
+        limit: 1,
+        source: 'start',
+        holders: [],
+        waiters,
+        queued: [],
+        items: null,
+      },
     ],
   };
   const { container, unmount } = await page();
@@ -132,8 +151,10 @@ test('Set writes the limit through the capacity operation, says what it did, and
       resource: 'checks',
       limit: 4,
       previous: 1,
+      items: null,
       drainedHosts: ['host'],
       refusedStarts: [],
+      retryingStarts: [],
       failures: [],
       slot: {
         resource: 'checks',
@@ -141,6 +162,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         source: 'install_config',
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
         waiters: [],
+        items: null,
         queued: [],
       },
       undrainedHosts: [],
@@ -148,6 +170,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
   const { container, unmount } = await page();
   const reads = capacityReads;
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -155,6 +178,7 @@ test('Set writes the limit through the capacity operation, says what it did, and
         source: 'install_config',
         holders: [holder, { runId: 'run-2', workflowName: 'check' }],
         waiters: [],
+        items: null,
         queued: [],
       },
     ],
@@ -175,6 +199,7 @@ test('a limit that loads after mount fills the untouched field, and Set without 
     capacity: [{ resource: 'checks', stages: ['check'], declared: 1 }],
   });
   listed = {
+    attempts: [],
     resources: [
       {
         resource: 'checks',
@@ -182,6 +207,7 @@ test('a limit that loads after mount fills the untouched field, and Set without 
         source: 'install_config',
         holders: [holder],
         waiters: [],
+        items: null,
         queued: [],
       },
     ],
@@ -225,7 +251,9 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
     resource: 'checks',
     limit: 4,
     previous: null,
+    items: null,
     drainedHosts: [],
+    retryingStarts: [],
     refusedStarts: [
       {
         startId: 'start-1',
@@ -250,9 +278,10 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
       source: 'install_config',
       holders: [],
       waiters: [],
+      items: null,
       queued: [
-        { requestId: 'r', hostId: 'other-host', workflowName: 'check' },
-        { requestId: 's', hostId: 'server-host', workflowName: 'check' },
+        { requestId: 'r', hostId: 'other-host', workflowName: 'check', rank: 'new' },
+        { requestId: 's', hostId: 'server-host', workflowName: 'check', rank: 'new' },
       ],
     },
     undrainedHosts: ['other-host'],

@@ -10,15 +10,20 @@
  * only list or apply them and turn what stops them into a refusal. Retention the engine runs
  * on its own (`archon serve`, `workflow wake --watch`) calls `runConfiguredRetention` directly.
  */
-import type { IWorkflowStore } from '@archon/workflows/store';
+import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { z } from 'zod';
 import { loadOpenedStoreKind, otherStoreHistory } from '../config/store-selection';
-import { runFilesReportSchema } from '../schemas/run-files';
+import { type RunFilesReport, runFilesReportSchema } from '../schemas/run-files';
 import { getLog } from '../services/cleanup/log';
-import { orphanRunFilesSchema, retentionReportSchema } from '../services/cleanup/reports';
+import {
+  eventRetentionReport,
+  orphanRunFilesSchema,
+  retentionReportSchema,
+} from '../services/cleanup/reports';
 import {
   ORPHAN_MIN_AGE_MS,
+  emptyReport,
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
@@ -30,6 +35,7 @@ import {
   operationOver,
   refusalSet,
 } from './operation';
+import type { NamedRunReads } from '../workflows/start-state';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
 
@@ -39,9 +45,12 @@ export interface RunCleanupDeps {
       IWorkflowStore,
       | 'deleteOldWorkflowRuns'
       | 'listOldWorkflowRuns'
+      | 'countDeletedRunEvents'
+      | 'deleteOrphanedArchivedEvents'
       | 'pruneStateRevisions'
       | 'countPrunableStateRevisions'
-      | 'getWorkflowRun'
+      | 'canBeShared'
+      | keyof NamedRunReads
       | 'getCodebase'
       | 'listRunFilesRetention'
       | 'retireRunFiles'
@@ -91,25 +100,89 @@ function pathsLeft(failed: readonly { path: string; error: string }[]): string {
   return `${String(failed.length)} path(s) could not be removed (the first: ${failed[0]?.path ?? ''}: ${failed[0]?.error ?? ''})`;
 }
 
+const RUN_DELETE_BATCH = 50;
+const ORPHAN_ARCHIVE_BATCH = 2000;
+
+type DeleteOldStore = Pick<
+  IWorkflowStore,
+  'deleteOldWorkflowRuns' | 'deleteOrphanedArchivedEvents' | 'getCodebase'
+>;
+
+/**
+ * Delete old runs in bounded batches, removing each batch's files right after its transaction
+ * commits, and then purge orphaned archived events in bounded batches. If a later batch fails
+ * after earlier work committed, returns what was already removed alongside `partialFailure`.
+ */
+async function deleteOldRunsAndArchive(
+  store: DeleteOldStore,
+  days: number
+): Promise<{
+  runs: DeletedWorkflowRun[];
+  events: z.infer<typeof retentionReportSchema.shape.events>;
+  files: RunFilesReport;
+  partialFailure: Error | null;
+}> {
+  const runs: DeletedWorkflowRun[] = [];
+  const files = emptyReport();
+  let eventsKind: 'events' | 'append_only' = 'events';
+  let removedEvents = 0;
+  let partialFailure: Error | null = null;
+  try {
+    for (;;) {
+      const batch = await store.deleteOldWorkflowRuns(days, { limit: RUN_DELETE_BATCH });
+      if (batch.runs.length > 0) {
+        runs.push(...batch.runs);
+        await removeRunFiles(batch.runs, store, undefined, files);
+      }
+      if (batch.runs.length < RUN_DELETE_BATCH) break;
+    }
+    let after: string | null = null;
+    do {
+      const purged = await store.deleteOrphanedArchivedEvents({
+        after,
+        limit: ORPHAN_ARCHIVE_BATCH,
+      });
+      if (purged.kind === 'append_only') {
+        eventsKind = 'append_only';
+        break;
+      }
+      removedEvents += purged.events;
+      after = purged.next;
+    } while (after !== null);
+  } catch (error) {
+    if (runs.length === 0 && removedEvents === 0) throw error;
+    partialFailure = error as Error;
+  }
+  const events = eventRetentionReport(
+    eventsKind === 'append_only'
+      ? { kind: 'append_only' }
+      : { kind: 'events', events: removedEvents }
+  );
+  return { runs, events, files, partialFailure };
+}
+
 // ---------------------------------------------------------------------------
 // runDeleteOld
 // ---------------------------------------------------------------------------
 
 const oldRunSchema = z.object({ id: z.string(), codebaseId: z.string().nullable() });
+const deletedRunEventsSchema = retentionReportSchema.shape.events;
 
 export const deleteOldResultSchema = z.discriminatedUnion('applied', [
-  /** Without `yes`: the runs the delete would remove now, and the revisions it would prune. */
+  /** Without `yes`: the runs the delete would remove now, the events it would remove, and the revisions it would prune. */
   z.object({
     days: z.number(),
     applied: z.literal(false),
     runs: z.array(oldRunSchema),
+    events: deletedRunEventsSchema,
     stateRevisions: z.number(),
   }),
-  /** With `yes`: the runs deleted, what removing their files did, and the revisions pruned. */
+  /** With `yes`: the runs deleted, their removed events, what removing their files did, and the revisions pruned. */
   z.object({
     days: z.number(),
     applied: z.literal(true),
     runs: z.array(oldRunSchema),
+    events: deletedRunEventsSchema,
     files: runFilesReportSchema,
     stateRevisions: z.number(),
   }),
@@ -124,6 +197,7 @@ export const deleteOldRefusalSchema = z.discriminatedUnion('code', [
     z.object({
       days: z.number(),
       runs: z.array(oldRunSchema),
+      events: deletedRunEventsSchema,
       files: runFilesReportSchema,
       stateRevisions: z.number().optional(),
     })
@@ -157,19 +231,49 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
     const named = (runs: readonly { id: string; codebase_id: string | null }[]) =>
       runs.map(run => ({ id: run.id, codebaseId: run.codebase_id }));
     if (yes !== true) {
-      const { runs } = await store.listOldWorkflowRuns(days);
-      const { count } = await store.countPrunableStateRevisions(days);
+      const [{ runs }, countedEvents, { count }] = await Promise.all([
+        store.listOldWorkflowRuns(days),
+        store.countDeletedRunEvents(days),
+        store.countPrunableStateRevisions(days),
+      ]);
       return {
         ok: true,
-        result: { days, applied: false as const, runs: named(runs), stateRevisions: count },
+        result: {
+          days,
+          applied: false as const,
+          runs: named(runs),
+          events: eventRetentionReport(countedEvents),
+          stateRevisions: count,
+        },
       };
     }
-    // The delete selects its runs under its own lock, so nothing is listed first: a listing
-    // passed to it would open a gap between the two.
-    const { runs } = await store.deleteOldWorkflowRuns(days);
-    const files = await removeRunFiles(runs, store);
-    const deleted = { days, runs: named(runs), files };
+    // Each run batch commits under the store's own lock, and its files are removed right after
+    // that batch commits so an interruption can leave the files of at most the last batch
+    // (which `archon workflow cleanup --orphans --yes` removes). Orphaned archive copies are then
+    // purged in bounded batches.
+    const { runs, events, files, partialFailure } = await deleteOldRunsAndArchive(store, days);
+    const deleted = { days, runs: named(runs), events, files };
     const what = `Deleted ${String(runs.length)} run(s) older than ${String(days)} days`;
+    if (partialFailure !== null) {
+      getLog().error(
+        { err: partialFailure, days, deleted: runs.length, failedPaths: files.failed.length },
+        'run_cleanup.delete_incomplete'
+      );
+      const removedSummary =
+        runs.length > 0
+          ? what
+          : `Removed ${String('removed' in events ? events.removed : 0)} archived event row(s)`;
+      const runsStayNote = runs.length > 0 ? ' The runs stay deleted.' : '';
+      const filesNote =
+        files.failed.length > 0
+          ? ` Also ${pathsLeft(files.failed)}. ${orphansRetry(Date.now())}`
+          : '';
+      return deleteOldRefusals.refuse({
+        code: 'removal_incomplete',
+        message: `${removedSummary}, but cleanup did not finish: ${partialFailure.message}.${runsStayNote}${filesNote}`,
+        result: deleted,
+      });
+    }
     let stateRevisions: number;
     try {
       ({ count: stateRevisions } = await store.pruneStateRevisions(days));

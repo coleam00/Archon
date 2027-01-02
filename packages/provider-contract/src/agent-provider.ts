@@ -6,6 +6,7 @@ import type { ProviderCapabilities } from './capabilities';
 import type { ProviderChunk } from './events';
 import type { AssertNever, EffortRung } from './effort';
 import type { StoredCredentialKind } from './registration';
+import type { TurnMessage } from './turn-messages';
 
 /**
  * Claude Agent SDK AgentDefinition — inline sub-agent available via the Task tool.
@@ -24,7 +25,7 @@ export const agentDefinitionSchema = z.object({
 
 export type AgentDefinition = z.infer<typeof agentDefinitionSchema>;
 
-export const settingSourcesSchema = z.array(z.enum(['project', 'user']));
+export const settingSourcesSchema = z.array(z.enum(['project', 'user', 'local']));
 
 export interface PiExtensionPosture {
   /** Load Pi's native user and project extensions. Enabled by default; extension
@@ -220,6 +221,12 @@ export interface AgentRequestOptions {
    */
   forkSession?: boolean;
   /**
+   * With `forkSession: true`, fork `resumeSessionId` through this turn, inclusive: turns
+   * after it are not in the fork. A turn id comes from an earlier result's `turnId`. A
+   * provider that cannot find the turn fails; it never forks the whole session instead.
+   */
+  forkAtTurnId?: string;
+  /**
    * In-process tools the model may call this turn. Defined once by the caller
    * (e.g. core's chat operation tools) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
@@ -366,7 +373,7 @@ export interface NodeConfig {
   /**
    * Per-node override for Claude Code settingSources — which filesystem
    * setting sources the SDK loads (CLAUDE.md, skills, commands, agents).
-   * Overrides the assistant-level default; falls back to ['project', 'user']
+   * Overrides the assistant-level default; every source loads
    * when neither is set. Claude-only; other providers ignore it (the
    * dag-executor warns via the settingSources capability axis).
    */
@@ -396,6 +403,17 @@ export interface ProviderAdmissionEvent {
   capacity: number;
 }
 
+/** The processes one `sendQuery` call started, for a caller that must know when they are gone. */
+export interface TurnProcesses {
+  /**
+   * The pids that still run once the provider has stopped what it can. Waits for that stop, and
+   * a few seconds for what it left to end. Rejects when it cannot be told.
+   */
+  running(): Promise<readonly number[]>;
+  /** The caller asks no more. It must call this; the processes are not ended by it. */
+  release(): void;
+}
+
 /**
  * Extended options for sendQuery, adding workflow-specific context.
  * The orchestrator path uses base AgentRequestOptions fields only.
@@ -409,14 +427,17 @@ export interface SendQueryOptions extends AgentRequestOptions {
   purpose?: 'title-generation';
   /** Observer for capped-provider admission transitions (queue visibility, #2817). */
   onAdmission?: (event: ProviderAdmissionEvent) => void;
+  /** Called once per call, when the provider's processes start. Host-only. */
+  onProcesses?: (processes: TurnProcesses) => void;
   /**
-   * Engine-written texts to deliver, in order, as user messages into this call's live
-   * session while its turn runs, without interrupting it. The engine passes it only to
-   * a provider that declares `turnMessages`. The provider stops reading when its turn
-   * ends, and reports a text its runtime refuses as a `warning` with code
-   * `TURN_MESSAGE_REFUSED_WARNING_CODE`.
+   * Texts from the engine or from an operator, to deliver in order as user messages into
+   * this call's live session while its turn runs, without interrupting it. The engine
+   * passes it only to a provider that declares `turnMessages`. The provider calls each
+   * message's `delivered` once its runtime has the text, or `refused` with the runtime's
+   * error, and stops reading when its turn ends. A message it reports neither for is
+   * recorded as not delivered.
    */
-  turnMessages?: AsyncIterable<string>;
+  turnMessages?: AsyncIterable<TurnMessage>;
   /** Raw YAML node config — provider translates internally to SDK-specific options. */
   nodeConfig?: NodeConfig;
   /** Per-provider defaults from .archon/config.yaml assistants section. */

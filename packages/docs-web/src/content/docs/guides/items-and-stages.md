@@ -38,8 +38,8 @@ archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --in
 Every run that a rule starts from there on stays on that item. Only one run of a workflow works on an item at a time.
 
 ```bash
-archon item list --project my-app       # where each open item stands
-archon workflow runs --item issue-42    # one item: runs, questions, answers, what it waits for
+archon item list --project my-app                    # where each open item stands
+archon item get --project my-app --item issue-42     # one item: runs, questions, answers, what it waits for
 ```
 
 | State | Meaning |
@@ -51,7 +51,9 @@ archon workflow runs --item issue-42    # one item: runs, questions, answers, wh
 | `done` | Its change merged, an outcome finished it, or all its parts are done |
 | `resting` | An operator ended it, or its work goes on in its parts |
 
-`archon workflow items` lists the items of the last 30 days with all that happened on them. `item list` leaves out `done` and `resting` unless you ask for them with `--state`.
+`archon workflow items` lists the items of the last 30 days with all that happened on them. `item list` leaves out `done` and `resting` unless you pass `--state`, and shows priority, the item's own or its work order's.
+
+These reads and `archon workflow runs` name the item's pull request: its address and number, and whether Archon recorded its merge. They never ask the forge. It is the item's current one, so a later run may have opened it. A run on an item records it when it opens one with `archon forge pr.create`; for any other, use `archon item change-record`.
 
 ## A stage ends with an outcome
 
@@ -127,9 +129,54 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `asks_settled` | The questions a run left are all answered or withdrawn | `plan-after-answers` |
 | `event` and `wake` | An event arrives that an item waits for | `land-after-checks` |
 | `schedule` | A timer ticks | none |
-| None of these | Something fires it, or `archon item order` when it has `order` | none |
+| `clock` | A [time of day](/guides/workflow-packs/#start-at-a-time-of-day) comes | none |
+| None of these | Something fires it, or `archon item order` when it [has `order`](#take-orders-by-url) | none |
 
 `resource`, `capacity` and `overlap` limit [how many run at once](/guides/starts/#limit-how-many-run-at-once). `sdlc-land` has one slot, so each change is judged against a branch that already holds the one before it.
+
+### Take orders by URL
+
+`archon item order --url <issue-url>` needs a rule with `order`. The bundled pack has none, so add one under `bindings:` in `.pack/pack.yaml` of [your copy](#check-a-pack):
+
+```yaml
+  triage-on-order:
+    workflow: sdlc-triage
+    resource: sdlc-triage
+    capacity: 3
+    overlap: queue
+    item: { field: item }
+    order:
+      kind: issue
+      item: { field: subject.number, prefix: issue- }
+      inputs:
+        issue: { event: subject.number }
+    inputs:
+      repo_host: { repo: host }
+      repo_path: { repo: path }
+```
+
+The workflow must declare the input `item`, or every order is refused. Add it under `inputs:` in `triage/sdlc-triage.yaml`:
+
+```yaml
+  item:
+    default: ""
+    description: The key of the ordered item, such as issue-42.
+```
+
+- `order.kind` is what the URL must name: `issue` or `pr`.
+- `order.item` makes the item's key from `subject.number`, `subject.url` or `subject.kind`. `triage-on-label` has the same prefix, so an ordered and a labelled issue are one item.
+- `order.inputs` fills workflow inputs from the same fields. The rule's own `inputs` cannot, because an order has no event.
+- `order.accepts` lists the inputs an operator may add with `--input`, such as `accepts: [answers]`. Without it, none.
+- The rule's own `item` names the input that receives that key, and so puts the run on the item. It takes no prefix, and `order.inputs` and `order.accepts` cannot name that input.
+
+[Register the pack's rules](/guides/triggers/#register-a-packs-rules), then order an issue:
+
+```bash
+archon pack bindings sdlc-reference --repo <host>/<owner>/<name> --apply
+archon item order --url <issue-url>
+```
+
+`--apply` registers every rule of the pack. Keep one rule with `order` per repository: with two, every order is refused.
 
 ### What a rule can pass on
 
@@ -220,6 +267,7 @@ A rule with `wake` starts the next stage when that happens:
 - On a busy branch, add `since_commit`, the full id of the red commit: green at it or a newer one then counts.
 - Several waits are alternatives: the first one met closes the others.
 - Past `within_minutes` nothing starts. Attention shows `overdue_wait`, and the event can still arrive.
+- When a wait cannot end, such as when the required checks cannot be read, attention and `archon item get` show the reason until a read succeeds.
 - Someone has to read GitHub: the [source must poll](/guides/event-sources/#which-events-need-a-webhook).
 
 ## Read what earlier stages returned
@@ -261,7 +309,8 @@ archon landing record --project my-app --item order-7 --branch feat/checkout --f
 - While an item that it `depends_on` is open, an item that stopped with nothing owed stays out of attention.
 - `duplicate_of` only records the fact.
 - No link keeps a start back. To make an item wait until another has landed, set a [hold with `--until-item`](/guides/starts/#hold-an-item-until-something-has-landed), also from a stage.
-- The landing branch is where the item's change goes. New runs on the item and its parts start from it and get it as `$BASE_BRANCH`. `--from` creates it on the remote first. Without it, nothing checks that the branch exists, and a later run is refused when it does not.
+- The landing branch is where the item's change goes. New runs on the item and its parts get it as `$BASE_BRANCH`, and their worktrees start from it. `--from` creates it on the remote first. Without it, nothing checks that the branch exists, and a later run is refused when it does not.
+- A run that works in the project's own checkout cannot start from the landing branch, so it is refused, unless its workflow declares `mutates_checkout: false`. Then it runs and `$BASE_BRANCH` is the landing branch, but the files on disk are whatever that checkout has, not that branch.
 
 A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage on the order each time a part ends with the outcome. Archon does not count parts. The stage ends early when the order is not ready.
 
@@ -271,10 +320,12 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 |---|---|
 | Say that nothing more will happen on an item | `archon item end` |
 | Record a decision nobody asked for, which later stages read with the answers | `archon ruling record` |
-| Record a merge that happened after the item's last run | `archon item merge-record` |
-| Let Archon see how a pull request merged | `archon item change-record` |
+| Record a merge now, or one that Archon cannot read | `archon item merge-record` |
+| Name the item's pull request, so the lists show it and Archon sees how it merged | `archon item change-record`, with `--number` |
 | Change the models or config for the item's next runs | `archon workflow config` with `--item`. Without it, every open item of the project changes |
 | Start an issue by its address | `archon item order --url <issue-url>` |
+
+While a [waker](/guides/starts/#who-starts-the-work) runs, Archon reads the recorded pull request of an item with no active run about once an hour, and records its merge, whoever made it. It does not read an item that has ended, or one that already has a merge: the merge of a later pull request needs a run's end or `archon item merge-record`.
 
 `item end` is refused while something on the item is active, and a later stage opens the item again. A ruling does not reach starts that are already waiting; the reply lists them.
 

@@ -20,12 +20,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { operatorOperationCommand } from '../commands/operator-operations';
 import { startCommand } from '../commands/start';
 import * as workflowCommands from '../commands/workflow';
-import {
-  runWorkflowGet,
-  runWorkflowRuns,
-  type WorkflowCommandRoute,
-  type WorkflowRoute,
-} from '../routes/workflow';
+import { type WorkflowCommandRoute, type WorkflowRoute } from '../routes/workflow';
 import { operationOf, operatorCliOperations, runOperation } from '../routes/operator-operations';
 import { runResumeOwner } from '../routes/workflow-run';
 import { commandHostOf } from '../utils/command-host';
@@ -150,8 +145,17 @@ export const routes = {
           route.cwd
         )
       : runResumeOwner(route),
-  runs: (route: HostRoute) => runWorkflowRuns(asQuery(route)),
-  get: (route: HostRoute) => runWorkflowGet(asQuery(route)),
+  // The `runList` operation on this host.
+  runs: (route: HostRoute) =>
+    operatorOperationCommand(
+      route.host,
+      'runList',
+      route.values,
+      route.json,
+      route.forgeTrustedEnv,
+      route.cwd
+    ),
+  get: (route: HostRoute) => runOperation(asQuery(route), operatorCliOperations, 'runGet'),
   abandon: (route: WorkflowCommandRoute) =>
     runOperation(route, operatorCliOperations, 'runAbandon'),
   // `workflow cleanup` serves the run cleanup operations, its flags choosing the mode.
@@ -284,7 +288,7 @@ export async function waitingForSlot(f: Fixture, workflowName: string): Promise<
   await Bun.sleep(1100);
 }
 /** A Claude environment with no login, so only project settings can supply one. */
-export function withoutClaudeLogin(claudeConfig: string): NodeJS.ProcessEnv {
+export function withoutClaudeLogin(claudeConfig: string): Record<string, string> {
   return {
     CLAUDE_CONFIG_DIR: claudeConfig,
     ANTHROPIC_API_KEY: '',

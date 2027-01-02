@@ -1,7 +1,5 @@
 import type { WorkflowHost } from './host-store';
 import { createCodebaseChildResolver } from './child-isolation-resolver';
-import { getArchonWorkspacesPath } from '@archon/paths';
-import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -9,24 +7,40 @@ import {
   type ContinuationAdmission,
   type ContinuationContext,
   type ResolveProject,
+  type ResumeExecutionOptions,
 } from './continuation-resume';
+import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
+import { verifyRunWorktree } from './run-worktree';
 
-/** Resume a run with the host's records: its codebase and child-worktree isolation. */
+/**
+ * Resume a run with the host's records: its codebase and child-worktree isolation. A run whose
+ * worktree git does not link to the project's repository, or could not check, is refused.
+ */
 export async function resumeWorkflowContinuation(
   host: Pick<WorkflowHost, 'deps' | 'records' | 'engine'>,
   runId: string,
   resolveContext: (run: WorkflowRun) => Promise<ContinuationContext>,
   cursor?: ResumeRequestCursor,
   actorUserId?: string,
-  executionOptions: Pick<WorkflowResumeOptions, 'deferScratchCleanup'> = {}
+  executionOptions: ResumeExecutionOptions = {}
 ): Promise<ContinuationAdmission> {
   const resolveProject: ResolveProject = async (run, resumer) => {
     const codebase = run.codebase_id
       ? await host.records.codebases.getCodebase(run.codebase_id)
       : null;
+    if (codebase) {
+      try {
+        await verifyRunWorktree(host.records.isolation, run, codebase);
+      } catch (error) {
+        const refusal = resumeRefusalOf(error);
+        if (refusal === undefined) throw error;
+        return { kind: 'refused', refusal, error };
+      }
+    }
     const baseBranch = codebase?.default_branch?.trim() || undefined;
     return {
-      sourceCwd: codebase?.default_cwd ?? getArchonWorkspacesPath(),
+      kind: 'ready',
+      sourceCwd: codebase?.default_cwd,
       options: {
         codebaseId: run.codebase_id ?? undefined,
         baseBranch,

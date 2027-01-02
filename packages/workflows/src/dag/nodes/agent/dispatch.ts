@@ -17,16 +17,22 @@ import {
 import { spellWorkflowCommand } from '../../../deps';
 import { readNodeArtifacts } from '../../../artifacts-index';
 import { writeInvocationListings } from '../../../invocation-listings';
-import { readComposedMeta } from '../../../compiled-command';
+import { endOperatorMessages } from '../../../operator-message';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { aiConfigTextResolver } from '../../references';
 import { resolveNodeProviderAndModel } from '../../provider-resolution';
-import { getEffectiveNodeRetryConfig, runBudgetedAttempt, runNodeRetryLoop } from '../../retry';
+import {
+  getEffectiveNodeRetryConfig,
+  runBudgetedAttempt,
+  runNodeRetryLoop,
+  runRetryBoundary,
+} from '../../retry';
 import {
   checkoutSnapshotExcludes,
   snapshotGuardedNode,
   assertCheckoutUntouched,
+  recordCheckoutViolation,
 } from '../../checkout-guard';
 import {
   type LayerNodeResult,
@@ -35,16 +41,30 @@ import {
   type SessionResumeIntent,
   forkableHandle,
   sessionCheckpoint,
+  takeLatestTurn,
 } from '../../run-context';
-import { namedStart, type ResumeFork } from '../../resume-lineage';
+import {
+  inheritsSequentialSession,
+  isOnlyConsumer,
+  namedStart,
+  type ResumeFork,
+} from '../../resume-lineage';
+import { AttemptCheckout } from '../../attempt-checkout';
 import { executeAgentNode } from './agent';
 
 interface SessionSelection {
   resumeSessionId: string | undefined;
+  /** The turn that session ended on, when it is known: a fork holds nothing after it. */
+  forkAtTurnId?: string;
   resumeIntent: SessionResumeIntent;
+  /**
+   * Nothing else in the workflow can start from the session, on a provider whose forks lose
+   * the prompt cache. One attempt may then continue it in place, if it still ends there.
+   */
+  mayContinueInPlace?: boolean;
   /** The node names its session source with `context: { resume }`. */
   named: boolean;
-  /** For a named resume that forks: the point it forks and the branches it dropped. */
+  /** For a named resume: the point it starts from and the branches it dropped. */
   fork?: ResumeFork;
   /** For a named resume: what the session it completes in records (`namedStart`). */
   record?: NamedSessionRecord;
@@ -55,10 +75,10 @@ export async function dispatchAgentNode(
   node: AgentNode,
   isParallelLayer: boolean
 ): Promise<LayerNodeResult> {
-  const iteration = ctx.loopGroupPath.at(-1)?.iteration;
+  const iteration = ctx.loopPath.at(-1)?.iteration;
   // Agent nodes reach a provider, so AI-configuration text gets this
   // observation; the body prompt is substituted per attempt below.
-  const listings = await writeInvocationListings(ctx);
+  const listings = await writeInvocationListings(ctx, node);
   const {
     provider,
     model: resolvedNodeModel,
@@ -86,28 +106,26 @@ export async function dispatchAgentNode(
   );
   const resumeSessionId = session.resumeSessionId;
 
-  // Execute with retry for transient failures. AI nodes get the
-  // default 2 transient retries; the shared loop applies the same
-  // backoff + FATAL-never-retried semantics as deterministic nodes.
+  // Execute with retry. AI nodes get a default without `retry:` (2 transient
+  // retries, one fresh attempt after an answer that missed its format); the shared loop
+  // applies the same backoff + FATAL-never-retried semantics as deterministic nodes.
   // `mutates_checkout: false` (#2771) is asserted OUTSIDE the retry loop:
   // the snapshot covers every attempt, and a violation fails the node
-  // without offering retry another chance to mutate.
+  // without offering retry another chance to mutate. A failed attempt's change
+  // that the retry put back is not a violation: it is no longer in the checkout. A change
+  // the retry kept, as after an answer that missed its format, is one.
   const checkoutExcludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
   const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
+  const checkout = await AttemptCheckout.note(ctx, ctx.stepNamePrefix + node.id);
   const retriedOutput = await runNodeRetryLoop(
     node,
-    ctx.platform,
-    ctx.conversationId,
-    ctx.workflowRun,
-    ctx.deps.store,
-    ctx.stepNamePrefix + node.id,
     getEffectiveNodeRetryConfig(node),
     () =>
       runBudgetedAttempt(ctx, node, async reserve => {
         // Fresh per attempt: an attempt after a transient failure observes
         // artifacts published in the interval, and never reuses the
         // listing handed to AI-configuration substitution above.
-        const attemptListings = await writeInvocationListings(ctx);
+        const attemptListings = await writeInvocationListings(ctx, node);
         return executeAgentNode(
           ctx,
           node,
@@ -122,17 +140,44 @@ export async function dispatchAgentNode(
           iteration,
           sessionCheckpoint(ctx, node, provider),
           attemptListings,
-          { intent: session.resumeIntent, fork: session.fork, record: session.record }
+          {
+            // Asked per attempt: the first one takes the session, so a retry forks.
+            intent: continuesInPlace(ctx, session) ? 'source-continuation' : session.resumeIntent,
+            forkAtTurnId: session.forkAtTurnId,
+            fork: session.fork,
+            record: session.record,
+          },
+          checkout
         );
-      }),
-    iteration
-  );
+      }).finally(() =>
+        endOperatorMessages({
+          store: ctx.deps.store,
+          logDir: ctx.logDir,
+          runId: ctx.workflowRun.id,
+          stepName: ctx.stepNamePrefix + node.id,
+          provider,
+        })
+      ),
+    runRetryBoundary({
+      node,
+      platform: ctx.platform,
+      conversationId: ctx.conversationId,
+      workflowRun: ctx.workflowRun,
+      store: ctx.deps.store,
+      stepName: ctx.stepNamePrefix + node.id,
+      iteration,
+      agent: { provider, model: resolvedNodeModel, checkout },
+    })
+  ).finally(() => {
+    checkout.release();
+  });
   const output = await assertCheckoutUntouched(
     ctx,
     node,
     checkoutExcludes,
     treeBefore,
-    retriedOutput
+    retriedOutput,
+    (violation, result) => recordCheckoutViolation(ctx, node, violation, result)
   );
 
   // Cold-resume surfacing: this node requested a session resume but the
@@ -240,7 +285,20 @@ async function chooseSession(
     persistScope,
     handling === 'fork'
   );
-  return persisted === undefined ? session : { ...session, resumeSessionId: persisted };
+  // The persisted session is another one than the cursor's, so the cursor's turn is dropped.
+  return persisted === undefined
+    ? session
+    : { ...session, resumeSessionId: persisted, forkAtTurnId: undefined };
+}
+
+/** Whether this attempt takes the session to continue in place; see {@link takeLatestTurn}. */
+function continuesInPlace(ctx: RunLayersContext, session: SessionSelection): boolean {
+  const { resumeSessionId: sessionId, forkAtTurnId: turnId } = session;
+  return (
+    session.mayContinueInPlace === true &&
+    sessionId !== undefined &&
+    takeLatestTurn(ctx, { sessionId, turnId })
+  );
 }
 
 const FRESH_SESSION: SessionSelection = {
@@ -492,37 +550,28 @@ function selectSession(
     return selectNamedSession(ctx, node, provider, node.context.resume);
   }
 
-  // Legacy scalar/default selection — parallel or context:fresh → always fresh.
-  // Parallel layers always get fresh sessions; explicit 'fresh' context also forces it.
-  // 'shared' forces continuation. Default: fresh for parallel, inherited for sequential.
-  // isFreshSequential controls in-run threading (lastSequentialSession).
   // Cross-provider guard (#1992): a session id can only be resumed by the provider
   // that created it, so the cursor is threaded only into nodes that resolve to the
-  // SAME provider — on a provider change the node starts fresh instead of failing
+  // SAME provider. On a provider change the node starts fresh instead of failing
   // (Claude) or silently cold-falling-back (Codex) on a foreign session id.
-  //
-  // The first AI node of a composed workflow is the third fresh case (#1764, #5740).
-  // Standalone, no session exists before that node, so it has no cursor to inherit;
-  // composed, it would silently pick up the session of whatever the parent ran
-  // before it — the same file behaving differently depending on who composed it. The boundary is where a
-  // different file's history begins, so the cursor is cleared for the same reason
-  // a parallel layer clears it. `context: 'shared'` is the individual opt-out for
-  // an author who genuinely wants the parent's thread to continue into the block.
-  const composedSessionStart =
-    readComposedMeta(node)?.blockSessionStart === true && node.context !== 'shared';
-  const isFreshSequential = isParallelLayer || node.context === 'fresh' || composedSessionStart;
   const cursor = ctx.lastSequentialSession;
-  if (isFreshSequential || cursor === undefined) {
-    return { resumeSessionId: undefined, resumeIntent: 'ordinary', named: false };
+  if (cursor === undefined || !inheritsSequentialSession(node, isParallelLayer)) {
+    return FRESH_SESSION;
   }
   if (cursor.provider === provider) {
-    return { resumeSessionId: cursor.sessionId, resumeIntent: 'ordinary', named: false };
+    return {
+      resumeSessionId: cursor.sessionId,
+      // A failed attempt may have continued this session in place since.
+      forkAtTurnId: cursor.turnId,
+      resumeIntent: 'ordinary',
+      named: false,
+    };
   }
   getLog().info(
     { nodeId: node.id, provider, cursorProvider: cursor.provider },
     'dag.session_provider_boundary_fresh'
   );
-  return { resumeSessionId: undefined, resumeIntent: 'ordinary', named: false };
+  return FRESH_SESSION;
 }
 
 function selectNamedSession(
@@ -531,10 +580,9 @@ function selectNamedSession(
   provider: string,
   sourceNodeId: string
 ): SessionSelection {
-  // Computed once, before the retry loop: every attempt and reask forks this same point.
+  // Computed once, before the retry loop: every attempt and reask starts from this same point.
   // A loop owner that already holds a turn forks its own last completed turn, so a failed
-  // attempt never enters its branch either. Every named turn forks, so every session id
-  // recorded below is immutable: a group export relies on that (`resolveGroupExport`).
+  // attempt never enters its branch either.
   const { fork, forked, record } = namedStart(
     ctx.layers.flat(),
     node.id,
@@ -557,7 +605,11 @@ function selectNamedSession(
   }
   return {
     resumeSessionId: handle.sessionId,
+    forkAtTurnId: handle.turnId,
     resumeIntent: 'source-fork',
+    mayContinueInPlace:
+      requireProvider(ctx.deps.providers, provider).capabilities.forkLosesPromptCache === true &&
+      isOnlyConsumer(ctx.layers, node.id, sourceNodeId, fork, ctx.workflowPersistSessions),
     named: true,
     fork,
     ...(record !== undefined ? { record } : {}),

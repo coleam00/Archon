@@ -57,7 +57,7 @@ function artifactStem(owner: ArtifactOwner): string {
   return `loop.${digest}__${nodeSegment}`;
 }
 
-function sameLoopGroupPath(
+function sameLoopPath(
   left: NodeArtifactLoopFrame[] | undefined,
   right: NodeArtifactLoopFrame[] | undefined
 ): boolean {
@@ -72,7 +72,7 @@ function sameLoopGroupPath(
 }
 
 function sameArtifactOwner(left: ArtifactOwner, right: ArtifactOwner): boolean {
-  return left.nodeId === right.nodeId && sameLoopGroupPath(left.loopGroupPath, right.loopGroupPath);
+  return left.nodeId === right.nodeId && sameLoopPath(left.loopGroupPath, right.loopGroupPath);
 }
 
 /**
@@ -95,7 +95,7 @@ async function readArtifactOwner(metaPath: string): Promise<ArtifactOwner | unde
 /**
  * Write a node's typed output artifact: the output text and metadata under
  * `nodes/`. Top-level nodes retain `nodes/<id>.md` + `<id>.meta.json`; a
- * loop_group body execution qualifies that identity with a stable digest of its
+ * loop body execution qualifies that identity with a stable digest of its
  * structured owner and records the readable ordered frames in metadata.
  * Per-execution files (no shared index): the index is derived on read by globbing,
  * so separate nodes, iterations, and runs never overwrite one another's metadata.
@@ -153,8 +153,7 @@ export async function writeNodeArtifact(
 }
 
 export type NodeArtifactReadScope =
-  | { readonly scope: 'current-run'; readonly runId: string }
-  | { readonly scope: 'resolved-scope' };
+  { readonly scope: 'current-run'; readonly runId: string } | { readonly scope: 'resolved-scope' };
 
 /**
  * Read all typed-artifact metadata entries from an artifacts dir by globbing

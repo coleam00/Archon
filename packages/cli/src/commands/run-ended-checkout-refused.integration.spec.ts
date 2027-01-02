@@ -14,6 +14,7 @@ import {
   boundReceipts,
   makeFixture,
   metadata,
+  PROJECT,
   runs,
   settledRuns,
   startBuild,
@@ -114,17 +115,28 @@ nodes:
         bindingId: 'check-after-build',
         workflow: 'check',
         reason: 'checkout_refused',
+        problem: expect.stringContaining(runs(fixture)[0]?.id ?? 'build run'),
         refusedAt: expect.any(String),
         // Refused at the hand-off after its start was recorded, so a retry can start it.
         retryable: true,
       },
     ];
     const read = JSON.parse(
-      (await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json'])).stdout
+      (
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      ).stdout
     ) as { questions: { kind: string }[] };
     const attention = JSON.parse(
       (await fixture.cli(route.attention, ['workflow', 'attention', '--json'])).stdout
-    ) as { items: { kind: string }[] };
+    ) as { items: { kind: string; refused?: { startId: string }[] }[] };
     for (const items of [read.questions, attention.items])
       expect(items.filter(item => item.kind === 'stopped')).toEqual([
         expect.objectContaining({
@@ -132,6 +144,13 @@ nodes:
           refused,
         }),
       ]);
+    // Attention's text gives the reason the start itself does.
+    const startId = attention.items.find(item => item.kind === 'stopped')?.refused?.[0]?.startId;
+    const inspected = JSON.parse(
+      (await fixture.cli(route.start, ['start', 'inspect', startId ?? ''])).stdout
+    ) as { start: { refused: { refusal: { problem: string } } } };
+    const text = (await fixture.cli(route.attention, ['workflow', 'attention'])).stdout;
+    expect(text).toContain(inspected.start.refused.refusal.problem);
   });
 
   test('trigger check reports a workflow pinned in place on either side, and fire refuses', async () => {

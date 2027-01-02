@@ -11,7 +11,6 @@ import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { rootLogger, setLogSink } from '@archon/paths';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
-import { readHoldingItemEnd } from '@archon/workflows/item-end';
 import { ItemEndRefusedError, type ItemEnd } from '@archon/workflows/schemas/item-end';
 import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import {
@@ -19,7 +18,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
-import { readOpenWorkRuns } from '../operations/open-work';
+import { readOpenRuns } from '../operations/open-work';
 import {
   ask,
   completeWithAsks,
@@ -107,18 +106,18 @@ async function stoppedRefs(harness: Harness): Promise<string[]> {
 }
 
 async function openWorkIds(harness: Harness, limit = 50): Promise<string[]> {
-  const runs = await readOpenWorkRuns(harness.store, {
+  const runs = await readOpenRuns(harness.store, {
     codebaseId: CONFORMANCE_CODEBASE_ID,
     limit,
   });
   return runs.map(run => run.id);
 }
 
-/** The end that holds on `pr-7`, read as every surface reads it: runs and starts together. */
+/** The end that holds on `pr-7`, read as every surface reads it. */
 async function holding(harness: Harness) {
   const found = await harness.store.getItemRuns(projectKey, 'pr-7');
   if (found === null) throw new Error('No item pr-7');
-  return readHoldingItemEnd(harness.store, found.item.id);
+  return harness.store.getHoldingItemEnd(found.item.id);
 }
 
 async function refusal(promise: Promise<unknown>): Promise<ItemEndRefusedError> {
@@ -548,7 +547,7 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     try {
       const failed = await startOnItem(harness);
       await harness.store.failWorkflowRun(failed, 'boom');
-      await endItem(harness.store);
+      const recorded = await endItem(harness.store);
       expect(await openWorkIds(harness)).toEqual([]);
       // A start on another item holds the resource, so the start on this item queues.
       const { start } = starts(harness);
@@ -558,6 +557,12 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
         throw new Error('Expected one admitted start and one queued');
       expect(await holding(harness)).toBeNull();
       expect(await openWorkIds(harness)).toEqual([failed]);
+      // The queued step opens an end that does not read, too.
+      await harness.db.query('UPDATE remote_agent_item_ends SET reason = $1 WHERE id = $2', [
+        '',
+        recorded.id,
+      ]);
+      expect(await holding(harness)).toBeNull();
     } finally {
       await harness.close();
     }

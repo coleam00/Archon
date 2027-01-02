@@ -15,7 +15,7 @@ import {
   mockAddMessage,
   mockCaptureChatTurn,
   mockDiscoverWorkflowsWithConfig,
-  mockListResumableRunsByParentConversation,
+  mockGetActiveSession,
   mockGetCodebase,
   mockGetCodebaseEnvVars,
   mockGetOrCreateConversation,
@@ -25,8 +25,9 @@ import {
   mockListCodebaseClaims,
   mockLoadConfig,
   mockLogger,
-  mockDeleteCodebase,
+  mockSelectConversationProject,
   mockSendQuery,
+  mockTouchConversation,
   mockTransitionSession,
   mockUpdateConversation,
   mockUpdateSession,
@@ -314,9 +315,10 @@ describe('stale session ID clearing on error_during_execution', () => {
       operatorDeps: unusedOperatorDeps,
       actor: operator,
     });
-    expect(platform.sendMessage.mock.calls.map(call => call[1])).toEqual([
-      '⚠️ AI error: max output tokens exceeded. Try /reset if issue persists.',
-    ]);
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    expect(platform.sendMessage.mock.calls[0]?.[1]).toStartWith(
+      '⚠️ AI error: max output tokens exceeded. '
+    );
   });
 
   // A provider names its session before its result, so a turn stopped before any result
@@ -516,8 +518,6 @@ describe('assistant command examples are ordinary text', () => {
     mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
     mockGetPausedWorkflowRun.mockReset();
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
-    mockListResumableRunsByParentConversation.mockReset();
-    mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
   });
 
   for (const nativeTools of [false, true]) {
@@ -534,12 +534,12 @@ describe('assistant command examples are ordinary text', () => {
           errors: [],
         });
         mockCaptureChatTurn.mockClear();
-        mockDeleteCodebase.mockClear();
+        mockSelectConversationProject.mockClear();
         mockUpdateSession.mockClear();
         const chunks = [
           'Example:\n/invoke-work',
           String.raw`flow assist --project my-project --prompt "Fix the \"login\" bug"` + '\n',
-          '/remove-project "demo project"\n',
+          '/setproject "demo project"\n',
           'Following answer.',
         ];
         mockSendQuery.mockImplementationOnce(async function* () {
@@ -562,7 +562,6 @@ describe('assistant command examples are ordinary text', () => {
         });
         const platform = {
           ...makePlatform(),
-          emitRetract: mock(async () => {}),
           sendStructuredEvent: mock<NonNullable<IPlatformAdapter['sendStructuredEvent']>>(
             async () => {}
           ),
@@ -580,8 +579,7 @@ describe('assistant command examples are ordinary text', () => {
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
           expect(start.written).toHaveLength(0);
-          expect(mockDeleteCodebase).not.toHaveBeenCalled();
-          expect(platform.emitRetract).not.toHaveBeenCalled();
+          expect(mockSelectConversationProject).not.toHaveBeenCalled();
           if (mode === 'stream') {
             expect(output).toContain('Bash');
             expect(platform.sendStructuredEvent.mock.calls.map(c => c[1].type)).toEqual([
@@ -1017,7 +1015,7 @@ describe('TokenUsage axis seam guard', () => {
   beforeEach(() => mockCaptureChatTurn.mockClear());
 
   function report(result: ChatTurn['result'], outcome: 'completed' | 'failed' = 'completed') {
-    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, stopped: false, result };
+    const turn: ChatTurn = { startedAt: 0, reported: false, failed: false, result };
     reportChatTurn(turn, { outcome, platform: 'web', provider: 'claude', durationMs: 123 });
     expect(mockCaptureChatTurn).toHaveBeenCalledTimes(1);
     expect(turn.reported).toBe(true);
@@ -1235,5 +1233,123 @@ describe('a turn the operator stops', () => {
     expect(mockCaptureChatTurn).toHaveBeenCalledWith(
       expect.objectContaining({ outcome: 'failed' })
     );
+  });
+});
+
+// ─── A reply and its session ────────────────────────────────────────────────
+
+describe('a chat reply and its session', () => {
+  beforeEach(() => {
+    resetPlainTurnMocks();
+    mockGetActiveSession.mockReset();
+    mockGetActiveSession.mockResolvedValue(null);
+    mockTouchConversation.mockClear();
+    mockLoadConfig.mockReset();
+    mockLoadConfig.mockImplementation(() => Promise.resolve(makeConfig()));
+    mockSendQuery.mockImplementation(async function* () {
+      yield { type: 'result', sessionId: 'provider-session' };
+    });
+  });
+
+  const send = (platform: IPlatformAdapter) =>
+    handleMessage(platform, 'conv-1', 'hello', {
+      operatorDeps: unusedOperatorDeps,
+      actor: operator,
+    });
+
+  test('the first message opens a session and records activity', async () => {
+    await send(makePlatform());
+
+    expect(mockTransitionSession).toHaveBeenCalledWith('conv-1-db', 'first-message', {
+      ai_assistant_type: 'claude',
+    });
+    expect(mockTouchConversation).toHaveBeenCalledWith('conv-1-db');
+  });
+
+  test('a later message continues the stored provider session and keeps the new id', async () => {
+    mockGetActiveSession.mockResolvedValue(
+      makeSession({ id: 'open-session', assistant_session_id: 'stored-provider-session' })
+    );
+
+    await send(makePlatform());
+
+    expect(mockTransitionSession).not.toHaveBeenCalled();
+    expect(mockSendQuery.mock.calls[0]?.[2]).toBe('stored-provider-session');
+    expect(mockUpdateSession).toHaveBeenCalledWith('open-session', 'provider-session');
+  });
+
+  test('stream mode sends each chunk before the next one arrives', async () => {
+    const platform = makePlatform();
+    platform.getStreamingMode.mockReturnValue('stream');
+    const sentAfterChunk: number[] = [];
+    mockSendQuery.mockImplementation(async function* () {
+      yield { type: 'agent_message_chunk', text: 'First chunk' };
+      sentAfterChunk.push(platform.sendMessage.mock.calls.length);
+      yield { type: 'agent_message_chunk', text: 'Second chunk' };
+      sentAfterChunk.push(platform.sendMessage.mock.calls.length);
+      yield { type: 'result', sessionId: 'provider-session' };
+    });
+
+    await send(platform);
+
+    expect(sentAfterChunk).toEqual([1, 2]);
+    expect(platform.sendMessage.mock.calls).toEqual([
+      ['conv-1', 'First chunk'],
+      ['conv-1', 'Second chunk'],
+    ]);
+  });
+
+  test('stream mode shows a titled tool call by its name', async () => {
+    const platform = makePlatform();
+    platform.getStreamingMode.mockReturnValue('stream');
+    mockSendQuery.mockImplementation(async function* () {
+      yield {
+        type: 'tool_call',
+        toolCallId: 'call-1',
+        name: 'Bash',
+        title: 'ls -la',
+        rawInput: { command: 'ls -la' },
+      };
+      yield { type: 'result', sessionId: 'provider-session' };
+    });
+
+    await send(platform);
+
+    expect(platform.sendMessage.mock.calls).toEqual([
+      ['conv-1', '🔧 Bash', { category: 'tool_call_formatted' }],
+    ]);
+  });
+
+  test('batch mode sends one message with all text and no tool call', async () => {
+    const platform = makePlatform();
+    mockSendQuery.mockImplementation(async function* () {
+      yield {
+        type: 'tool_call',
+        toolCallId: 'call-1',
+        name: 'Bash',
+        rawInput: { command: 'npm test' },
+      };
+      yield { type: 'agent_message_chunk', text: '🔍 Findings' };
+      yield { type: 'agent_message_chunk', text: 'Final summary' };
+      yield { type: 'result', sessionId: 'provider-session' };
+    });
+
+    await send(platform);
+
+    expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = platform.sendMessage.mock.calls[0]?.[1];
+    expect(sent).toContain('🔍 Findings');
+    expect(sent).toContain('Final summary');
+    expect(sent).not.toContain('Bash');
+    expect(sent).not.toContain('npm test');
+  });
+
+  test('batch mode sends nothing for an empty reply', async () => {
+    const platform = makePlatform();
+
+    await send(platform);
+
+    expect(mockSendQuery).toHaveBeenCalled();
+    expect(platform.sendMessage).not.toHaveBeenCalled();
   });
 });

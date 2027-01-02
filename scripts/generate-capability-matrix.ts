@@ -56,7 +56,12 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
     label:
       'Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`)',
   },
-  { key: 'turnMessages', label: 'Engine message to a stalled session' },
+  {
+    key: 'forkLosesPromptCache',
+    label:
+      'Named resume continues the session in place when no other node can use it ([why](/guides/sessions/#what-a-resume-costs-on-codex))',
+  },
+  { key: 'turnMessages', label: 'Message to a running agent' },
   { key: 'mcp', label: 'MCP servers (`mcp:`)' },
   { key: 'hooks', label: 'Hooks (`hooks:`)' },
   { key: 'skills', label: 'Skills (`skills:`)' },
@@ -66,7 +71,7 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
   { key: 'structuredOutput', label: 'Structured output (`output_format`)' },
   {
     key: 'structuredOutputCorrection',
-    label: 'Structured-output correction (Archon asks again on a schema miss)',
+    label: 'Structured-output correction (Archon asks again when the output is not accepted)',
   },
   { key: 'envInjection', label: 'Env injection (`env:`)' },
   { key: 'costControl', label: 'Spend limit (`maxBudgetUsd`)' },
@@ -123,6 +128,13 @@ interface ResolvedCaveat {
   note: string;
 }
 
+/** Optional flags whose omission the contract defines as "no", not as "not reported". */
+const OMISSION_MEANS_NO = new Set<keyof ProviderCapabilities>([
+  'sessionFork',
+  'forkLosesPromptCache',
+  'turnMessages',
+]);
+
 /** Render a single provider's value for an axis. */
 export function renderCell(caps: ProviderCapabilities, key: keyof ProviderCapabilities): string {
   if (key === 'backgroundWork') return caps.backgroundWork;
@@ -139,8 +151,7 @@ export function renderCell(caps: ProviderCapabilities, key: keyof ProviderCapabi
     if (mode === 'fresh-session') return 'fresh session';
     return '-';
   }
-  // sessionFork and turnMessages explicitly define omission as unsupported.
-  if (caps[key] === undefined && key !== 'sessionFork' && key !== 'turnMessages') return 'Unknown';
+  if (caps[key] === undefined && !OMISSION_MEANS_NO.has(key)) return 'Unknown';
   return caps[key] ? '✅' : '❌';
 }
 
@@ -245,7 +256,7 @@ function buildMarkdown(providers: ProviderRegistration[], caveats: ResolvedCavea
       ? ['- **A small number** beside a mark points to a line under [Caveats](#caveats).']
       : []),
     '- **Structured output:** `enforced` means that the provider makes the model follow the schema. `best-effort` means that the model is asked to. Archon checks the output either way; see [results](/guides/results/#what-happens-when-the-output-does-not-fit).',
-    '- **Structured-output correction:** how Archon asks again, up to 3 times, when the output does not fit. `same session` keeps what the agent knows; `fresh session` starts over. `-` means that Archon does not ask again; Claude retries by itself.',
+    '- **Structured-output correction:** how Archon asks again, up to 3 times, when the output does not fit the schema or breaks a rule for asks or metric records. `same session` keeps what the agent knows; `fresh session` starts over. `-` means that Archon does not ask again. Claude corrects a schema miss by itself first.',
     '- **Background work observation:** `reported` means that Archon waits for helpers the agent started in the background. `none` means that the provider has none. `unobserved` means that there may be some that Archon cannot see.',
     '- **Reporting rows:** the provider can send this number. A single result may still lack it. See [cost and tokens](/reference/cost-and-tokens/).',
     '- **In-process native tools:** needed for `tools:` on a node, and for a chat assistant to start and manage runs through tools.',

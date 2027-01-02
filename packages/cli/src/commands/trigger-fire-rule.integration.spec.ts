@@ -18,6 +18,7 @@ import {
   triggerStoreFixtures,
   writeTriggerProject,
 } from '../test-support/trigger-store-fixture';
+import { CommandRefused } from '../utils/print-refusal';
 import { triggerCommand } from './trigger';
 
 const WORKFLOW =
@@ -28,8 +29,8 @@ type FireOptions = Parameters<typeof triggerCommand>[3];
 const { fireFixture } = triggerStoreFixtures(trackTempRoots());
 
 /** `fireFixture` with a second project, a writer of rule files and a scratch scheduler. */
-async function ruleFixture() {
-  const fixture = await fireFixture();
+async function ruleFixture(fileStore = false) {
+  const fixture = await fireFixture(fileStore);
   const { host, userId } = fixture;
   const root = dirname(fixture.project);
   const other = join(root, 'other');
@@ -70,7 +71,7 @@ async function ruleFixture() {
     return file;
   };
 
-  const runCommand: NativeScheduleOptions['runCommand'] = async () => undefined;
+  const runCommand: NativeScheduleOptions['runCommand'] = async () => '';
   const schedules: NativeScheduleOptions =
     process.platform === 'win32'
       ? { platform: 'win32', windowsUserId: 'me', runCommand }
@@ -115,14 +116,17 @@ async function ruleFixture() {
   return { ...fixture, other, outside, rule, fire, schedule, nodeIn, sources };
 }
 
-/** The message `fire` is refused with. */
-async function refusal(fire: Promise<void>): Promise<string> {
-  try {
-    await fire;
-  } catch (error) {
-    return (error as Error).message;
-  }
-  throw new Error('Expected the fire to be refused');
+/** The message of the refusal `fire` ends with, which must carry `code`; none is a wrong use. */
+async function refusal(fire: Promise<void>, code?: string): Promise<string> {
+  const error = await fire.then(
+    () => undefined,
+    (thrown: unknown) => thrown
+  );
+  if (!(error instanceof Error)) throw new Error('Expected the fire to be refused');
+  expect(error instanceof CommandRefused ? error.refusal.code : undefined, error.message).toBe(
+    code
+  );
+  return error.message;
 }
 
 test('the same pack in two projects: a run reaches the rule of its own, --project any', async () => {
@@ -157,7 +161,7 @@ test('one delivery id starts once, whether the rule is named or its file is', as
     await f.fire({ ...named, input: ['a=1'] });
     await f.fire({ binding: file, deliveryId: 'd-1', input: ['a=1'] });
     expect(await f.sources()).toEqual(['here']);
-    expect(await refusal(f.fire({ ...named, input: ['a=2'] }))).toContain(
+    expect(await refusal(f.fire({ ...named, input: ['a=2'] }), 'delivery_conflict')).toContain(
       "Delivery ID 'd-1' was already used with different inputs"
     );
   } finally {
@@ -174,12 +178,19 @@ test('a timer outside the triggers directory is found while it is scheduled, onc
     };
     const file = await f.rule('clock', ['kit', 'sweep'], f.project, timer);
     const named = { rule: 'kit/sweep', project: 'portable' };
-    expect(await refusal(f.fire(named))).toContain('A timer counts only while it is scheduled');
+    expect(await refusal(f.fire(named), 'unknown_rule')).toContain(
+      'A timer counts only while it is scheduled'
+    );
     await f.schedule('install', file);
     await f.fire(named);
     expect(await f.sources()).toEqual(['clock']);
+    const slower = { ...timer.top, schedule: { intervalSeconds: 7200, runAtLoad: false } };
+    await f.rule('clock', ['kit', 'sweep'], f.project, { ...timer, top: slower });
+    expect(await refusal(f.schedule('install', file), 'schedule_differs')).toContain(
+      'archon trigger schedule remove'
+    );
     await f.schedule('remove', file);
-    await refusal(f.fire(named));
+    await refusal(f.fire(named), 'unknown_rule');
 
     const registered = await f.rule('kept', ['kit', 'tick'], f.project, { top: timer.top });
     await f.schedule('install', registered);
@@ -205,13 +216,15 @@ test('no rule or several is refused, naming what was found, and records nothing'
     const node = await f.nodeIn(f.project, 'kit');
 
     // Registered for another project only.
-    const missing = await refusal(f.fire({ rule: 'sweep' }, node));
+    const missing = await refusal(f.fire({ rule: 'sweep' }, node), 'unknown_rule');
     expect(missing).toContain("rule 'sweep' of pack 'kit' in project '_folder/portable'");
     expect(missing).toContain(`kit/sweep: ${elsewhere}, in ${f.other}`);
     expect(missing).toContain(broken);
     // The folder's key is not guessed to be the installed pack's.
-    expect(await refusal(f.fire({ rule: 'go' }, node))).toContain(`acme.kit/go: ${installed}`);
-    const several = await refusal(f.fire({ rule: 'next' }, node));
+    expect(await refusal(f.fire({ rule: 'go' }, node), 'unknown_rule')).toContain(
+      `acme.kit/go: ${installed}`
+    );
+    const several = await refusal(f.fire({ rule: 'next' }, node), 'rule_ambiguous');
     expect(several).toContain(planned);
     expect(several).toContain(blocked);
 
@@ -222,9 +235,9 @@ test('no rule or several is refused, naming what was found, and records nothing'
       'Write <pack>/sweep'
     );
     expect(await refusal(f.fire({ rule: 'kit/sweep' }))).toContain('--rule needs --project');
-    expect(await refusal(f.fire({ rule: 'kit/sweep', project: 'nope' }))).toContain(
-      "No project matches 'nope'"
-    );
+    expect(
+      await refusal(f.fire({ rule: 'kit/sweep', project: 'nope' }), 'unknown_project')
+    ).toContain("No project matches 'nope'");
     expect(await f.sources()).toEqual([]);
   } finally {
     f.restore();
@@ -239,8 +252,12 @@ test('a rule fired by name is held to what a fire of its file is', async () => {
       top: { item: { field: 'number', prefix: 'issue-' } },
     });
     const node = await f.nodeIn(f.project, 'kit');
-    expect(await refusal(f.fire({ rule: 'stranger' }, node))).toContain('unknown run-as user');
-    expect(await refusal(f.fire({ rule: 'mapped' }, node))).toContain('names its item from');
+    expect(await refusal(f.fire({ rule: 'stranger' }, node), 'fire_refused')).toContain(
+      'unknown run-as user'
+    );
+    expect(await refusal(f.fire({ rule: 'mapped' }, node), 'fire_refused')).toContain(
+      'names its item from'
+    );
     expect(await f.sources()).toEqual([]);
   } finally {
     f.restore();
@@ -248,14 +265,14 @@ test('a rule fired by name is held to what a fire of its file is', async () => {
 });
 
 test('--config beside --rule is a run config layer, and flags that contradict are refused', async () => {
-  const f = await ruleFixture();
+  // The file host, which can store a config layer with a run; the scratch one cannot.
+  const f = await ruleFixture(true);
   try {
     const file = await f.rule('here', ['kit', 'sweep'], f.project);
     const named = { rule: 'kit/sweep', project: 'portable' };
     const layer = join(f.outside, 'layer.yaml');
     await writeFile(layer, 'env:\n  A: b\n');
-    // The fixture's file store records the start and refuses to prepare one with a config layer.
-    await refusal(f.fire({ ...named, config: layer }));
+    await f.fire({ ...named, config: layer });
     const [receipt] = await f.host.deps.store.listStartReceipts(1);
     const stored = await f.host.deps.store.getStartReceipt(receipt?.id ?? '');
     expect(stored?.bindings[0]?.intent?.startOverrides).toEqual({ config: { path: layer } });

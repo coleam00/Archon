@@ -134,6 +134,12 @@ async function submit(
   return result.workflowRunId;
 }
 
+/** The limit each of the run's waits recorded when it began. */
+const recordedLimits = async (runId: string): Promise<unknown[]> =>
+  (await listWorkflowEvents(runId))
+    .filter(event => event.event_type === 'wait_started')
+    .map(({ data }) => ({ provider: data.provider, limit_class: data.limit_class }));
+
 /** One continuation host pass at `now`, continuing every due run through the engine. */
 async function wake(
   engine: InProcessWorkflowEngine,
@@ -153,7 +159,7 @@ async function wake(
       cursor,
     });
     settled.push(admission.settled);
-    return { kind: 'accepted', run, settled: admission.settled };
+    return { kind: 'accepted', run, workflow: continued, settled: admission.settled };
   });
   await Promise.all(settled);
   return outcomes.filter(outcome => outcome.kind === 'accepted').map(outcome => outcome.runId);
@@ -177,6 +183,9 @@ test('a typed usage limit with a reset waits on the provider it hit, then the co
     nodeId: 'implement',
     resumeAt: resetAt,
   });
+  expect(await recordedLimits(runId)).toEqual([
+    { provider: 'codex', limit_class: 'quota_exhausted' },
+  ]);
   if (waiting === null) return;
   expect(
     await attentionQueueItemsForRun({ store, branchOf: async () => null }, waiting)
@@ -230,7 +239,11 @@ test('a rejected quota pause write fails the run without leaving a durable wait'
     expect(pause).toHaveBeenCalledWith(
       runId,
       expect.objectContaining({ kind: 'quota', resumeAt: resetAt }),
-      { kind: 'started', stepName: 'implement' }
+      {
+        kind: 'started',
+        stepName: 'implement',
+        limit: { provider: 'claude', limit_class: 'quota_exhausted' },
+      }
     );
     const failed = await store.getWorkflowRun(runId);
     expect(failed?.status).toBe('failed');
@@ -283,6 +296,9 @@ test('a rate limit that outlasts its retries pauses, then the continuation host 
     nodeId: 'implement',
     resumeAt: resetAt,
   });
+  expect(await recordedLimits(runId)).toEqual([
+    { provider: 'claude', limit_class: 'rate_limited' },
+  ]);
   expect(calls()).toBe(7);
 
   expect(

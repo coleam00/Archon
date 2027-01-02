@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { githubRequest, type Fetch } from './api';
+import { githubRequest, type Fetch } from '@archon/core/github-auth/github-client';
 import { revalidatingFetch } from './conditional-fetch';
 import { handleGithubOperation } from './operations';
 

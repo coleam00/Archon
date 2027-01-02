@@ -1,8 +1,7 @@
 // @archon-test-isolated
 /**
  * Resume preparation is a caller-side primitive: callers look up the candidate
- * themselves (by run id, or listResumableRunsByParentConversation for chat) and
- * call hydrateResumableRun to turn it into the form executeWorkflow expects.
+ * themselves, by run id, and call hydrateResumableRun to turn it into the form executeWorkflow expects.
  */
 import { describe, expect, it, mock } from 'bun:test';
 
@@ -312,10 +311,15 @@ describe('hydrateResumableRun', () => {
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes).toBe(priorNodes);
     expect(result.priorUsage).toBe(snapshot);
-    // Forwarded whole: restoreRunState keeps only rows whose node or group completed.
+    // Forwarded whole: restoreRunState keeps only rows whose node or loop completed.
     expect(result.priorNodeSessions.map(row => row.node_id)).toEqual(['n1', 'not-completed']);
     expect(store.listWorkflowRunNodeSessions).toHaveBeenCalledWith('prior-failed');
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('prior-failed', undefined, undefined);
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith(
+      'prior-failed',
+      undefined,
+      undefined,
+      undefined
+    );
   });
 
   it('claims a failed run with no completed nodes so it runs again from its first node', async () => {
@@ -335,7 +339,12 @@ describe('hydrateResumableRun', () => {
     const result = await hydrateResumableRun(makeDeps(store), candidate);
     expect(result.preCreatedRun).toBe(resumed);
     expect(result.priorCompletedNodes.size).toBe(0);
-    expect(store.resumeWorkflowRun).toHaveBeenCalledWith('empty-prior', undefined, undefined);
+    expect(store.resumeWorkflowRun).toHaveBeenCalledWith(
+      'empty-prior',
+      undefined,
+      undefined,
+      undefined
+    );
   });
 
   it('#2707 a resolved attention wait needs no carve-out: answering writes node_completed, so priorCompletedNodes already covers resume', async () => {

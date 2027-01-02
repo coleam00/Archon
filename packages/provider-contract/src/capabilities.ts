@@ -17,8 +17,16 @@ export const providerCapabilitiesSchema = z.object({
    */
   sessionFork: z.boolean().optional(),
   /**
-   * Whether the provider can deliver an engine-written user message (`turnMessages`)
-   * into the live session while a turn runs, without interrupting it. The agent reads
+   * A fork reads the source's conversation again at full input price, while a turn that
+   * continues the session in place reads it from the prompt cache. The engine then
+   * continues in place where nothing else can start from that session. Needs `sessionFork`.
+   * A provider that declares it reports `turnId` on its results and honors `forkAtTurnId`.
+   * Omission means the engine always forks.
+   */
+  forkLosesPromptCache: z.boolean().optional(),
+  /**
+   * Whether the provider can deliver a user message from the engine or an operator
+   * (`turnMessages`) into the live session while a turn runs, without interrupting it. The agent reads
    * the message at its next step, so it cannot reach a tool call that never returns.
    * Omission means unsupported.
    */
@@ -67,14 +75,16 @@ export const providerCapabilitiesSchema = z.object({
    */
   structuredOutput: z.union([z.literal('enforced'), z.literal('best-effort'), z.literal(false)]),
   /**
-   * Whether Archon asks again, up to 3×, when a node's structured output is missing or
-   * fails its schema, and in which session. Omitted: Archon does not ask again; either
-   * the provider corrects itself (Claude's SDK retries internally) or the first miss
-   * fails the node.
+   * Whether Archon asks again, up to 3×, when a node's structured output is missing, fails
+   * its schema or breaks a rule only Archon checks (asks, metric records), and in which
+   * session. Omitted: the first miss ends the attempt. A provider that already asked for a
+   * missing answer itself reports the failure class `schema_unmet` instead, and Archon does
+   * not correct that.
    *  - `'fresh-session'` — the correction runs in a throwaway session with the original
    *    prompt plus the errors; the invalid turn never enters the node's thread (Pi).
    *  - `'same-session'`  — the correction continues the session the failed answer ended
-   *    in with only the errors, so the agent's work in that session is kept (Codex).
+   *    in with only the errors, so the agent's work in that session is kept (Codex,
+   *    Claude).
    */
   structuredOutputCorrection: z.enum(['fresh-session', 'same-session']).optional(),
   /**

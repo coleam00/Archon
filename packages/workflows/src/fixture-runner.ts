@@ -9,7 +9,7 @@
  *     expect: completed          # or failed / paused / cancelled
  *     fail-node: gate-ready      # required iff expect: failed; a list names the
  *                                # exact failed set (a loop body failure is two
- *                                # entries: the node and its group)
+ *                                # entries: the node and its loop)
  *     reached: [review__docs]    # nodes that must complete or be stubbed, under any expect
  *     inputs:                    # caller-supplied declared-input values
  *       branch: "task-123"
@@ -42,7 +42,6 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { createLogger, getArchonTempPath, isPathInside } from '@archon/paths';
-import { collectCredentialValues } from '@archon/paths/credential-redaction';
 import { execFileAsync } from '@archon/git';
 import { runWorktreeCommand } from '@archon/git/worktree-command';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -62,6 +61,7 @@ import {
   type DryRunTraceSummary,
   type DryRunStubs,
 } from './dry-run';
+import { configCredentialValues } from './config-credentials';
 import type { WorkflowWithSource } from './schemas/workflow';
 import type { WorkflowConfig } from './deps';
 import type { ResolvedAiProfile } from './model-validation';
@@ -103,7 +103,7 @@ export const fixtureDeclarationSchema = z
     // `returns.outcome`, the value itself for an enum one.
     authored: z.string().min(1).optional(),
     // A single node id, or the exact set of failed entries when one failure
-    // implies another — a node failing inside a loop_group fails the group
+    // implies another — a node failing inside a loop fails the loop
     // too, so that shape is always two entries and was inexpressible before.
     'fail-node': z.union([z.string(), z.array(z.string()).nonempty()]).optional(),
     reached: z.array(z.string()).optional(),
@@ -188,6 +188,11 @@ function validateFixtureStubOwnership(
   return iterationStubs;
 }
 
+/** The named target has no fixture to run. */
+export class NoFixturesError extends Error {
+  override readonly name = 'NoFixturesError';
+}
+
 export interface FixtureCheckResult {
   readonly fixture: string;
   readonly workflow: string;
@@ -211,6 +216,11 @@ export interface FixtureCheckResult {
   readonly unusedStubs: readonly string[];
   /** Each node's status, kept only on a failed fixture so passing output stays short. */
   readonly trace?: readonly DryRunTraceSummary[];
+  /**
+   * On a passing fixture, the loops that completed although their last `until_bash` check
+   * exited nonzero: nothing else in the report tells a broken check from an unmet one.
+   */
+  readonly unpassedChecks?: readonly DryRunTraceSummary[];
 }
 
 export interface FixtureReport {
@@ -293,9 +303,6 @@ async function withCapturedFixtureSource<T>(
     capture = await captureWorkflowSource({
       sourceRoot: cwd,
       captureRoot,
-      ...(sourceConfig.command_folder !== undefined
-        ? { commandFolder: sourceConfig.command_folder }
-        : {}),
       sourceConfig,
     });
   } catch (error) {
@@ -395,7 +402,7 @@ async function disposeExecWorkspace(cwd: string, workspace: string): Promise<voi
  * warning, not a failure — stubs for conditionally-skipped branches are legitimate.
  */
 export async function runFixtures(options: RunFixturesOptions): Promise<FixtureReport> {
-  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd);
+  const roots = options.sourceRoots ?? liveSourceRoots(options.cwd, options.sourceConfig);
   // Same scopes discovery reads; bundled only when enabled, or its fixtures fail unloaded.
   // A binary embeds its packs without fixtures, so it has no bundled folder to walk.
   const all = await discoverFixtures([
@@ -480,7 +487,7 @@ async function selectFixtures(
           : fixtures.length === 0
             ? ' No workflow in any discovery scope declares fixtures.'
             : ' Discovered fixtures target no workflow in the discovery catalog.';
-      throw new Error(
+      throw new NoFixturesError(
         [
           `No fixtures found for '${targetName}'.${hint}`,
           ...ignoredFixtureLines(ignoredLabels(matching)),
@@ -592,11 +599,7 @@ async function checkFixture(
         { result, computed },
         parsed.declaration,
         ws.workflow.returns,
-        collectCredentialValues(
-          { ...process.env, ...config?.envVars },
-          config?.protectedEnvKeys,
-          config?.protectedCredentialValues
-        )
+        configCredentialValues(config ?? {})
       );
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)
@@ -609,6 +612,9 @@ async function checkFixture(
       failureReason = `reached nodes without stubs: ${blockingMissingStubs.join(', ')}`;
     }
 
+    const unpassedChecks = result.trace
+      .filter(entry => entry.state !== 'failed' && entry.lastCheck !== undefined)
+      .map(summarizeTraceEntry);
     return {
       ...base,
       outcome: result.outcome,
@@ -622,6 +628,7 @@ async function checkFixture(
       toleratedMissingStubs: result.toleratedMissingStubs,
       unusedStubs: result.unusedStubs,
       ...(failureReason !== undefined ? { trace: result.trace.map(summarizeTraceEntry) } : {}),
+      ...(failureReason === undefined && unpassedChecks.length > 0 ? { unpassedChecks } : {}),
     };
   } catch (error) {
     return {
@@ -663,6 +670,9 @@ export function formatFixtureReport(report: FixtureReport): string {
     if (r.failureReason) lines.push(`    ${r.failureReason}`);
     lines.push(...(r.nodeFailures ?? []).map(({ nodeId, reason }) => `    ${nodeId}: ${reason}`));
     lines.push(...traceLines(r.trace));
+    lines.push(
+      ...(r.unpassedChecks ?? []).map(entry => `    note: ${formatDryRunTraceLine(entry)}`)
+    );
     if (r.unusedStubs.length > 0) {
       lines.push(`    warning: unused stubs — ${r.unusedStubs.join(', ')}`);
     }

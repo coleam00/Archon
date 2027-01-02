@@ -20,7 +20,9 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import * as projectDelete from '@archon/core/operations/project-delete';
 import { PROJECT_REMOVAL_REFUSAL_CASES } from '@archon/core/test/project-removal-refusals';
 import { captureCli } from '../test-support/command';
+import { answered } from '../test-support/answered';
 import { projectCommand, projectConfigCommand } from './project';
+import { WrongUse } from '../utils/wrong-use';
 import { PROJECT_OPERATION_TEXT } from './project-operation-text';
 import { operationTextStore } from '../test-support/operation-text-store';
 
@@ -65,6 +67,24 @@ describe('archon project list', () => {
     );
   });
 
+  it('names, after the table, the project that stands for the remote of a second checkout', async () => {
+    const row = { kind: 'repo' as const, key: null, baseBranch: null };
+    const web = { id: 'cb-1', name: 'acme/web' };
+    const text = await PROJECT_OPERATION_TEXT.projectList.text(
+      {
+        projects: [
+          { ...row, ...web, path: '/web' },
+          { ...row, id: 'cb-2', name: 'acme/web-2', path: '/web-2', duplicateOf: web },
+        ],
+      },
+      NO_STORE
+    );
+    expect(text.split('\n').slice(3)).toEqual([
+      '',
+      'acme/web-2 is a second checkout of the repository acme/web stands for.',
+    ]);
+  });
+
   it('prints a row it cannot use in the table, and its problem after the table', async () => {
     const row = { id: 'cb-old', name: 'old', kind: 'folder' as const, key: '_folder/old' };
     const message = 'Project "old" has a stored default_cwd that is not absolute: rel.';
@@ -81,28 +101,8 @@ describe('archon project list', () => {
     ]);
   });
 
-  it('refuses a config without exactly one project before opening the store', async () => {
-    const stdout: string[] = [];
-    const stdoutSpy = spyOn(process.stdout, 'write').mockImplementation(((
-      chunk: string,
-      callback?: () => void
-    ) => {
-      stdout.push(chunk);
-      callback?.();
-      return true;
-    }) as typeof process.stdout.write);
-    try {
-      for (const args of [[], ['a', 'b']]) {
-        stdout.length = 0;
-        expect(await projectCommand(args, { json: true })).toBe(1);
-        expect(JSON.parse(stdout.join(''))).toEqual({
-          ok: false,
-          error: 'Usage: archon project config <id|name> [--json]',
-        });
-      }
-    } finally {
-      stdoutSpy.mockRestore();
-    }
+  it('refuses a config without a project before opening the store', async () => {
+    await expect(projectCommand([], { json: true })).rejects.toBeInstanceOf(WrongUse);
   });
 });
 
@@ -215,14 +215,33 @@ describe('projectConfigCommand', () => {
     expect(readdirSync(home)).toEqual([]);
   });
 
-  it('refuses an ambiguous name and an unknown project', async () => {
-    rows.push(codebase({ id: 'cb-other', name: 'acme/widget', kind: 'repo' }));
-    expect(await projectConfigCommand(store(), 'acme/widget', { json: true })).toBe(1);
-    expect(JSON.parse(stdout.join('')).error).toContain('cb-repo, cb-other');
+  it('finds a renamed project by its key', async () => {
+    rows = [{ ...rows[0]!, name: 'shop', storage_key: 'acme/app' }];
+    expect(await projectConfigCommand(store(), 'acme/app', { json: true })).toBe(0);
+    expect(JSON.parse(stdout.join('')).project).toEqual({ id: 'cb-repo', name: 'shop' });
+  });
+
+  it("refuses a name that is another project's key, and an unknown project, with exit 2", async () => {
+    rows.push(codebase({ id: 'cb-other', name: 'shop', kind: 'repo', storage_key: 'acme/widget' }));
+    expect(await answered(projectConfigCommand(store(), 'acme/widget', { json: true }))).toBe(2);
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: false,
+      refusal: {
+        code: 'project_ambiguous',
+        message: expect.any(String),
+        candidates: [
+          { id: 'cb-repo', name: 'acme/widget' },
+          { id: 'cb-other', name: 'shop' },
+        ],
+      },
+    });
 
     stdout = [];
-    expect(await projectConfigCommand(store(), 'nope', { json: true })).toBe(1);
-    expect(JSON.parse(stdout.join('')).error).toContain('archon project list');
+    expect(await answered(projectConfigCommand(store(), 'nope', { json: true }))).toBe(2);
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: false,
+      refusal: { code: 'unknown_project', message: expect.any(String) },
+    });
   });
 });
 
@@ -311,6 +330,23 @@ describe('archon project add, rename, set and remove through the CLI', () => {
     });
   }
 
+  it('says at add and set that a base branch was stored without a check', async () => {
+    const repo = repoWithRemote();
+    git(repo, ['remote', 'set-url', 'origin', join(repo, 'missing.git')]);
+    const cli = cliIn(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-home-'))));
+
+    const added = await cli('project', 'add', '--path', repo, '--base-branch', 'one');
+    expect(added).toMatchObject({
+      status: 0,
+      body: { project: { baseBranch: 'one' }, baseBranchUnchecked: { kind: 'remote_unavailable' } },
+    });
+    const { id } = (added.body as { project: Codebase }).project;
+    expect(await cli('project', 'set', '--project', id, '--base-branch', 'two')).toMatchObject({
+      status: 0,
+      body: { baseBranch: 'two', baseBranchUnchecked: { kind: 'remote_unavailable' } },
+    });
+  });
+
   it('refuses, with no remote, a base branch the repository lacks at add and set', async () => {
     // A checkout with no remote and one branch, main: its local branches decide.
     const repo = join(
@@ -390,7 +426,12 @@ describe('archon project add, rename, set and remove through the CLI', () => {
       const removed = await cli('project', 'remove', '--project', id, '--force');
       expect(removed).toEqual({
         status: 0,
-        body: { ok: true, removed: { id, name: expect.any(String) } },
+        body: {
+          ok: true,
+          removed: { id, name: expect.any(String) },
+          keptCheckout: (added.body as { project: { path: string } }).project.path,
+          keptStorage: expect.stringContaining('workspaces'),
+        },
       });
       expect(remove.mock.calls.map(([, options]) => options)).toEqual([
         { force: false },

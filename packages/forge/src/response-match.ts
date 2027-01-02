@@ -16,10 +16,9 @@ import {
   type PluginMetadata,
   type SelectedCheck,
 } from './operations';
-import type { ForgeSubjectRef, PrRef, RepoRef } from './identity';
+import { sameRepo, type ForgeSubjectRef, type PrRef } from './identity';
 import type { DispatchHosts } from './discovery';
 import { normalizeHost } from './plugin-config';
-import { httpsDefaultPortRemoteHost } from './remote-url';
 
 type ForgeOp = ForgeRequest['op'];
 type OpRequest<Op extends ForgeOp> = Extract<ForgeRequest, { op: Op }>;
@@ -42,19 +41,6 @@ type WorkitemEvidenceMatcher<Op extends MutationOp> = (
   workitem: SubjectRecord
 ) => boolean;
 
-/**
- * Repository identity, compared the way a forge registers it.
- *
- * Host and owner/name are case-insensitive but case-preserving: a forge echoes
- * back the case it has registered, whatever case the request carried. An exact
- * comparison would read a write that landed exactly as asked as one that did not.
- */
-function sameRepo(left: RepoRef, right: RepoRef): boolean {
-  return (
-    normalizeHost(left.host) === normalizeHost(right.host) &&
-    left.path.toLowerCase() === right.path.toLowerCase()
-  );
-}
 function sameRef(left: PrRef, right: PrRef): boolean {
   return sameRepo(left.repo, right.repo) && left.number === right.number;
 }
@@ -87,22 +73,9 @@ function newerAttempt(observed: SelectedCheck, selected: SelectedCheck): boolean
   );
 }
 
-function matchesResolvedHost(
-  request: ForgeRequest,
-  observed: string,
-  hosts: DispatchHosts
-): boolean {
+function matchesResolvedHost(observed: string, hosts: DispatchHosts): boolean {
   const answer = normalizeHost(observed);
-  if (answer === hosts.repository) return true;
-  // Released resolvers normalize HTTPS :443 through WHATWG URL.host. An alias's answer is its
-  // canonical host, which no default-port normalization of the remote's authority produces.
-  return !hosts.aliased && answer === httpsDefaultPortHost(request);
-}
-
-/** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
-function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
-  if (request.op !== 'resolve' || !request.remote) return undefined;
-  return httpsDefaultPortRemoteHost(request.remote);
+  return answer === hosts.repository || answer === hosts.normalized;
 }
 
 function matchesMergeEvidence(
@@ -273,6 +246,15 @@ function closeChange(request: OpRequest<'pr.close'>, value: OpValue<'pr.close'>)
   );
 }
 
+function matchesPush(request: OpRequest<'pr.push'>, value: OpValue<'pr.push'>): boolean {
+  return (
+    sameTarget(value.target, request.ref) &&
+    sameRef(value.pr, request.ref) &&
+    value.pr.state === 'open' &&
+    value.pr.head_revision === request.commit
+  );
+}
+
 function matchesPrView(request: OpRequest<'pr.view'>, value: OpValue<'pr.view'>): boolean {
   const selector = request.selector;
   // Only a head selector may find nothing; an explicit number must resolve.
@@ -284,8 +266,9 @@ function matchesPrView(request: OpRequest<'pr.view'>, value: OpValue<'pr.view'>)
     (selector.state === 'any' || value.pr.state === 'open') &&
     sameRepo(value.pr.repo, selector.repo) &&
     value.pr.head === selector.head &&
-    value.pr.head_repo !== null &&
-    sameRepo(value.pr.head_repo, selector.headRepo) &&
+    // Any repository may hold the head when none was named, a fork deleted since included.
+    (selector.headRepo === undefined ||
+      (value.pr.head_repo !== null && sameRepo(value.pr.head_repo, selector.headRepo))) &&
     (selector.base === undefined || value.pr.base === selector.base)
   );
 }
@@ -413,7 +396,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.kind === 'none' ||
     // A resolved issue or pull request URL is only an answer when it names the subject.
     ((request.web !== true || value.subject !== undefined) &&
-      matchesResolvedHost(request, value.repo.host, hosts) &&
+      matchesResolvedHost(value.repo.host, hosts) &&
       value.forge === metadata.forge &&
       value.plugin.name === metadata.name &&
       value.plugin.version === metadata.version),
@@ -427,6 +410,14 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,
   'repo.identity': (request, value) => sameRepo(value.repo, request.repo),
+  // A record may be in another repository of the fork network, which is on the same forge.
+  'pr.of-commit': (request, value) =>
+    sameRepo(value.repo, request.repo) &&
+    value.commit === request.commit &&
+    (value.kind === 'unknown_commit' ||
+      value.pull_requests.every(
+        pr => normalizeHost(pr.repo.host) === normalizeHost(request.repo.host)
+      )),
   'pr.merge-state': byRef,
   'pr.head': (request, value) => sameRef(value.pr, request.ref),
   'pr.files': byRef,
@@ -517,6 +508,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
+  'pr.push': matchesPush,
   'pr.thread.reply': (request, value) =>
     sameTarget(value.target, request.ref) &&
     value.thread === request.thread &&

@@ -13,6 +13,7 @@ const {
   parallelRun,
   quietRun,
   startingRun,
+  pausedRun,
   titledRun,
   unreportedRun,
 } = activeRuns();
@@ -131,7 +132,7 @@ describe('an expanded row', () => {
     expect(html).toContain('Then the parser.');
     expect(visible(html)).toContain('implement · ');
     expect(visible(html)).toContain('Brancharchon/task-42');
-    expect(html).toContain('Reported cost $1.50 (may be partial)');
+    expect(render([pausedRun], true)).toContain('Reported cost $1.50 (may be partial)');
     expect(html).toContain('Origin: CLI');
     expect(visible(html)).toContain('Run0f3a9c1e');
     expect(visible(html)).toContain('InputImplement the change');

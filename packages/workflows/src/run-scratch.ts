@@ -39,12 +39,13 @@
  */
 
 import { hostname } from 'node:os';
-import { lstat, open, readdir, realpath, rm } from 'node:fs/promises';
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { execFileAsync, GitFailure } from '@archon/git';
 import { runWorktreeCommand, type RepoWithRunner } from '@archon/git/worktree-command';
 import { createLogger } from '@archon/paths';
 import { isPidProvablyGone } from '@archon/paths/process-owner';
+import { removeTree } from '@archon/paths/writable-tree';
 import {
   getNodeScratchDir,
   getNodeScratchRoot,
@@ -116,8 +117,8 @@ export async function nothingCanWrite(
  * Remove a terminal run's scratch once nothing of it can still write there
  * (`nothingCanWrite`). The caller guarantees the run is terminal. Never throws: the status
  * write is authoritative. Each scratch or cache that stayed because it could not be judged or
- * removed is logged and returned as one line; scratch kept for a writer or a hold is not. A
- * worktree registration left behind is only logged (`deregisterScratchWorktrees`).
+ * removed is logged and returned as one line, as is each worktree Git still has registered
+ * (`deregisterScratchWorktrees`); scratch kept for a writer or a hold is not.
  */
 export async function releaseRunScratch(
   store: Parameters<typeof nothingCanWrite>[0],
@@ -149,15 +150,25 @@ export async function releaseRunScratch(
   const logContext = { workflowRunId: run.id };
   // Git removes worktree files too, so capture tags and allocation before deregistration.
   const caches = await discoverTaggedCaches(artifactsDir, logContext);
+  const registered: string[] = [];
   if (
     run.working_path !== null &&
     (await scratchParentIsDirectory(artifactsDir, logContext)) &&
     (await isDirectory(getRunScratchDir(artifactsDir), logContext))
   ) {
-    await deregisterScratchWorktrees(run.working_path, getRunScratchDir(artifactsDir), logContext);
+    registered.push(
+      ...(await deregisterScratchWorktrees(
+        run.working_path,
+        getRunScratchDir(artifactsDir),
+        logContext
+      ))
+    );
   }
   const failures = await removeScratchAndCaches(artifactsDir, logContext, caches);
-  return failures.map(({ path, error }) => `Run ${run.id} kept ${path}: ${String(error)}`);
+  return [
+    ...registered.map(line => `Run ${run.id}: ${line}`),
+    ...failures.map(({ path, error }) => `Run ${run.id} kept ${path}: ${String(error)}`),
+  ];
 }
 
 /**
@@ -245,7 +256,7 @@ export async function releaseNodeScratch({
           : repoPath;
       if (repo) await deregisterScratchWorktrees(repo, scratchDir, logContext);
     }
-    await rm(scratchDir, { recursive: true, force: true });
+    await removeTree(scratchDir);
   } catch (error) {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'node_scratch.remove_failed');
@@ -305,18 +316,20 @@ async function containerRepo(
  * checkout or any other worktree. Each is removed by path; `git worktree prune` is never
  * run, because it would also drop unrelated registrations whose checkouts are missing. A
  * worktree of another repository is not found here; its files are still deleted with the
- * rest of scratch.
+ * rest of scratch. Returns one line for each worktree Git still has registered, or one
+ * that Git could not list them.
  */
 async function deregisterScratchWorktrees(
   repo: string | RepoWithRunner,
   scratchDir: string,
   logContext: Record<string, unknown>
-): Promise<void> {
-  // A failure below is logged and the caller still deletes the files. That is safe: a
-  // registration whose checkout is gone holds no work, Git reports it as prunable, and
-  // `git worktree prune` drops it. Keeping scratch instead would keep the run's bulk on
-  // disk for a leftover that costs nothing.
-  const warn = (path: string, error: unknown): void => {
+): Promise<string[]> {
+  // The caller still deletes the files after a failure below. That is safe: a registration
+  // whose checkout is gone holds no work. `git worktree prune` drops it, unless a lock keeps it.
+  // Keeping scratch instead would keep the run's bulk on disk.
+  const left: string[] = [];
+  const warn = (path: string, error: unknown, text: string): void => {
+    left.push(`${text}: ${String(error)}`);
     getLog().warn({ ...logContext, err: error, path }, 'run_scratch.worktree_deregister_failed');
   };
   try {
@@ -332,15 +345,20 @@ async function deregisterScratchWorktrees(
       // A scratch worktree is throwaway, and uncommitted changes must not keep it.
       await runWorktreeCommand(repo, { run: 'remove', path, force: 'uncommitted' }).catch(
         (error: unknown) => {
-          warn(path, error);
+          warn(
+            path,
+            error,
+            `Git still has the worktree at ${path} registered, which keeps its branch from being deleted`
+          );
         }
       );
     }
   } catch (error) {
     // A run outside a git repository has no worktrees to deregister.
-    if (error instanceof GitFailure && error.kind === 'not_repository') return;
-    warn(scratchDir, error);
+    if (error instanceof GitFailure && error.kind === 'not_repository') return [];
+    warn(scratchDir, error, `Git may still have worktrees under ${scratchDir} registered`);
   }
+  return left;
 }
 
 /**
@@ -348,8 +366,8 @@ async function deregisterScratchWorktrees(
  * guarantees the run is terminal and nothing of it can still write into `artifactsDir`.
  * Never throws; failures are logged with `logContext`.
  *
- * A recursive `rm` does not follow symlinks inside the tree, so a link a node left in
- * scratch is removed, not its target.
+ * `removeTree` does not follow symlinks inside the tree, so a link a node left in scratch is
+ * removed, not its target.
  */
 export async function removeRunScratch(
   artifactsDir: string,
@@ -374,7 +392,7 @@ async function removeScratchAndCaches(
   try {
     for (const parent of [artifactsDir, dirname(scratchDir)])
       if (!(await readsAsDirectory(parent))) return failures;
-    await rm(scratchDir, { recursive: true, force: true });
+    await removeTree(scratchDir);
   } catch (error) {
     getLog().warn({ ...logContext, err: error, path: scratchDir }, 'run_scratch.remove_failed');
     failures.push({ path: scratchDir, error });
@@ -504,7 +522,7 @@ async function removeCache(
   logContext: Record<string, unknown>
 ): Promise<FailedRemoval[]> {
   try {
-    await rm(path, { recursive: true, force: true });
+    await removeTree(path);
     getLog().info(
       { ...logContext, artifactsDir, path: relative(artifactsDir, path), estimatedFreedBytes },
       'run_scratch.cache_removed'

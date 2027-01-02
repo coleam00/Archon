@@ -1,7 +1,8 @@
 import { readHomeMcpDirectory } from '../compiled-command';
 import { resolveNodeMcp } from '../dag/provider-resolution';
-import { nodeIgnoresField } from '../schemas';
+import { mcpDeclaration, nodeIgnoresField } from '../schemas';
 import type { NodeValidation, ResourceValidation } from './context';
+import { reportMissing } from './missing';
 import type { ValidationIssue } from './types';
 
 /**
@@ -15,7 +16,7 @@ export async function validateMcp(
   { node, capabilities }: NodeValidation
 ): Promise<void> {
   if (!('mcp' in node) || node.mcp === undefined) return;
-  // A kind that never loads `mcp` (a loop_group, an exec node) gets the loader's
+  // A kind that never loads `mcp` (a loop, an exec node) gets the loader's
   // ignored-field warning instead; its file is not the run's to read.
   if (nodeIgnoresField(node, 'mcp')) return;
   // A node whose provider did not resolve is checked as if its provider loads MCP:
@@ -27,9 +28,11 @@ export async function validateMcp(
     readHomeMcpDirectory(node)
   );
   const issue = mcpIssue(resolved);
-  if (issue !== undefined) {
-    validation.issues.push({ level: 'error', nodeId: node.id, field: 'mcp', ...issue });
-  }
+  if (issue === undefined) return;
+  const reported = { nodeId: node.id, field: 'mcp', ...issue };
+  if (resolved.kind === 'missing')
+    reportMissing(validation, mcpDeclaration(node.mcp)?.path ?? resolved.path, reported);
+  else validation.issues.push({ level: 'error', ...reported });
 }
 
 function mcpIssue(

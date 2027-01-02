@@ -9,7 +9,7 @@ import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource
 import { getDatabase } from './connection';
 import { toIsoTimestamp } from './timestamps';
 import {
-  PRIORITY_ITEMS_CTE,
+  queueRankCtes,
   queuedAheadSql,
   queueOrderSql,
   queueRankSql,
@@ -30,12 +30,21 @@ export function readableLaunch(stored: unknown): PreparedWorkflowLaunch | null {
 }
 
 /** See `IResourceStartStore.listUnreadableQueuedStarts`. */
-export async function listUnreadableQueuedStarts(): Promise<UnreadableQueuedStart[]> {
-  return (await unreadableQueued()).map(({ rank: _rank, position: _position, ...start }) => start);
+export async function listUnreadableQueuedStarts(
+  itemId?: string
+): Promise<UnreadableQueuedStart[]> {
+  return (await unreadableQueued(itemId)).map(
+    ({ rank: _rank, position: _position, ...start }) => start
+  );
 }
 
-/** The queued requests whose launch does not read, each with its place in queue order. */
-export async function unreadableQueued(): Promise<(UnreadableQueuedStart & QueuePlace)[]> {
+/**
+ * The queued requests whose launch does not read, each with its place in queue order; with
+ * `itemId`, those on that item. `behind` counts the whole queue either way.
+ */
+export async function unreadableQueued(
+  itemId?: string
+): Promise<(UnreadableQueuedStart & QueuePlace)[]> {
   const result = await getDatabase().query<{
     id: string;
     resource_key: string;
@@ -47,15 +56,16 @@ export async function unreadableQueued(): Promise<(UnreadableQueuedStart & Queue
     queue_rank: number | string;
     behind: number | string;
   }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
+    `WITH RECURSIVE ${queueRankCtes()}
      SELECT r.id, r.resource_key, r.host_id, r.item_id, r.launch, r.created_at, r.queue_position,
             ${queueRankSql('r')} AS queue_rank,
             (SELECT COUNT(*) FROM remote_agent_resource_start_requests q
               WHERE q.resource_key = r.resource_key AND q.host_id = r.host_id
                 AND q.status = 'queued' AND ${queuedAheadSql('r', 'q')}) AS behind
        FROM remote_agent_resource_start_requests r
-      WHERE r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}`
+      WHERE r.status = 'queued'${itemId === undefined ? '' : ' AND r.item_id = $1'}
+      ORDER BY ${queueOrderSql('r')}`,
+    itemId === undefined ? [] : [itemId]
   );
   return result.rows
     .filter(row => readableLaunch(row.launch) === null)

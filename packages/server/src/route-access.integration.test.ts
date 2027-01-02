@@ -67,7 +67,12 @@ beforeAll(async () => {
     new MessagePersistence((id, event) => transport.emit(id, event)),
     new WorkflowEventBridge(transport)
   );
-  const drainQueuedStarts = async () => ({ hostIds: [], refusedStarts: [], failures: [] });
+  const drainQueuedStarts = async () => ({
+    hostIds: [],
+    refusedStarts: [],
+    retryingStarts: [],
+    failures: [],
+  });
   app = new OpenAPIHono({ defaultHook: validationErrorHook });
   registerServerRoutes(app, {
     webAdapter,
@@ -138,6 +143,7 @@ const WRITING_ROUTES: Record<string, RouteAccess> = {
   'POST /api/auth/providers/:provider/oauth/poll': 'admin',
   'PUT /api/codebases/:id/env': 'admin',
   'DELETE /api/codebases/:id/env/:key': 'admin',
+  'POST /api/plugins': 'admin',
   'PATCH /api/config/assistants': 'admin',
   'PATCH /api/config/tiers': 'admin',
   'PATCH /api/config/aliases': 'admin',

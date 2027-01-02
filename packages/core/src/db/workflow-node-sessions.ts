@@ -114,7 +114,7 @@ export async function deleteWorkflowNodeSessions(
     sql += ` AND node_id = $${params.length}`;
   }
   const result = await pool.query(sql, params);
-  const deleted = result.rowCount ?? 0;
+  const deleted = result.rowCount;
   getLog().info(
     {
       workflowName: filter.workflow_name,

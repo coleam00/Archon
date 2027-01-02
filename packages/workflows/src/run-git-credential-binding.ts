@@ -3,12 +3,12 @@
  * (`git-credential-source.ts` in `@archon/core`), which hands out GitHub App installation
  * tokens.
  *
- * The value is `<holder>.<secret>`: the holder is a run id, or `engine` for the own git of
- * the process that hosts the source. Only the secret's sha256 is kept: in the run's metadata
- * for a run, in that process's memory for the engine. The source compares hashes, so neither the database
- * nor a log holds a usable credential.
+ * The value is `<holder>.<secret>`: the holder is a run id, a chat turn (`turn-<uuid>`), or
+ * `engine` for the own git of the process that hosts the source. Only the secret's sha256 is
+ * kept: in the run's metadata for a run, in that process's memory for a turn and the engine.
+ * The source compares hashes, so neither the database nor a log holds a usable credential.
  *
- * This binds a token request to the run that makes it; it does not isolate processes.
+ * This binds a token request to the run or turn that makes it; it does not isolate processes.
  * Agents run as the same OS user as the server, and that user can read another process's
  * environment, so a hostile process could present another holder's credential. Only a
  * container isolation provider separates them.
@@ -27,8 +27,7 @@ export const ENGINE_GIT_CREDENTIAL_HOLDER = 'engine';
  * `githubApp.tokenRepositories` lists for it.
  */
 export type GitHubTokenProject =
-  | { kind: 'repository'; owner: string; repo: string }
-  | { kind: 'folder'; slug: string };
+  { kind: 'repository'; owner: string; repo: string } | { kind: 'folder'; slug: string };
 
 export interface GitCredential {
   holder: string;

@@ -1,10 +1,11 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { waitQuestionTokens, type WaitQuestionValues } from '../../../workflow-variables';
 import { inputRefToken, substituteTemplate } from '../../../output-ref';
 import {
   readWorkflowWaitContext,
   type WorkflowAttentionWaitContext,
 } from '../../../schemas/workflow-run';
-import { nodeTemplateReferences, resolveRunInputs, substituteWaitMessage } from '../../references';
+import { nodeTemplateReferences, substituteWaitMessage } from '../../references';
 import { waitCondition, type WaitNode } from '../../../schemas/wait-node';
 import type { WaitLoopOwner } from './wait';
 import type { RunLayersContext } from '../../run-context';
@@ -61,7 +62,7 @@ function attentionMessageRenderer(
       return substituteTemplate(text, [
         ...loopTokens,
         ...waitQuestionTokens(questionValues(ctx)),
-        inputRefToken(resolveRunInputs(ctx.workflowRun)),
+        inputRefToken(ctx.inputs),
         ...after,
       ]);
     },
@@ -77,13 +78,13 @@ export function waitMessageRenderer(
   if (owner === undefined || !isQuestion) {
     const values = isQuestion ? questionValues(ctx) : undefined;
     return {
-      render: text => substituteWaitMessage(text, ctx, resolveRunInputs(ctx.workflowRun), values),
+      render: text => substituteWaitMessage(text, ctx, ctx.inputs, values),
       pauseFields: {},
     };
   }
   const raw = readWorkflowWaitContext(ctx.workflowRun.metadata?.wait);
   const persisted =
-    raw?.owner === 'loop_group' &&
+    raw?.owner === STORED_LOOP_KIND &&
     raw.nodeId === owner.groupId &&
     raw.bodyWaitId === node.id &&
     raw.iteration === owner.iteration &&

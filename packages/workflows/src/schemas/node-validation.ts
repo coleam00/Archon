@@ -5,23 +5,19 @@
  */
 import { z } from 'zod';
 import { isValidCommandName } from '../command-validation';
-import {
-  declaredFieldsFromSchema,
-  outputFieldConstraints,
-  jsonValueSchema,
-  parseWholeOutputRef,
-} from '../output-ref';
+import { jsonValueSchema, parseWholeOutputRef } from '../output-ref';
 import type { DagNodeFields, NodeMode } from './dag-node';
 import { bashExecAuthoringSchema, execNodeSchema, scriptExecAuthoringSchema } from './exec-node';
 import { composeFanOutNodeSchema } from './include-node';
 import {
   bindingDirectiveSchema,
   INPUT_NAME_PATTERN,
+  INPUT_NAME_RULE,
   inputEnvKey,
   isTypedOutputsDirective,
   typedOutputsDirectiveSchema,
 } from './node-bindings';
-import { loopRetryConfigSchema, stepRetryConfigSchema } from './retry';
+import { LOOP_TURN_FIELDS } from './node-ignored-fields';
 
 type NodeIssue = { message: string; path?: readonly PropertyKey[] };
 type ModeValidator = (data: DagNodeFields, ctx: z.RefinementCtx) => void;
@@ -48,22 +44,10 @@ export function validateSelectedMode(
   ctx: z.RefinementCtx
 ): void {
   MODE_VALIDATORS[mode]?.(data, ctx);
-  validateRetry(data, mode, ctx);
   const idleTimeout = data.idle_timeout;
   if (idleTimeout !== undefined && (idleTimeout <= 0 || !isFinite(idleTimeout))) {
     addIssue(ctx, "'idle_timeout' must be a finite positive number (ms)", ['idle_timeout']);
   }
-}
-
-function validateRetry(data: DagNodeFields, mode: NodeMode, ctx: z.RefinementCtx): void {
-  if (data.retry === undefined) return;
-  const retrySchema = mode === 'loop' ? loopRetryConfigSchema : stepRetryConfigSchema;
-  const result = retrySchema.safeParse(data.retry);
-  if (result.success) return;
-  addIssues(
-    ctx,
-    result.error.issues.map(issue => ({ message: issue.message, path: ['retry', ...issue.path] }))
-  );
 }
 
 /** Checks that need the selected mode's own fields, or that apply only to that mode. */
@@ -72,7 +56,6 @@ const MODE_VALIDATORS: Partial<Record<NodeMode, ModeValidator>> = {
   bash: validateBashNode,
   script: validateScriptNode,
   loop: validateLoopNode,
-  loop_group: validateLoopGroupNode,
   wait: validateWaitNode,
   include: validateIncludeNode,
   workflow: validateWorkflowNode,
@@ -118,27 +101,12 @@ function scriptAuthoringIssue(issue: z.core.$ZodIssue): NodeIssue {
 }
 
 function validateLoopNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
-  // No provider starts the roles a loop declares: the loop's own call is built from
-  // `loopAiAuthoringSchema`, which has no `agents`. Refusing the node here is what keeps
-  // the same YAML from loading on one provider and warning on another.
-  if (data.agents !== undefined) {
+  for (const field of LOOP_TURN_FIELDS) {
+    if (data[field] === undefined) continue;
     addIssue(
       ctx,
-      "is not supported on loop nodes: the loop's own provider call never starts the roles it declares, on any provider. Declare 'agents:' on an agent node instead.",
-      ['agents']
-    );
-  }
-  validateLoopUntilField(data, ctx);
-  validateLoopTimeout(data, ctx);
-}
-
-function validateLoopGroupNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
-  // The loop_group manages its own iteration.
-  if (data.retry !== undefined) {
-    addIssue(
-      ctx,
-      "'retry' is not supported on loop_group nodes (loop_group manages its own iteration)",
-      ['retry']
+      "sets up one turn, and a loop runs none of its own; move it to the node inside 'loop.nodes' whose turns it is for",
+      [field]
     );
   }
   validateLoopTimeout(data, ctx);
@@ -152,58 +120,6 @@ function validateLoopTimeout(data: DagNodeFields, ctx: z.RefinementCtx): void {
   if (data.timeout === undefined) return;
   const result = execNodeSchema.pick({ timeout: true }).safeParse(data);
   if (!result.success) addIssues(ctx, result.error.issues);
-}
-
-/**
- * `loop.until_field` <-> `output_format` (#2563). These live here rather than on
- * loopNodeConfigSchema because only this level can see BOTH the loop config and
- * the node's `output_format`.
- *
- * All four rules are load-time reads of data the author already wrote, and each
- * converts a silent non-termination into a load error. Without `required`, a
- * schema-valid payload may omit the property, and "absent" would mean "not
- * complete" — a model that never emits it would burn max_iterations and then
- * fail reporting the wrong cause. Without the boolean constraint,
- * `until_field: status` over a string invites truthiness semantics the engine
- * deliberately does not have (it terminates on `=== true`, nothing else).
- */
-function validateLoopUntilField(data: DagNodeFields, ctx: z.RefinementCtx): void {
-  const untilField = data.loop?.until_field;
-  if (untilField === undefined) return;
-  const path = ['loop', 'until_field'];
-  const schema = data.output_format;
-  if (schema === undefined) {
-    addIssue(
-      ctx,
-      `'loop.until_field' names '${untilField}' but this node declares no 'output_format' — the field must be a declared property of the node's schema`,
-      path
-    );
-    return;
-  }
-  const declared = declaredFieldsFromSchema(schema);
-  if (!declared?.includes(untilField)) {
-    addIssue(
-      ctx,
-      `'loop.until_field' names '${untilField}', which is not declared in this node's output_format properties${declared && declared.length > 0 ? ` (declared: ${declared.join(', ')})` : ''}`,
-      path
-    );
-    return;
-  }
-  const constraints = outputFieldConstraints(schema, untilField);
-  if (!constraints.required) {
-    addIssue(
-      ctx,
-      `'loop.until_field' names '${untilField}', which must also be listed in output_format.required — an optional field the model omits would silently read as "not complete" and burn max_iterations`,
-      path
-    );
-  }
-  if (!constraints.boolean && constraints.requiresBooleanType) {
-    addIssue(
-      ctx,
-      `'loop.until_field' names '${untilField}', must be 'boolean' as established by explicit root/allOf constraints or every anyOf/oneOf alternative except literal false; the loop terminates on the value being exactly true`,
-      path
-    );
-  }
 }
 
 function validateWaitNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
@@ -279,11 +195,7 @@ function validateComposedFanOut(data: DagNodeFields, ctx: z.RefinementCtx): void
   const as = fanOut.as;
   if (as === undefined) return;
   if (!INPUT_NAME_PATTERN.test(as)) {
-    addIssue(
-      ctx,
-      `invalid fan-out input name '${as}'; use letters, numbers, underscores, or hyphens and start with a letter or underscore`,
-      ['fan_out', 'as']
-    );
+    addIssue(ctx, `invalid fan-out input name '${as}': ${INPUT_NAME_RULE}`, ['fan_out', 'as']);
   }
   // `fan_out.as` names the per-item value as `$INPUTS.<as>` inside each child (#2470).
   // The only rejection is a COLLISION with a `with:` key, since both would populate the
@@ -330,11 +242,7 @@ function validateWithShape(
   const map = value as Record<string, unknown>;
   for (const [key, entry] of Object.entries(map)) {
     if (!INPUT_NAME_PATTERN.test(key)) {
-      addIssue(
-        ctx,
-        `invalid ${kind} input name '${key}'; use letters, numbers, underscores, or hyphens and start with a letter or underscore`,
-        ['with']
-      );
+      addIssue(ctx, `invalid ${kind} input name '${key}': ${INPUT_NAME_RULE}`, ['with']);
     }
     if (!jsonValueSchema.safeParse(entry).success) {
       addIssue(

@@ -1,5 +1,7 @@
 /** Centralized cache key constructors. Refactoring key shape = one file. */
 
+import type { RunsTabQuery } from '../primitives/run';
+
 /** A scope is either the literal 'all' or a project id. Encoded as a string. */
 export type Scope = string;
 export const ALL_SCOPE = 'all';
@@ -7,25 +9,35 @@ export const ALL_SCOPE = 'all';
 export const scopeKey = (scope: Scope): string =>
   scope === ALL_SCOPE ? 'all' : `project:${scope}`;
 
+const runs = (scope: Scope): string => `runs:${scopeKey(scope)}`;
+
+const ATTENTION = 'attention';
+const PACKS = 'packs';
 const PLUGINS = 'plugins';
 const PLUGIN_MARKETPLACE = 'plugin-marketplace';
 
 export const K = {
   projects: 'projects' as const,
   project: (id: string): string => `project:${id}`,
-  workflows: (cwd: string): string => `workflows:${cwd}`,
-  worktrees: (projectId: string): string => `worktrees:${projectId}`,
-  runsAttention: 'runs:attention' as const,
+  /** A project's merged config; under `project`, so whatever refetches the project refetches it too. */
+  projectConfig: (id: string): string => `project:${id}:config`,
   /**
-   * One project's attention list as the server selects it; under `runs:attention`, so whatever
+   * Everything read from the installed workflow packs, to read it all again when a pack
+   * changes: a key for such a read goes under this prefix.
+   */
+  packs: PACKS,
+  /** A project's workflow list; under `packs`, which bring workflows to every project. */
+  workflows: (cwd: string): string => `${PACKS}:workflows:${cwd}`,
+  /**
+   * The install's attention list, which the rail reads on every page. Outside `runs`, so node
+   * and iteration events do not refetch it (`lib/changes.ts` says what does).
+   */
+  attention: ATTENTION,
+  /**
+   * One project's attention list as the server selects it; under `attention`, so whatever
    * refetches the install's list refetches it too.
    */
-  projectAttention: (projectId: string): string => `runs:attention:project:${projectId}`,
-  /**
-   * The install's attention list as the rail counts it, on every page; attention and run status
-   * events refetch it, node events do not.
-   */
-  railAttention: 'rail:attention' as const,
+  projectAttention: (projectId: string): string => `${ATTENTION}:project:${projectId}`,
   /**
    * Every item of a project: the board's columns, decision strip, work orders, Merged column and
    * Table and the overview's numbers all read it. Run and attention events refetch `board:*`.
@@ -46,16 +58,35 @@ export const K = {
   /** Every resource's limit, holders, waiting paused runs and queue (`GET /api/capacity/list`), install-wide. */
   capacity: 'capacity',
   packGraph: (projectId: string, pack: string): string =>
-    `pack-graph:${projectId}:${encodeURIComponent(pack)}`,
-  runs: (scope: Scope): string => `runs:${scopeKey(scope)}`,
+    `${PACKS}:graph:${projectId}:${encodeURIComponent(pack)}`,
+  /** The prefix of every run list of a scope, to refetch them all; no read uses it as its key. */
+  runs,
+  /** One page of a runs tab. */
+  runsTab: (scope: Scope, q: RunsTabQuery): string =>
+    `${runs(scope)}:tab:${q.filter}:${String(q.offset)}:${String(q.finishedOffset)}:${String(q.refusedOffset)}:${String(q.watchingSince)}:${encodeURIComponent(q.search)}`,
+  /** Where one start stands by its id, for the card that sent it; under `runs`, as the lists are. */
+  start: (id: string): string => `runs:start:${id}`,
+  /** The runs of a scope that have not ended, whatever a tab or a search shows. */
+  activeRuns: (scope: Scope): string => `${runs(scope)}:active`,
   run: (id: string): string => `run:${id}`,
+  /**
+   * The runs answered in this tab that something else must continue (`lib/answered-runs.ts`).
+   * No read loads it, so invalidating it would lose them.
+   */
+  answeredRuns: 'answered-runs' as const,
+  /**
+   * The graph of the workflow a run ran. Not under `run:`, which every live event refetches.
+   * `sourceRoot` is where the run detail says its source is recorded, null while it names none:
+   * some starts create the run shortly before they record it, and a graph read in between comes
+   * from the live definition, so it must not stand once the record is there.
+   */
+  runGraph: (runId: string, sourceRoot: string | null): string =>
+    `run-graph:${runId}:${sourceRoot ?? 'live'}`,
   metrics: (scope: Scope, since: string): string => `metrics:${scopeKey(scope)}:${since}`,
   metricViews: (scope: Scope): string => `metric-views:${scopeKey(scope)}`,
   projectForge: (projectId: string): string => `project-forge:${projectId}`,
   messages: (conversationId: string): string => `messages:${conversationId}`,
-  conversations: (projectId: string): string => `conversations:${projectId}`,
-  countsGlobal: 'counts:global' as const,
-  pendingRuns: 'pendingRuns' as const,
+  conversations: (scope: Scope): string => `conversations:${scopeKey(scope)}`,
   envVars: (projectId: string): string => `envVars:${projectId}`,
   artifacts: (runId: string): string => `artifacts:${runId}`,
   // Installation-wide settings surfaces (static keys — one row each).

@@ -66,7 +66,17 @@ describe('a run-ended binding', () => {
     });
 
     const read = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'issue-1',
+          '--json',
+        ])
+      )
     );
     expect(read.runs.map(run => run.id)).toEqual(runs.map(run => run.id));
     expect(read.runs.map(run => run.cause)).toEqual([
@@ -76,9 +86,9 @@ describe('a run-ended binding', () => {
       { kind: 'run_ended', runId: runs[2]?.id, sourceInstanceId: 'build-after-plan' },
     ]);
     expect(read.runs.map(run => run.outcome)).toEqual(['planned', null, 'planned', null]);
-    expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
-      `after run ${runs[2]?.id.slice(0, 8)} ended`
-    );
+    expect(
+      await fixture.cli(route.item, ['item', 'get', '--project', PROJECT, '--item', 'issue-1'])
+    ).toContain(`after run ${runs[2]?.id.slice(0, 8)} ended`);
   });
 
   test('in a spawned CLI, the end of a run hands the start it caused to a detached executor that runs it', async () => {
@@ -132,7 +142,17 @@ describe('a run-ended binding', () => {
     ]);
 
     const order = itemReadSchema.parse(
-      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'order-1', '--json']))
+      JSON.parse(
+        await fixture.cli(route.item, [
+          'item',
+          'get',
+          '--project',
+          PROJECT,
+          '--item',
+          'order-1',
+          '--json',
+        ])
+      )
     );
     expect(order.runs.map(run => [run.id, run.cause])).toEqual([
       [runs[1]?.id, { kind: 'run_ended', runId: runs[0]?.id, sourceInstanceId: 'build-order' }],

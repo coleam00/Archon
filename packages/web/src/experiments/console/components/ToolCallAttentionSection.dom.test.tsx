@@ -2,7 +2,8 @@ import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import { toRun, type Run } from '../primitives/run';
+import { type Run, toDetailRun } from '../primitives/run';
+import { detailRun } from '../primitives/run.test-fixtures';
 import { set, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { HealthResponse } from '../skills/settings';
@@ -31,15 +32,17 @@ const stalledCall = {
 };
 
 function stalledRun(lastActivityAt: string | null, calls: (typeof stalledCall)[] = [stalledCall]) {
-  return toRun({
-    id: 'run-1',
-    workflow_name: 'build',
-    codebase_id: null,
-    status: 'running',
-    started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
-    last_activity_at: lastActivityAt,
-    metadata: { tool_call_attention: calls },
-  });
+  return toDetailRun(
+    detailRun({
+      id: 'run-1',
+      workflow_name: 'build',
+      codebase_id: null,
+      status: 'running',
+      started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+      last_activity_at: lastActivityAt,
+      metadata: { tool_call_attention: calls },
+    })
+  );
 }
 
 const runPage = (run: Run): ReactElement => (
@@ -213,15 +216,17 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
     const [run, setRun] = useState(stalledRun(now.toISOString()));
     swap = () =>
       setRun(
-        toRun({
-          id: 'run-1',
-          workflow_name: 'build',
-          codebase_id: null,
-          status: 'running',
-          started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
-          last_activity_at: null,
-          metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
-        })
+        toDetailRun(
+          detailRun({
+            id: 'run-1',
+            workflow_name: 'build',
+            codebase_id: null,
+            status: 'running',
+            started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+            last_activity_at: null,
+            metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
+          })
+        )
       );
     return runPage(run);
   }
@@ -261,15 +266,17 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
     const [run, setRun] = useState(stalledRun(now.toISOString()));
     showEmpty = () =>
       setRun(
-        toRun({
-          id: 'run-1',
-          workflow_name: 'build',
-          codebase_id: null,
-          status: 'running',
-          started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
-          last_activity_at: null,
-          metadata: { tool_call_attention: [] },
-        })
+        toDetailRun(
+          detailRun({
+            id: 'run-1',
+            workflow_name: 'build',
+            codebase_id: null,
+            status: 'running',
+            started_at: new Date(now.getTime() - 60 * 60_000).toISOString(),
+            last_activity_at: null,
+            metadata: { tool_call_attention: [] },
+          })
+        )
       );
     return runPage(run);
   }

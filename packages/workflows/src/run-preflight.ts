@@ -30,7 +30,7 @@ import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration'
 import type { NodeCredential } from './schemas/node-execution';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { RunCredentialSelection, WorkflowConfig, WorkflowDeps } from './deps';
-import type { DagNode, ResolvedWorkflow, WorkflowRun } from './schemas';
+import { isLoopNode, type DagNode, type ResolvedWorkflow, type WorkflowRun } from './schemas';
 import {
   buildBaseAiProfile,
   readUserAiPrefs,
@@ -72,7 +72,7 @@ export interface RunAiConfigurationOptions {
   codebaseId?: string;
   userId?: string;
   continuationRun?: WorkflowRun;
-  aiConfigurationRun?: WorkflowRun;
+  aiConfigurationRun?: Pick<WorkflowRun, 'metadata'>;
   inheritAiConfiguration?: boolean;
   runConfig?: WorkflowRunConfigInput;
   modelOverrideLayer?:
@@ -311,7 +311,7 @@ function incompleteProfileError(profile: ResolvedAiProfile): UserAiPrefsError | 
 function childRunNodes(nodes: readonly DagNode[]): DagNode[] {
   return nodes.flatMap(node => {
     if (node.kind === 'workflow') return [node];
-    if (node.kind === 'loop_group') return childRunNodes(node.loop_group.nodes);
+    if (isLoopNode(node)) return childRunNodes(node.loop.nodes);
     return childRunNodes(readComposedFanOutBody(node) ?? []);
   });
 }
@@ -559,10 +559,8 @@ export function assertCredentialStatus(
 ): InconclusiveCredentialCheck | undefined {
   switch (status.state) {
     case 'usable':
-      return undefined;
     case 'not_checked':
-      if (status.source === 'native') return undefined;
-      throw credentialRefusal(requirement, status);
+      return undefined;
     case 'check_failed':
       return {
         provider: requirement.provider,
@@ -708,11 +706,15 @@ export async function assertRunCredentials(
   };
 }
 
-async function checkStoredCredential(
-  deps: CredentialCheckDeps,
-  prepared: PreparedRunAiConfiguration,
+/**
+ * The stored-credential half of preflight, which doctor's credentials row asks too, so both
+ * give one answer. Throws where a run is refused.
+ */
+export async function checkStoredCredential(
+  deps: Pick<CredentialCheckDeps, 'providers' | 'selectRunCredential' | 'credentialStore'>,
+  prepared: Pick<PreparedRunAiConfiguration, 'codebaseId'>,
   requirement: RunCredentialRequirement,
-  reads: StoredCredentialReads
+  reads: StoredCredentialReads = { selections: new Map(), statuses: new Map() }
 ): Promise<StoredCredentialOutcome> {
   const { provider, vendor } = requirement;
   const select = deps.selectRunCredential;

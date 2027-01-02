@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { readProviderEventRows } from '@archon/workflows/provider-event-reader';
 import { WORKFLOW_ORIGIN_ANCHOR_ID } from './workflow-origin-anchor';
 import {
@@ -15,7 +16,7 @@ import type { IDatabase } from './adapters/types';
  * writes use `persistWorkflowEvent` and propagate storage failure to their owner.
  * Read operations also throw on error — callers own the degradation policy.
  */
-import { pool, getDialect } from './connection';
+import { pool, getDatabase, getDialect } from './connection';
 import type { QueryResult, SqlDialect } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
@@ -31,6 +32,7 @@ import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import type { TransactionQuery } from './resource-slots';
 import { sqlInList } from './sql-in-list';
+import { storeFailure, UnreadableEventDataError } from './workflow-run-shared';
 import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_STATE_EVENT_TYPES,
@@ -82,6 +84,9 @@ function parseEventData(row: { id: string; workflow_run_id: string; data: unknow
     getLog().warn(
       { eventId: row.id, runId: row.workflow_run_id },
       'db.workflow_event_data_parse_failed'
+    );
+    tellOperator(
+      `Run ${row.workflow_run_id} has events whose data cannot be read; they are shown without it.`
     );
     return {};
   }
@@ -156,6 +161,9 @@ export async function createWorkflowEvent(data: ObservabilityEventInput): Promis
       },
       'db.workflow_event_create_failed'
     );
+    tellOperator(
+      `A '${data.event_type}' event of run ${data.workflow_run_id} was not recorded: ${(error as Error).message}`
+    );
     // Fire-and-forget: never throw
   }
 }
@@ -195,30 +203,54 @@ export function persistWorkflowEvent(data: WorkflowEventInput): Promise<void> {
  * pause. This is one conditional INSERT rather than a SELECT followed by an INSERT: on
  * SQLite, a plain cancellation query can otherwise join the claim's open transaction
  * between those two statements. PostgreSQL additionally locks the selected run row, so
- * its concurrent cancellation UPDATE observes the same claim order.
+ * its concurrent cancellation UPDATE observes the same claim order. `liveAttemptEventId` adds
+ * the condition `IWorkflowStore` describes.
  */
 export async function persistWorkflowEventIfRunning(
   data: WorkflowEventInput,
-  options?: { allowPaused?: boolean }
+  options?: { allowPaused?: boolean; liveAttemptEventId?: string }
 ): Promise<{ persisted: boolean }> {
+  const lock = getDialect().rowLock();
   const statusPredicate =
     options?.allowPaused === true ? "status IN ('running', 'paused')" : "status = 'running'";
-  const result = await inRunOrder(data.workflow_run_id, () =>
-    pool.query(
+  const params: unknown[] = [
+    getDialect().generateUuid(),
+    data.workflow_run_id,
+    data.event_type,
+    data.step_index ?? null,
+    data.step_name ?? null,
+    JSON.stringify(data.data ?? {}),
+    eventCreatedAt(getDialect()),
+  ];
+  let attemptPredicate = '';
+  if (options?.liveAttemptEventId !== undefined) {
+    params.push(options.liveAttemptEventId, data.step_name ?? null);
+    attemptPredicate = ` AND $8 = (
+       SELECT e.id FROM remote_agent_workflow_events e
+       WHERE e.workflow_run_id = $2 AND e.step_name = $9
+         AND e.event_type IN (${sqlInList(params, NODE_STATE_EVENT_TYPES)})
+       ORDER BY COALESCE(e.event_order, 0) DESC, e.created_at DESC, e.id DESC LIMIT 1)`;
+  }
+  const insert = (query: EventInsertQuery): Promise<QueryResult<unknown>> =>
+    query(
       `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, step_index, step_name, data, created_at)
      SELECT $1, $2, $3, $4, $5, $6, $7
      FROM remote_agent_workflow_runs
-     WHERE id = $2 AND ${statusPredicate}${getDialect().rowLock()}`,
-      [
-        getDialect().generateUuid(),
-        data.workflow_run_id,
-        data.event_type,
-        data.step_index ?? null,
-        data.step_name ?? null,
-        JSON.stringify(data.data ?? {}),
-        eventCreatedAt(getDialect()),
-      ]
-    )
+     WHERE id = $2 AND ${statusPredicate}${attemptPredicate}${lock}`,
+      params
+    );
+  const result = await inRunOrder(data.workflow_run_id, () =>
+    attemptPredicate === ''
+      ? insert((sql, values) => pool.query(sql, values))
+      : getDatabase().withTransaction(async query => {
+          // The insert must be a statement of its own after the lock. Every event insert holds
+          // its run's row through the foreign key, so the lock waits for a row that ends the
+          // attempt, and on PostgreSQL only a later statement's snapshot sees that row.
+          await query(`SELECT id FROM remote_agent_workflow_runs WHERE id = $1${lock}`, [
+            data.workflow_run_id,
+          ]);
+          return insert(query);
+        })
   );
   return { persisted: result.rowCount > 0 };
 }
@@ -245,11 +277,13 @@ export async function listWorkflowEvents(
     );
     return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
-    // Already logged by id, and its message names no event text: pass it up as it is, so a
-    // caller can tell an unreadable row from a storage failure.
-    if (error instanceof UnreadableEventDataError) throw error;
-    getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
-    throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.workflow_events_list_failed',
+      'Failed to list workflow events',
+      { runId: workflowRunId },
+      { log: getLog() }
+    );
   }
 }
 
@@ -288,8 +322,13 @@ export async function listProviderEvents(
     );
     rows = result.rows.map(parseEventRow);
   } catch (error) {
-    getLog().error({ err: error as Error, runId: workflowRunId }, 'db.provider_events_list_failed');
-    throw new Error(`Failed to list provider events: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.provider_events_list_failed',
+      'Failed to list provider events',
+      { runId: workflowRunId },
+      { log: getLog() }
+    );
   }
 
   return readProviderEventRows(workflowRunId, rows, query);
@@ -350,18 +389,6 @@ export async function listRunNodeActivity(
       { active: [...run.active], queued: queuedNodesOf(run.queued, run.active) },
     ])
   );
-}
-
-/**
- * A strict read met a row whose data is not JSON. Its message is fixed: the parser's own
- * message quotes the text it choked on, and event data can hold what a person or an agent
- * wrote, so neither the log line nor this error carries it. The run and row ids locate it.
- */
-class UnreadableEventDataError extends Error {
-  override name = 'UnreadableEventDataError';
-  constructor(runId: string, eventId: string) {
-    super(`Event ${eventId} of run ${runId} holds data that is not JSON`);
-  }
 }
 
 /** `parseEventRow`, except that data which is not JSON fails the read. */
@@ -425,10 +452,13 @@ export async function listEventsForRuns(
       byRun.get(row.workflow_run_id)?.push(row);
     return byRun;
   } catch (error) {
-    // Already logged by id, and its message names no event text: pass it up as it is.
-    if (error instanceof UnreadableEventDataError) throw error;
-    getLog().error({ err: error as Error }, 'db.events_for_runs_list_failed');
-    throw new Error(`Failed to list events for runs: ${(error as Error).message}`);
+    throw storeFailure(
+      error,
+      'db.events_for_runs_list_failed',
+      'Failed to list events for runs',
+      {},
+      { log: getLog() }
+    );
   }
 }
 
@@ -479,6 +509,9 @@ export async function listLatestAgentMessages(
         return [runId, await readLatestAgentMessage(runId)];
       } catch (error) {
         getLog().error({ err: error as Error, runId }, 'db.latest_agent_message_read_failed');
+        tellOperator(
+          `The latest message of run ${runId} could not be read: ${(error as Error).message}`
+        );
         return [runId, null];
       }
     })

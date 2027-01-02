@@ -1,207 +1,95 @@
 import { useMemo, useRef, type CSSProperties, type ReactElement } from 'react';
-import dagre from '@dagrejs/dagre';
 import { useEntity } from '../store/cache';
+import { K } from '../store/keys';
 import * as skill from '../skills';
+import type { GraphItem, GraphStep, WorkflowGraphNode } from '../primitives/workflow-graph';
+import type { LoopRound, RoundPath, RunNodeState } from '../primitives/event';
+import type { WaitingStep } from '../primitives/run';
 import {
-  deriveNodeStatuses,
-  type WorkflowGraphNode,
-  type WorkflowGraphNodeWithStatus,
-  type WorkflowNodeKind,
-  type WorkflowNodeStatus,
-} from '../primitives/workflow-graph';
-import type { RunNodeState } from '../primitives/event';
+  BOX_HEADER_H,
+  itemKey,
+  layoutGraph,
+  NODE_H,
+  NODE_W,
+  PADDING,
+  type GraphLayout,
+  type PlacedItem,
+} from '../lib/graph-layout';
+import { buildRunGraph } from '../lib/run-graph';
+import type { KnownPath } from '../lib/run-paths';
+import {
+  KIND_GLYPH,
+  kindWord,
+  lookOf,
+  statusBorder,
+  statusFill,
+  statusGlyphClass,
+} from './graph-status';
+import { GraphBox, nameInLoop } from './GraphBox';
 import { ReadFailure } from './ReadFailure';
 import { useGraphFit } from './useGraphFit';
 
 interface RunGraphPanelProps {
-  workflowName: string;
-  projectCwd: string;
+  runId: string;
+  /** The run detail's paths; the recorded workflow source among them keys the graph (`K.runGraph`). */
+  knownPaths: readonly KnownPath[];
   /** The engine's node states (`run.nodes`). */
   nodes: readonly RunNodeState[];
+  /** The engine's record of each round of each loop (`run.loop_rounds`). */
+  loopRounds: readonly LoopRound[];
+  /** The round the operator chose; null follows the current one. */
+  round: RoundPath | null;
+  onRoundChange: (round: RoundPath | null) => void;
+  waitingStep: WaitingStep | null;
+  /** The boxes the operator opened or closed, by key. */
+  openBoxes: ReadonlyMap<string, boolean>;
+  onToggleBox: (key: string, open: boolean) => void;
   /** False once the run's owner is not observed live: running nodes stop pulsing. */
   live: boolean;
   selectedNodeId: string | null;
-  /** The node the main stream should scroll to when a graph node is clicked. */
-  onNodeSelect?: (nodeId: string) => void;
+  /** The step the main stream should show, and the round it was clicked in. */
+  onNodeSelect: (nodeId: string, round: RoundPath | null) => void;
 }
 
-// Full-canvas node dimensions (design v3: 168×46). dagre positions by center.
-const NODE_W = 168;
-const NODE_H = 46;
-const RANK_SEP = 58;
-const NODE_SEP = 32;
-const PADDING = 30;
 /** The canvas frame's padding (`p-6`), kept round a fitted graph. */
 const FRAME_PAD = 24;
 
-interface LaidOutNode extends WorkflowGraphNodeWithStatus {
-  x: number;
-  y: number;
-}
-
-interface Edge {
-  from: string;
-  to: string;
-  /** Orthogonal elbow path (design v3 connectors). */
-  d: string;
-}
-
-interface Layout {
-  nodes: LaidOutNode[];
-  edges: Edge[];
-  width: number;
-  height: number;
-}
-
-function layout(nodes: WorkflowGraphNodeWithStatus[]): Layout {
-  const g = new dagre.graphlib.Graph();
-  g.setDefaultEdgeLabel(() => ({}));
-  g.setGraph({
-    rankdir: 'TB',
-    ranksep: RANK_SEP,
-    nodesep: NODE_SEP,
-    marginx: PADDING,
-    marginy: PADDING,
-  });
-
-  for (const n of nodes) {
-    g.setNode(n.id, { width: NODE_W, height: NODE_H });
-  }
-  for (const n of nodes) {
-    for (const d of n.dependsOn) {
-      // Only set edges whose source exists (robust against malformed DAGs).
-      if (g.hasNode(d)) g.setEdge(d, n.id);
-    }
-  }
-
-  dagre.layout(g);
-
-  const laid: LaidOutNode[] = nodes.map(n => {
-    const pos = g.node(n.id) as { x: number; y: number } | undefined;
-    return {
-      ...n,
-      x: pos ? pos.x - NODE_W / 2 : 0,
-      y: pos ? pos.y - NODE_H / 2 : 0,
-    };
-  });
-
-  // Orthogonal elbow connectors (design v3): drop from the source's bottom
-  // center, elbow at the midpoint between ranks, into the target's top center.
-  const laidById = new Map(laid.map(n => [n.id, n]));
-  const edges: Edge[] = [];
-  for (const e of g.edges()) {
-    const a = laidById.get(e.v);
-    const b = laidById.get(e.w);
-    if (a === undefined || b === undefined) continue;
-    const ax = a.x + NODE_W / 2;
-    const ay = a.y + NODE_H;
-    const bx = b.x + NODE_W / 2;
-    const by = b.y;
-    const d =
-      ax === bx
-        ? `M${ax.toString()},${ay.toString()} V${by.toString()}`
-        : `M${ax.toString()},${ay.toString()} V${(ay + (by - ay) / 2).toString()} H${bx.toString()} V${by.toString()}`;
-    edges.push({ from: e.v, to: e.w, d });
-  }
-
-  const graph = g.graph();
-  return {
-    nodes: laid,
-    edges,
-    width: graph.width ?? 0,
-    height: graph.height ?? 0,
-  };
-}
-
-/* Status → color (design v3 .gnode tints; CSS var refs so themes can retune). */
-function statusFill(s: WorkflowNodeStatus): string {
-  switch (s) {
-    case 'running':
-      return 'color-mix(in oklch, var(--running), transparent 90%)';
-    case 'completed':
-      return 'color-mix(in oklch, var(--success), transparent 95%)';
-    case 'failed':
-      return 'color-mix(in oklch, var(--error), transparent 92%)';
-    case 'skipped':
-      return 'var(--surface-elevated)';
-    case 'pending':
-      return 'var(--surface-elevated)';
-  }
-}
-
-function statusBorder(s: WorkflowNodeStatus): string {
-  switch (s) {
-    case 'running':
-      return 'color-mix(in oklch, var(--running), transparent 40%)';
-    case 'completed':
-      return 'color-mix(in oklch, var(--success), transparent 60%)';
-    case 'failed':
-      return 'color-mix(in oklch, var(--error), transparent 45%)';
-    case 'skipped':
-      return 'var(--border-bright)';
-    case 'pending':
-      return 'var(--border-bright)';
-  }
-}
-
-/* Glyph/icon color per status (design: green check-tone icon, rose on failed). */
-function statusGlyphClass(s: WorkflowNodeStatus): string {
-  switch (s) {
-    case 'running':
-      return 'text-[color:var(--running)]';
-    case 'completed':
-      return 'text-success';
-    case 'failed':
-      return 'text-error';
-    case 'skipped':
-      return 'text-text-tertiary';
-    case 'pending':
-      return 'text-text-tertiary';
-  }
-}
-
-/** One glyph per kind; a kind the server adds and this map lacks fails the type check. */
-const KIND_GLYPH = {
-  loop: '↻',
-  loop_group: '⟲',
-  approval: '◈',
-  wait: '◷',
-  cancel: '⊘',
-  bash: '$',
-  command: '/',
-  script: '⧉',
-  prompt: '·',
-  workflow: '↳',
-  compose_fan_out: '⋔',
-} satisfies Record<WorkflowNodeKind, string>;
-
 /**
  * Full-canvas DAG view. Uses dagre (rankdir=TB) so parallel nodes sit side
- * by side and fan-in/out are visible. Loop nodes show a ↻ glyph; approval
- * nodes show ◈. Click a node to jump the stream to that node's transition.
+ * by side and fan-in/out are visible. A loop and an included workflow are boxes
+ * that open in place; a loop shows one round at a time (lib/run-graph.ts). Click
+ * a step to jump the stream to that step, in the round shown.
  *
  * Renders as a full-width content panel — the calling layout provides the
  * outer flex container (no internal border/aside).
  */
 export function RunGraphPanel({
-  workflowName,
-  projectCwd,
-  nodes: nodeStates,
+  runId,
+  knownPaths,
+  nodes,
+  loopRounds,
+  round,
+  onRoundChange,
+  waitingStep,
+  openBoxes,
+  onToggleBox,
   live,
   selectedNodeId,
   onNodeSelect,
 }: RunGraphPanelProps): ReactElement {
+  const sourceRoot = knownPaths.find(p => p.kind === 'workflow_source')?.path ?? null;
   const {
-    data: rawNodes,
+    data: graphNodes,
     error,
     refetch,
-  } = useEntity<WorkflowGraphNode[]>(`workflow-graph:${workflowName}:${projectCwd}`, () =>
-    skill.getWorkflowGraph(workflowName, projectCwd)
-  );
+  } = useEntity<WorkflowGraphNode[]>(K.runGraph(runId, sourceRoot), () => skill.getRunGraph(runId));
 
-  const withStatus = useMemo(
-    () => (rawNodes === undefined ? null : deriveNodeStatuses(rawNodes, nodeStates)),
-    [rawNodes, nodeStates]
+  const items = useMemo(
+    () =>
+      graphNodes === undefined
+        ? null
+        : buildRunGraph({ graphNodes, nodes, loopRounds, round, waitingStep, openBoxes }),
+    [graphNodes, nodes, loopRounds, round, waitingStep, openBoxes]
   );
 
   return (
@@ -211,12 +99,20 @@ export function RunGraphPanel({
           <ReadFailure retry={refetch}>Could not load graph: {error.message}</ReadFailure>
         </div>
       )}
-      {withStatus !== null ? (
+      {items !== null ? (
         <WorkflowGraphCanvas
-          nodes={withStatus}
+          items={items}
           live={live}
           selectedNodeId={selectedNodeId}
-          onNodeSelect={onNodeSelect}
+          onStepSelect={step => {
+            onNodeSelect(step.id, step.round);
+          }}
+          onToggleBox={onToggleBox}
+          onChooseRound={(key, next) => {
+            // The box stays open when it stops showing a chosen round.
+            onToggleBox(key, true);
+            onRoundChange(next);
+          }}
         />
       ) : !error ? (
         <div className="p-6 text-console-12 text-text-tertiary">Loading graph…</div>
@@ -225,17 +121,23 @@ export function RunGraphPanel({
   );
 }
 
-interface WorkflowGraphCanvasProps {
-  nodes: readonly WorkflowGraphNodeWithStatus[];
+/** What every level of a canvas draws its steps and boxes with. */
+interface GraphDrawing {
   live: boolean;
   selectedNodeId?: string | null;
-  onNodeSelect?: (nodeId: string) => void;
-  /** A node's name as a person reads it; the engine id when not given. */
+  onStepSelect?: (step: GraphStep) => void;
+  onToggleBox?: (key: string, open: boolean) => void;
+  onChooseRound?: (key: string, round: RoundPath | null) => void;
+  /** A step's name as a person reads it; the engine id when not given. */
   labelOf?: (nodeId: string) => string;
-  /** Show each node's kind under its name, and an arrowhead on every edge. */
+  /** Show each step's kind under its name, and an arrowhead on every edge. */
   detailed?: boolean;
-  /** Leave a node the run has not reached at full strength (a static picture of a workflow). */
+  /** Leave a step the run has not reached at full strength (a static picture of a workflow). */
   plain?: boolean;
+}
+
+interface WorkflowGraphCanvasProps extends GraphDrawing {
+  items: readonly GraphItem[];
   /**
    * Fill the parent's height and centre in it (the run page); otherwise open fitted to the
    * frame's width and the height its scroller leaves it (`useGraphFit`), never enlarged.
@@ -244,42 +146,66 @@ interface WorkflowGraphCanvasProps {
 }
 
 /**
- * The DAG itself: dagre (rankdir=TB) layout, orthogonal connectors and one button per node. The
+ * The DAG itself: dagre (rankdir=TB) layout, orthogonal connectors and one button per step. The
  * run page draws it with the engine's node states; the factory draws a stage's workflow with it
  * (`detailed`, `plain`), highlighting the step an item runs at.
  */
 export function WorkflowGraphCanvas({
-  nodes: withStatus,
-  live,
-  selectedNodeId = null,
-  onNodeSelect,
-  labelOf,
-  detailed = false,
-  plain = false,
+  items,
   fill = true,
+  ...drawing
 }: WorkflowGraphCanvasProps): ReactElement {
-  const laid = useMemo(() => layout([...withStatus]), [withStatus]);
-  const { nodes, edges, width, height } = laid;
-  const svgStyle = {
-    width: Math.max(width, NODE_W + PADDING * 2),
-    height: Math.max(height, NODE_H + PADDING * 2),
+  const laid = useMemo(() => layoutGraph(items), [items]);
+  const size = {
+    width: Math.max(laid.width, NODE_W + PADDING * 2),
+    height: Math.max(laid.height, NODE_H + PADDING * 2),
   };
   const frame = useRef<HTMLDivElement>(null);
-  const k = useGraphFit(frame, svgStyle, FRAME_PAD, !fill);
+  const k = useGraphFit(frame, size, FRAME_PAD, !fill);
 
-  const drawing = (
+  const graph = (
     <div
       className={fill ? 'relative mt-7' : 'relative'}
-      style={
-        fill ? svgStyle : { ...svgStyle, transform: `scale(${String(k)})`, transformOrigin: '0 0' }
-      }
+      style={fill ? size : { ...size, transform: `scale(${String(k)})`, transformOrigin: '0 0' }}
     >
-      <svg
-        className="absolute inset-0 overflow-visible"
-        width={svgStyle.width}
-        height={svgStyle.height}
-        aria-hidden
-      >
+      <GraphLevel layout={laid} drawing={drawing} />
+    </div>
+  );
+
+  return (
+    <div
+      ref={frame}
+      className={`flex w-full overflow-auto p-6 ${fill ? 'h-full justify-center' : ''}`}
+      // Dotted canvas (design v3 .rd-graph).
+      style={{
+        background:
+          'radial-gradient(circle at 1px 1px, color-mix(in oklch, white, transparent 95%) 1px, transparent 0) 0 0 / 26px 26px',
+      }}
+    >
+      {fill ? (
+        graph
+      ) : (
+        // The fitted drawing's own size, so the frame holds it with no empty band.
+        <div className="m-auto shrink-0" style={{ width: size.width * k, height: size.height * k }}>
+          {graph}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One layout's connectors, steps and boxes; an open box holds the next level. */
+function GraphLevel({
+  layout: { items, edges, width, height },
+  drawing,
+}: {
+  layout: GraphLayout;
+  drawing: GraphDrawing;
+}): ReactElement {
+  const { detailed = false, selectedNodeId = null } = drawing;
+  return (
+    <>
+      <svg className="absolute inset-0 overflow-visible" width={width} height={height} aria-hidden>
         {detailed ? (
           <defs>
             <marker
@@ -306,77 +232,78 @@ export function WorkflowGraphCanvas({
           />
         ))}
       </svg>
-      {nodes.map(n => (
-        <GraphNode
-          key={n.id}
-          node={n}
-          live={live}
-          selected={n.id === selectedNodeId}
-          label={labelOf?.(n.id) ?? n.id}
-          detailed={detailed}
-          plain={plain}
-          onClick={() => {
-            onNodeSelect?.(n.id);
-          }}
-        />
-      ))}
-    </div>
+      {items.map(({ item, ...placed }) => {
+        const key = itemKey(item);
+        return item.type === 'step' ? (
+          <GraphNode
+            key={key}
+            step={item}
+            placed={placed}
+            selected={item.id === selectedNodeId}
+            drawing={drawing}
+          />
+        ) : (
+          <GraphBox
+            key={key}
+            box={item}
+            placed={placed}
+            live={drawing.live}
+            selected={item.box === 'loop' && item.node.id === selectedNodeId}
+            onToggle={open => drawing.onToggleBox?.(key, open)}
+            onChooseRound={round => drawing.onChooseRound?.(key, round)}
+          >
+            {placed.inner === null ? null : (
+              <div
+                className="absolute"
+                style={{
+                  left: (placed.width - placed.inner.width) / 2,
+                  top: BOX_HEADER_H,
+                  width: placed.inner.width,
+                  height: placed.inner.height,
+                }}
+              >
+                <GraphLevel layout={placed.inner} drawing={drawing} />
+              </div>
+            )}
+          </GraphBox>
+        );
+      })}
+    </>
   );
+}
 
-  return (
-    <div
-      ref={frame}
-      className={`flex w-full overflow-auto p-6 ${fill ? 'h-full justify-center' : ''}`}
-      // Dotted canvas (design v3 .rd-graph).
-      style={{
-        background:
-          'radial-gradient(circle at 1px 1px, color-mix(in oklch, white, transparent 95%) 1px, transparent 0) 0 0 / 26px 26px',
-      }}
-    >
-      {fill ? (
-        drawing
-      ) : (
-        // The fitted drawing's own size, so the frame holds it with no empty band.
-        <div
-          className="m-auto shrink-0"
-          style={{ width: svgStyle.width * k, height: svgStyle.height * k }}
-        >
-          {drawing}
-        </div>
-      )}
-    </div>
-  );
+function stepTitle(
+  step: GraphStep,
+  { labelOf, plain }: Pick<GraphDrawing, 'labelOf' | 'plain'>
+): string {
+  const named = `${labelOf?.(step.id) ?? step.id} · ${kindWord(step.kind)}`;
+  return plain === true ? named : `${named} · ${lookOf(step)}`;
 }
 
 interface GraphNodeProps {
-  node: LaidOutNode;
-  live: boolean;
+  step: GraphStep;
+  placed: Omit<PlacedItem, 'item'>;
   selected: boolean;
-  label: string;
-  detailed: boolean;
-  plain: boolean;
-  onClick: () => void;
+  drawing: GraphDrawing;
 }
 
 function GraphNode({
-  node,
-  live,
+  step,
+  placed,
   selected,
-  label,
-  detailed,
-  plain,
-  onClick,
+  drawing: { live, labelOf, detailed = false, plain = false, onStepSelect },
 }: GraphNodeProps): ReactElement {
-  const running = node.status === 'running';
-  const failed = node.status === 'failed';
-  const dimmed = !plain && (node.status === 'pending' || node.status === 'skipped');
+  const look = lookOf(step);
+  const label = labelOf?.(step.id) ?? nameInLoop(step);
+  const failed = look === 'failed';
+  const dimmed = !plain && (look === 'pending' || look === 'skipped');
   const style: CSSProperties = {
-    left: node.x,
-    top: node.y,
-    width: NODE_W,
-    height: NODE_H,
-    backgroundColor: statusFill(node.status),
-    borderColor: statusBorder(node.status),
+    left: placed.x,
+    top: placed.y,
+    width: placed.width,
+    height: placed.height,
+    backgroundColor: statusFill(look),
+    borderColor: statusBorder(look),
     boxShadow:
       failed && !selected
         ? '0 0 0 3px color-mix(in oklch, var(--error), transparent 94%)'
@@ -386,20 +313,20 @@ function GraphNode({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => onStepSelect?.(step)}
       aria-pressed={selected}
-      data-step={node.id}
-      title={`${label} · ${node.kind}${plain ? '' : ` · ${node.status}`}`}
+      data-step={step.id}
+      title={stepTitle(step, { labelOf, plain })}
       className={`absolute flex items-center gap-2.5 overflow-hidden rounded-lg border px-3.5 text-left transition-colors hover:brightness-110 ${
-        running && live ? 'animate-pulse' : ''
+        look === 'running' && live ? 'animate-pulse' : ''
       } ${dimmed && !selected ? 'opacity-60' : ''} ${selected ? 'ring-2 ring-accent-bright ring-offset-2 ring-offset-surface' : ''}`}
       style={style}
     >
       <span
         aria-hidden
-        className={`shrink-0 font-mono text-console-15 font-bold leading-none ${statusGlyphClass(node.status)}`}
+        className={`shrink-0 font-mono text-console-15 font-bold leading-none ${statusGlyphClass(look)}`}
       >
-        {KIND_GLYPH[node.kind]}
+        {KIND_GLYPH[step.kind]}
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span
@@ -411,7 +338,7 @@ function GraphNode({
         </span>
         {detailed ? (
           <span className="truncate text-console-11 uppercase tracking-console-label text-text-tertiary">
-            {node.kind}
+            {kindWord(step.kind)}
           </span>
         ) : null}
       </span>

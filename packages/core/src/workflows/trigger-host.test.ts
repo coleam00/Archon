@@ -7,6 +7,7 @@ import { writeEventFiles } from './event-files.test-fixture';
 import {
   installHosts,
   installTriggerHost,
+  knownDrainedHosts,
   rememberFileHosts,
   type RecordedHostsStore,
 } from './trigger-host';
@@ -243,5 +244,62 @@ describe('the hosts trigger files have named', () => {
       if (previous === undefined) delete process.env.ARCHON_TRIGGER_HOST;
       else process.env.ARCHON_TRIGGER_HOST = previous;
     }
+  });
+});
+
+describe('the hosts known while the triggers directory cannot be listed', () => {
+  /** A file where the directory belongs. */
+  function breakTriggers(): void {
+    rmSync(join(home, 'triggers'), { recursive: true, force: true });
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'triggers'), 'x');
+  }
+
+  test('they are the kept ones, marked incomplete, while drains and the record still fail', async () => {
+    triggerFile('a', 'here');
+    triggerFile('b', 'elsewhere');
+    const { hostIds } = await installHosts(none);
+    expect(await knownDrainedHosts(none)).toEqual({ hostIds: new Set(hostIds), complete: true });
+    const kept = readFileSync(path(), 'utf8');
+
+    breakTriggers();
+    expect(await knownDrainedHosts(none)).toEqual({ hostIds: new Set(hostIds), complete: false });
+    await expect(installHosts(none)).rejects.toThrow('ENOTDIR');
+    await expect(rememberFileHosts(none)).rejects.toThrow('ENOTDIR');
+    expect(readFileSync(path(), 'utf8')).toBe(kept);
+  });
+
+  test('one trigger file that does not read leaves the list complete', async () => {
+    triggerFile('a', 'here');
+    writeFileSync(join(home, 'triggers', 'b.json'), '{');
+    const { hostIds, failures } = await installHosts(none);
+    expect(failures).toHaveLength(1);
+    expect(await knownDrainedHosts(none)).toEqual({ hostIds: new Set(hostIds), complete: true });
+  });
+
+  test('with no trigger-host.json there are none but the pin, and the file is not created', async () => {
+    const previous = process.env.ARCHON_TRIGGER_HOST;
+    breakTriggers();
+    try {
+      delete process.env.ARCHON_TRIGGER_HOST;
+      expect(await knownDrainedHosts(none)).toEqual({ hostIds: new Set(), complete: false });
+      process.env.ARCHON_TRIGGER_HOST = 'pinned';
+      expect(await knownDrainedHosts(none)).toEqual({
+        hostIds: new Set(['pinned']),
+        complete: false,
+      });
+      expect(existsSync(path())).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.ARCHON_TRIGGER_HOST;
+      else process.env.ARCHON_TRIGGER_HOST = previous;
+    }
+  });
+
+  test('a trigger-host.json that does not read is still refused', async () => {
+    mkdirSync(home, { recursive: true });
+    writeFileSync(path(), '{"hostId": ""}');
+    await expect(knownDrainedHosts(none)).rejects.toThrow(path());
+    breakTriggers();
+    await expect(knownDrainedHosts(none)).rejects.toThrow(path());
   });
 });

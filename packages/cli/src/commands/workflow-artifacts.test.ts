@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import {
@@ -10,8 +10,14 @@ import {
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { QUEUED_START, queueStart } from '../test-support/queued-start-fixture';
+import { answered } from '../test-support/answered';
 import { queuedStartLines } from './queued-start-text';
-import { workflowArtifactsCommand } from './workflow-artifacts';
+import { workflowArtifactsCommand as artifactsCommand } from './workflow-artifacts';
+
+const workflowArtifactsCommand = (
+  ...[host, args, options]: Parameters<typeof artifactsCommand>
+): Promise<number> =>
+  answered<number>(artifactsCommand(host, args, options), options.json === true);
 
 const RUN_ID = 'run-artifacts';
 
@@ -21,6 +27,7 @@ let stdout: Uint8Array[];
 let stderr: string[];
 let stdoutSpy: ReturnType<typeof spyOn>;
 let stderrSpy: ReturnType<typeof spyOn>;
+let consoleErrorSpy: ReturnType<typeof spyOn>;
 
 function capture(sink: (chunk: string | Uint8Array) => void) {
   return ((chunk: string | Uint8Array, callback?: (error?: Error | null) => void) => {
@@ -64,11 +71,15 @@ describe('workflowArtifactsCommand', () => {
     stderrSpy = spyOn(process.stderr, 'write').mockImplementation(
       capture(chunk => stderr.push(String(chunk)))
     );
+    consoleErrorSpy = spyOn(console, 'error').mockImplementation(text => {
+      stderr.push(`${String(text)}\n`);
+    });
   });
 
   afterEach(() => {
     stdoutSpy.mockRestore();
     stderrSpy.mockRestore();
+    consoleErrorSpy.mockRestore();
     if (previousHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = previousHome;
     removeTempTree(archonHome);
@@ -112,6 +123,65 @@ describe('workflowArtifactsCommand', () => {
     });
   });
 
+  // Windows cannot reliably create these links or lock a directory, and root reads a locked one.
+  const cannotLock = process.platform === 'win32' || process.getuid?.() === 0;
+
+  it.skipIf(cannotLock)(
+    'lists links as entries in order, names a locked folder, and says why a path was not read',
+    async () => {
+      const locked = join(artifactsDir, 'locked');
+      mkdirSync(locked, { recursive: true });
+      mkdirSync(join(artifactsDir, 'review'));
+      writeFileSync(join(locked, 'hidden.md'), 'x');
+      writeFileSync(join(artifactsDir, 'plan.md'), 'plan');
+      writeFileSync(join(artifactsDir, 'review', 'a.md'), 'x');
+      writeFileSync(join(archonHome, 'secret.txt'), 'secret');
+      symlinkSync('plan.md', join(artifactsDir, 'link.md'));
+      symlinkSync(join(archonHome, 'secret.txt'), join(artifactsDir, 'outward.txt'));
+      symlinkSync('gone.md', join(artifactsDir, 'broken.md'));
+      symlinkSync('review', join(artifactsDir, 'dir-link'));
+      chmodSync(locked, 0o000);
+      try {
+        expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID], { json: true })).toBe(
+          0
+        );
+        const files = ['broken.md', 'dir-link', 'link.md', 'outward.txt', 'plan.md', 'review/a.md'];
+        expect(stdoutJson()).toEqual({
+          runId: RUN_ID,
+          artifactsDir,
+          files,
+          internalFiles: 0,
+          unreadable: ['locked'],
+        });
+
+        stdout = [];
+        expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID], {})).toBe(0);
+        expect(stdoutText()).toBe(
+          [
+            `Artifacts for run ${RUN_ID} (${artifactsDir}):`,
+            ...files.map(file => `  - ${file}`),
+            '  Unreadable artifact directory: locked',
+            '',
+          ].join('\n')
+        );
+
+        for (const [path, exit, error] of [
+          ['../does-not-exist', 2, 'Artifact not found: ../does-not-exist'],
+          ['broken.md', 2, 'Artifact not found: broken.md'],
+          ['locked/hidden.md', 1, 'Could not read artifact locked/hidden.md: EACCES'],
+        ] as const) {
+          stderr = [];
+          expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID, path], {})).toBe(
+            exit
+          );
+          expect(stderr.join('')).toContain(error);
+        }
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    }
+  );
+
   it('refuses a parent-relative path and a symlink out of the run directory', async () => {
     mkdirSync(artifactsDir, { recursive: true });
     const outside = join(archonHome, 'secret.txt');
@@ -120,42 +190,42 @@ describe('workflowArtifactsCommand', () => {
 
     for (const path of [relative(artifactsDir, outside), 'link.txt']) {
       stderr = [];
-      expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID, path], {})).toBe(1);
-      expect(stderr.join('')).toContain('is outside run');
+      expect(await workflowArtifactsCommand(hostFor(outputRoot), [RUN_ID, path], {})).toBe(2);
+      expect(stderr.join('')).toStartWith('Artifact path is outside run');
     }
     expect(stdout).toHaveLength(0);
   });
 
-  it('reports an unknown run, a missing path and a directory as one --json failure each', async () => {
+  it('refuses an unknown run, a missing path and a directory under --json', async () => {
     mkdirSync(join(artifactsDir, 'review'), { recursive: true });
     writeFileSync(join(artifactsDir, 'plan.md'), 'x');
 
-    const cases: [string[], string][] = [
-      [['nope'], 'Workflow run not found: nope'],
-      [[RUN_ID, 'missing.md'], 'Artifact not found: missing.md'],
-      [[RUN_ID, 'plan.md/x'], 'Artifact not found: plan.md/x'],
-      [[RUN_ID, 'review'], 'review is a directory'],
-      [[RUN_ID, '.'], '. is a directory'],
-      [[RUN_ID, 'plan.md', 'extra'], 'Usage: archon workflow artifacts'],
+    const cases: [string[], string, string][] = [
+      [['nope'], 'unknown_run', 'Workflow run not found: nope'],
+      [[RUN_ID, 'missing.md'], 'unknown_artifact', 'Artifact not found: missing.md'],
+      [[RUN_ID, 'plan.md/x'], 'unknown_artifact', 'Artifact not found: plan.md/x'],
+      [[RUN_ID, 'review'], 'unknown_artifact', 'review is a directory'],
+      [[RUN_ID, '.'], 'unknown_artifact', '. is a directory'],
     ];
-    for (const [args, error] of cases) {
+    for (const [args, code, message] of cases) {
       stdout = [];
-      expect(await workflowArtifactsCommand(hostFor(outputRoot), args, { json: true })).toBe(1);
-      const out = stdoutJson();
-      expect(out).toMatchObject({ ok: false });
-      if (!error.startsWith('Usage')) expect(out.runId).toBe(args[0]);
-      expect(out.error).toContain(error);
+      expect(await workflowArtifactsCommand(hostFor(outputRoot), args, { json: true })).toBe(2);
+      expect(stdoutJson()).toEqual({
+        ok: false,
+        runId: args[0],
+        refusal: { code, message: expect.stringContaining(message) },
+      });
     }
   });
 
   it('says a queued start is queued rather than missing', async () => {
     const { host } = queueStart(hostFor(outputRoot));
     const { id } = QUEUED_START.request;
-    expect(await workflowArtifactsCommand(host, [id], { json: true })).toBe(1);
+    expect(await workflowArtifactsCommand(host, [id], { json: true })).toBe(2);
     expect(stdoutJson()).toEqual({
       ok: false,
       runId: id,
-      error: queuedStartLines(QUEUED_START).join('\n'),
+      refusal: { code: 'not_started', message: queuedStartLines(QUEUED_START).join('\n') },
     });
   });
 

@@ -15,8 +15,7 @@ import { shellWord } from '@archon/paths/shell-word';
 import { launchdBackend } from './native-schedule-launchd';
 import { systemdBackend } from './native-schedule-systemd';
 import { taskSchedulerBackend } from './native-schedule-task-scheduler';
-
-const LABEL_PREFIX = 'com.archon.trigger.';
+import { LABEL_PREFIX, scheduleLogPath } from '../utils/background-log';
 
 /**
  * The environment variable a keyed job's definition sets to its launch key, so a process can
@@ -40,9 +39,14 @@ export interface NativeScheduleConfig {
   output: 'log' | 'discard';
   /**
    * Whether the definition carries a launch key (`ScheduledJob.key`) in its environment, as
-   * `SCHEDULE_KEY_ENV`. An unkeyed job renders as it always has.
+   * `SCHEDULE_KEY_ENV`. An unkeyed job's definition has none.
    */
   keyed: boolean;
+  /**
+   * launchd only: start the command itself, without the launcher in front that keeps an update
+   * from costing a run. Only the wake job sets it (`workflowWakeScheduleConfig` says why).
+   */
+  withoutLauncher?: true;
   /** The commands a refused reinstall tells the operator to run, in order; not part of the job. */
   removeCommand: string;
   installCommand: string;
@@ -72,11 +76,29 @@ export type ScheduledExecutable =
   | { executable: null; executableMissing: false }
   | { executable: string; executableMissing: boolean };
 
+/** The job's last start failed before the job ran, as the scheduler reports it. */
+export interface StartFailure {
+  /** The scheduler's own words. */
+  reason: string;
+  /** The command that starts the job again. */
+  startAgain: string;
+}
+
+/** What the scheduler says about a job it has loaded. */
+export interface LoadedJob {
+  startFailure?: StartFailure;
+}
+
 export type NativeScheduleStatus = ScheduledExecutable & {
   /** The job's definition file: the plist, the `.timer` unit, or the task XML. */
   path: string;
   /** The scheduler has the job loaded and will fire it. */
   registered: boolean;
+  /**
+   * Present only when the scheduler reports that the job's last start failed. Absent means it
+   * reports no such thing, not that the last start worked.
+   */
+  startFailure?: StartFailure;
   log: string;
   /** The log's last write; `null` until the job has written to it. */
   lastRunAt: string | null;
@@ -84,7 +106,8 @@ export type NativeScheduleStatus = ScheduledExecutable & {
   intervalSeconds: number | null;
 };
 
-export type RunCommand = (executable: string, args: readonly string[]) => Promise<void>;
+/** Runs a scheduler command and returns its stdout; rejects when it exits non-zero. */
+export type RunCommand = (executable: string, args: readonly string[]) => Promise<string>;
 
 export interface NativeScheduleOptions {
   platform?: NodeJS.Platform;
@@ -136,7 +159,8 @@ export interface ScheduleBackend {
   render(job: ScheduledJob): OwnedFile[];
   /** Install only: throws when the scheduler cannot be reached on this host. */
   probe?(): Promise<void>;
-  isRegistered(label: string): Promise<boolean>;
+  /** The job as the scheduler reports it; `undefined` when it has not loaded it. */
+  loaded(label: string): Promise<LoadedJob | undefined>;
   register(job: ScheduledJob): Promise<void>;
   /** A no-op for a job the scheduler has not loaded. */
   unregister(label: string): Promise<void>;
@@ -171,18 +195,6 @@ export function scheduleId(label: string): string {
   if (!label.startsWith(LABEL_PREFIX))
     throw new Error(`'${label}' is not a native schedule label Archon wrote`);
   return label.slice(LABEL_PREFIX.length);
-}
-
-/**
- * Every platform writes its job's output to the same place, and status reads it from there.
- * The path is joined by the target platform's rules, as the job's other paths are checked.
- */
-function scheduleLogPath(
-  archonHome: string,
-  label: string,
-  platform: NodeJS.Platform = process.platform
-): string {
-  return (platform === 'win32' ? win32 : posix).join(archonHome, 'schedules', `${label}.log`);
 }
 
 /** Validates against the target platform's path rules, so Windows jobs validate anywhere. */
@@ -233,10 +245,24 @@ export function scheduledJob(
   };
 }
 
-function defaultRunCommand(): RunCommand {
-  return async (executable, args) => {
-    await execFileAsync(executable, [...args]);
+/**
+ * The environment a native schedule starts its job with: `ARCHON_HOME`, the installing shell's
+ * `PATH`, and a keyed job's launch key as `SCHEDULE_KEY_ENV`. Each backend renders its
+ * scheduler's form of this one map, and the home backup schedule's install check builds the
+ * job's environment from it, so what a job runs with is declared once.
+ */
+export function scheduledJobEnvironment(
+  job: Pick<ScheduledJob, 'archonHome' | 'path' | 'key'>
+): Record<string, string> {
+  return {
+    ARCHON_HOME: job.archonHome,
+    PATH: job.path,
+    ...(job.key === undefined ? {} : { [SCHEDULE_KEY_ENV]: job.key }),
   };
+}
+
+function defaultRunCommand(): RunCommand {
+  return async (executable, args) => (await execFileAsync(executable, [...args])).stdout;
 }
 
 function backendFor(
@@ -377,13 +403,22 @@ function differingParts(
   return parts;
 }
 
+/** Install found another job under this one's id, and changed nothing. */
+export class ScheduleDiffersError extends Error {
+  override name = 'ScheduleDiffersError';
+}
+
 /**
  * The refusal of a job that differs from the installed one. It names the parts that differ,
  * and explains how PATH and ARCHON_HOME are recorded only when one of them is among them.
  * When no compared part differs (the files could not be read back, or differ elsewhere, such
  * as in a template an upgrade renders differently), it says it cannot tell rather than guess.
  */
-function differentConfiguration(path: string, job: ScheduledJob, parts: DifferingPart[]): Error {
+function differentConfiguration(
+  path: string,
+  job: ScheduledJob,
+  parts: DifferingPart[]
+): ScheduleDiffersError {
   const environment = parts.some(({ part }) => part === 'PATH' || part === 'ARCHON_HOME');
   const cause =
     parts.length === 0
@@ -392,7 +427,7 @@ function differentConfiguration(path: string, job: ScheduledJob, parts: Differin
   const explanation = environment
     ? "The job records the installing shell's PATH and its ARCHON_HOME resolved to an absolute path, so a different PATH or an ARCHON_HOME that resolves to another path (a symlink rather than its target) changes it. So does a job an earlier release installed under a relative, trailing-slash, `//` or `..` spelling of ARCHON_HOME, which it recorded as spelled. "
     : '';
-  return new Error(
+  return new ScheduleDiffersError(
     `Refusing to replace an existing native schedule with different configuration: ${path}. ${cause}${explanation}` +
       `Remove it (\`${job.removeCommand}\`), then install it again (\`${job.installCommand}\`)${environment ? ' from the shell whose PATH and ARCHON_HOME the job should use' : ''}.`
   );
@@ -525,7 +560,7 @@ export async function installNativeSchedule(
     throw differentConfiguration(error.path, job, parts);
   }
   const result = { path: files[0].path, log: job.log };
-  if (created.length === 0 && (await backend.isRegistered(job.label))) return result;
+  if (created.length === 0 && (await backend.loaded(job.label)) !== undefined) return result;
 
   try {
     await backend.register(job);
@@ -565,10 +600,12 @@ export async function inspectInstalledSchedule(
   }
   const job = await recordedJob(backend, label);
   const executable = job?.programArguments[0];
+  const loaded = await backend.loaded(label);
   return {
     status: {
       path: paths[0],
-      registered: await backend.isRegistered(label),
+      registered: loaded !== undefined,
+      ...(loaded?.startFailure ? { startFailure: loaded.startFailure } : {}),
       log,
       lastRunAt,
       intervalSeconds: (await installedScheduleInterval(target, options)) ?? null,

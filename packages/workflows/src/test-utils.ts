@@ -2,6 +2,7 @@
  * Test factories for workflow types.
  * Use these instead of inline fixture objects — schema changes update one file.
  */
+import { inspect } from 'node:util';
 import { workflowDefinitionSchema } from './schemas/workflow';
 import type { DagNode } from './schemas/dag-node';
 import type {
@@ -13,6 +14,7 @@ import type {
 } from './schemas/workflow';
 import { expandWorkflowIncludes } from './include-expander';
 import { resolveWorkflow } from './graph-plan';
+import type { InputDeclaration, InputScope, JsonValue } from './output-ref';
 import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -21,6 +23,14 @@ import type { IncludeCommandContent } from './compiled-command';
 import { includeCommandContent } from './workflow-discovery/command-scan';
 import type { RunModelStart } from './dag/capability-preflight';
 import type { ResolvedAiProfile } from './model-validation';
+import { newNodeInvocation, startNodeExecution } from './node-execution';
+import {
+  DEFERRED_NODE_USAGE_EVENT_TYPE,
+  serializedDeferredNodeUsageDataSchema,
+  serializeNodeStateRecord,
+  type SerializedDeferredNodeUsageEvent,
+} from './node-record-serialization';
+import type { NodeExecutionRecord } from './schemas/node-execution';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -28,6 +38,14 @@ type TestWorkflowOverrides = {
   name: string;
   nodes?: unknown[];
 } & Partial<Omit<WorkflowDefinition, 'name' | 'nodes'>>;
+
+/** A run's `$INPUTS`; by default the workflow has no `inputs:`, so any name is accepted. */
+export function makeInputScope(
+  values: Record<string, JsonValue> = {},
+  declaration: InputDeclaration = { names: [], open: true }
+): InputScope {
+  return { values, declaration };
+}
 
 export function makeTestWorkflow(overrides: TestWorkflowOverrides): WorkflowDefinition {
   const workflow = workflowDefinitionSchema.parse({
@@ -53,13 +71,13 @@ export function makeTestResolvedWorkflow(overrides: TestWorkflowOverrides): Reso
  * not given.
  */
 export function makeTestResolvedNode(authored: unknown): DagNode {
-  const loop_group = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
-  const [group] = makeTestResolvedWorkflow({
+  const loop = { max_iterations: 1, until_bash: 'true', nodes: [authored] };
+  const [enclosing] = makeTestResolvedWorkflow({
     name: 'fixture',
-    nodes: [{ id: 'group', loop_group }],
+    nodes: [{ id: 'enclosing', loop }],
   }).nodes;
-  if (group?.kind !== 'loop_group') throw new Error('Expected the enclosing group');
-  return group.loop_group.nodes[0];
+  if (enclosing?.kind !== 'loop_group') throw new Error('Expected the enclosing loop');
+  return enclosing.loop.nodes[0];
 }
 
 /**
@@ -170,13 +188,15 @@ export function inMemoryEventRows(events: readonly InMemoryStoreEvent[]): Workfl
 }
 
 // Throws rather than rejects, so a caller that discards the promise cannot hide the call.
-const unexpectedStoreCall = (method: string) => (): never => {
-  throw new Error(`Unexpected ${method}`);
-};
+const unexpectedStoreCall =
+  (method: string) =>
+  (...args: unknown[]): never => {
+    throw new Error(`Unexpected ${method}(${args.map(arg => inspect(arg)).join(', ')})`);
+  };
 
 /**
  * A prototype that answers every store method a double leaves out with `fallback(method)`,
- * which by default throws `Unexpected <method>`. Each fallback is made once, so a mock
+ * which by default throws `Unexpected <method>(<arguments>)`. Each fallback is made once, so a mock
  * fallback keeps its calls.
  *
  * It sits at the end of the double's prototype chain rather than wrapping the double:
@@ -255,7 +275,7 @@ export function commandBodies(
 
 type RunState = { status: WorkflowRunStatus; metadata: Record<string, unknown> };
 
-/** Run states whose attention the CLI prints through `runAttentionLines`, by name. */
+/** Run states whose attention the CLI prints through `runNeedLines`, by name. */
 export const RUN_ATTENTION_CASES: readonly [string, RunState][] = [
   [
     'a run an older version paused at an approval gate',
@@ -346,3 +366,35 @@ export const NO_RUN_HOLDS: Pick<IWorkflowStore, 'listHolds' | 'getRunAncestry'> 
   listHolds: async () => ({ holds: [], allows: [] }),
   getRunAncestry: async () => [],
 };
+
+/**
+ * A started record of the removed single-prompt loop, as an older version stored it. No node
+ * builds kind `loop` any more, but the cost and metrics readers still read such rows.
+ */
+export function startStoredLoop(path = 'loop'): NodeExecutionRecord {
+  const id = path.split('__').at(-1) ?? path;
+  return {
+    ...startNodeExecution({
+      runId: 'run',
+      path,
+      node: { id, kind: 'agent', source: { kind: 'inline', prompt: 'Work' } },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    }),
+    node: { id, kind: 'loop' },
+  };
+}
+
+/** The usage row an older version wrote for a loop that stopped at its gate. Readers still count it. */
+export function serializeDeferredNodeUsage(
+  record: NodeExecutionRecord
+): SerializedDeferredNodeUsageEvent {
+  const serialized = serializeNodeStateRecord(record);
+  const data = serializedDeferredNodeUsageDataSchema.parse(serialized.data);
+  return {
+    workflow_run_id: serialized.workflow_run_id,
+    step_name: serialized.step_name,
+    event_type: DEFERRED_NODE_USAGE_EVENT_TYPE,
+    data,
+  };
+}

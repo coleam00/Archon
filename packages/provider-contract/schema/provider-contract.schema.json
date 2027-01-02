@@ -132,6 +132,10 @@
         "sessionId": {
           "type": "string"
         },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
         "text": {
           "type": "string"
         },
@@ -223,6 +227,9 @@
           "type": "boolean"
         },
         "sessionFork": {
+          "type": "boolean"
+        },
+        "forkLosesPromptCache": {
           "type": "boolean"
         },
         "turnMessages": {
@@ -710,6 +717,10 @@
             "sessionId": {
               "type": "string"
             },
+            "turnId": {
+              "type": "string",
+              "minLength": 1
+            },
             "text": {
               "type": "string"
             },
@@ -874,6 +885,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [
@@ -1354,6 +1369,10 @@
         "forkSession": {
           "type": "boolean"
         },
+        "forkAtTurnId": {
+          "type": "string",
+          "minLength": 1
+        },
         "purpose": {
           "type": "string",
           "const": "title-generation"
@@ -1734,6 +1753,7 @@
               ]
             }
           ],
+          "items": false,
           "minItems": 1,
           "maxItems": 1
         }
@@ -1776,11 +1796,67 @@
         "text": {
           "type": "string",
           "minLength": 1
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1
         }
       },
       "required": [
         "sessionId",
         "text"
+      ]
+    },
+    "ProviderTurnMessageOutcomeNotification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "delivered"
+            }
+          },
+          "required": [
+            "sessionId",
+            "messageId",
+            "outcome"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "messageId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "outcome": {
+              "type": "string",
+              "const": "refused"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "sessionId",
+            "messageId",
+            "outcome",
+            "error"
+          ]
+        }
       ]
     },
     "ProviderChunkNotification": {
@@ -2002,7 +2078,8 @@
             "type": "string",
             "enum": [
               "project",
-              "user"
+              "user",
+              "local"
             ]
           }
         },
@@ -2134,6 +2211,10 @@
                 "archon",
                 "native"
               ]
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1
             }
           },
           "required": [

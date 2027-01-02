@@ -8,9 +8,10 @@ import {
   type RefObject,
   type SetStateAction,
 } from 'react';
+import { GitBranch } from 'lucide-react';
 import { formatProjectLocator } from '../lib/format';
 import { errorDetail } from '../lib/http';
-import type { Project } from '../primitives/project';
+import type { Project, ProjectProblem } from '../primitives/project';
 
 interface ProjectRowProps {
   project: Project;
@@ -18,6 +19,8 @@ interface ProjectRowProps {
   onClick: () => void;
   onRemove?: () => Promise<void>;
   onRename?: (name: string) => Promise<void>;
+  /** Offered for a repository only: a folder project has no base branch. */
+  onEditBaseBranch?: () => void;
   onEditEnv?: () => void;
 }
 
@@ -237,6 +240,7 @@ interface RowActionsProps {
   setMenuOpen: Dispatch<SetStateAction<boolean>>;
   onEditEnv?: () => void;
   onStartRename?: () => void;
+  onEditBaseBranch?: () => void;
   onRemove?: () => void;
 }
 
@@ -250,6 +254,7 @@ function RowActions({
   setMenuOpen,
   onEditEnv,
   onStartRename,
+  onEditBaseBranch,
   onRemove,
 }: RowActionsProps): ReactElement {
   return (
@@ -301,6 +306,7 @@ function RowActions({
                 setMenuOpen(false);
               }}
               onStartRename={onStartRename}
+              onEditBaseBranch={onEditBaseBranch}
               onRemove={onRemove}
             />
           ) : null}
@@ -314,11 +320,13 @@ function RowMenu({
   projectName,
   onClose,
   onStartRename,
+  onEditBaseBranch,
   onRemove,
 }: {
   projectName: string;
   onClose: () => void;
   onStartRename?: () => void;
+  onEditBaseBranch?: () => void;
   onRemove?: () => void;
 }): ReactElement {
   return (
@@ -330,43 +338,99 @@ function RowMenu({
       className="absolute right-0 top-full z-30 mt-1 min-w-44.5 rounded-console-12 border border-border-bright bg-surface-hover p-1.25 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)]"
     >
       {onStartRename !== undefined ? (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={e => {
-            e.stopPropagation();
-            onClose();
-            onStartRename();
-          }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.75 py-2.25 text-left text-console-13 font-semibold text-text-primary transition-colors hover:bg-surface-elevated"
-        >
-          <PencilIcon />
+        <RowMenuItem icon={<PencilIcon />} onClose={onClose} onSelect={onStartRename}>
           Rename project
-        </button>
+        </RowMenuItem>
+      ) : null}
+      {onEditBaseBranch !== undefined ? (
+        <RowMenuItem
+          icon={<GitBranch size={15} strokeWidth={1.6} aria-hidden />}
+          onClose={onClose}
+          onSelect={onEditBaseBranch}
+        >
+          Base branch
+        </RowMenuItem>
       ) : null}
       {onRemove !== undefined ? (
-        <button
-          type="button"
-          role="menuitem"
-          onClick={e => {
-            e.stopPropagation();
-            onClose();
+        <RowMenuItem
+          icon={<TrashIcon />}
+          danger
+          onClose={onClose}
+          onSelect={() => {
             const confirmed = window.confirm(
-              `Remove project "${projectName}"?\n\nLocal files and worktrees are not deleted.`
+              `Remove project "${projectName}" for everyone on this install?\n\n` +
+                'Its worktrees and stored env vars are deleted. When the project folder itself ' +
+                'is gone, worktree folders stay on disk. Logs, artifacts and state are kept.\n\n' +
+                'If Archon cloned the project, the whole clone is deleted too, with its ' +
+                'uncommitted files, unpushed commits and local branches.\n\n' +
+                'A directory registered in place is kept. A repository registered at the exact ' +
+                'folder Archon would clone it into counts as the clone.'
             );
             if (confirmed) onRemove();
           }}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.75 py-2.25 text-left text-console-13 font-semibold text-error transition-colors hover:bg-error/10"
         >
-          <TrashIcon />
           Remove project
-        </button>
+        </RowMenuItem>
       ) : null}
     </div>
   );
 }
 
-/** A failed action's message inside the row; its clicks and keys stay off the row. */
+/** One entry of the menu, which closes before the entry acts. */
+function RowMenuItem({
+  icon,
+  danger = false,
+  onClose,
+  onSelect,
+  children,
+}: {
+  icon: ReactElement;
+  danger?: boolean;
+  onClose: () => void;
+  onSelect: () => void;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={e => {
+        e.stopPropagation();
+        onClose();
+        onSelect();
+      }}
+      className={`flex w-full items-center gap-2.5 rounded-lg px-2.75 py-2.25 text-left text-console-13 font-semibold transition-colors ${
+        danger ? 'text-error hover:bg-error/10' : 'text-text-primary hover:bg-surface-elevated'
+      }`}
+    >
+      {icon}
+      {children}
+    </button>
+  );
+}
+
+/** A message inside the row that can be selected and copied: its clicks and keys stay off the row. */
+function RowNote({ role, children }: { role?: 'alert'; children: ReactNode }): ReactElement {
+  return (
+    <div
+      role={role}
+      onClick={event => {
+        event.stopPropagation();
+      }}
+      onContextMenu={event => {
+        event.stopPropagation();
+      }}
+      onKeyDown={event => {
+        event.stopPropagation();
+      }}
+      className="basis-full cursor-text select-text rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-10 text-error [overflow-wrap:anywhere]"
+    >
+      {children}
+    </div>
+  );
+}
+
+/** A failed action's message, with what to do about it. */
 function RowAlert({
   message,
   children,
@@ -376,19 +440,35 @@ function RowAlert({
 }): ReactElement | null {
   if (message === null) return null;
   return (
-    <div
-      role="alert"
-      onClick={event => {
-        event.stopPropagation();
-      }}
-      onKeyDown={event => {
-        event.stopPropagation();
-      }}
-      className="basis-full rounded border border-error/40 bg-error/10 px-2 py-1.5 font-mono text-console-10 text-error [overflow-wrap:anywhere]"
-    >
+    <RowNote role="alert">
       <p>{message}</p>
       {children}
-    </div>
+    </RowNote>
+  );
+}
+
+const PROBLEM_LABEL: Record<ProjectProblem['kind'], string> = {
+  relative_path: 'path not absolute',
+  missing_checkout: 'checkout missing',
+  unreadable_checkout: 'checkout unreadable',
+};
+
+/** What the list says about the project beyond its name and path, visible on every row. */
+function RowMarks({ project }: { project: Project }): ReactElement {
+  const { duplicateOf, problem } = project;
+  return (
+    <>
+      {duplicateOf !== null ? (
+        <span className="font-mono text-console-11 text-text-secondary [overflow-wrap:anywhere]">
+          second checkout of {duplicateOf.name}
+        </span>
+      ) : null}
+      {problem !== null ? (
+        <span title={problem.message} className="font-mono text-console-11 text-error">
+          {PROBLEM_LABEL[problem.kind]}
+        </span>
+      ) : null}
+    </>
   );
 }
 
@@ -397,7 +477,9 @@ function RowAlert({
  * the group header above) + locator path + hover actions. Selection is the
  * gradient strip, gradient monogram, elevated background, and a LIVE pulse.
  * Double-click the title (or use the ⋯ menu) to rename the project on the
- * server; the path stays as a stable subtitle.
+ * server; the path stays as a stable subtitle. A second checkout of a remote and
+ * a checkout that cannot be used are marked under it; the selected row also
+ * gives the repair in full.
  */
 export function ProjectRow({
   project,
@@ -405,10 +487,12 @@ export function ProjectRow({
   onClick,
   onRemove,
   onRename,
+  onEditBaseBranch,
   onEditEnv,
 }: ProjectRowProps): ReactElement {
   const label = rowLabel(project.name);
-  const hasMenu = onRemove !== undefined || onRename !== undefined;
+  const editBaseBranch = project.kind === 'repo' ? onEditBaseBranch : undefined;
+  const hasMenu = [onRemove, onRename, editBaseBranch].some(action => action !== undefined);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(project.name);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -529,6 +613,7 @@ export function ProjectRow({
         <span className="truncate font-mono text-console-11 text-text-tertiary">
           {formatProjectLocator(project)}
         </span>
+        <RowMarks project={project} />
       </div>
 
       {/* LIVE pulse on the selected project — hidden while hovering so the
@@ -544,8 +629,10 @@ export function ProjectRow({
         setMenuOpen={setMenuOpen}
         onEditEnv={onEditEnv}
         onStartRename={startRename}
+        onEditBaseBranch={editBaseBranch}
         onRemove={onRemove === undefined ? undefined : () => void requestRemoval()}
       />
+      {selected && project.problem !== null ? <RowNote>{project.problem.message}</RowNote> : null}
       <RowAlert message={removeError}>
         <button
           type="button"

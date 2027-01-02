@@ -3,8 +3,6 @@
  * orchestration, the workflow store adapter and utilities.
  */
 
-export { isEffortRung, type EffortRung } from './effort';
-
 // =============================================================================
 // Types
 // =============================================================================
@@ -48,8 +46,8 @@ export * as userDb from './db/users';
 export {
   createWorkflowStore,
   createWorkflowDeps,
-  initializeWorkflowGitHubAppAuth,
 } from './workflows/store-adapter';
+export { initializeWorkflowGitHubAppAuth } from './github-auth/process-app';
 
 // Workflow Events DB
 export * as workflowEventDb from './db/workflow-events';

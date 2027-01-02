@@ -118,13 +118,7 @@ export type OperationOutcome<Result, R> = { ok: true; result: Result } | Refused
  * by the CLI, so the operation, like every other surface, receives its content.
  */
 export type CliFlagKind =
-  | 'string'
-  | 'path'
-  | 'boolean'
-  | 'strings'
-  | 'integer'
-  | 'pairs'
-  | 'document';
+  'string' | 'path' | 'boolean' | 'strings' | 'integer' | 'pairs' | 'document';
 
 /**
  * One input flag as an operation declares it: the kind its value parses as and the help row
@@ -185,6 +179,11 @@ type InputValue<I, K extends string> = I extends unknown
     : never
   : never;
 
+/** The keys of input `I` that take any text: those one word can give. */
+type TextKey<I> = {
+  [K in InputKey<I>]: string extends InputValue<I, K> ? K : never;
+}[InputKey<I>];
+
 /** Whether every variant of input `I` requires key `K`, so a call must give its flag. */
 type Requires<I, K extends string> = [
   I extends unknown
@@ -216,14 +215,19 @@ export interface CliAddress<Input = FlaggedInput> {
     readonly [K in InputKey<Input>]?: CliInputFlag<CliFlagOf<NonNullable<InputValue<Input, K>>>>;
   };
   /**
-   * When the command has another mode, the input flag that selects this operation; it is
-   * selected by that flag or by `--data-file`. Absent: the command always runs it.
+   * The input the word after the command gives (`workflow get <run-id>`), so it has no flag. Its
+   * entry in `input` still says its placeholder and help.
+   */
+  word?: TextKey<Input>;
+  /**
+   * When the command has another mode, the input flag that selects this operation. `--data-file`
+   * does too, unless the command has a default operation, one without this field, whose it is.
    */
   selectedBy?: InputKey<Input>;
   /**
    * Switches the CLI reads around the call and never sends as input, each with its help:
    * how the command waits on what the operation did (`--no-follow`), not what it does.
-   * The CLI host part of the operation reads them (`OperationHost`).
+   * The CLI host part of the operation (`OperationHost`) or its text reads them.
    */
   switches?: Readonly<Record<string, string>>;
   /**
@@ -279,11 +283,7 @@ export interface OperationHttp {
  *   so `run` never sees a caller who may not and lists no `not_permitted` among its codes.
  */
 export type OperationPermission =
-  | 'anyone'
-  | 'runStarter'
-  | 'identified'
-  | 'conversationAccess'
-  | 'admin';
+  'anyone' | 'runStarter' | 'identified' | 'conversationAccess' | 'admin';
 
 /** Each permission as people read it: the CLI help and the security page's table. */
 export const PERMISSION_PHRASES: Readonly<Record<OperationPermission, string>> = {
@@ -585,13 +585,23 @@ export function parseOperationInput<Schema extends z.ZodType>(
   | { ok: true; input: z.output<Schema> }
   | (RefusedOutcome<InputInvalidRefusal> & { missing: string[][] }) {
   const parsed = operation.input.safeParse(raw);
-  return parsed.success
-    ? { ok: true, input: parsed.data }
-    : {
-        ok: false,
-        refusal: inputInvalid(parsed.error, raw),
-        missing: missingKeys(parsed.error, raw),
-      };
+  if (parsed.success) return { ok: true, input: parsed.data };
+  const error = everyVariantError(operation.input, raw) ?? parsed.error;
+  return { ok: false, refusal: inputInvalid(error, raw), missing: missingKeys(error, raw) };
+}
+
+/**
+ * What every variant of a choice refused in `raw`, as one `invalid_union`. zod's own union
+ * reports only the variant whose sole complaint is an unknown key, which hides the variant that
+ * takes the key and lacks another. `z.xor` always reports them all. Undefined when `input` is
+ * not a choice, or when a variant takes `raw`: then a rule on the whole input refused it, and its
+ * own message says which. A discriminated choice already reports the variant its tag names.
+ */
+function everyVariantError(input: z.ZodType, raw: unknown): z.ZodError | undefined {
+  if (!(input instanceof z.ZodUnion) || input instanceof z.ZodDiscriminatedUnion) return undefined;
+  if (input.options.some(option => z.safeParse(option, raw).success)) return undefined;
+  const error = input.def.error as z.core.$ZodErrorMap | undefined;
+  return z.xor(input.options, { error }).safeParse(raw).error;
 }
 
 /** The value at `path` in `raw`, or undefined where any step of it is absent. */
@@ -743,7 +753,7 @@ function ownMethods<Op extends AnyOperation>(
  * every surface and every entry says the same. It names the entry as its chat tool does, and
  * spells its CLI command only as a labelled aside.
  */
-export function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
+function adminOnlyRefusal(declaration: OperationDeclaration): NotPermittedRefusal {
   return {
     code: 'not_permitted',
     message: `Only the operator or an admin can use ${declaration.name} (on the CLI: \`archon ${declaration.cli.command.join(' ')}\`). ${ADMIN_GRANT}`,

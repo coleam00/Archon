@@ -7,7 +7,7 @@ import { publishArchonCliCommand } from '@archon/paths/cli-command';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { dryRunResultSchema, formatDryRunTrace } from '@archon/workflows/dry-run';
 import { captureWorkflowCommand } from '../test-support/command';
-import { workflowDryRunCommand } from './workflow-run-owned';
+import { workflowDryRunCommand } from './workflow-dry-run';
 
 const track = trackTempRoots();
 
@@ -26,10 +26,13 @@ nodes:
     runtime: bun
     script: |
       import { notice } from 'archon:script';
-      notice('Merged 7', { kind: 'merged' });
+      const token = process.env.SCRATCH_TOKEN;
+      notice('Merged 7 with ' + token, { kind: 'merged', by: token, [token]: 'key' });
+      // Within a notice's limit as written, past it once each 9 is masked.
+      notice(process.env.SHORT_KEY.repeat(40), {});
   - id: rounds
     depends_on: [script-says]
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: 'true'
       nodes:
@@ -40,7 +43,8 @@ nodes:
 
   let stored: unknown;
   // The nodes call this checkout's CLI, as they do when its own process entry starts them.
-  const env: NodeJS.ProcessEnv = {};
+  const secret = 'synthetic-notice-4353';
+  const env: NodeJS.ProcessEnv = { SCRATCH_TOKEN: secret, SHORT_KEY: '9' };
   publishArchonCliCommand(env);
   const run = await captureWorkflowCommand(
     home,
@@ -55,14 +59,20 @@ nodes:
   const result = dryRunResultSchema.parse(JSON.parse(run.stdout));
   expect(result.outcome, run.output).toBe('completed');
   expect(result.trace.find(entry => entry.nodeId === 'bash-says')?.output).toBe(
-    'Dry run: notice listed, not recorded (2 of 50 for this run).'
+    'Dry run: notice listed, not recorded (3 of 50 for this run).'
   );
   expect(result.notices).toEqual([
-    { text: 'Merged 7', labels: { kind: 'merged' }, node: 'script-says' },
+    {
+      text: 'Merged 7 with [REDACTED]',
+      labels: { kind: 'merged', by: '[REDACTED]', '[REDACTED]': 'key' },
+      node: 'script-says',
+    },
+    { text: '[REDACTED]'.repeat(40), labels: {}, node: 'script-says' },
     { text: 'Merged 8', labels: {}, node: 'rounds.bash-says' },
   ]);
   expect(formatDryRunTrace(result)).toContain(
-    'Notice (not sent) from script-says: Merged 7 [kind=merged]\nNotice (not sent) from rounds.bash-says: Merged 8\n'
+    'Notice (not sent) from script-says: Merged 7 with [REDACTED] [kind=merged] [by=[REDACTED]] [[REDACTED]=key]\n'
   );
+  expect(run.output).not.toContain(secret);
   expect(stored).toEqual([]);
 }, 30_000);

@@ -51,7 +51,7 @@ export const itemWaitAboutSchema = z
     }),
   ])
   .describe(
-    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or { branch: <name> } to wait until that branch has settled green; since_commit says which commits count."
+    "The exact value the event will carry, e.g. the full commit id of the change's head; only an event with this value meets the wait. Or an object whose `branch` names a branch, to wait until that branch has settled green; since_commit says which commits count."
   );
 export type ItemWaitAbout = z.infer<typeof itemWaitAboutSchema>;
 
@@ -241,6 +241,12 @@ export interface StoredItemWait {
   openedAt: string;
   /** `openedAt` plus the wait's `within_minutes`: past it, an open wait is overdue. */
   deadlineAt: string;
+  /**
+   * Why the wait cannot end at the moment, as the event sources last read it; null when it can,
+   * when none has read it yet, and once it closed. An observation, not a status: the wait stays
+   * open, and the next read that succeeds clears it.
+   */
+  cannotEndReason: string | null;
   closed:
     | null
     /** An accepted event met this set; the receipt and binding it started. */

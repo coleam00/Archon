@@ -114,6 +114,12 @@ describe('remote branch reads', () => {
     if (read.status === 'unavailable') expect(read.evidence).toContain('exited with code 128');
   });
 
+  test('a local repository git cannot read is an error, not an unavailable remote', async () => {
+    const { local } = cloneWithRemote();
+    writeFileSync(join(local, '.git', 'HEAD'), 'corrupt\n');
+    await expect(inspectRemoteBranch(target(local), 'foo')).rejects.toThrow('rev-parse --git-dir');
+  });
+
   test("a fetch from an unreadable remote says so, with the fetch's own failure once", async () => {
     const { local } = cloneWithRemote();
     git(local, 'remote', 'set-url', 'origin', join(local, 'missing.git'));

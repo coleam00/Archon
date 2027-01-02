@@ -4,6 +4,7 @@
  *
  * Every rule about which stored records count lives here; the stores return raw rows.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { z } from 'zod';
 import {
   meanInterval,
@@ -90,12 +91,12 @@ interface ReportContext {
 
 /**
  * Nodes whose completion restates another node's structured output: a child workflow's
- * `returns:` value, a loop group's last body node, a fan-out instance's `returns:` node.
+ * `returns:` value, a loop's last body node, a fan-out instance's `returns:` node.
  * That node's own completion already carries the records.
  */
 const RELAYING_NODE_TYPES: ReadonlySet<string> = new Set([
   'workflow',
-  'loop_group',
+  STORED_LOOP_KIND,
   'compose_fan_out_instance',
 ] satisfies NodeDescriptor['kind'][]);
 
@@ -504,7 +505,7 @@ export async function queryMetrics(
   store: MetricsStore,
   query: MetricsQuery
 ): Promise<MetricsReport> {
-  const rows = (await store.listMetricRecords()).filter(
+  const rows = (await store.listMetricRecords({ name: query.name })).filter(
     row => row.nodeType === null || !RELAYING_NODE_TYPES.has(row.nodeType)
   );
   const terminal = await readTerminalEvents(

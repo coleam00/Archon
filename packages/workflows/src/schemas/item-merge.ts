@@ -16,11 +16,6 @@ export const itemMergeChangeSchema = z
 export const itemMergeCommitSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u, { error: 'must be a full lowercase commit hash' });
-/** The merge time a caller reports: ISO, with an offset so it names one instant. */
-export const itemMergeAtSchema = z.iso.datetime({
-  offset: true,
-  error: 'must be an ISO time with an offset, such as 2026-11-02T10:00:00Z',
-});
 
 export const itemMergeSchema = z.object({
   change: itemMergeChangeSchema,
@@ -63,6 +58,7 @@ export type ItemMergeRecorded = z.infer<typeof itemMergeRecordedSchema>;
  * What recording a forge-reported merge wrote (`recordForgeMerge`). `recorded`: the merge and
  * the landing are written. `landing_kept`: the merge is written, and the landing the item
  * already had is kept. `already_recorded`: the item already has its merge and landing, or a
- * merge of another change, so nothing is written.
+ * merge of another change, and keeps them; a merge of its current change is still noted, so its
+ * pull request reads as merged.
  */
 export const forgeMergeRecordSchema = z.enum(['recorded', 'landing_kept', 'already_recorded']);

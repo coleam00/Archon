@@ -9,7 +9,7 @@ import { K } from '../store/keys';
 import { NeedsYouLine, OverviewPage, PackOverview } from './OverviewPage';
 
 afterEach(() => {
-  for (const prefix of ['pack-graph', 'projects', 'runs', 'board']) invalidate(prefix);
+  for (const prefix of ['packs', 'projects', 'runs', 'attention', 'board']) invalidate(prefix);
 });
 
 /** An item merged today, so the pack has something on its board. */

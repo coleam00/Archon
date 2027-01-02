@@ -5,6 +5,11 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { archonCliInvocation } from '@archon/paths/cli-command';
+import {
+  RUN_JOB_ESCAPE_BUN_CONFIG_ARG,
+  RUN_JOB_ESCAPE_ENV,
+  waitForRunJobEscapeBroker,
+} from '@archon/paths/run-job-broker';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
@@ -14,12 +19,9 @@ import {
   isDetachedLaunch,
   parseTriggerExecutorArgs,
   relayOutsideRunJob,
-  RUN_JOB_ESCAPE_BUN_CONFIG_ARG,
-  RUN_JOB_ESCAPE_ENV,
   serveRunJobEscape,
   type TriggerExecutorCommand,
   triggerExecutorArgs,
-  waitForRunJobEscapeBroker,
 } from './run-job-escape';
 
 const trackTempRoot = trackTempRoots();
@@ -212,9 +214,10 @@ describe('run job escape', () => {
       writeFileSync(
         owner,
         `
-        import { startRunJobEscapeBroker } from ${JSON.stringify(join(import.meta.dir, 'run-job-escape.ts'))};
+        import { archonCliInvocation } from ${JSON.stringify(require.resolve('@archon/paths/cli-command'))};
+        import { startRunJobEscapeBroker } from ${JSON.stringify(require.resolve('@archon/paths/run-job-broker'))};
         process.env.BUN_OPTIONS = ${JSON.stringify(channel === 'BUN_OPTIONS' ? `--preload ${preload}` : '')};
-        await startRunJobEscapeBroker();
+        await startRunJobEscapeBroker(archonCliInvocation());
         process.exit(0);
       `
       );
@@ -521,6 +524,7 @@ nodes:
     const commands: TriggerExecutorCommand[] = [
       { kind: 'execute', requestId: 'request-id', hostId: 'host-id' },
       { kind: 'drain', hostId: 'host-id' },
+      { kind: 'wake' },
     ];
     for (const command of commands)
       expect(parseTriggerExecutorArgs(triggerExecutorArgs(command))).toEqual(command);

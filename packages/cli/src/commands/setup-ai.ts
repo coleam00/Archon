@@ -23,11 +23,12 @@ import {
 import { loadUserEnv } from '@archon/paths/env-loader';
 import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
 import { installDefaultAssistant, type GlobalConfig } from '@archon/core/config';
+import { checkProviderDiagnostics } from '@archon/core/doctor/providers';
+import type { CheckResult } from '@archon/core/doctor/report';
+import { diagnosisFor, inspectWorkflowSelection } from '@archon/core/doctor/workflow-providers';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import { setInstallDefault } from './ai';
 import { defaultChatModelOptions } from './setup-model-options';
-import { loadMergedConfig, type CheckResult } from './doctor-check';
-import { checkProviderDiagnostics } from './doctor-providers';
-import { checkWorkflows, diagnosisFor } from './doctor-workflow-providers';
 import { providerCommand } from './provider';
 import {
   cancelSetup,
@@ -380,13 +381,12 @@ export async function collectAIConfig(
 export function diagnoseWithSelectedModels(
   repoPath: string
 ): (id: string) => Promise<CheckResult[]> {
-  let selection: ReturnType<typeof checkWorkflows> | undefined;
+  let selection: ReturnType<typeof inspectWorkflowSelection> | undefined;
   return async id => {
-    selection ??= checkWorkflows(repoPath);
+    selection ??= inspectWorkflowSelection(repoPath, readInstallUserAiPrefs);
     return checkProviderDiagnostics(id, {
       ...diagnosisFor((await selection).selection, id),
       cwd: repoPath,
-      load: () => loadMergedConfig(repoPath),
     });
   };
 }

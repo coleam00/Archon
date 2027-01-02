@@ -19,6 +19,8 @@
  * undefined so the caller omits `pathToClaudeCodeExecutable` entirely and
  * the SDK resolves via its normal node_modules lookup.
  */
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import {
   classifyBinaryPath,
@@ -60,18 +62,28 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
+/** Anthropic's own install commands. */
+const POSIX_INSTALLER = 'curl -fsSL https://claude.ai/install.sh | bash';
+const WINDOWS_INSTALLER = 'irm https://claude.ai/install.ps1 | iex';
+/** Anthropic's install command on this platform. */
+export const CLAUDE_INSTALLER = process.platform === 'win32' ? WINDOWS_INSTALLER : POSIX_INSTALLER;
+
+/** The file Anthropic's installer creates. */
+export function claudeInstallPath(): string {
+  return join(homedir(), '.local', 'bin', CLAUDE_BINARY_NAME);
+}
+
 const INSTALL_INSTRUCTIONS =
   'Claude Code not found. Archon looked for it at ~/.local/bin/claude and on PATH.\n\n' +
   'To fix, install Claude Code and point Archon at it:\n\n' +
   '  macOS / Linux (recommended — native installer):\n' +
-  '    curl -fsSL https://claude.ai/install.sh | bash\n' +
+  `    ${POSIX_INSTALLER}\n` +
   '    export CLAUDE_BIN_PATH="$HOME/.local/bin/claude"\n\n' +
   '  Windows (PowerShell):\n' +
-  '    irm https://claude.ai/install.ps1 | iex\n' +
+  `    ${WINDOWS_INSTALLER}\n` +
   '    $env:CLAUDE_BIN_PATH = "$env:USERPROFILE\\.local\\bin\\claude.exe"\n\n' +
-  '  Or via npm (alternative):\n' +
-  '    npm install -g @anthropic-ai/claude-code\n' +
-  '    export CLAUDE_BIN_PATH="$(npm root -g)/@anthropic-ai/claude-code/cli.js"\n\n' +
+  '  Or via npm (macOS / Linux only; Archon finds its `claude` on PATH):\n' +
+  '    npm install -g @anthropic-ai/claude-code\n\n' +
   'Persist the path in ~/.archon/config.yaml instead of the env var:\n' +
   '    assistants:\n' +
   '      claude:\n' +
@@ -85,15 +97,24 @@ const CLAUDE_PIN: PinnedBinarySpec = {
   binaryName: CLAUDE_BINARY_NAME,
   binaryLabel: 'Claude Code',
   executable: 'the Claude Code executable',
-  executableNote:
-    ' (native binary\nfrom the curl/PowerShell installer, or cli.js from an npm global install)',
+  executableNote: " (a native binary,\nsuch as the one Anthropic's installer creates)",
   envVar: 'CLAUDE_BIN_PATH',
   configKey: 'claudeBinaryPath',
   provider: 'claude',
+  installPaths: () => [claudeInstallPath()],
+  installer: CLAUDE_INSTALLER,
   // Late-bound so a spy on this module's pathKind export applies.
   pathKind: path => pathKind(path),
-  findUnpinnedCandidate: () => findInstalledBinary(CLAUDE_PIN)?.path,
+  findUnpinnedCandidate: () => findInstalledClaude()?.path,
 };
+
+/**
+ * Where an unpinned compiled run finds Claude Code: the installer's path, then PATH.
+ * Ignores pins and does not start the program.
+ */
+export function findInstalledClaude(): ReturnType<typeof findInstalledBinary> {
+  return findInstalledBinary(CLAUDE_PIN);
+}
 
 /** A resolved Claude binary path plus the tier that produced it. */
 export interface ClaudeBinaryResolution {
@@ -140,7 +161,7 @@ export async function resolveClaudeBinaryWithSource(
   // (Homebrew, npm global) is found on PATH.
   const resolved =
     resolvePinnedBinary(CLAUDE_PIN, configClaudeBinaryPath) ??
-    (BUNDLED_IS_BINARY ? findInstalledBinary(CLAUDE_PIN) : undefined);
+    (BUNDLED_IS_BINARY ? findInstalledClaude() : undefined);
   if (resolved) {
     getLog().info({ binaryPath: resolved.path, source: resolved.source }, 'claude.binary_resolved');
     return resolved;

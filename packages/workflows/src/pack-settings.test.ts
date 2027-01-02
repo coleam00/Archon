@@ -10,7 +10,6 @@ import { join, sep } from 'path';
 import { tmpdir } from 'os';
 import {
   readProjectPackSettings,
-  packSettingValue,
   validateProjectPackSettings,
   parsePackDeclaration,
   PackSettingsError,
@@ -20,6 +19,8 @@ import {
   misnamedPackSettingsFiles,
 } from './pack-settings';
 import { packSettingsKey } from './pack-key';
+import { packSettingValue } from './pack-setting-value';
+import { kindedPackBinding, packClockOf } from './schemas/pack-bindings';
 import type { PackSettingOrigin, PackSettingSpec } from './schemas/pack-settings';
 import type { ResolvedWorkflow } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
@@ -152,7 +153,7 @@ describe('parsePackDeclaration', () => {
     ['inputs:\n  strict:\n    type: bool\n    default: maybe\n', "input 'strict' default"],
     ['inputs:\n  x:\n    required: true\n    default: a\n', "input 'x' sets both"],
     ['inputs:\n  foo-bar: {}\n  foo_bar: {}\n', "both map to env var 'INPUTS_FOO_BAR'"],
-    ['inputs:\n  __proto__:\n    default: a\n', "'__proto__' cannot be a setting name"],
+    ['inputs:\n  __proto__:\n    default: a\n', "input '__proto__' is not a valid name"],
   ])('refuses %p, naming the file and key', (yaml, reason) => {
     expect(() => parsePackDeclaration(yaml, 'p/.pack/pack.yaml')).toThrow(PackSettingsError);
     expect(() => parsePackDeclaration(yaml, 'p/.pack/pack.yaml')).toThrow(reason);
@@ -196,6 +197,9 @@ describe('parsePackDeclaration forge', () => {
 describe('parsePackDeclaration bindings', () => {
   const timer = (extra = ''): string =>
     `  sweep:\n    workflow: sweep\n    resource: sweep\n    overlap: skip\n    schedule: { interval_seconds: 60 }\n${extra}`;
+
+  const clock = (fields: string): string =>
+    `  report:\n    workflow: report\n    resource: report\n    overlap: queue\n    clock: { ${fields} }\n`;
 
   /** The rest of a binding that takes orders, whose item is made of `field`. */
   const orders = (field = 'subject.number'): string =>
@@ -245,6 +249,21 @@ describe('parsePackDeclaration bindings', () => {
         },
       },
     });
+  });
+
+  it.each([
+    ['at: 08:00, days: weekdays', { at: '08:00', days: 'weekdays' }],
+    ['at: ["07:00", "13:30"], days: daily', { at: ['07:00', '13:30'], days: 'daily' }],
+    [
+      'at: "07:00", days: [monday], input: scheduled_for',
+      { at: '07:00', days: ['monday'], input: 'scheduled_for' },
+    ],
+    ['at: "18:00", days: { month_day: last }', { at: '18:00', days: { monthDay: 'last' } }],
+  ])('reads clock: { %s } as a trigger file spells it', (fields, expected) => {
+    const { bindings } = parsePackDeclaration(`bindings:\n${clock(fields)}`, 'p/.pack/pack.yaml');
+    const kinded = bindings?.report && kindedPackBinding(bindings.report);
+    if (kinded?.kind !== 'clock') throw new Error('Expected a clock binding');
+    expect(packClockOf(kinded.binding)).toEqual(expected as ReturnType<typeof packClockOf>);
   });
 
   it('reads a run-ended binding with its outcomes and the ended run inputs it maps', () => {
@@ -345,6 +364,9 @@ describe('parsePackDeclaration bindings', () => {
       'only an event binding has an event',
     ],
     [timer('    event: { kind: issue.lifecycle }\n'), "must set at most one of 'schedule'"],
+    [timer('    clock: { at: "08:00", days: daily }\n'), "must set at most one of 'schedule'"],
+    [clock('at: "08:00", days: daily, timeZone: UTC'), 'Unrecognized key: "timeZone"'],
+    [clock('at: "08:00", days: { monthDay: 1 }'), "binding 'report' is invalid at 'clock.days'"],
     [timer('    item: { field: number }\n'), 'Unrecognized key: "item"'],
     // Only a fire-only binding takes orders; its `order` needs an `item` it can fill whole.
     [timer('    order: { kind: issue, item: { field: subject.number } }\n'), 'key: "order"'],
@@ -425,8 +447,8 @@ describe('readProjectPackSettings', () => {
     ['settings:\n  colour: red\n', "unknown setting 'colour'"],
     ['config:\n  forge: gh\n', "unknown key 'config'"],
     ...Object.keys(SPECS).flatMap(name => [
-      [`settings:\n  ${name}: &a [*a]\n`, `setting '${name}' must be a string`],
-      [`settings:\n  ${name}: &a {self: *a}\n`, `setting '${name}' must be a string`],
+      [`settings:\n  ${name}: &a [*a]\n`, `setting '${name}' must be `],
+      [`settings:\n  ${name}: &a {self: *a}\n`, `setting '${name}' must be `],
     ]),
   ])('refuses %p, naming the file and key', async (yaml, reason) => {
     await writeProject(yaml);
@@ -1008,6 +1030,103 @@ describe('discovery carries the pack', () => {
     expect(errors).toEqual([]);
     expect(workflows.map(w => w.workflow.name)).toEqual(['reader']);
   });
+
+  describe("a number as a workflow's own default for a setting", () => {
+    const workflowYaml = (name: string, inputs: string) =>
+      `name: ${name}\ndescription: d\ninputs:\n${inputs}nodes:\n  - id: a\n    bash: echo hi\n`;
+    beforeEach(() => writeDeclaration('alpha', 'inputs:\n  version:\n    default: "9"\n'));
+
+    it.each(['5', '1.10'])('starts a run with %s as it is written', async written => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', `  version:\n    default: ${written}\n`)
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const start = () =>
+        resolveRunStartInputs({ root: cwd }, { root: cwd }, workflows[0].workflow, undefined);
+      expect(await start()).toEqual({ inputs: { version: written } });
+
+      await mkdir(join(cwd, '.archon', 'packs'), { recursive: true });
+      await writeFile(join(cwd, '.archon', 'packs', 'alpha.yaml'), 'settings:\n  version: 2.0\n');
+      expect(await start()).toEqual({ inputs: { version: '2.0' } });
+    });
+
+    it('keeps a quoted default, and the number of an input that is no setting', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        workflowYaml('one', '  version:\n    default: "1.10"\n  own:\n    default: 1.10\n')
+      );
+      const { workflows } = await discover();
+      expect(workflows[0]?.workflow.inputs).toEqual({
+        version: { default: '1.10' },
+        own: { default: 1.1 },
+      });
+    });
+
+    it.each([
+      ['an alias', '  own:\n    default: &v 1.10\n  version:\n    default: *v\n'],
+      ['a duplicated key', '  version:\n    default: 1.10\n    default: 1.20\n'],
+    ])('refuses it with %s, but not for an admitted run', async (_case, inputs) => {
+      await writePackWorkflow('alpha', 'one', workflowYaml('one', inputs));
+      const { workflows, errors } = await discover();
+      expect(workflows).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ workflowName: 'one' });
+      expect(errors[0]?.error).toContain("Input 'version'");
+      expect(errors[0]?.error).toContain('in quotes');
+
+      const admitted = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows).toHaveLength(1);
+    });
+
+    it('reaches a workflow that includes the block', async () => {
+      await writePackWorkflow(
+        'alpha',
+        'block',
+        'name: block\ndescription: d\ninputs:\n  version:\n    default: 1.10\nnodes:\n  - id: a\n    prompt: "v=$INPUTS.version"\n'
+      );
+      await writePackWorkflow(
+        'alpha',
+        'parent',
+        'name: parent\ndescription: d\nnodes:\n  - id: child\n    include: block\n'
+      );
+      const { workflows, errors } = await discover();
+      expect(errors).toEqual([]);
+      const parent = workflows.find(w => w.workflow.name === 'parent');
+      expect(JSON.stringify(parent?.workflow.nodes)).toContain('1.10');
+    });
+  });
+
+  describe("a workflow's own default for a setting that does not fit its type", () => {
+    it.each([
+      ['tracker: { default: jira }', 'must be one of github, linear'],
+      ['strict: { default: "yes" }', 'must be true or false'],
+      ['areas: { default: [1, 2] }', 'must be comma-separated text'],
+      ['areas: { default: null }', 'must be comma-separated text'],
+    ])('%s is refused, but not for an admitted run', async (input, allowed) => {
+      await writeDeclaration(
+        'alpha',
+        'inputs:\n  tracker: { type: enum, values: [github, linear] }\n  strict: { type: bool }\n  areas: { type: list }\n'
+      );
+      await writePackWorkflow(
+        'alpha',
+        'one',
+        `name: one\ndescription: d\ninputs:\n  ${input}\nnodes:\n  - id: a\n    bash: echo hi\n`
+      );
+      const { workflows, errors } = await discover();
+      expect(workflows).toEqual([]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ workflowName: 'one' });
+      expect(errors[0]?.error).toContain(`Input '${input.split(':')[0]}'`);
+      expect(errors[0]?.error).toContain(allowed);
+
+      const admitted = await discoverWorkflows(cwd, { loadDefaults: false, admittedRun: true });
+      expect(admitted.workflows).toHaveLength(1);
+    });
+  });
 });
 
 describe('--input may set a pack setting for one run', () => {
@@ -1026,6 +1145,17 @@ describe('--input may set a pack setting for one run', () => {
 
   it('refuses a pack setting of the wrong type', () => {
     expect(() => resolveTopLevelInputs(workflow, { strict: 'yes' }, '')).toThrow(
+      "pack setting 'strict' must be true or false"
+    );
+  });
+
+  it('holds a name that is also an input of the workflow to the type of the setting', () => {
+    const both = { ...workflow, inputs: { strict: {}, own: {} } };
+    expect(resolveTopLevelInputs(both, { strict: true, own: 1.1 }, '')).toEqual({
+      strict: 'true',
+      own: 1.1,
+    });
+    expect(() => resolveTopLevelInputs(both, { strict: 'yes' }, '')).toThrow(
       "pack setting 'strict' must be true or false"
     );
   });

@@ -1,7 +1,8 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
-import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
+import { createMockQuery, createQueryResult } from '../test/mocks/database';
+import { postgresDialect } from './adapters/postgres';
 import { mergeTokenUsage, type TokenUsage } from '@archon/providers/types';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -33,7 +34,7 @@ mock.module('./connection', () => ({
   pool: {
     query: mockQuery,
   },
-  getDialect: () => mockPostgresDialect,
+  getDialect: () => postgresDialect,
   getDatabaseType: () => 'postgresql',
   getDatabase: () => ({
     withTransaction: async <T>(fn: (query: typeof mockQuery) => Promise<T>): Promise<T> =>
@@ -970,7 +971,7 @@ describe('workflow-events', () => {
       expect(mockLogger.warn).toHaveBeenCalledTimes(2);
     });
 
-    // #2469: a loop_group writes a roll-up node_completed row whose cost_usd restates
+    // #2469: a loop writes a roll-up node_completed row whose cost_usd restates
     // what its own `<groupId>.<nodeId>` body rows already carry. Summing both counted
     // that group twice — the same silently-wrong number this work exists to remove,
     // pointing the other way. The roll-up is marked `aggregate: true` and skipped here.
@@ -990,7 +991,7 @@ describe('workflow-events', () => {
         ])
       );
 
-      const result = await getDagResumeSnapshot('run-loop-group');
+      const result = await getDagResumeSnapshot('run-loop');
 
       // The leaves are authoritative: 0.01 total, not 0.02.
       expect(result.costUsd).toBeCloseTo(0.01, 10);
@@ -1351,11 +1352,7 @@ describe('workflow-events', () => {
       const execution = startNodeExecution({
         runId: 'run-deferred',
         path: 'group.review',
-        node: {
-          id: 'review',
-          kind: 'loop',
-          loop: { prompt: 'Review', until_bash: 'true', max_iterations: 3, fresh_context: false },
-        },
+        node: { id: 'review', kind: 'agent', source: { kind: 'inline', prompt: 'Review' } },
         invocation: { id: 'inv', startedAt: '2026-09-22T10:00:00Z', loopPath: [] },
       });
       const started = serializeNodeStateRecord(execution);

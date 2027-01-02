@@ -1,16 +1,29 @@
 import { Paperclip } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
 import {
   ACCEPTED_EXTENSIONS,
   MAX_FILES,
   MAX_FILE_BYTES,
   MAX_FILE_MB,
-  formatBytes,
   isAcceptedFileType,
 } from '../primitives/file';
+import type { ChatDraft, PickedFile } from '../lib/chat-drafts';
+import { FileChip } from './FileChip';
 
 interface ChatComposerProps {
-  onSend: (message: string, files?: File[]) => void;
+  /** The open chat's unsent message. The page owns it, because it learns whether a send worked. */
+  draft: Pick<ChatDraft, 'text' | 'files'>;
+  onDraftChange: (change: (draft: ChatDraft) => ChatDraft) => void;
+  /** Sends the draft. */
+  onSend: () => void;
   disabled: boolean;
   disabledReason?: string;
   /** Stops the reply in flight. While set and `disabled`, Stop takes Send's place. */
@@ -19,24 +32,20 @@ interface ChatComposerProps {
 
 const MAX_HEIGHT = 200;
 
-interface PickedFile {
-  file: File;
-  id: string;
-}
-
 /**
  * Auto-growing console chat composer. Enter sends, Shift+Enter inserts a
- * newline, Escape blurs, and the paperclip attaches files for multipart upload.
- * File selection uses the console's local upload limits and validation.
+ * newline, Escape blurs. Files attach for multipart upload from the paperclip, a
+ * drop on the composer or a paste into the textarea; all three go through `addFiles`.
  */
 export function ChatComposer({
+  draft,
+  onDraftChange,
   onSend,
   disabled,
   disabledReason,
   onStop,
 }: ChatComposerProps): ReactElement {
-  const [value, setValue] = useState('');
-  const [files, setFiles] = useState<PickedFile[]>([]);
+  const { text, files } = draft;
   const [fileError, setFileError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -57,15 +66,15 @@ export function ChatComposer({
     return () => {
       observer.disconnect();
     };
-  }, [value, disabled, disabledReason]);
+  }, [text, disabled, disabledReason]);
 
   const addFiles = (incoming: File[]): void => {
-    const next = [...files];
+    const added: PickedFile[] = [];
     // Accumulate every rejection reason (not just the last) so a mixed pick
     // surfaces all of them.
     const skipped: string[] = [];
     for (const file of incoming) {
-      if (next.length >= MAX_FILES) {
+      if (files.length + added.length >= MAX_FILES) {
         skipped.push(`${file.name}: over the ${String(MAX_FILES)}-file limit`);
         continue;
       }
@@ -77,9 +86,9 @@ export function ChatComposer({
         skipped.push(`${file.name}: unsupported type`);
         continue;
       }
-      next.push({ file, id: String(idRef.current++) });
+      added.push({ file, id: String(idRef.current++) });
     }
-    setFiles(next);
+    onDraftChange(d => ({ ...d, files: [...d.files, ...added] }));
     setFileError(
       skipped.length > 0
         ? `Skipped ${String(skipped.length)} file(s) — ${skipped.join('; ')}`
@@ -87,17 +96,35 @@ export function ChatComposer({
     );
   };
 
+  // A disabled composer still cancels a file drag: otherwise the browser opens the
+  // dropped file in place of the console. A text drag carries no `Files` and stays native.
+  const onDragOver = (e: DragEvent<HTMLDivElement>): void => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = disabled ? 'none' : 'copy';
+  };
+
+  const onDrop = (e: DragEvent<HTMLDivElement>): void => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const dropped = Array.from(e.dataTransfer.files);
+    if (!disabled && dropped.length > 0) addFiles(dropped);
+  };
+
+  // Not cancelled: the textarea ignores files and still inserts any text beside them.
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>): void => {
+    const pasted = Array.from(e.clipboardData.files);
+    if (!disabled && pasted.length > 0) addFiles(pasted);
+  };
+
   const removeFile = (id: string): void => {
-    setFiles(prev => prev.filter(f => f.id !== id));
+    onDraftChange(d => ({ ...d, files: d.files.filter(f => f.id !== id) }));
     setFileError(null);
   };
 
   const submit = (): void => {
-    const trimmed = value.trim();
-    if (trimmed.length === 0 || disabled) return;
-    onSend(trimmed, files.length > 0 ? files.map(f => f.file) : undefined);
-    setValue('');
-    setFiles([]);
+    if (text.trim().length === 0 || disabled) return;
+    onSend();
     setFileError(null);
     if (fileInputRef.current !== null) fileInputRef.current.value = '';
     if (textareaRef.current !== null) {
@@ -123,20 +150,14 @@ export function ChatComposer({
     <div
       className="shrink-0 border-t border-border bg-surface px-7.5 py-3.5"
       title={disabledReason}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
     >
       <div className="mx-auto max-w-235">
         {files.length > 0 ? (
           <div className="mb-2.5 flex flex-wrap gap-1.5">
             {files.map(f => (
-              <span
-                key={f.id}
-                className="flex items-center gap-1.5 rounded-md border bg-[color:var(--surface-elevated)] py-1 pl-2.25 pr-1.25 text-console-12"
-                style={{ borderColor: 'var(--border-bright)' }}
-              >
-                <span className="max-w-45 truncate text-text-primary">{f.file.name}</span>
-                <span className="font-mono text-console-10 text-text-tertiary">
-                  {formatBytes(f.file.size)}
-                </span>
+              <FileChip key={f.id} name={f.file.name} size={f.file.size}>
                 <button
                   type="button"
                   onClick={() => {
@@ -149,7 +170,7 @@ export function ChatComposer({
                     ✕
                   </span>
                 </button>
-              </span>
+              </FileChip>
             ))}
           </div>
         ) : null}
@@ -196,11 +217,13 @@ export function ChatComposer({
           </div>
           <textarea
             ref={textareaRef}
-            value={value}
+            value={text}
             onChange={e => {
-              setValue(e.target.value);
+              const typed = e.target.value;
+              onDraftChange(d => ({ ...d, text: typed }));
             }}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             rows={1}
             placeholder={disabled ? (disabledReason ?? 'Waiting…') : 'Message the agent…'}
             className="min-h-0 flex-1 resize-none bg-transparent py-1.75 text-console-15 leading-[1.5] text-text-primary placeholder:text-text-tertiary focus:outline-none disabled:opacity-50"
@@ -222,7 +245,7 @@ export function ChatComposer({
             <button
               type="button"
               onClick={submit}
-              disabled={disabled || value.trim().length === 0}
+              disabled={disabled || text.trim().length === 0}
               title="Send · Enter"
               className="brand-bar flex h-9 shrink-0 items-center gap-1.75 rounded-lg px-3.75 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_30%)] transition-[filter,transform] hover:brightness-110 active:translate-y-px disabled:opacity-45 disabled:shadow-none disabled:hover:brightness-100"
             >

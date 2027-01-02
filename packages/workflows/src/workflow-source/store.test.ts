@@ -3,6 +3,7 @@
  * own source path is a link to it.
  */
 import { describe, expect, spyOn, test } from 'bun:test';
+import * as fs from 'fs';
 import * as fsp from 'fs/promises';
 import {
   chmod,
@@ -202,19 +203,186 @@ describe('publishCapture', () => {
     await loadWorkflowSource(join(at.runsDir, 'run-b'), b.manifest.digest, CONFIG);
   });
 
-  test('a damaged entry refuses a new run of the same source, and hands its staging back writable', async () => {
+  test('an existing entry is verified without holding the store lock', async () => {
     const at = await projectSource();
     const first = await publish(at, 'run-a');
-    // The damage is deliberate: lift the seal first.
-    await restoreWrite(join(at.storeDir, first.key));
-    await writeFile(join(at.storeDir, first.key, 'project/.archon/workflows/flow.yaml'), 'x');
     const { staging } = await stage(at, 'run-b');
-    await expect(
-      publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') })
-    ).rejects.toBeInstanceOf(WorkflowSourceIntegrityError);
-    expect(await readdir(at.runsDir)).toEqual(['run-a']);
-    // The caller owns a failed publication's staging; a plain remove takes it.
-    await rm(staging, { recursive: true });
+    const digest = manifestModule.digestEntries;
+    const lockedAtVerification: boolean[] = [];
+    const watched = spyOn(manifestModule, 'digestEntries').mockImplementation(async root => {
+      if (root === join(at.storeDir, first.key))
+        lockedAtVerification.push((await readdir(at.storeDir)).includes('lock'));
+      return digest(root);
+    });
+    try {
+      await publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') });
+    } finally {
+      watched.mockRestore();
+    }
+    expect(lockedAtVerification).toContain(false);
+    expect(lockedAtVerification).not.toContain(true);
+  });
+
+  /** The filesystem functions `run` calls, in order, while `lock` exists. */
+  async function callsUnderLock(lock: string, run: () => Promise<unknown>): Promise<string[]> {
+    const calls: string[] = [];
+    const exists = fs.existsSync;
+    const spies: { mockRestore(): void }[] = [];
+    // Every function of both modules, so a new kind of call under the lock is counted too.
+    for (const module of [fs, fsp] as unknown as Record<string, unknown>[]) {
+      for (const [name, real] of Object.entries(module)) {
+        if (typeof real !== 'function' || !/^[a-z]/.test(name)) continue;
+        const spy = spyOn(module as Record<string, (...args: unknown[]) => unknown>, name);
+        spies.push(
+          spy.mockImplementation((...args) => {
+            if (exists(lock)) calls.push(name);
+            return Reflect.apply(real, module, args);
+          })
+        );
+      }
+    }
+    try {
+      await run();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    return calls;
+  }
+
+  test('a start does the same work under the store lock for a small and a large source', async () => {
+    const at = await projectSource();
+    const files = Object.fromEntries(
+      Array.from({ length: 32 }, (_, i) => [`project/${String(i % 4)}/${String(i)}.md`, 'x'])
+    );
+    const calls: string[][] = [];
+    for (const [name, shape] of [
+      ['small', {}],
+      ['large', { files }],
+    ] as const) {
+      await publish(at, `${name}-first`, shape);
+      const { staging } = await stage(at, `${name}-again`, shape);
+      const runRoot = join(at.runsDir, `${name}-again`);
+      calls.push(
+        await callsUnderLock(join(at.storeDir, 'lock'), () => publishCapture({ staging, runRoot }))
+      );
+    }
+    const [small, large] = calls;
+    // The link is made under the lock, so the calls there were seen.
+    expect(small).toContain('symlinkSync');
+    expect(large).toEqual(small);
+  });
+
+  const FLOW = 'project/.archon/workflows/flow.yaml';
+
+  /** Change one file of a stored entry. The change is deliberate: lift the seal first. */
+  async function changeEntry(entry: string, change: 'edit' | 'delete manifest'): Promise<void> {
+    await restoreWrite(entry);
+    if (change === 'edit') await writeFile(join(entry, FLOW), 'name: changed\n');
+    else await rm(join(entry, 'manifest.json'));
+  }
+
+  test.each(['edit', 'delete manifest'] as const)(
+    'a new run of the same source replaces a changed entry (%s), and older runs read it again',
+    async change => {
+      const at = await projectSource();
+      const first = await publish(at, 'run-a');
+      const entry = join(at.storeDir, first.key);
+      await changeEntry(entry, change);
+      const { ino } = await lstat(entry);
+
+      const second = await publish(at, 'run-b');
+
+      expect(second.key).toBe(first.key);
+      for (const run of [first, second]) {
+        await assertRecordedEntry(run.runRoot, run.key);
+        await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, run.key);
+        expect(await readFile(join(run.runRoot, FLOW), 'utf-8')).toBe('name: flow\n');
+      }
+      // A running container is mounted on this directory: another one in its place would leave
+      // the container on the changed files while the checks on the host pass.
+      expect((await lstat(entry)).ino).toBe(ino);
+      expect(await readdir(at.storeDir)).toEqual([first.key]);
+      expect(await readdir(join(at.root, 'staged-source'))).toEqual([]);
+    }
+  );
+
+  test('several publishes at once on a changed entry all succeed and leave one entry', async () => {
+    const at = await projectSource();
+    const first = await publish(at, 'run-a');
+    await changeEntry(join(at.storeDir, first.key), 'edit');
+    const runs = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => publish(at, `run-${String(i)}`))
+    );
+    for (const run of [first, ...runs])
+      await loadWorkflowSource(run.runRoot, run.manifest.digest, CONFIG, first.key);
+    expect(await readdir(at.storeDir)).toEqual([first.key]);
+  });
+
+  test.each(['out of', 'into'] as const)(
+    'a replacement that fails on a move %s the entry refuses the run and leaves the entry as it was',
+    async direction => {
+      const at = await projectSource();
+      const first = await publish(at, 'run-a');
+      const entry = join(at.storeDir, first.key);
+      await changeEntry(entry, 'edit');
+      const held = async () => ({
+        files: await digestEntries(entry),
+        shape: await manifestModule.entryKey(entry, first.manifest),
+        manifest: (await lstat(join(entry, 'manifest.json'))).ino,
+      });
+      const found = await held();
+      const { staging } = await stage(at, 'run-b');
+
+      const rename = fs.renameSync;
+      let failed = false;
+      const failing = spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        // The manifest moves in last, so a failure there has every other move to undo.
+        const fails =
+          direction === 'out of'
+            ? from === join(entry, 'project')
+            : to === join(entry, 'manifest.json');
+        if (fails && !failed) {
+          failed = true;
+          // Not a sharing error, which the move would retry on Windows.
+          throw Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'rename' });
+        }
+        rename(from, to);
+      });
+      let refused: unknown;
+      try {
+        refused = await publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') }).catch(
+          (error: unknown) => error
+        );
+      } finally {
+        failing.mockRestore();
+      }
+
+      expect(refused).toBeInstanceOf(WorkflowSourceIntegrityError);
+      expect((refused as WorkflowSourceIntegrityError).path).toBe(entry);
+      expect(await held()).toEqual(found);
+      expect(await readdir(at.runsDir)).toEqual(['run-a']);
+      // The caller owns a failed publication's staging; a plain remove takes it.
+      await rm(staging, { recursive: true });
+    }
+  );
+
+  test('a disk error while verifying refuses the run and does not replace the entry', async () => {
+    const at = await projectSource();
+    const first = await publish(at, 'run-a');
+    const entry = join(at.storeDir, first.key);
+    const { ino } = await lstat(join(entry, 'manifest.json'));
+    const { staging } = await stage(at, 'run-b');
+    const failing = spyOn(manifestModule, 'digestEntries').mockRejectedValue(
+      Object.assign(new Error('EIO'), { code: 'EIO', syscall: 'read' })
+    );
+    try {
+      await expect(
+        publishCapture({ staging, runRoot: join(at.runsDir, 'run-b') })
+      ).rejects.toMatchObject({ code: 'EIO' });
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await lstat(join(entry, 'manifest.json'))).ino).toBe(ino);
   });
 
   const runsAsRoot = process.getuid?.() === 0;
@@ -447,14 +615,13 @@ describe('withdrawUnreferencedEntries', () => {
     const at = await projectSource();
     const old = await publish(at, 'run-old');
     await rm(old.runRoot, { recursive: true, force: true });
-    // Pause the real publication after it has chosen the existing entry and before it links
-    // the run to it, and sweep the store in that moment.
-    const link = fsp.symlink;
+    // Sweep the store while the real publication verifies the existing entry it chose.
+    const entry = join(at.storeDir, old.key);
+    const digest = manifestModule.digestEntries;
     let sweep: Promise<string[]> | undefined;
-    const paused = spyOn(fsp, 'symlink').mockImplementationOnce(async (...args) => {
-      sweep = withdrawUnreferencedEntries(at);
-      await Bun.sleep(50);
-      return link(...args);
+    const paused = spyOn(manifestModule, 'digestEntries').mockImplementation(async root => {
+      if (root === entry) await (sweep ??= withdrawUnreferencedEntries(at));
+      return digest(root);
     });
     let run: Awaited<ReturnType<typeof publish>>;
     try {

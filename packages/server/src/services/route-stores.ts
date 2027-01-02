@@ -11,6 +11,7 @@
  */
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import type { WorkflowHostRecordsReader } from '@archon/core/workflows/host-store';
+import { workflowOfRun } from '@archon/core/workflows/rebuild-reads';
 import {
   createSqlWorkflowHost,
   createSqlWorkflowOperations,
@@ -19,6 +20,7 @@ import {
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
 import type { WorkflowGithubDeps } from '@archon/workflows/run-credential-env';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowStoreReader } from '@archon/workflows/store-reader';
 
 export interface RouteStores {
@@ -29,6 +31,8 @@ export interface RouteStores {
   watchAttention: IWorkflowEngine['watchAttention'];
   /** What resolving a project's GitHub credential reads. */
   githubDeps: () => WorkflowGithubDeps;
+  /** The workflow a run ran, from the source it recorded, or why it cannot be read. */
+  workflowOfRun: (run: WorkflowRun) => ReturnType<typeof workflowOfRun>;
 }
 
 /** Builds nothing that reads at construction, so registering routes stays free of I/O. */
@@ -42,5 +46,6 @@ export function routeStores(): RouteStores {
     watchAttention: (listener, options) =>
       createSqlWorkflowHost().engine.watchAttention(listener, options),
     githubDeps: () => createSqlWorkflowHost().deps,
+    workflowOfRun: run => workflowOfRun(createSqlWorkflowHost(), run),
   };
 }

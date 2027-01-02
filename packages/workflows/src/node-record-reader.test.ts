@@ -359,7 +359,7 @@ describe('limitFailure', () => {
     ).toBeUndefined();
   });
 
-  it('names the provider and credential a loop group recorded for the body failure it forwarded', () => {
+  it('names the provider and credential a loop recorded for the body failure it forwarded', () => {
     const events = new Map([
       [
         'run',
@@ -376,7 +376,7 @@ describe('limitFailure', () => {
     expect(limitFailure(events, 'run', 'refine')).toEqual({ provider: 'claude', credential: work });
   });
 
-  it('names no provider for a fan-out, even when another record holds an equal limit', () => {
+  it('names no provider for a fan-out record that carries none, even when another record holds an equal limit', () => {
     const events = new Map([
       [
         'run',

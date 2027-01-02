@@ -1,18 +1,17 @@
-import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode } from '../../../schemas';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
-import { aggregateProviderFailure } from '../../../executor-shared';
+import { aggregateProviderFailure, type ForwardedFailure } from '../../../executor-shared';
 import type { RunLayersContext } from '../../run-context';
 import { fanOutJoinElement, joinFanOutSlots, type FanOutJoinResult } from '../fan-out-shared';
 import type { ComposeInstanceOutcome } from './compose-fan-out-instance';
 
 /**
- * A composed fan-out join's verdict. An `all_success` failure carries the typed provider
- * failure aggregated over the instances that did not complete.
+ * A composed fan-out join's verdict. An `all_success` failure carries the provider
+ * failure aggregated over the instances that did not complete, with its source.
  */
 export type ComposeFanOutJoinResult =
   | Extract<FanOutJoinResult, { status: 'completed' }>
-  | (Extract<FanOutJoinResult, { status: 'failed' }> & { providerFailure?: ProviderFailure });
+  | (Extract<FanOutJoinResult, { status: 'failed' }> & { forwarded?: ForwardedFailure });
 
 type SettledInstanceOutcome = ComposeInstanceOutcome & {
   status: Exclude<ComposeInstanceOutcome['status'], 'ambiguous'>;
@@ -40,7 +39,6 @@ export function joinComposeOutcomes(
       status: 'failed',
       error,
       failureKind: 'unknown',
-      notice: `❌ **Composed fan-out blocked** (node \`${node.id}\`): ${error}`,
     };
   }
 
@@ -50,8 +48,6 @@ export function joinComposeOutcomes(
     settled,
     {
       subject: `composed fan_out node '${node.id}'`,
-      title: 'Composed fan-out',
-      nodeId: node.id,
       noun: 'instance',
       slotRef: index => `instance ${snapshots[index].identity}`,
     },
@@ -61,8 +57,15 @@ export function joinComposeOutcomes(
   if (joined.status === 'failed' && joined.failureKind === 'child_failed') {
     return {
       ...joined,
-      providerFailure: aggregateProviderFailure(
-        settled.filter(o => o.status !== 'completed').map(o => o.providerFailure),
+      forwarded: aggregateProviderFailure(
+        settled
+          .filter(o => o.status !== 'completed')
+          // An outcome is a valid candidate as it is, but the fan-out records only these fields.
+          .map(({ providerFailure, failureProvider, failureCredential }) => ({
+            providerFailure,
+            failureProvider,
+            failureCredential,
+          })),
         Date.now(),
         providerLimitDeadline
       ),

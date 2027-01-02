@@ -1,5 +1,7 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   CHECKS_COMMIT_SINCE,
+  PR_VIEW_ANY_HEAD_REPO,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
   type ForgeError,
@@ -11,13 +13,13 @@ import {
   mutationTarget,
   mutationAttempt,
 } from '@archon/forge/operations';
+import type { Fetch } from '@archon/core/github-auth/github-client';
 import {
   githubErrorDetail,
   githubRemoteAliases,
   handleGithubRepoIdentity,
   parseRemote,
   parseSubjectUrl,
-  type Fetch,
   type Sleep,
 } from './api';
 import { handleGithubActorSelf } from './actor';
@@ -28,7 +30,7 @@ import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
 import { handleGithubPrMergeState } from './merge-state';
 import { handleGithubMutation } from './lifecycle';
-import { handleGithubPrHead, handleGithubPrView } from './pull-requests';
+import { handleGithubPrHead, handleGithubPrOfCommit, handleGithubPrView } from './pull-requests';
 import { handleGithubPrReviews } from './reviews';
 import { handleGithubRepoOverview } from './repo-overview';
 import {
@@ -77,11 +79,14 @@ export const githubPluginMetadata = {
     'repo.label.ensure',
     'pr.view',
     PR_VIEW_ANY_STATE,
+    PR_VIEW_ANY_HEAD_REPO,
+    'pr.of-commit',
     'pr.create',
     'pr.edit',
     'pr.ready',
     'pr.draft',
     'pr.close',
+    'pr.push',
     'comment.upsert',
     'pr.merge',
     'checks.rerun',
@@ -104,16 +109,15 @@ export const githubPluginMetadata = {
   token_env: ['GH_TOKEN', 'GITHUB_TOKEN'],
   remedies: {
     // Per-user GitHub empties the shared token and hides the host's `gh` login from a run
-    // whose user has not connected, so only connecting fixes that refusal. It comes first
-    // because a run's short reason shows only the start of the line. The text is the same in
-    // App and token mode, so it must not send an App install to a token variable: the server
-    // does not start with both (`selectGitHubAuthMode`).
+    // whose user has not connected, so only connecting fixes that refusal. Keep the text
+    // short: the reason of a long failure is mostly its end (`shortError`), and the error's
+    // message has to fit there with this text. The text is the same in App and token mode, so
+    // it must not send an App install to a token variable: the server does not start with
+    // both (`selectGitHubAuthMode`).
     no_credential:
-      'With per-user GitHub on, run `archon auth github` or use the Web UI Settings page to ' +
-      'connect your GitHub identity. Otherwise use `gh auth login`, or, only on an install ' +
-      "with no GitHub App, set `GH_TOKEN` or `GITHUB_TOKEN` in Archon's env file " +
-      '(`~/.archon/.env`, `ARCHON_HOME/.env` when configured, or `/.archon/.env` in Docker). ' +
-      "Archon's server does not start with either variable set beside GitHub App credentials.",
+      'With per-user GitHub on, run `archon auth github` or connect on the Web UI Settings page. ' +
+      'Otherwise use `gh auth login`, or, only on an install with no GitHub App, set `GH_TOKEN` ' +
+      "or `GITHUB_TOKEN` in Archon's env file.",
   },
 } satisfies PluginMetadata;
 
@@ -124,6 +128,8 @@ export interface GitHubOperationOptions {
   readonly cacheDir?: string;
   /** The wait between a write's repeated reads; tests replace it so they do not sleep. */
   readonly sleep?: Sleep;
+  /** Ends a `pr.push`; tests replace the real deadline to end one at a known moment. */
+  readonly pushDeadline?: AbortSignal;
 }
 
 function failure(operationId: string, error: ForgeError): ForgeResponse {
@@ -146,6 +152,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'workitem.comments': handleGithubWorkItemComments,
   'repo.labels.list': handleGithubRepoLabelsList,
   'pr.view': handleGithubPrView,
+  'pr.of-commit': handleGithubPrOfCommit,
   'pr.reviews': handleGithubPrReviews,
   'pr.threads': handleGithubPrThreads,
   'pr.merge-state': handleGithubPrMergeState,
@@ -214,9 +221,9 @@ export async function handleGithubOperation(
     }
     const fetchImpl = options.fetch ?? globalThis.fetch;
     const token = options.token;
-    const sleep = options.sleep ?? Bun.sleep;
+    const sleep = options.sleep ?? ((ms, signal) => delay(ms, undefined, { signal }));
     if (isMutationRequest(request))
-      return await handleGithubMutation(request, fetchImpl, token, sleep);
+      return await handleGithubMutation(request, fetchImpl, token, sleep, options.pushDeadline);
     // Keyed by the request's own op, the handler takes that request; TypeScript cannot
     // correlate the table's members with the request union on its own.
     const read = readHandlers[request.op] as ReadHandler<ReadOp>;

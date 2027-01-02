@@ -68,7 +68,7 @@ registerBuiltinProviders();
 
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isAgentNode, isIncludeDirective, isLoopNode } from './schemas';
 import type { AuthoredNode } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
 import * as bundledDefaults from './defaults/bundled-defaults';
@@ -170,7 +170,7 @@ nodes:
 description: Home declaration
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 1
       nodes:
@@ -216,16 +216,16 @@ nodes:
       if (!parent) throw new Error('Missing parent');
       const group = parent.nodes.find(n => n.id === 'outer__home__group');
       const project = parent.nodes.find(n => n.id === 'outer__project__check');
-      if (!group || isIncludeDirective(group) || !isLoopGroupNode(group) || !project)
+      if (!group || isIncludeDirective(group) || !isLoopNode(group) || !project)
         throw new Error('Missing composed nodes');
       expect(readHomeMcpDirectory(project)).toBeUndefined();
-      expect(readHomeMcpDirectory(group.loop_group.nodes[0])).toBe(homeDir);
+      expect(readHomeMcpDirectory(group.loop.nodes[0])).toBe(homeDir);
       for (const clone of [
         mapNodeTemplateSlots(group, slot => slot.value),
         mapNodeTemplateValueSlots(group, slot => slot.value),
       ]) {
-        if (!isLoopGroupNode(clone)) throw new Error('Lost group');
-        expect(readHomeMcpDirectory(clone.loop_group.nodes[0])).toBe(homeDir);
+        if (!isLoopNode(clone)) throw new Error('Lost group');
+        expect(readHomeMcpDirectory(clone.loop.nodes[0])).toBe(homeDir);
       }
       const issues = (await validateWorkflowResources(parent, testDir, providerRegistry)).filter(
         i => i.field === 'mcp'
@@ -425,7 +425,14 @@ nodes:
           inputs: { item: { required: false } },
           nodes: [
             { id: 'ask', command: 'plan' },
-            { id: 'repeat', loop: { command: 'plan', until_bash: 'true', max_iterations: 2 } },
+            {
+              id: 'repeat',
+              loop: {
+                until_bash: 'true',
+                max_iterations: 2,
+                nodes: [{ id: 'step', command: 'plan' }],
+              },
+            },
           ],
         })
       );
@@ -452,9 +459,9 @@ nodes:
       const message = 'Command file is empty: plan.md';
       expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
         { nodeId: 'inc__ask', field: 'command', message },
-        { nodeId: 'inc__repeat', field: 'loop.command', message },
+        { nodeId: 'inc__repeat/step', field: 'command', message },
         { nodeId: 'fan/fan__ask', field: 'command', message },
-        { nodeId: 'fan/fan__repeat', field: 'loop.command', message },
+        { nodeId: 'fan/fan__repeat/step', field: 'command', message },
       ]);
       const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
       expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
@@ -462,20 +469,20 @@ nodes:
 
     const group = (id: string, nodes: unknown[]) => ({
       id,
-      loop_group: { until_bash: 'true', max_iterations: 1, nodes },
+      loop: { until_bash: 'true', max_iterations: 1, nodes },
     });
     const fanOut = { id: 'fan', include: 'block', fan_out: { items: '["x"]', as: 'item' } };
     const ask = { id: 'ask', command: 'plan' };
     it.each([
       ['directly', [fanOut], [ask], ['a__fan/fan__ask', 'b__fan/fan__ask']],
       [
-        'through a loop group around the fan-out',
+        'through a loop around the fan-out',
         [group('g', [fanOut])],
         [ask],
         ['a__g/fan/fan__ask', 'b__g/fan/fan__ask'],
       ],
       [
-        'through a loop group inside the block',
+        'through a loop inside the block',
         [fanOut],
         [group('inner', [ask])],
         ['a__fan/fan__inner/ask', 'b__fan/fan__inner/ask'],

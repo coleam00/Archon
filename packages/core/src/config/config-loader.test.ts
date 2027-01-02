@@ -734,7 +734,7 @@ tiers:
 
       await expect(
         updateGlobalConfig({ tiers: { small: { provider: 'claude', model: 'haiku' } } })
-      ).rejects.toThrow(/Invalid model binding config.*tiers\.huge/);
+      ).rejects.toThrow(/Invalid model binding config.*tiers: Unrecognized key: "huge"/);
       expect(mockFsWriteFile).not.toHaveBeenCalled();
     });
 

@@ -15,6 +15,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { archonCliInvocation } from '@archon/paths/cli-command';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
@@ -34,14 +35,16 @@ const DEADLINE_MS = 15_000;
 export const cliPath = resolve(import.meta.dir, '..', 'cli.ts');
 
 // A suite run inside a workflow node inherits its run identity; the in-process commands, and
-// the detached owners they start, must not act as that node's caller.
+// the detached owners they start, must not act as that node's caller. A script's `item()`
+// calls back this checkout's CLI, never an `archon` on PATH.
 const callerEnv: NodeJS.ProcessEnv = {
+  ARCHON_CLI_COMMAND: JSON.stringify(archonCliInvocation()),
   WORKFLOW_ID: '',
   ARCHON_NODE_EXECUTION: '',
 };
 
 /**
- * Clears the caller identity for the spec, and after each test stops the detached runs it
+ * Sets `callerEnv` for the spec, and after each test stops the detached runs it
  * left in `activeRuns` and removes its `tempRoots`.
  */
 export function registerTriggerScratch(): void {
@@ -322,7 +325,7 @@ export async function heldTriggerRun(label: string, holdPrefix = '') {
   const runs = (): RunRow[] =>
     readRows<RunRow>(
       archonHome,
-      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at'
+      'SELECT id,status,metadata,output_root FROM remote_agent_workflow_runs ORDER BY started_at, rowid'
     );
   return {
     root,

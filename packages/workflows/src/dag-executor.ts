@@ -13,7 +13,11 @@ import { createProviderLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
-import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
+import {
+  liveSourceRoots,
+  workflowSourceConfigFrom,
+  type WorkflowSourceRoots,
+} from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellRunCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -41,6 +45,8 @@ import { logWorkflowError } from './logger';
 import { safeSendMessage } from './platform-messages';
 import { isTierName, selectModelRef } from './model-validation';
 import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
+import { resolveRunInputs } from './dag/references';
+import { inputDeclaration } from './workflow-inputs';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from './dag/node-source';
@@ -59,6 +65,8 @@ import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
+import { configCredentialValues } from './config-credentials';
+import { runWithSecrets } from '@archon/paths/credential-redaction';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readRunStatusAtBoundary } from './dag/run-control';
 import { RunEnding } from './dag/run-ending';
@@ -66,7 +74,7 @@ import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
   announceContainerRun,
-  suspendContainerForPause,
+  suspendContainer,
   reportContainerSuspension,
   recordContainerSuspendWarning,
 } from './dag/container-gate';
@@ -122,11 +130,14 @@ export interface ExecuteDagWorkflowOptions extends RunInputs {
  * Execute a complete DAG workflow.
  * Called from executeWorkflow() in executor.ts.
  */
-export async function executeDagWorkflow(
-  options: ExecuteDagWorkflowOptions
-): Promise<
-  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean }
-> {
+export function executeDagWorkflow(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
+  return runWithSecrets(configCredentialValues(options.config), () => executePass(options));
+}
+
+type DagPassResult =
+  string | undefined | ContainerPauseReceipt | { kind: 'source_release'; released: boolean };
+
+async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassResult> {
   const {
     deps,
     platform,
@@ -134,7 +145,6 @@ export async function executeDagWorkflow(
     workflow,
     workflowRun,
     logDir,
-    issueContext,
     priorCompletedNodes,
     execContext = { kind: 'host' },
     containerCtx,
@@ -162,8 +172,6 @@ export async function executeDagWorkflow(
       workflowName: workflow.name,
       nodeCount: workflow.nodes.length,
       layerCount: workflow.plan.layers.length,
-      hasIssueContext: !!issueContext,
-      issueContextLength: issueContext?.length ?? 0,
     },
     'dag_workflow_starting'
   );
@@ -367,7 +375,7 @@ export async function executeDagWorkflow(
   const pauseForOperator = async (): Promise<void> => {
     const container =
       execContext.kind === 'container' && containerCtx ? { execContext, containerCtx } : undefined;
-    const suspended = container && (await suspendContainerForPause(container.containerCtx));
+    const suspended = container && (await suspendContainer(container.containerCtx));
     const { paused } = await deps.store.pauseWorkflowRunForOperator(
       workflowRun.id,
       executionClaim(workflowRun.metadata)
@@ -401,7 +409,7 @@ export async function executeDagWorkflow(
     // Both settle before either throws: a walk that failed still records the end a node decided.
     const [walked] = await Promise.allSettled([runLayers(runCtx)]);
     const [ended] = await Promise.allSettled([ending.record()]);
-    settledValuesOrThrow([ended, walked], workflowRun.id);
+    settledValuesOrThrow<unknown>([ended, walked], workflowRun.id);
   } catch (error) {
     const unwound = await unwindRunLayers(error);
     if (unwound === 'budget_failed') return;
@@ -437,7 +445,7 @@ export async function executeDagWorkflow(
     });
   if (boundary?.publish !== undefined && execContext.kind === 'container' && containerCtx) {
     // Active Docker execs and required pass writes have settled; publication hands off ownership.
-    const outcome = await suspendContainerForPause(containerCtx);
+    const outcome = await suspendContainer(containerCtx);
     return publishContainerPause(workflowRun.id, boundary, boundary.publish, async () => {
       await recordContainerSuspendWarning(deps, workflowRun.id, outcome);
       await reportContainerSuspension(
@@ -596,13 +604,12 @@ async function createRunContext(
     workflowModel,
     artifactsDir,
     guardedScratchCleanup,
+    checkoutHold,
     stateDir,
     logDir,
     baseBranch,
     docsDir,
     config,
-    configuredCommandFolder,
-    issueContext,
     priorCompletedNodes,
     replayedFailures,
     aiProfile,
@@ -645,12 +652,18 @@ async function createRunContext(
     execContext,
     runChildWorkflow,
     workflowRun,
+    inputs: {
+      values: resolveRunInputs(workflowRun) ?? {},
+      declaration: inputDeclaration(workflow),
+    },
     workflowName: workflow.name,
+    mutatesCheckout: workflow.mutates_checkout !== false,
     workflowPack:
       workflow.pack === undefined
         ? undefined
         : { source: workflow.pack.source, key: workflow.pack.key },
-    workflowSourceRoots: workflowSourceRoots ?? liveSourceRoots(cwd),
+    workflowSourceRoots:
+      workflowSourceRoots ?? liveSourceRoots(cwd, workflowSourceConfigFrom(config)),
     config,
     workflowProvider,
     workflowModel,
@@ -659,12 +672,11 @@ async function createRunContext(
     workflowPreset,
     artifactsDir,
     guardedScratchCleanup,
+    checkoutHold,
     stateDir,
     logDir,
     baseBranch,
     docsDir,
-    configuredCommandFolder,
-    issueContext,
     persistScope,
     itemScope,
     workflowPersistSessions: workflow.persist_sessions === true,
@@ -679,13 +691,14 @@ async function createRunContext(
     nodeSessionHandles,
     forkableSessionNodeIds,
     lastSequentialSession: undefined,
+    latestTurns: new Map(),
     warnedProviderConflicts: warnedAtWorkflowLevel(workflow, aiProfile),
     totalCostUsd: priorUsage?.costUsd,
     totalTokens: priorUsage?.tokens,
     totalTokensUnknown: priorUsage?.tokensUnknown,
     stepNamePrefix: '',
     returnsCheckout: await returnsCheckout(options, execContext),
-    loopGroupPath: [],
+    loopPath: [],
     fanOutPath: [],
     loopBodyScopes: [],
   };

@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import {
+  goneOwner,
   mockLogger,
   holdSourceRemoval,
   makeDeps,
@@ -11,6 +12,7 @@ import { InProcessWorkflowEngine } from './in-process-engine';
 import * as nodeEventWrite from './node-event-write';
 import { ParentStatusReadError } from './parent-status-read';
 import { continueBlockedRun } from './parent-resume';
+import { inheritedStopRequest } from './schemas/run-stop-request';
 import { readChildBlock, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { mkdir, writeFile, rm, chmod, stat } from 'fs/promises';
@@ -1259,8 +1261,8 @@ nodes:
     const store = new InMemoryStore();
     const platform = {
       ...makePlatform(),
-      // Mirrors the Slack adapter: its registered slash command is `/archon-workflow`.
-      formatWorkflowCommand: (command: string) => `/archon-workflow ${command}`,
+      // A surface with a spelling of its own.
+      formatWorkflowCommand: (command: string) => `/runs ${command}`,
     };
     await executeWorkflow(
       makeDeps(store),
@@ -1280,7 +1282,7 @@ nodes:
       .map(call => (call as unknown[])[1] as string)
       .find(message => message.startsWith('⏸ **Blocked on sub-run**'));
     // Spelled for the run's own surface; the child's attention read names its ref.
-    expect(notice).toContain(`See how to answer it: \`/archon-workflow attention ${child!.id}\``);
+    expect(notice).toContain(`See how to answer it: \`/runs attention ${child!.id}\``);
     expect(notice).not.toMatch(/approve|reject|respond/);
     expect(parentRun?.metadata.approval).toBeUndefined();
     expect(parentRun?.metadata.pause_cause).toBe('child');
@@ -1689,6 +1691,44 @@ nodes:
     expect([...store.runs.values()].every(r => r.status === 'failed')).toBe(true);
   });
 
+  it('re-drives a failed child whose workflow a newer rule refuses, and starts no new one', async () => {
+    const child = (body: string): string =>
+      `\nname: child-context\ndescription: fails once\nnodes:\n  - id: attempt\n    bash: "test -f context-marker || { touch context-marker; exit 3; }"\n${body}`;
+    await writeWorkflow('child-context', child(''));
+    await writeWorkflow(
+      'parent-context',
+      '\nname: parent-context\ndescription: parent\nnodes:\n  - id: sub\n    workflow: child-context\n'
+    );
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-context');
+    const drive = (options = {}): ReturnType<typeof executeWorkflow> =>
+      executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        options
+      );
+    await drive();
+    const [parentRun] = [...store.runs.values()].filter(r => r.workflow_name === 'parent-context');
+    // The child started before its workflow became one the loader refuses (#8977).
+    await writeWorkflow(
+      'child-context',
+      child('  - id: fix\n    prompt: "Fix this: $CONTEXT"\n    depends_on: [attempt]\n')
+    );
+    const resumed = await drive({ preCreatedRun: await store.resumeWorkflowRun(parentRun.id) });
+    expect(resumed.success).toBe(true);
+
+    const fresh = await drive();
+    expect(fresh.success).toBe(false);
+    const childRuns = [...store.runs.values()].filter(r => r.workflow_name === 'child-context');
+    expect(childRuns.map(r => r.status)).toEqual(['completed']);
+  });
+
   it('resume-through-parent re-drives a failed child once; a cancelled child fails the node', async () => {
     // Child fails on the first pass, succeeds on the second (marker file).
     await writeWorkflow(
@@ -1699,6 +1739,7 @@ description: fails once then succeeds
 nodes:
   - id: attempt
     bash: "test -f flaky-marker && echo recovered || { touch flaky-marker; exit 3; }"
+    env: { IGNORED: dropped }
 `
     );
     await writeWorkflow(
@@ -1759,6 +1800,10 @@ nodes:
       e => e.event_type === 'node_completed' && e.step_name === 'sub'
     );
     expect(String(subCompleted?.data?.node_output)).toContain('recovered');
+    // The child's ignored key is on the child's record alone, and the re-drive did not repeat it.
+    const ignored = store.events.filter(e => e.event_type === 'workflow_parse_warnings');
+    expect(ignored.map(e => e.workflow_run_id)).toEqual([flakyRuns[0].id]);
+    expect(String(ignored[0]?.data?.warnings)).toContain("unknown key 'env'");
 
     // Separately: a child cancelled out-of-band fails the node on re-entry.
     await writeWorkflow(
@@ -1810,6 +1855,77 @@ nodes:
       /cancelled/i
     );
   });
+
+  it.each([
+    ['itself, and its process is gone', 'running', false, 'cancelled'],
+    ['itself, and a signal then failed it', 'failed', false, 'cancelled'],
+    ['with its parent, and its process is gone', 'running', true, 'completed'],
+  ] as const)(
+    'a parent resumed over a child asked to stop %s (%s, inherited=%p) leaves it %s',
+    async (_case, status, inherited, end) => {
+      await writeWorkflow(
+        'child-asked',
+        'name: child-asked\ndescription: one step\nnodes:\n  - id: work\n    bash: echo worked\n'
+      );
+      await writeWorkflow(
+        'parent-asked',
+        'name: parent-asked\ndescription: one sub-run\nnodes:\n  - id: sub\n    workflow: child-asked\n'
+      );
+      const store = new InMemoryStore();
+      const released: string[] = [];
+      const deps = {
+        ...makeDeps(store),
+        releaseRunResources: async (id: string) => {
+          released.push(id);
+        },
+      };
+      const create = async (name: string, more: object) => {
+        const { id } = await store.createWorkflowRun({
+          workflow_name: name,
+          origin: { conversationId: 'conv-db' },
+          user_message: 'goal',
+          working_path: cwd,
+          ...more,
+        });
+        await store.updateWorkflowRun(id, { status: 'running' });
+        return id;
+      };
+      const parentId = await create('parent-asked', {});
+      const childId = await create('child-asked', {
+        parent_run_id: parentId,
+        metadata: { parent_node_id: 'sub', execution_owner: goneOwner() },
+      });
+      const ask = { at: '2027-01-01T00:00:00.000Z', by: null };
+      if (inherited) await store.requestRunStop(parentId, ask);
+      await store.requestRunStop(childId, inherited ? inheritedStopRequest(ask) : ask);
+      if (status === 'failed') await store.failWorkflowRun(childId, 'Stopped by SIGTERM');
+      await store.failWorkflowRun(parentId, 'interrupted');
+
+      const result = await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        await discover('parent-asked'),
+        'goal',
+        { conversationId: 'conv-db' },
+        { preCreatedRun: await store.resumeWorkflowRun(parentId) }
+      );
+
+      const ran = end === 'completed';
+      expect(result.success).toBe(ran);
+      expect((await store.getWorkflowRun(childId))?.status).toBe(end);
+      expect(
+        store.events.filter(e => e.workflow_run_id === childId && e.event_type === 'node_started')
+      ).toHaveLength(ran ? 1 : 0);
+      expect(await store.findChildRuns(parentId)).toHaveLength(1);
+      expect(released).toContain(childId);
+      if (!ran)
+        expect(String((await store.getWorkflowRun(parentId))?.metadata.error)).toContain(
+          "Sub-run 'child-asked' was cancelled"
+        );
+    }
+  );
 
   it('a failed child whose files retention retired fails its node naming retention, not re-driven', async () => {
     await writeWorkflow(
