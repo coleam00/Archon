@@ -23,7 +23,7 @@ archon workflow logs <run-id> --format text
 | Start over | `restart` | A new run from the record: same workflow name, message and files sent with it, inputs, item and models. It is refused when those files are gone. No completed nodes. Reads the workflow files as they are now. **Every step runs again, so mail it sent or a branch it pushed goes out twice** |
 | Stop for now | `pause` | Stops before the next node, round of a loop or item of a list. What is running finishes first: a round or an item with everything in it, and a sub-run, to its end. The run keeps its slot, checkout and item, and only `resume` continues it |
 | End a run that a process executes | `cancel` | Stops the processes. The work of the current node is lost. The worktree stays, and its uncommitted files with it, until an `abandon`. A cleanup keeps a worktree with changed or new files. Files that git ignores, such as a copied `.env`, go with a worktree it removes. A container run loses every change not yet applied. The run cannot be resumed, only restarted |
-| End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted** |
+| End a run and remove its worktree | `abandon` | Records it as cancelled. A process that still runs it on this machine is stopped first. **Uncommitted, untracked and ignored files in that worktree are deleted**, and so are the container of a container run and its changes that were not applied |
 | Free one stuck tool call | `end-turn` | Ends the agent's turn and loses its unfinished work. The run goes on, and the node's retry decides whether it tries again |
 
 ```bash
@@ -66,7 +66,7 @@ Archon raises a `stalled` item when a tool call or background task makes no prog
 
 A Claude agent in a workflow that has ended its turn while only its shell commands still run is asked after about five minutes whether to stop them or go on waiting, then at growing intervals. Archon does not stop them itself.
 
-A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, so `resume` it too. To go on sooner, switch the default credential with `archon credential use`. If its worktree was removed while it waited, nothing resumes it: `archon workflow get <run-id>` then says so, and how to end it and start it again.
+A run paused at a usage limit is not stuck. While a [waker](/guides/starts/#who-starts-the-work) runs, it tries again by itself at the reset time. Without one, `resume` it after the reset. A container run fails at the limit instead of pausing, and [keeps its changes](/guides/container-isolation/#when-the-run-fails), so `resume` it too after the reset. To go on sooner, switch the default credential with `archon credential use`. If its worktree was removed while it waited, nothing resumes it: `archon workflow get <run-id>` then says so, and how to end it and start it again.
 
 ## The process of a run is gone
 

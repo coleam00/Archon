@@ -47,8 +47,8 @@ import { ResumeAiNotReadyError } from '../../workflows/resume-ai';
  * `held`: holds keep the run (`holds`), and a failed run starts its work again only after they
  *   are withdrawn or an allow excepts them. A paused run, and a child, are never held.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
- * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
- *   may still clear; once it is gone the run's work can only be started again.
+ * `checkout_released`: the run's worktree or container was removed (`gone`), or its worktree is
+ *   being removed, which may still clear; once it is gone the run's work can only be started again.
  *   `restartCommand` is the restart its message names: for a sub-run, its parent's; none when
  *   the record of that run refuses a restart (`startAgainOf`).
  * `checkout_missing`: the run's working path does not exist on this host, though no record

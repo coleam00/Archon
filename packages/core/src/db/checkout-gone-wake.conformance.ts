@@ -26,6 +26,7 @@ import {
 import {
   create as registerCheckout,
   updateMetadata as updateCheckoutMetadata,
+  updateStatus as updateCheckoutStatus,
   withCheckoutRemoval,
 } from './isolation-environments';
 import { itemDeps, type Harness } from './item-asks.conformance';
@@ -231,6 +232,45 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         if (restarts) expect(advice).toContain(`archon workflow restart --run ${parent.runId}`);
         else expect(advice).not.toContain('workflow restart');
       }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a failed container run is refused once its own container is gone', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      // Every run of a folder project works at the same path, each in its own container.
+      const working_path = '/conformance/folder';
+      const seedContainer = async (key: string) => {
+        const env = await registerCheckout({
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          workflow_type: 'task',
+          workflow_id: key,
+          provider: 'container',
+          working_path,
+          branch_name: '' as never,
+        });
+        const run = await store.createWorkflowRun({
+          workflow_name: 'build',
+          user_message: '',
+          codebase_id: CONFORMANCE_CODEBASE_ID,
+          working_path,
+          metadata: { isolation: 'container', isolation_env_id: env.id },
+        });
+        await store.claimPendingWorkflowRun(run.id);
+        await store.failWorkflowRun(run.id, 'boom');
+        return { env, run };
+      };
+      const gone = await seedContainer('container-gone');
+      const kept = await seedContainer('container-kept');
+      await updateCheckoutStatus(gone.env.id, 'destroyed');
+      await expect(store.resumeWorkflowRun(gone.run.id)).rejects.toMatchObject({
+        name: 'ResumeCheckoutReleasedError',
+        gone: true,
+      });
+      expect((await store.resumeWorkflowRun(kept.run.id)).status).toBe('running');
     } finally {
       await harness.close();
     }

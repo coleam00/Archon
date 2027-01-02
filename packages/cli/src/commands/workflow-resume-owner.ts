@@ -11,7 +11,6 @@ import {
 } from '@archon/core/workflows/continuation-resume';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { restartRunContainer, type RunContainer } from '@archon/core/workflows/run-container';
-import { releaseRunContainer } from '@archon/workflows/container-gate';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -131,12 +130,6 @@ async function attemptResume(
             ...owned,
             logModule: 'cli.workflow',
             detachedProcessOwner,
-            // The forced exit skips the executor's own release. The run's row decides the rest.
-            teardown: async () => {
-              if (!container) return;
-              const ended = owned.liveOwner.isStopRequested() ? 'ending' : 'if-ended';
-              await releaseRunContainer(host.deps, runId, container, ended);
-            },
           }),
         restartContainer: async (admitted, cwd) => {
           restarting = true;
@@ -148,7 +141,7 @@ async function attemptResume(
       }
     );
   } catch (error) {
-    throw restarting ? preparationFailedError(run, error) : error;
+    throw restarting ? await preparationFailedError(host, run, error) : error;
   } finally {
     if (admission?.kind !== 'accepted') await endProgress();
   }
@@ -209,8 +202,15 @@ async function releaseImages(
 }
 
 /** Why an admitted run failed before it executed, and what its row now allows. */
-function preparationFailedError(run: WorkflowRun, error: unknown): Error {
+async function preparationFailedError(
+  { deps }: WorkflowHost,
+  run: WorkflowRun,
+  error: unknown
+): Promise<Error> {
   const unrecorded = error instanceof TerminalStatusWriteError;
+  // The restart found the container and its changes gone: no resume can work.
+  const released = unrecorded ? undefined : await deps.store.readCheckoutRefusal(run.id);
+  if (released) return new Error(released.message, { cause: error });
   const cause = unrecorded ? error.failure : error;
   const next = unrecorded
     ? // `resume` refuses a run that still says `running`, so point at inspection instead.

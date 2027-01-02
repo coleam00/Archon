@@ -74,7 +74,7 @@ import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
   announceContainerRun,
-  suspendContainerForPause,
+  suspendContainer,
   reportContainerSuspension,
   recordContainerSuspendWarning,
 } from './dag/container-gate';
@@ -375,7 +375,7 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
   const pauseForOperator = async (): Promise<void> => {
     const container =
       execContext.kind === 'container' && containerCtx ? { execContext, containerCtx } : undefined;
-    const suspended = container && (await suspendContainerForPause(container.containerCtx));
+    const suspended = container && (await suspendContainer(container.containerCtx));
     const { paused } = await deps.store.pauseWorkflowRunForOperator(
       workflowRun.id,
       executionClaim(workflowRun.metadata)
@@ -445,7 +445,7 @@ async function executePass(options: ExecuteDagWorkflowOptions): Promise<DagPassR
     });
   if (boundary?.publish !== undefined && execContext.kind === 'container' && containerCtx) {
     // Active Docker execs and required pass writes have settled; publication hands off ownership.
-    const outcome = await suspendContainerForPause(containerCtx);
+    const outcome = await suspendContainer(containerCtx);
     return publishContainerPause(workflowRun.id, boundary, boundary.publish, async () => {
       await recordContainerSuspendWarning(deps, workflowRun.id, outcome);
       await reportContainerSuspension(

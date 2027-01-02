@@ -384,7 +384,7 @@ const EVENT_MAPPERS = {
   ),
   operator_paused: workflowLifecycle(() => 'Paused by an operator'),
   container_created: containerEvent('Container created'),
-  container_stopped: containerEvent('Container stopped (paused)'),
+  container_stopped: containerEvent('Container stopped'),
   container_resumed: containerEvent('Container resumed'),
   container_destroyed: containerEvent('Container removed'),
   writeback_requested: containerEvent('Write-back requested', writebackRequestedDetail),

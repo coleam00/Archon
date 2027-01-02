@@ -232,6 +232,39 @@ test.each(['failed', 'paused'] as const)(
   }
 );
 
+test('a failed container run is refused on resume once its own container is gone', async () => {
+  const home = await fileHome('file-host-container-');
+  const host = await createFileWorkflowHost(join(home, 'store'));
+  const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
+  const { store } = host.deps;
+  // Every run of a folder project works at the same path, each in its own container.
+  const seed = async (key: string) => {
+    const env = await host.records.isolation.create({
+      codebase_id: codebase.id,
+      workflow_type: 'task',
+      workflow_id: key,
+      provider: 'container',
+      working_path: home,
+      branch_name: toBranchName(key),
+    });
+    const run = await store.createWorkflowRun({
+      workflow_name: 'test',
+      user_message: '',
+      codebase_id: codebase.id,
+      working_path: home,
+      metadata: { isolation: 'container', isolation_env_id: env.id },
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.failWorkflowRun(run.id, 'boom');
+    return { env, run };
+  };
+  const gone = await seed('gone');
+  const kept = await seed('kept');
+  await host.records.isolation.updateStatus(gone.env.id, 'destroyed');
+  expect((await store.readCheckoutRefusal(gone.run.id))?.gone).toBe(true);
+  expect(await store.readCheckoutRefusal(kept.run.id)).toBeUndefined();
+});
+
 test('two file hosts cannot register owners of the same project storage', async () => {
   const home = await fileHome('file-host-storage-');
   const root = join(home, 'store');
