@@ -227,7 +227,7 @@ export function itemListConformance(host: ConformanceHost): void {
       for (const key of keys) expect((await set(key)).ok).toBe(true);
       expect(await order()).toEqual(keys);
       // An ended work order with an open part is not finished: the part's starts go by its place.
-      const part = { from: 'ranked-part', to: 'ranked-order', kind: 'part_of' };
+      const part = { item: 'ranked-part', to: 'ranked-order', kind: 'part_of' };
       const linked = await host.call('linkRecord', { project: 'conformance', ...part });
       expect(linked.ok).toBe(true);
       for (const item of ['ranked-order', 'ranked-ended']) {
