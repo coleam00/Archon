@@ -35,8 +35,10 @@ export function describeNodeSessionConformance(getHarness: () => WorkflowStoreHa
         node_id: 'build',
         provider: 'claude',
         provider_session_id: 'first',
+        provider_turn_id: 'turn-1',
       });
       const runInitial = await store.listWorkflowRunNodeSessions(run.id);
+      expect(runInitial[0]?.provider_turn_id).toBe('turn-1');
       expect(workflowRunNodeSessionSchema.safeParse(runInitial[0]).success).toBe(true);
       // SQLite's session clock resolves seconds; cross a tick so resetting created_at cannot pass.
       await Bun.sleep(1100);
@@ -74,7 +76,10 @@ export function describeNodeSessionConformance(getHarness: () => WorkflowStoreHa
         provider: 'codex',
         provider_session_id: 'second',
       });
-      expect(await store.listWorkflowRunNodeSessions(run.id)).toEqual([
+      const runChanged = await store.listWorkflowRunNodeSessions(run.id);
+      // The first session's turn must not stand beside the second session.
+      expect(runChanged[0]?.provider_turn_id ?? null).toBeNull();
+      expect(runChanged).toEqual([
         expect.objectContaining({
           provider: 'codex',
           provider_session_id: 'second',

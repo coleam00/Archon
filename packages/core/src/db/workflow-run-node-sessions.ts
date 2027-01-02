@@ -39,13 +39,20 @@ export const upsertWorkflowRunNodeSession: IWorkflowRunNodeSessionStore['upsertW
     try {
       await pool.query(
         `INSERT INTO remote_agent_workflow_run_node_sessions
-           (workflow_run_id, node_id, provider, provider_session_id, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, ${now}, ${now})
+           (workflow_run_id, node_id, provider, provider_session_id, provider_turn_id, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, ${now}, ${now})
          ON CONFLICT (workflow_run_id, node_id)
          DO UPDATE SET provider = EXCLUDED.provider,
                        provider_session_id = EXCLUDED.provider_session_id,
+                       provider_turn_id = EXCLUDED.provider_turn_id,
                        updated_at = ${now}`,
-        [params.workflow_run_id, params.node_id, params.provider, params.provider_session_id]
+        [
+          params.workflow_run_id,
+          params.node_id,
+          params.provider,
+          params.provider_session_id,
+          params.provider_turn_id ?? null,
+        ]
       );
       getLog().debug(
         {

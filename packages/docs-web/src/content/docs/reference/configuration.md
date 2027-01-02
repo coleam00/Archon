@@ -41,6 +41,7 @@ aliases:
   '@reviewer': { provider: codex, model: gpt-6.1-sol }
 concurrency:
   runs: 6
+  items: { build: 20 }
   providers: { pi: 1 }
 retention:
   days: 14
@@ -121,4 +122,4 @@ Run `archon doctor` in the project. Its **Config files** line lists everything b
 - **A key in the wrong file** is ignored with a warning.
 - **The run started before the edit**, or the edit is committed only on your branch. See above.
 - **An environment variable beats it.** `.env.example` sets `MAX_CONCURRENT_CONVERSATIONS` and `SLACK_STREAMING_MODE`, so in Docker their config keys do nothing until you delete those lines.
-- **The server still has the old file.** `archon serve` reads `~/.archon/config.yaml` once. After an edit, or after `archon ai ...`, restart it. Only `retention` and the `runs`, `resources` and `providers` limits are read fresh, and what you save in the console applies at once. A repository's file is read at each start.
+- **The server still has the old file.** `archon serve` reads `~/.archon/config.yaml` once. After an edit, or after `archon ai ...`, restart it. Only `retention` and the `runs`, `resources`, `items` and `providers` limits are read fresh, and what you save in the console applies at once. A repository's file is read at each start.

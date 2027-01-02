@@ -10,6 +10,7 @@ test('a list names the paused runs waiting for a resource in the order they go, 
     source: 'install_config' as const,
     holders: [],
     waiters: [],
+    items: null,
     queued: [],
   };
   const since = '2026-12-28T21:39:22.000Z';
@@ -68,6 +69,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
       resource: 'gpu',
       limit: 2,
       previous: 1,
+      items: null,
       drainedHosts: [],
       retryingStarts: [],
       refusedStarts: [
@@ -91,6 +93,7 @@ test('a set whose host drain failed names the retry, and only its undrained host
         source: 'install_config',
         holders: [],
         waiters: [],
+        items: null,
         queued: [
           { requestId: 'r', hostId: 'host-a', workflowName: 'train', rank: 'new' },
           { requestId: 's', hostId: 'host-b', workflowName: 'train', rank: 'new' },
@@ -118,6 +121,7 @@ test('a set whose failures name no host tells a drain that could not run from an
       resource: 'gpu',
       limit: 2,
       previous: 1,
+      items: null,
       drainedHosts: [],
       refusedStarts: [],
       retryingStarts: [],

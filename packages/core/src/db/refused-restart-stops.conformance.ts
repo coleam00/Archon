@@ -1,14 +1,19 @@
 /**
  * Conformance for where a refused restart shows (`refusalStopRun` in `item-stops.ts`), run by
  * the SQLite and PostgreSQL integration tests: on the stop of the run it restarts, so
- * attention lists that run once, and on its own only where no stop of its item is listed.
+ * attention lists that run once, and on its own only where no stop of its item is listed, until that run's failure ends.
  */
 import { expect, test } from 'bun:test';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
-import { RESTART_BINDING_ID, RESTART_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
+import {
+  RESTART_BINDING_ID,
+  RESTART_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import { itemDeps, type Harness } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
+import { starts } from './start-limits.conformance';
 
 export function describeSqlRefusedRestartStopConformance(
   makeHarness: () => Promise<Harness>
@@ -104,6 +109,62 @@ export function describeSqlRefusedRestartStopConformance(
           refusedStarts: [expect.objectContaining({ receiptId: older, restartOf: cancelled })],
         }),
       ]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('whatever closes a failure closes its refused restarts, and not another start it caused', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { claimed } = starts(harness);
+      const act = { via: 'cli', by: null, byProof: null, fromRun: null } as const;
+      const closedBy: Record<string, (key: string, itemId: string) => Promise<unknown>> = {
+        step: async key => completeOnItem(harness, 'quick', 'done', undefined, key),
+        'item end': (key, itemId) =>
+          store.recordItemEnd({ itemId, key, reason: 'Not needed.', ...act }),
+        merge: async (key, itemId) =>
+          store.recordItemMerge({
+            projectKey: (await store.getItem(itemId))?.projectKey ?? '',
+            key,
+            change: 'https://example.test/pull/1',
+            commit: null,
+            at: new Date().toISOString(),
+            via: 'cli',
+            fromRun: null,
+          }),
+        abandon: async key => store.cancelWorkflowRun(failures[key] ?? ''),
+      };
+      const failures: Record<string, string> = {};
+      const standingOn = async (key: string) =>
+        (await store.listRefusedStarts(key)).map(start => start.receiptId);
+      const stopNames = async (runId: string) =>
+        (readItemStopped((await store.getWorkflowRun(runId))?.metadata ?? {})?.refused ?? []).map(
+          refusal => refusal.receiptId
+        );
+      for (const [key, close] of Object.entries(closedBy)) {
+        const failed = await failOnItem(harness, 'build', key);
+        failures[key] = failed;
+        const identity = await claimed(key, {}, { source: RUN_FAILED_SOURCE_ACTOR, id: failed });
+        await store.failStartBindingPreparation({
+          ...identity,
+          error: 'workflow_unknown',
+          refusal: 'workflow_unknown',
+        });
+        const restart = await refuseRestart(harness, failed, key);
+        expect((await standingOn(key)).sort(), key).toEqual([identity.receiptId, restart].sort());
+        expect((await stopNames(failed)).sort(), key).toEqual([identity.receiptId, restart].sort());
+        await close(key, (await store.getWorkflowRun(failed))?.item_id ?? '');
+        // Its own record, which the run's page and the item read print, names it no longer either.
+        expect(await stopNames(failed), key).toEqual([identity.receiptId]);
+        // Work opens the item again, so nothing is hidden by its end alone.
+        await createOnItem(harness, 'deploy', key);
+        expect(await standingOn(key), key).toEqual([identity.receiptId]);
+        // A restart refused once the failure had closed was asked for since: it is listed.
+        const since = await refuseRestart(harness, failed, key, 1);
+        expect(await standingOn(key), key).toContain(since);
+      }
     } finally {
       await harness.close();
     }

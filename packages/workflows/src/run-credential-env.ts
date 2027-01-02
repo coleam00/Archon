@@ -174,7 +174,7 @@ function withGithubIdentity(
   };
 }
 
-/** The App's identity for a run: its token, the `gh` shim that refreshes it, and git's helper. */
+/** The App's identity for a run: its token, what a fresh one is asked with, and git's helper. */
 async function resolveAppGithubEnv(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined,
@@ -189,10 +189,12 @@ async function resolveAppGithubEnv(
       : codebase;
   const installation = await resolveAppInstallationForWorkflow(app, record);
   const token = installation ? appTokenEnv(installation) : {};
-  const ghShim = installation ? resolveGithubCliShimEnv(installation, envVars?.PATH) : {};
+  const refresh = installation
+    ? { ...appTokenSourceEnv(installation), ...githubCliShimEnv(installation, envVars?.PATH) }
+    : {};
   const helper = archonHelperEnv(app, record, installation, envVars, unselected);
   return {
-    env: { ...token, ...ghShim, ...helper },
+    env: { ...token, ...refresh, ...helper },
     protectedKeys: [...Object.keys(token), ...Object.keys(helper)],
   };
 }
@@ -282,17 +284,34 @@ async function resolveAppInstallationForWorkflow(
 }
 
 /**
- * Put the `gh` shim first on the run's PATH so each `gh` call gets a current
- * installation token instead of the dispatch-time one, which can expire
- * mid-run. The shim's only token source is the loopback git credential source, which every
- * App-mode process that executes runs (the server, or the CLI process through its workflow
- * host) starts, so a process without one is a wiring bug: the run fails here, before any
- * node runs, rather than push and call `gh` with a token that expires. Codex shells keep the
- * dispatch token: Codex's shell snapshot restores a fixed PATH, and Archon does not override
- * that provider setting. Windows keeps it too: the shim is a POSIX script, and Windows env
- * keys are case-insensitive, so a PATH key here would sit beside the inherited `Path`.
+ * What `archon forge` and the `gh` shim ask the loopback git credential source with: its port,
+ * the project and its GitHub host. The token in the env can expire mid-run, and this source is
+ * the only place a current one comes from. Every App-mode process that executes runs (the
+ * server, or the CLI process through its workflow host) starts one, so a process without one is
+ * a wiring bug: the run fails here, before any node runs, rather than push and call GitHub with
+ * a token that expires.
  */
-function resolveGithubCliShimEnv(
+function appTokenSourceEnv(installation: AppInstallation): Record<string, string> {
+  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
+  if (!port)
+    throw new Error(
+      `GitHub App mode is configured but this process serves no git credential source (${GIT_CREDENTIAL_PORT_ENV} is unset); the run would push and call GitHub with an expiring token`
+    );
+  return {
+    [GIT_CREDENTIAL_PORT_ENV]: port,
+    [GITHUB_APP_REPO_ENV]: installation.repo,
+    [GITHUB_APP_URL_ENV]: installation.github.webUrl,
+  };
+}
+
+/**
+ * Put the `gh` shim first on the run's PATH so each `gh` call gets a current installation token
+ * instead of the dispatch-time one. Two places keep the dispatch token for `gh`, and only for
+ * `gh`: a Codex shell, whose snapshot restores a fixed PATH that Archon does not override, and
+ * Windows, where the shim, a POSIX script, does not run, and a PATH key here would sit beside
+ * the inherited `Path`, since Windows env keys are case-insensitive.
+ */
+function githubCliShimEnv(
   installation: AppInstallation,
   runPath: string | undefined
 ): Record<string, string> {
@@ -303,19 +322,9 @@ function resolveGithubCliShimEnv(
     );
     return {};
   }
-  const port = process.env[GIT_CREDENTIAL_PORT_ENV];
-  if (!port)
-    throw new Error(
-      `GitHub App mode is configured but this process serves no git credential source (${GIT_CREDENTIAL_PORT_ENV} is unset); the run would push and call gh with an expiring token`
-    );
   const basePath = runPath ?? process.env.PATH;
   const shimDir = installation.app.installCliShim();
-  return {
-    PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir,
-    [GIT_CREDENTIAL_PORT_ENV]: port,
-    [GITHUB_APP_REPO_ENV]: installation.repo,
-    [GITHUB_APP_URL_ENV]: installation.github.webUrl,
-  };
+  return { PATH: basePath ? `${shimDir}${delimiter}${basePath}` : shimDir };
 }
 
 /**

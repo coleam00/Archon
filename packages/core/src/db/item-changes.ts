@@ -27,6 +27,22 @@ import { getLog } from './workflow-run-shared';
  */
 const CHANGE_NUMBER = 'CASE WHEN c.number_of = c.change THEN c.number END';
 
+/**
+ * SQL true when the current pull request of the item `itemSql` names is merged: a merge of its
+ * recorded change was reported, compared as exact text, be it the item's first merge or a later
+ * one (`noteChangeMerged`); or it has no recorded change and a merge on record. An item with a
+ * merge and a newer change still open is not. `c` and `m` are used inside, so `itemSql` may not
+ * use them.
+ */
+export function currentChangeMerged(itemSql: string): string {
+  return `COALESCE(
+    (SELECT CASE WHEN c.merged_change = c.change OR c.change =
+                   (SELECT m.change FROM remote_agent_item_merges m WHERE m.item_id = c.item_id)
+                 THEN TRUE ELSE FALSE END
+       FROM remote_agent_item_changes c WHERE c.item_id = ${itemSql}),
+    EXISTS (SELECT 1 FROM remote_agent_item_merges m WHERE m.item_id = ${itemSql}))`;
+}
+
 interface ChangeRow {
   item_id: string;
   change: string;
@@ -86,10 +102,8 @@ export function getItemChange(itemId: string): Promise<ItemChange | ItemChangeDe
 
 /**
  * The pull request of each of `itemIds` that has one on record: its recorded change, or, without
- * one, the change its merge names. `merged` says whether a merge of that same change was reported,
- * compared as exact text: the item's first merge, or a later one (`noteChangeMerged`). The one
- * owner of this rule, read in one query for any number
- * of items.
+ * one, the change its merge names, and whether that change merged (`currentChangeMerged`). Read in
+ * one query for any number of items.
  */
 export async function listItemPullRequests(
   itemIds: readonly string[]
@@ -104,7 +118,7 @@ export async function listItemPullRequests(
   }>(
     `SELECT i.id AS item_id, COALESCE(c.change, m.change) AS url,
             ${CHANGE_NUMBER} AS change_number,
-            (m.change = COALESCE(c.change, m.change) OR c.merged_change = c.change) AS merged
+            ${currentChangeMerged('i.id')} AS merged
        FROM remote_agent_items i
        LEFT JOIN remote_agent_item_changes c ON c.item_id = i.id
        LEFT JOIN remote_agent_item_merges m ON m.item_id = i.id

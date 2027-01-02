@@ -204,7 +204,7 @@ const workflowWaitNodeOwnerFields = {
   owner: z.literal('node'),
   nodeId: z.string().min(1),
 } as const;
-/** One session a named-resume session descends from: the handle key it was forked under. */
+/** One session a named-resume session descends from: the handle key it started under. */
 export const sessionLineageEntrySchema = z.object({
   key: z.string().min(1),
   sessionId: z.string().min(1),
@@ -219,8 +219,12 @@ export const sessionCursorSchema = z.object({
   // The model the session ran on, when it resolved one. A `context: same` node does not
   // continue a session from another model. Absent in metadata written by older binaries.
   model: z.string().min(1).optional(),
-  // The sessions a named-resume session was forked from, oldest first (#6470). Every named
-  // turn forks, so each recorded id is immutable and a shared entry is a real shared turn.
+  // The turn the session ended on when its node completed. A later fork names it, so turns
+  // another node added since stay out. Absent when the provider reports no turns.
+  turnId: z.string().min(1).optional(),
+  // The sessions a named-resume session started from, oldest first (#6470). Nodes that
+  // continued one session in place repeat its id, one entry per node. Nothing branches
+  // between those entries (`isOnlyConsumer`), so a shared id is still a real shared turn.
   // Absent for other sessions and in metadata written by older binaries.
   lineage: z.array(sessionLineageEntrySchema).optional(),
   // Sessions of parallel resumer branches this session's chain joined and gave up, as the

@@ -151,7 +151,7 @@ For `prompt` and `command` nodes. [Agent nodes](/guides/agent-nodes/) explains t
 | Field | What it does |
 |---|---|
 | `provider`, `model`, `effort` | What the node runs on; see [models](#providers-and-models) |
-| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/) |
+| `context` | `fresh`, `shared`, `same`, or `{ resume: <node> }`; see [sessions](/guides/sessions/), also for [what a resume costs on Codex](/guides/sessions/#what-a-resume-costs-on-codex) |
 | `persist_session` | `true` continues the node's session in the next run of the same chat |
 | `systemPrompt` | Replaces the provider's system prompt |
 | `allowed_tools`, `denied_tools` | Limits the provider's tools |

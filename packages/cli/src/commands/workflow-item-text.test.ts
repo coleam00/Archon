@@ -64,6 +64,7 @@ const read: ItemRead = {
       blockedBy: null,
       heldBehind: null,
       waitsForRunLimit: false,
+      waitsForItemsLimit: null,
       movesItem: true,
     },
   ],

@@ -103,12 +103,12 @@ archon workflow try --workflow my-draft --project my-app --source ../my-app-draf
 
 ## When the start waits or is refused
 
-A start waits when its slot is full, or when another run has the item or the checkout. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting.
+A start waits when its slot is full, when another run has the item or the checkout, or when it would begin a new item on a resource whose [items limit](/reference/capacity/#limit-the-items-in-work) is reached. It already has the id its run will have: `archon workflow get <id>` says what it waits for, and `archon start withdraw --start <id>` drops it. Pass `--no-queue` to refuse instead of waiting; the refusal says what the start would have waited for.
 
 A refusal says why. With `--json`, branch on `refusal.code`, not on the message. `archon workflow run --help` lists the exit codes. While the command follows its start, exit 2 means that the start ended without a run, with the reason on stderr; exit 1 means that the run failed or the command did. [Starts](/guides/starts/) covers holds, capacity and refused starts.
 
 ## Start a workflow from a workflow
 
-Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource, the item or the only place in the run limit (`concurrency.runs`) that its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start, prints the reason and exits 2. It checks the calling run and the runs that one is a sub-run of, not a run whose node only follows the calling run: such a chain can still wait forever. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
+Use a `workflow:` node, not a shell node that calls `archon workflow run`. When a run started that way needs the checkout, the resource, the item, the only place in the run limit (`concurrency.runs`) or every place in an items limit (`concurrency.items`) that its caller's run holds, it can start only after that run has ended. The command would wait for that forever, so it ends the start, prints the reason and exits 2. It checks the calling run and the runs that one is a sub-run of, not a run whose node only follows the calling run: such a chain can still wait forever. With `--no-follow` the start is recorded, and runs once the caller's run has ended. See [composition](/guides/composition/).
 
 Next: [watch runs and answer their questions](/getting-started/operate/).

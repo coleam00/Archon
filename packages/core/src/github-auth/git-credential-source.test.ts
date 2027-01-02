@@ -132,6 +132,18 @@ describe('git credential source', () => {
     expect((await ask(request('acme/outside', formatGitCredential(run)))).status).toBe(403);
   });
 
+  test('a named project gives the engine that reach, and a run only ever its own', async () => {
+    const { ask } = serve(undefined, runRow('running'));
+    const asking = (credential: string) =>
+      ask({ ...request('acme/widgets', credential), project: 'acme/other' });
+    expect(await (await asking(formatGitCredential(engine))).json()).toEqual({
+      token: 'ghs_other_widgets',
+    });
+    expect(await (await asking(formatGitCredential(run))).json()).toEqual({
+      token: 'ghs_factory_widgets',
+    });
+  });
+
   test('an outside-reach refusal names the project whose list would admit the repository', async () => {
     const folder = { kind: 'folder' as const, slug: 'services' };
     const { ask } = serve(undefined, { ...runRow('running'), project: folder });
