@@ -159,7 +159,7 @@ export const HOME_ENTRIES = {
     holds:
       'files sent with a console or Slack message, until the reply ends; a run started from it keeps its own copies',
     backup: 'skip',
-    reason: 'web UI uploads, ephemeral',
+    reason: 'files sent with a chat message, ephemeral',
   },
   'server.json': {
     holds: 'where the running server listens',

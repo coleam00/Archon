@@ -20,6 +20,7 @@ import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metada
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
 import type { RunOperationDeps } from '@archon/core/operations/run-operations';
 import type { OperatorDeps } from '@archon/core/operations/operator-operations';
+import * as messageFiles from '../services/message-files';
 import { descriptor } from './fixtures/descriptor';
 import { ChatPluginPlatform } from './platform';
 
@@ -581,23 +582,31 @@ test('the files of a message are on disk for its turn and gone after it', async 
     mimeType: 'text/plain',
     data: Buffer.from('the spec').toString('base64'),
   });
-  const turn = Promise.withResolvers<{ path: string; content: string }[]>();
+  const order: string[] = [];
+  const read: { path: string; content: string }[] = [];
   handleMessage.mockImplementationOnce(async (...args) => {
     const { attachedFiles = [] } = args[3] as HandleMessageContext;
-    turn.resolve(
-      Promise.all(
-        attachedFiles.map(async ({ path }) => ({ path, content: await readFile(path, 'utf8') }))
-      )
-    );
-    await turn.promise;
+    for (const { path } of attachedFiles)
+      read.push({ path, content: await readFile(path, 'utf8') });
+    order.push('turn ended');
   });
-  expect(await withFile()).toEqual({ status: 'accepted' });
+  const { removeUploadedFiles } = messageFiles;
+  const removal = spyOn(messageFiles, 'removeUploadedFiles').mockImplementation(async files => {
+    order.push('removal began');
+    await removeUploadedFiles(files);
+    order.push('removed');
+  });
+  try {
+    expect(await withFile()).toEqual({ status: 'accepted' });
+    await until(async () => order.includes('removed') && order.includes('turn ended'));
+  } finally {
+    removal.mockRestore();
+  }
+  expect(order).toEqual(['turn ended', 'removal began', 'removed']);
   const uploads = join(root, 'artifacts', 'uploads');
-  const [file, ...others] = await turn.promise;
-  expect(others).toEqual([]);
-  expect(file?.content).toBe('the spec');
-  expect(dirname(file?.path ?? '')).toBe(uploads);
-  await until(async () => (await readdir(uploads)).length === 0);
+  expect(read).toEqual([{ path: expect.any(String), content: 'the spec' }]);
+  expect(dirname(read[0]?.path ?? '')).toBe(uploads);
+  expect(await readdir(uploads)).toEqual([]);
 });
 
 test('a message whose file cannot be had says why and never reaches the assistant', async () => {
