@@ -12,6 +12,8 @@ import {
 } from '../exec-input-validation';
 import type { DiscoveryContext } from './context';
 import type { ScopeFile } from './load-dir';
+import { getLog } from './log';
+import { gitIgnoredMessage } from './scopes';
 
 interface NamedScriptTargets {
   workflow: WorkflowDefinition;
@@ -125,7 +127,14 @@ async function validateFileScripts(
       },
     };
   }
-  const sources = await readTargetSources(context, workflow, targets, scripts, readScript);
+  const sources = await readTargetSources(
+    context,
+    discoveryRoot,
+    workflow,
+    targets,
+    scripts,
+    readScript
+  );
   if (!(sources instanceof Map)) return sources;
 
   const validation = validateExecInputTargets(
@@ -148,6 +157,7 @@ async function validateFileScripts(
 
 async function readTargetSources(
   { roots }: DiscoveryContext,
+  discoveryRoot: string,
   workflow: WorkflowDefinition,
   targets: readonly ExecInputValidationTarget[],
   scripts: Awaited<ReturnType<typeof discoverScriptsForCwd>>,
@@ -169,7 +179,7 @@ async function readTargetSources(
       };
     }
     if (!resolved.ok) {
-      const error = packagedScriptNotFound(target.slot.value, roots);
+      const error = await packagedScriptNotFound(target.slot.value, discoveryRoot, roots);
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
       return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };
@@ -196,15 +206,42 @@ async function readTargetSources(
   return sources;
 }
 
-function packagedScriptNotFound(
+/**
+ * Why a pack's script reference resolves to no file, for a `script:` node and a tool alike;
+ * undefined for a flat script name.
+ */
+export async function packagedScriptNotFound(
   reference: string,
+  cwd: string,
   roots: DiscoveryContext['roots']
-): string | undefined {
+): Promise<string | undefined> {
   const packaged = parsePackagedResourceReference(reference);
   if (packaged === null) return undefined;
   const { pack, workflow: folder } = packaged.owner;
   const missing = `Named script '${packaged.name}' was not found in ${pack}/${folder}/scripts/ or ${pack}/${PACK_SHARED_SCRIPTS_PATH}/.`;
-  return roots.kind === 'live' && roots.packCopy !== undefined
-    ? `${missing} A script Git ignores counts as missing: a run leaves it out.`
-    : missing;
+  if (roots.kind !== 'live' || roots.packCopy === undefined) return missing;
+  const ignored = await ignoredScriptPath(reference, cwd, roots);
+  return ignored !== undefined
+    ? gitIgnoredMessage(ignored)
+    : `${missing} A script Git ignores counts as missing: a run leaves it out.`;
+}
+
+/** The file the folder itself holds for a reference its run copy lacks: Git ignores it. */
+async function ignoredScriptPath(
+  reference: string,
+  cwd: string,
+  roots: Extract<DiscoveryContext['roots'], { kind: 'live' }>
+): Promise<string | undefined> {
+  try {
+    const live = await discoverScriptsForCwd(
+      cwd,
+      { ...roots, packCopy: undefined },
+      new Set([reference])
+    );
+    return live.get(reference)?.path;
+  } catch (err) {
+    // Ignored files the folder could not resolve either, such as two of one name.
+    getLog().debug({ err, reference }, 'ignored_script_lookup_failed');
+    return undefined;
+  }
 }

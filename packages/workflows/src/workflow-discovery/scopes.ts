@@ -504,11 +504,16 @@ async function workflowsLeftOut(
   return errors;
 }
 
+/** Why a check of a pack folder does not see the file at `path`, and what to do about it. */
+export function gitIgnoredMessage(path: string): string {
+  return `Git ignores ${path}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`;
+}
+
 /** The error of a file, by pack-relative path, that Git ignores. */
 function leftOutError(pack: SourcePackFolder, filename: string): WorkflowLoadError {
   return {
     filename,
-    error: `Git ignores ${join(pack.dir, filename)}, so a run of this folder leaves it out. Remove the ignore rule, or add the file with git add -f.`,
+    error: gitIgnoredMessage(join(pack.dir, filename)),
     errorType: 'validation_error',
   };
 }
