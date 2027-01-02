@@ -616,9 +616,10 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
         events: expectedRemoved,
       });
 
-      const deleted = await store.deleteOldWorkflowRuns(7);
+      const deleted = await store.deleteOldWorkflowRuns(7, { limit: 50 });
       expect(deleted.runs.map(run => run.id)).toEqual([old]);
-      expect(deleted.events).toEqual({ kind: 'events', events: expectedRemoved });
+      const removed = await purgeOrphanedArchive(store);
+      expect(removed).toBe(expectedRemoved);
 
       // Nothing of either deleted run remains in either table.
       expect(await archived(db, [...earlierIds, ...oldLiveIds, oldPreArchived])).toBe(0);
@@ -663,38 +664,32 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       // highest event_order, and delete all runs so both event tables become empty.
       await db.query('DELETE FROM remote_agent_workflow_events WHERE workflow_run_id = $1', [old]);
       await db.query('DELETE FROM remote_agent_workflow_runs WHERE id = $1', [old]);
-      const archivedMaxRow = await db.query<{ max_order: string | number }>(
-        'SELECT MAX(event_order) AS max_order FROM remote_agent_workflow_event_archive'
+      const maxRow = await db.query<{ m: string | number }>(
+        'SELECT MAX(event_order) AS m FROM remote_agent_workflow_event_archive'
       );
-      const maxOrder = BigInt(archivedMaxRow.rows[0]?.max_order ?? 0);
+      const maxOrder = BigInt(maxRow.rows[0]?.m ?? 0);
       expect(maxOrder).toBeGreaterThan(0n);
       await db.query('UPDATE remote_agent_workflow_event_sequence SET value = 0 WHERE id = 1');
-
+      if (getDatabaseType() === 'postgresql')
+        await db.query("SELECT setval('remote_agent_workflow_events_event_order_seq', 1, false)");
       const headBefore = await store.getWorkflowEventHead();
       expect(BigInt(headBefore.replace('sql:', ''))).toBe(maxOrder);
-
-      // Deleting with 0 new runs still purges the orphaned archive rows and preserves the head.
-      const cleaned = await store.deleteOldWorkflowRuns(7);
-      expect(cleaned.runs).toEqual([]);
-      expect(cleaned.events).toEqual({ kind: 'events', events: expect.any(Number) });
-      expect((cleaned.events as { kind: 'events'; events: number }).events).toBeGreaterThan(0);
-
-      const remaining = await db.query<{ n: string | number }>(
+      expect((await store.deleteOldWorkflowRuns(7, { limit: 50 })).runs).toEqual([]);
+      expect(await purgeOrphanedArchive(store)).toBeGreaterThan(0);
+      const left = await db.query<{ n: string | number }>(
         'SELECT COUNT(*) AS n FROM remote_agent_workflow_event_archive'
       );
-      expect(Number(remaining.rows[0]?.n ?? 0)).toBe(0);
+      expect(Number(left.rows[0]?.n ?? 0)).toBe(0);
       expect(
         BigInt((await store.getWorkflowEventHead()).replace('sql:', ''))
       ).toBeGreaterThanOrEqual(maxOrder);
-
       // A new event receives a strictly higher event_order than every purged row.
       const fresh = await running(store);
       await store.createWorkflowEvent({ workflow_run_id: fresh, event_type: 'workflow_started' });
       const page = await store.readWorkflowEventsAfter(headBefore, { limit: 10 });
       expect(page.events.length).toBeGreaterThan(0);
-      for (const { cursor } of page.events) {
+      for (const { cursor } of page.events)
         expect(BigInt(cursor.replace('sql:', ''))).toBeGreaterThan(maxOrder);
-      }
     } finally {
       await harness.close();
     }
@@ -715,16 +710,9 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       expect(first).toMatchObject({ kind: 'events', events: 2 });
       if (first.kind !== 'events' || first.next === null) throw new Error('expected next cursor');
       expect(await archived(db, deadIds)).toBe(deadIds.length - 2);
-
-      let total = first.events;
-      let after: string | null = first.next;
-      while (after !== null) {
-        const next = await store.deleteOrphanedArchivedEvents({ after, limit: 2 });
-        if (next.kind !== 'events') throw new Error('expected sql store');
-        total += next.events;
-        after = next.next;
-      }
-      expect(total).toBe(deadIds.length);
+      expect(first.events + (await purgeOrphanedArchive(store, 2, first.next))).toBe(
+        deadIds.length
+      );
       expect(await archived(db, deadIds)).toBe(0);
     } finally {
       await harness.close();
@@ -735,58 +723,71 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
     const harness = await makeHarness();
     try {
       const { store, db } = harness;
-      const first = await running(store);
-      const second = await running(store);
-      await store.createWorkflowEvent({ workflow_run_id: first, event_type: 'workflow_started' });
-      await store.createWorkflowEvent({ workflow_run_id: second, event_type: 'workflow_started' });
-      await endLongAgo(harness, first);
-      await endLongAgo(harness, second);
+      const [first, second] = [await running(store), await running(store)];
+      for (const id of [first, second]) {
+        await store.createWorkflowEvent({ workflow_run_id: id, event_type: 'workflow_started' });
+        await endLongAgo(harness, id);
+      }
       const expectedEvents =
         (await store.listWorkflowEvents(first)).length +
         (await store.listWorkflowEvents(second)).length;
-      expect(expectedEvents).toBeGreaterThan(0);
-
-      // Step 1: bounded single-batch delete removes one run and defers archive purge.
-      const batch1 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
-      expect(batch1.runs).toHaveLength(1);
-      expect(batch1.events).toEqual({ kind: 'events', events: 0 });
-      const batch2 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
-      expect(batch2.runs).toHaveLength(1);
-      expect(new Set([batch1.runs[0]?.id, batch2.runs[0]?.id])).toEqual(new Set([first, second]));
+      const b1 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
+      const b2 = await store.deleteOldWorkflowRuns(7, { limit: 1 });
+      expect(new Set([b1.runs[0]?.id, b2.runs[0]?.id])).toEqual(new Set([first, second]));
       expect((await store.deleteOldWorkflowRuns(7, { limit: 1 })).runs).toEqual([]);
-
-      // Step 2: if archive purge fails, the committed run deletions remain and a retry clears them.
-      if (getDatabaseType() === 'sqlite') {
-        await db.query(`CREATE TRIGGER fail_archive_delete
-          BEFORE DELETE ON remote_agent_workflow_event_archive
-          BEGIN SELECT RAISE(ABORT, 'archive delete blocked'); END`);
-      } else {
-        await db.query(`CREATE FUNCTION fail_archive_delete_fn() RETURNS trigger LANGUAGE plpgsql
-          AS $$ BEGIN RAISE EXCEPTION 'archive delete blocked'; END $$`);
-        await db.query(`CREATE TRIGGER fail_archive_delete
-          BEFORE DELETE ON remote_agent_workflow_event_archive
-          FOR EACH ROW EXECUTE FUNCTION fail_archive_delete_fn()`);
+      const isSqlite = getDatabaseType() === 'sqlite';
+      try {
+        if (isSqlite) {
+          await db.query(
+            `CREATE TRIGGER fail_archive_delete BEFORE DELETE ON remote_agent_workflow_event_archive
+             BEGIN SELECT RAISE(ABORT, 'archive delete blocked'); END`
+          );
+        } else {
+          await db.query(
+            `CREATE FUNCTION fail_archive_delete_fn() RETURNS trigger LANGUAGE plpgsql
+             AS $$ BEGIN RAISE EXCEPTION 'archive delete blocked'; END $$`
+          );
+          await db.query(
+            `CREATE TRIGGER fail_archive_delete BEFORE DELETE ON remote_agent_workflow_event_archive
+             FOR EACH ROW EXECUTE FUNCTION fail_archive_delete_fn()`
+          );
+        }
+        await expect(
+          store.deleteOrphanedArchivedEvents({ after: null, limit: 100 })
+        ).rejects.toThrow('archive delete blocked');
+        expect([await store.getWorkflowRun(first), await store.getWorkflowRun(second)]).toEqual([
+          null,
+          null,
+        ]);
+      } finally {
+        if (isSqlite) await db.query('DROP TRIGGER IF EXISTS fail_archive_delete');
+        else {
+          await db.query(
+            'DROP TRIGGER IF EXISTS fail_archive_delete ON remote_agent_workflow_event_archive'
+          );
+          await db.query('DROP FUNCTION IF EXISTS fail_archive_delete_fn()');
+        }
       }
-
-      await expect(store.deleteOrphanedArchivedEvents({ after: null, limit: 100 })).rejects.toThrow(
-        'archive delete blocked'
-      );
-      expect(await store.getWorkflowRun(first)).toBeNull();
-      expect(await store.getWorkflowRun(second)).toBeNull();
-
-      if (getDatabaseType() === 'sqlite') {
-        await db.query('DROP TRIGGER fail_archive_delete');
-      } else {
-        await db.query('DROP TRIGGER fail_archive_delete ON remote_agent_workflow_event_archive');
-        await db.query('DROP FUNCTION fail_archive_delete_fn()');
-      }
-      const retry = await store.deleteOldWorkflowRuns(7);
-      expect(retry.runs).toEqual([]);
-      expect(retry.events).toEqual({ kind: 'events', events: expectedEvents });
+      expect(await purgeOrphanedArchive(store)).toBe(expectedEvents);
     } finally {
       await harness.close();
     }
   });
+}
+
+async function purgeOrphanedArchive(
+  store: Pick<IWorkflowStore, 'deleteOrphanedArchivedEvents'>,
+  limit = 2000,
+  startAfter: string | null = null
+): Promise<number> {
+  let total = 0;
+  for (let after: string | null = startAfter; ; ) {
+    const batch = await store.deleteOrphanedArchivedEvents({ after, limit });
+    if (batch.kind !== 'events') throw new Error('expected sql store');
+    total += batch.events;
+    if (batch.next === null) return total;
+    after = batch.next;
+  }
 }
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {

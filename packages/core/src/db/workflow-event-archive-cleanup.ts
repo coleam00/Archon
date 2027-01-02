@@ -13,7 +13,6 @@ import { storeFailure } from './workflow-run-shared';
 
 /** Chunk size for SQL `IN (...)` deletes across run-cleanup and event-retention paths. */
 export const DELETE_CHUNK = 500;
-export const ORPHAN_ARCHIVE_BATCH = 2000;
 const ORPHAN_ARCHIVE_POSITION = /^(archive|unordered):(0|[1-9][0-9]*)$/;
 const PG_SEQ_BEHIND = '$1 > s.last_value OR ($1 = s.last_value AND NOT s.is_called)';
 
@@ -65,7 +64,8 @@ export async function deleteArchivedEventOrders(
  */
 async function preserveEventOrderHighWater(query: Query, maxOrder: string | null): Promise<void> {
   if (maxOrder === null) return;
-  if (getDatabaseType() === 'postgresql') {
+  const isPostgres = getDatabaseType() === 'postgresql';
+  if (isPostgres) {
     const check = await query<{ needs_repair: boolean }>(
       `SELECT (h.value < $1 OR ${PG_SEQ_BEHIND}) AS needs_repair
          FROM remote_agent_workflow_event_sequence h,
@@ -75,19 +75,6 @@ async function preserveEventOrderHighWater(query: Query, maxOrder: string | null
     );
     if (!check.rows[0]?.needs_repair) return;
     await takeAdvisoryXactLock(query, 3334, 'exclusive');
-    await query(
-      `UPDATE remote_agent_workflow_event_sequence
-          SET value = $1
-        WHERE id = 1 AND value < $1`,
-      [maxOrder]
-    );
-    await query(
-      `SELECT setval('remote_agent_workflow_events_event_order_seq', $1)
-         FROM remote_agent_workflow_events_event_order_seq s
-        WHERE ${PG_SEQ_BEHIND}`,
-      [maxOrder]
-    );
-    return;
   }
   await query(
     `UPDATE remote_agent_workflow_event_sequence
@@ -95,6 +82,14 @@ async function preserveEventOrderHighWater(query: Query, maxOrder: string | null
       WHERE id = 1 AND value < $1`,
     [maxOrder]
   );
+  if (isPostgres) {
+    await query(
+      `SELECT setval('remote_agent_workflow_events_event_order_seq', $1)
+         FROM remote_agent_workflow_events_event_order_seq s
+        WHERE ${PG_SEQ_BEHIND}`,
+      [maxOrder]
+    );
+  }
 }
 
 /**
@@ -185,17 +180,4 @@ export async function deleteOrphanedArchivedEvents({
       'Failed to clean up archived events of deleted workflow runs'
     );
   }
-}
-
-/** Purge every orphaned archive row across bounded short transactions and return the total removed. */
-export async function purgeOrphanedArchivedEvents(): Promise<number> {
-  let removedEvents = 0;
-  let after: string | null = null;
-  do {
-    const purged = await deleteOrphanedArchivedEvents({ after, limit: ORPHAN_ARCHIVE_BATCH });
-    if (purged.kind !== 'events') break;
-    removedEvents += purged.events;
-    after = purged.next;
-  } while (after !== null);
-  return removedEvents;
 }

@@ -23,7 +23,7 @@ const deletedIds = async (deleted: Promise<{ runs: { id: string }[] }>) =>
  */
 async function listedThenDeleted(store: IWorkflowStore, days: number): Promise<string[]> {
   const listed = await deletedIds(store.listOldWorkflowRuns(days));
-  const deleted = await deletedIds(store.deleteOldWorkflowRuns(days));
+  const deleted = await deletedIds(store.deleteOldWorkflowRuns(days, { limit: 100 }));
   expect(listed).toEqual(deleted);
   return deleted;
 }
@@ -193,7 +193,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       });
       const ancestry = async () => (await store.getRunAncestry(child.id)).map(run => run.id);
       expect(await ancestry()).toEqual([parent.id, root.id]);
-      expect(await deletedIds(store.deleteOldWorkflowRuns(7))).toEqual([root.id]);
+      expect(await deletedIds(store.deleteOldWorkflowRuns(7, { limit: 100 }))).toEqual([root.id]);
       expect(await ancestry()).toEqual([parent.id]);
     });
     test('listing filters, counts, pagination and UUID prefixes agree', async () => {
@@ -387,13 +387,13 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         last_run_id: failed.id,
       });
       // Pending adopters read the source's artifacts, so it stays until they end.
-      expect((await store.deleteOldWorkflowRuns(2)).runs).toEqual([]);
+      expect((await store.deleteOldWorkflowRuns(2, { limit: 100 })).runs).toEqual([]);
       expect(await store.getWorkflowRunStatus(failed.id)).toBe('failed');
       await store.cancelWorkflowRun(first.id);
       await harness.backdate(first.id, { completed_at: old });
       await store.cancelWorkflowRun(second.id);
       // The backdated adopter has now ended long ago too; the recent one stays.
-      const { runs: deleted } = await store.deleteOldWorkflowRuns(2);
+      const { runs: deleted } = await store.deleteOldWorkflowRuns(2, { limit: 100 });
       expect(deleted.find(run => run.id === failed.id)).toEqual({
         id: failed.id,
         output_root: outputRoot,
@@ -411,7 +411,9 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         adopted_from_run_id: null,
       });
       for (const days of [-1, 3.5])
-        expect(await rejection(store.deleteOldWorkflowRuns(days))).toBeInstanceOf(Error);
+        expect(await rejection(store.deleteOldWorkflowRuns(days, { limit: 100 }))).toBeInstanceOf(
+          Error
+        );
       expect(await rejection(store.listOldWorkflowRuns(-1))).toBeInstanceOf(Error);
     });
     test('open work is the failed runs no run adopted, of the project asked for', async () => {

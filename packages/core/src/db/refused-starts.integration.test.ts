@@ -607,7 +607,9 @@ test('a linked refusal outlives the causing stop, keeps no cause once that run i
     "UPDATE remote_agent_workflow_runs SET started_at = datetime(started_at, '-30 days'), active_phase_started_at = NULL, completed_at = datetime(started_at, '-30 days') WHERE id = $1",
     [causing.id]
   );
-  expect((await store().deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([causing.id]);
+  expect((await store().deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)).toEqual([
+    causing.id,
+  ]);
   expect(await refused()).toEqual([listed()]);
 
   // The same binding preparing a step on the item later clears it: its run is work the

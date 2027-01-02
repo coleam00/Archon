@@ -451,7 +451,7 @@ describe('run limit', () => {
               SET started_at = '2020-01-01 00:00:00', active_phase_started_at = NULL WHERE id = $1`,
           [id]
         );
-      expect((await store.deleteOldWorkflowRuns(7)).runs).toEqual([]);
+      expect((await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs).toEqual([]);
       expect(await status(parent)).toBe('completed');
       expect((await store.getWorkflowRun(live))?.parent_run_id).toBe(linkedTo);
       expect(await store.getRunLimit()).toMatchObject({ live: 1 });
@@ -460,9 +460,9 @@ describe('run limit', () => {
         RunLimitError
       );
       await end(live);
-      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id).sort()).toEqual(
-        [...tree].sort()
-      );
+      expect(
+        (await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id).sort()
+      ).toEqual([...tree].sort());
     });
   }
 

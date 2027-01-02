@@ -34,7 +34,6 @@ import {
   deleteArchivedEventOrders,
   deleteOrphanedArchivedEvents,
   nextEventOrderWindow,
-  purgeOrphanedArchivedEvents,
 } from './workflow-event-archive-cleanup';
 import type { TransactionQuery as Query } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
@@ -453,8 +452,6 @@ function assertWindowDays(olderThanDays: number): void {
   }
 }
 
-const RUN_DELETE_BATCH = 50;
-
 export { deleteOrphanedArchivedEvents };
 
 /**
@@ -489,35 +486,10 @@ export async function countDeletedRunEvents(olderThanDays: number): Promise<RunE
   }
 }
 
-async function deleteOldWorkflowRunsBatch(
-  olderThanDays: number,
-  limit: number
-): Promise<DeletedWorkflowRun[]> {
-  return await getDatabase().withTransaction(async query => {
-    const selected = await query<DeletedWorkflowRun>(
-      `${oldRuns()} ORDER BY ${runEndedAt()}, id LIMIT $2${getDialect().rowLock()}`,
-      [olderThanDays, limit]
-    );
-    const rows = [...selected.rows];
-    if (rows.length === 0) return rows;
-    const ids = rows.map(run => run.id);
-    const params: unknown[] = [];
-    const list = sqlInList(params, ids);
-    await recordItemsMovedOn(query, ids);
-    // Events first: they reference the run row. The BEFORE DELETE trigger copies them into
-    // `remote_agent_workflow_event_archive`, which the bounded archive purge removes.
-    await query(
-      `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
-      params
-    );
-    await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, params);
-    return rows;
-  });
-}
-
 /**
- * Delete terminal workflow runs older than the given number of days, except those kept above.
- * Returns the deleted rows so the caller can remove their files.
+ * Delete one bounded batch of at most `options.limit` terminal workflow runs older than the
+ * given number of days, except those kept above. Returns the deleted rows so the caller can
+ * remove each batch's files right after it commits and then drive `deleteOrphanedArchivedEvents`.
  *
  * The SQLite adapter refuses `DELETE ... RETURNING`, so this selects the rows and then
  * deletes exactly those ids. The select must lock what it returns: on PostgreSQL a run that
@@ -526,34 +498,37 @@ async function deleteOldWorkflowRunsBatch(
  * that committed first leaves its row failing the status check, so it is not selected.
  * SQLite needs no lock: the transaction holds the write lock from BEGIN. A sub-run that starts
  * in between is the gap `NO_LIVE_DESCENDANTS` already accepts.
- *
- * Work goes in small transactions so other writers do not wait long, leaving the archive trigger
- * intact and preserving the event-order high-water mark. With `options.limit`, deletes at most
- * one batch of runs without purging the archive so operations like `runDeleteOld` can remove
- * each batch's files right after it commits and then drive `deleteOrphanedArchivedEvents`.
  */
 export async function deleteOldWorkflowRuns(
   olderThanDays: number,
-  options?: { limit?: number }
-): Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }> {
+  options: { limit: number }
+): Promise<{ runs: DeletedWorkflowRun[] }> {
   assertWindowDays(olderThanDays);
-  if (options?.limit !== undefined && (!Number.isInteger(options.limit) || options.limit < 1)) {
+  if (!Number.isInteger(options.limit) || options.limit < 1) {
     throw new Error(`Invalid limit: ${String(options.limit)} (must be a positive integer)`);
   }
   try {
-    if (options?.limit !== undefined) {
-      const runs = await deleteOldWorkflowRunsBatch(olderThanDays, options.limit);
-      return { runs, events: { kind: 'events', events: 0 } };
-    }
-    const runs: DeletedWorkflowRun[] = [];
-    for (;;) {
-      const batch = await deleteOldWorkflowRunsBatch(olderThanDays, RUN_DELETE_BATCH);
-      if (batch.length === 0) break;
-      runs.push(...batch);
-      if (batch.length < RUN_DELETE_BATCH) break;
-    }
-    const removedEvents = await purgeOrphanedArchivedEvents();
-    return { runs, events: { kind: 'events', events: removedEvents } };
+    const runs = await getDatabase().withTransaction(async query => {
+      const selected = await query<DeletedWorkflowRun>(
+        `${oldRuns()} ORDER BY ${runEndedAt()}, id LIMIT $2${getDialect().rowLock()}`,
+        [olderThanDays, options.limit]
+      );
+      const rows = [...selected.rows];
+      if (rows.length === 0) return rows;
+      const ids = rows.map(run => run.id);
+      const params: unknown[] = [];
+      const list = sqlInList(params, ids);
+      await recordItemsMovedOn(query, ids);
+      // Events first: they reference the run row. The BEFORE DELETE trigger copies them into
+      // `remote_agent_workflow_event_archive`, which `deleteOrphanedArchivedEvents` removes.
+      await query(
+        `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
+        params
+      );
+      await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, params);
+      return rows;
+    });
+    return { runs };
   } catch (error) {
     throw storeFailure(
       error,

@@ -177,9 +177,9 @@ test('cleanup deletes old runs without reading any run event log under the lock'
   await Bun.sleep(2);
   const reads = spyOn(commitModule, 'readRunState');
   try {
-    expect((await store.deleteOldWorkflowRuns(0)).runs.map(deleted => deleted.id)).toEqual([
-      run.id,
-    ]);
+    expect(
+      (await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs.map(deleted => deleted.id)
+    ).toEqual([run.id]);
     expect(reads).not.toHaveBeenCalled();
   } finally {
     reads.mockRestore();
@@ -279,7 +279,7 @@ test('cleanup reserves the run ID for the store lifetime', async () => {
   const committed = await store.listWorkflowEvents(run.id);
   const remove = async (target: typeof store) => {
     await Bun.sleep(2);
-    await target.deleteOldWorkflowRuns(0);
+    await target.deleteOldWorkflowRuns(0, { limit: 100 });
   };
   await remove(store);
   const archivePath = join(root, 'archived-runs', run.id, 'log.jsonl');

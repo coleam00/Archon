@@ -30,7 +30,7 @@ function fileStoreLeaseRuns(store: FileStore, root: string) {
         run.completed_at = run.started_at;
         return { result: undefined, changes: { runs: [{ run }] } };
       });
-      const { runs } = await store.deleteOldWorkflowRuns(1);
+      const { runs } = await store.deleteOldWorkflowRuns(1, { limit: 100 });
       if (runs.map(run => run.id).join() !== id) throw new Error(`Expected to delete only ${id}`);
     },
   };

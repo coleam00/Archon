@@ -148,12 +148,22 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
         last_activity_at: new Date('2000-01-01'),
         completed_at: new Date('2000-01-01'),
       });
-      const deleted = await store.deleteOldWorkflowRuns(1);
+      await store.deleteOldWorkflowRuns(1, { limit: 100 });
+      let after: string | null = null;
+      let purgedKind: 'events' | 'append_only' = 'events';
+      do {
+        const batch = await store.deleteOrphanedArchivedEvents({ after, limit: 1000 });
+        if (batch.kind === 'append_only') {
+          purgedKind = 'append_only';
+          break;
+        }
+        after = batch.next;
+      } while (after !== null);
       expect(await store.getWorkflowRun(run.id)).toBeNull();
       const fromStart = (await store.readWorkflowEventsAfter(head, { limit: 10 })).events.map(
         row => row.event
       );
-      if (deleted.events.kind === 'append_only') {
+      if (purgedKind === 'append_only') {
         expect(fromStart.slice(0, committed.length)).toEqual(committed);
       } else {
         expect(fromStart.some(event => event.workflow_run_id === run.id)).toBe(false);
@@ -185,7 +195,7 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
         last_activity_at: new Date('2000-01-01'),
         completed_at: new Date('2000-01-01'),
       });
-      await store.deleteOldWorkflowRuns(1);
+      await store.deleteOldWorkflowRuns(1, { limit: 100 });
       expect(await store.getWorkflowRun(run.id)).toBeNull();
       const next = await create(store);
       await store.persistWorkflowEvent({

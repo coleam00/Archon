@@ -89,28 +89,28 @@ export type RunEventRetentionBatch =
  */
 export interface IRunRetentionStore {
   /**
-   * Delete terminal workflow runs older than `olderThanDays` days, except those kept by the
-   * retention guards. With `options.limit`, deletes at most one bounded batch of that many runs
-   * without purging the event archive, so callers such as `runDeleteOld` can remove each batch's
-   * files right after it commits and then drive `deleteOrphanedArchivedEvents`. Without
-   * `options.limit`, drains every eligible run batch and purges orphaned archived events.
+   * Delete one bounded batch of at most `options.limit` terminal workflow runs older than
+   * `olderThanDays` days, except those kept by the retention guards. Returns the deleted rows
+   * so the caller can remove each batch's files right after it commits, and leaves orphaned
+   * archived event copies for `deleteOrphanedArchivedEvents`.
    */
   deleteOldWorkflowRuns(
     olderThanDays: number,
-    options?: { limit?: number }
-  ): Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }>;
+    options: { limit: number }
+  ): Promise<{ runs: DeletedWorkflowRun[] }>;
   /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
   listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /**
-   * Event rows `deleteOldWorkflowRuns(olderThanDays)` would remove for good: live and archived
-   * events of eligible old runs, plus archived copies left behind by earlier run deletions.
-   * Reads only.
+   * Event rows `deleteOldWorkflowRuns(olderThanDays)` and `deleteOrphanedArchivedEvents` would
+   * remove for good: live and archived events of eligible old runs, plus archived copies left
+   * behind by earlier run deletions. Reads only.
    */
   countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention>;
   /**
-   * One bounded batch removing archived event copies whose owning run no longer exists, examining
-   * at most `limit` rows from `after` (null to start) and preserving the event-order high-water
-   * mark before deleting any row. A caller repeats with `next` until it is null.
+   * One bounded batch removing archived event copies whose owning run no longer exists,
+   * examining at most `limit` ordered rows (or selecting at most `limit` legacy NULL-order
+   * rows) from `after` (null to start) and preserving the event-order high-water mark before
+   * deleting any row. A caller repeats with `next` until it is null.
    */
   deleteOrphanedArchivedEvents(batch: {
     after: string | null;

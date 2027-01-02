@@ -23,6 +23,7 @@ import {
 } from '../services/cleanup/reports';
 import {
   ORPHAN_MIN_AGE_MS,
+  emptyReport,
   findOrphanRunFiles,
   removeOrphanRunFiles,
   removeRunFiles,
@@ -102,13 +103,6 @@ function pathsLeft(failed: readonly { path: string; error: string }[]): string {
 const RUN_DELETE_BATCH = 50;
 const ORPHAN_ARCHIVE_BATCH = 2000;
 
-function mergeRunFilesReport(target: RunFilesReport, batch: RunFilesReport): void {
-  target.removedBytes += batch.removedBytes;
-  target.removedSourceEntries += batch.removedSourceEntries;
-  target.failed.push(...batch.failed);
-  target.unlocated.push(...batch.unlocated);
-}
-
 type DeleteOldStore = Pick<
   IWorkflowStore,
   'deleteOldWorkflowRuns' | 'deleteOrphanedArchivedEvents' | 'getCodebase'
@@ -129,22 +123,16 @@ async function deleteOldRunsAndArchive(
   partialFailure: Error | null;
 }> {
   const runs: DeletedWorkflowRun[] = [];
-  const files: RunFilesReport = {
-    removedBytes: 0,
-    removedSourceEntries: 0,
-    failed: [],
-    unlocated: [],
-  };
+  const files = emptyReport();
   let eventsKind: 'events' | 'append_only' = 'events';
   let removedEvents = 0;
   let partialFailure: Error | null = null;
   try {
     for (;;) {
       const batch = await store.deleteOldWorkflowRuns(days, { limit: RUN_DELETE_BATCH });
-      if (batch.events.kind === 'append_only') eventsKind = 'append_only';
       if (batch.runs.length > 0) {
         runs.push(...batch.runs);
-        mergeRunFilesReport(files, await removeRunFiles(batch.runs, store));
+        await removeRunFiles(batch.runs, store, undefined, files);
       }
       if (batch.runs.length < RUN_DELETE_BATCH) break;
     }
@@ -171,27 +159,6 @@ async function deleteOldRunsAndArchive(
       : { kind: 'events', events: removedEvents }
   );
   return { runs, events, files, partialFailure };
-}
-
-function partialDeleteMessage(
-  days: number,
-  deleted: {
-    runs: readonly { id: string; codebaseId: string | null }[];
-    events: z.infer<typeof retentionReportSchema.shape.events>;
-    files: RunFilesReport;
-  },
-  partialFailure: Error
-): string {
-  const removedSummary =
-    deleted.runs.length > 0
-      ? `Deleted ${String(deleted.runs.length)} run(s) older than ${String(days)} days`
-      : `Removed ${String('removed' in deleted.events ? deleted.events.removed : 0)} archived event row(s)`;
-  const runsStayNote = deleted.runs.length > 0 ? ' The runs stay deleted.' : '';
-  const filesNote =
-    deleted.files.failed.length > 0
-      ? ` Also ${pathsLeft(deleted.files.failed)}. ${orphansRetry(Date.now())}`
-      : '';
-  return `${removedSummary}, but cleanup did not finish: ${partialFailure.message}.${runsStayNote}${filesNote}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -281,8 +248,9 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
       };
     }
     // Each run batch commits under the store's own lock, and its files are removed right after
-    // that batch commits so an interruption or later batch failure never strands files for
-    // already-deleted runs. Orphaned archive copies are then purged in bounded batches.
+    // that batch commits so an interruption can leave the files of at most the last batch
+    // (which `archon workflow cleanup --orphans --yes` removes). Orphaned archive copies are then
+    // purged in bounded batches.
     const { runs, events, files, partialFailure } = await deleteOldRunsAndArchive(store, days);
     const deleted = { days, runs: named(runs), events, files };
     const what = `Deleted ${String(runs.length)} run(s) older than ${String(days)} days`;
@@ -291,9 +259,18 @@ const runDeleteOld = operation(operatorDeclarations.runDeleteOld, {
         { err: partialFailure, days, deleted: runs.length, failedPaths: files.failed.length },
         'run_cleanup.delete_incomplete'
       );
+      const removedSummary =
+        runs.length > 0
+          ? what
+          : `Removed ${String('removed' in events ? events.removed : 0)} archived event row(s)`;
+      const runsStayNote = runs.length > 0 ? ' The runs stay deleted.' : '';
+      const filesNote =
+        files.failed.length > 0
+          ? ` Also ${pathsLeft(files.failed)}. ${orphansRetry(Date.now())}`
+          : '';
       return deleteOldRefusals.refuse({
         code: 'removal_incomplete',
-        message: partialDeleteMessage(days, deleted, partialFailure),
+        message: `${removedSummary}, but cleanup did not finish: ${partialFailure.message}.${runsStayNote}${filesNote}`,
         result: deleted,
       });
     }

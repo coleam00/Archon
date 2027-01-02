@@ -303,7 +303,9 @@ test.each(['nested-workflow', null])(
         completed_at: old,
       });
       // The child ended just now, so the sweep keeps it.
-      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([parent.id]);
+      expect(
+        (await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([parent.id]);
       const surviving = await store.getWorkflowRun(child.id);
       expect(surviving?.parent_run_id).toBeNull();
       expect(surviving?.metadata).toHaveProperty('parent_node_id', marker);

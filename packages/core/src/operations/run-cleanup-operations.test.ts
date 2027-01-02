@@ -96,14 +96,8 @@ function fakeStore(
     events?: number;
     revisions?: number;
     withRow?: readonly string[];
-    deleteOld?: (
-      days: number,
-      options?: { limit?: number }
-    ) => Promise<{ runs: DeletedWorkflowRun[]; events: RunEventRetention }>;
-    deleteOrphaned?: (batch: {
-      after: string | null;
-      limit: number;
-    }) => Promise<RunEventRetentionBatch>;
+    deleteOld?: Store['deleteOldWorkflowRuns'];
+    deleteOrphaned?: Store['deleteOrphanedArchivedEvents'];
     prune?: () => Promise<{ count: number }>;
   } = {}
 ) {
@@ -113,28 +107,25 @@ function fakeStore(
   let revisions = options.revisions ?? 0;
   const retired = new Set<string>();
   let events = options.events ?? 0;
+  const defaultDeleteOld: Store['deleteOldWorkflowRuns'] = async (_days, opts) => {
+    calls.push('delete');
+    const runs = old.slice(0, opts.limit);
+    old = old.slice(opts.limit);
+    return { runs };
+  };
+  const defaultDeleteOrphaned: Store['deleteOrphanedArchivedEvents'] = async () => {
+    const removed = oldEvents;
+    oldEvents = 0;
+    return { kind: 'events', events: removed, next: null };
+  };
   const store = {
     listOldWorkflowRuns: async () => ({ runs: old }),
     countDeletedRunEvents: async (): Promise<RunEventRetention> => ({
       kind: 'events',
       events: oldEvents,
     }),
-    deleteOldWorkflowRuns:
-      options.deleteOld ??
-      (async (_days: number, opts?: { limit?: number }) => {
-        calls.push('delete');
-        const limit = opts?.limit;
-        const runs = limit === undefined ? old : old.slice(0, limit);
-        old = limit === undefined ? [] : old.slice(limit);
-        return { runs, events: { kind: 'events' as const, events: 0 } };
-      }),
-    deleteOrphanedArchivedEvents:
-      options.deleteOrphaned ??
-      (async (): Promise<RunEventRetentionBatch> => {
-        const removed = oldEvents;
-        oldEvents = 0;
-        return { kind: 'events', events: removed, next: null };
-      }),
+    deleteOldWorkflowRuns: options.deleteOld ?? defaultDeleteOld,
+    deleteOrphanedArchivedEvents: options.deleteOrphaned ?? defaultDeleteOrphaned,
     countPrunableStateRevisions: async () => ({ count: revisions }),
     pruneStateRevisions:
       options.prune ??
@@ -270,11 +261,12 @@ test('runDeleteOld removes each batch files before the next batch and refuses re
   let attempt = 0;
   const { store, calls } = fakeStore({
     old: [...batchOneRuns, owner(id(51))],
-    deleteOld: async () => {
+    deleteOld: async (_days, opts) => {
+      expect(opts).toEqual({ limit: 50 });
       calls.push('delete');
       attempt += 1;
       if (attempt === 1) {
-        return { runs: batchOneRuns, events: { kind: 'events', events: 0 } };
+        return { runs: batchOneRuns };
       }
       firstBatchFilesRemovedBeforeSecondBatch = firstRunFiles.every(path => !existsSync(path));
       throw new Error('Failed to clean up old workflow runs: disk full');
