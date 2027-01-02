@@ -7,9 +7,9 @@ describe('workflowStoreDouble', () => {
     expect(await store.getWorkflowRunStatus('run-1')).toBe('paused');
   });
 
-  it('fails a call to a method the test did not set up, naming it', () => {
+  it('fails a call to a method the test did not set up, naming it and its arguments', () => {
     const store = workflowStoreDouble({});
-    expect(() => store.getItem('item-1')).toThrow('Unexpected getItem');
+    expect(() => store.getItem('item-1')).toThrow(/Unexpected getItem.*item-1/);
   });
 
   it('treats a method set to undefined as not set up', () => {

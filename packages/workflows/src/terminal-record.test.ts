@@ -1071,9 +1071,9 @@ describe('why a run that ended needs a look', () => {
     const failedWith = (error: string) => terminalReason(record({ status: 'failed', error }));
     const atLimit = `${'s'.repeat(300)}${'e'.repeat(300)}`;
     expect(failedWith(atLimit)).toEqual([atLimit]);
-    const long = `${'s'.repeat(200)}${'m'.repeat(733)}${'e'.repeat(400)}`;
+    const long = `${'s'.repeat(100)}${'m'.repeat(733)}${'e'.repeat(500)}`;
     expect(failedWith(long)).toEqual([
-      `${'s'.repeat(200)} …[733 characters left out; all of it: archon workflow get run-1]… ${'e'.repeat(400)}`,
+      `${'s'.repeat(100)} …[733 characters left out; all of it: archon workflow get run-1]… ${'e'.repeat(500)}`,
     ]);
     expect(failedWith(' \n ')).toEqual([]);
   });

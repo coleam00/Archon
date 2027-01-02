@@ -10,8 +10,9 @@
  * writes refuses the apply unless `--force` takes it over. The exception is a file whose
  * generated part equals the pack's, such as one written before files carried `pack` or carried
  * over by `event move`: it is rewritten with provenance. A file of the pack's that someone edited is
- * kept and reported, also with `--force`, and holds nothing else back. Only an active one from
- * before a rename does: it would run beside its successor (`editedFormerRefusals`).
+ * kept and reported, also with `--force`, and holds nothing else back. Two refuse the apply: an
+ * active one from before a rename, which would run beside its successor (`editedFormerRefusals`),
+ * and one whose binding the pack moved between a timer and a clock rule (`movedEditRefusals`).
  */
 import { readdir } from 'node:fs/promises';
 import { basename, join } from 'node:path';

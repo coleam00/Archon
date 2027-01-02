@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { eligibleDueContinuations } from '@archon/core/workflows/continuation-eligibility';
 import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
@@ -72,6 +73,9 @@ export async function listedAsDue(host: WorkflowHost, run: WorkflowRun): Promise
     // This process may be the run's only waker, so a failed read must not end its wait. The next
     // poll asks again.
     getLog().warn({ err: error as Error, runId: run.id }, 'cli.due_continuations_read_failed');
+    tellOperator(
+      `Could not read which waiting runs are due, and will look again: ${(error as Error).message}`
+    );
     return false;
   }
 }

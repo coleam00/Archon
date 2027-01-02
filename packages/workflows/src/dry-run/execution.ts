@@ -1,6 +1,6 @@
 import { observeCheckout } from '../checkout-observation';
 import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
-import { isAgentNode, isExecNode, isLoopNode, type DagNode } from '../schemas';
+import { isAgentNode, isExecNode, type DagNode } from '../schemas';
 import type { NodeExecutionMetadata, NodeInvocation } from '../schemas/node-execution';
 import { DRY_RUN_ID, executesCode, simulatedNodePath, type DryRunContext } from './context';
 
@@ -23,7 +23,7 @@ export async function simulatedExecution(
   invocation?: NodeInvocation
 ): Promise<NodeExecutionMetadata | undefined> {
   if (!executesCode(node, ctx) && !ctx.checkoutProducers.has(node.id)) return undefined;
-  if (!isExecNode(node) && !isAgentNode(node) && !isLoopNode(node)) return undefined;
+  if (!isExecNode(node) && !isAgentNode(node)) return undefined;
   const checkoutStart = await observeCheckout(
     ctx.execWorkspace,
     { kind: 'host' },

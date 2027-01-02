@@ -3,13 +3,13 @@ import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
 import { oneLine } from './one-line';
 
 const WHOLE_LENGTH = 600;
-const START_LENGTH = 200;
-const END_LENGTH = 400;
+const START_LENGTH = 100;
+const END_LENGTH = 500;
 
 /**
  * Run `runId`'s error on one line: all of it, or when it is long its start and its end, with
- * how much is missing between them and the command that shows it. Both ends stay because the
- * start names the step and how it ended, and the end is often what to do about it.
+ * how much is missing between them and the command that shows it. The start names the step and
+ * how it ended. The end gets most of the room: it is what the program said last.
  */
 export function shortError(error: string, runId: string): string {
   const line = oneLine(error);

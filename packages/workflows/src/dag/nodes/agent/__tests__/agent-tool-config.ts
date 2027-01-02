@@ -486,7 +486,7 @@ export function registerToolConfigurationTests(
             dagNodeSchema.parse({
               id: 'group',
               model: 'small',
-              loop_group: {
+              loop: {
                 until_bash: 'exit 0',
                 max_iterations: 1,
                 nodes: [{ id: 'body', prompt: 'body work' }],

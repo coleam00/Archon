@@ -1,8 +1,8 @@
 /**
- * What a start that has not begun waits for, and why a start was refused, in words: from what
- * the start recorded on its run (`start_wait`), else from the typed facts the item read
- * carries. One mapping for the run label's reason, the run page and the board card. A pending
- * run that recorded nothing and whose item read says nothing reads only "Waiting to start".
+ * What a start that has not begun waits for, in words: from what the start recorded on its run
+ * (`start_wait`), else from the typed facts the item read carries. One mapping for the run
+ * label's reason, the run page and the board card. A pending run that recorded nothing and whose
+ * item read says nothing reads only "Waiting to start".
  */
 import type { components } from '@/lib/api.generated';
 import type { ItemRead } from '../skills/items';
@@ -132,33 +132,4 @@ export function itemStartWait(read: ItemRead): StartWait | null {
   if (read.preparing.length > 0) return { text: 'Being prepared' };
   const pending = pendingStep(read);
   return pending === undefined ? null : runStartWait(read, pending.id);
-}
-
-type RefusedStart = Extract<ItemRead['questions'][number], { kind: 'refused_start' }>['start'];
-
-/**
- * Why a start was refused, from what the refusal names: the limit, or the run that held its
- * checkout and how to release it; else the engine's words for it (`reasonText`), which name
- * the binding or file setting it could not use.
- */
-export function refusedStartWords(start: RefusedStart): StartWait {
-  const { limit, checkoutHeld } = start;
-  if (limit !== undefined)
-    return {
-      text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
-    };
-  return checkoutHeld === undefined ? { text: start.reasonText } : checkoutHeldWords(checkoutHeld);
-}
-
-function checkoutHeldWords(held: NonNullable<RefusedStart['checkoutHeld']>): StartWait {
-  const run = `run ${shortRunId(held.runId)}`;
-  const item = held.itemKey ?? '<key>';
-  const why: Record<NonNullable<typeof held.waitingFor> | 'held', string> = {
-    held: `${run} held its checkout`,
-    preparation: `${run} had promised its checkout to a start being prepared`,
-    capacity: `${run} had promised its checkout to queued start ${held.requestId ?? ''}; archon start withdraw --start ${held.requestId ?? '<start-id>'} releases it`,
-    asks: `${run} left open asks that promise its checkout to another start; answer or withdraw them on item ${item}`,
-    waits: `${run} left open waits that promise its checkout to another start (item ${item})`,
-  };
-  return { text: why[held.waitingFor ?? 'held'], holderRunId: held.runId };
 }

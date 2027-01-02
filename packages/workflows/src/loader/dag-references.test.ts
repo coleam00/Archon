@@ -58,7 +58,7 @@ describe('DAG output ref validation', () => {
           nodes: [
             {
               id: 'refine',
-              loop_group: {
+              loop: {
                 until_bash: 'true',
                 max_iterations: 2,
                 nodes: [
@@ -147,7 +147,7 @@ nodes:
 description: Nested structured output from a prior iteration
 nodes:
   - id: refine
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -160,12 +160,12 @@ nodes:
 `,
     ],
     [
-      '$LOOP_PREV in a loop_group body when condition',
+      '$LOOP_PREV in a loop body when condition',
       `name: loop-prev-when
 description: Prior iteration condition
 nodes:
   - id: refine
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -458,60 +458,19 @@ ${producers}
     );
   });
 
-  it('rejects it for a loop producer', () => {
+  it('rejects it for a loop whose output node is an agent, naming the node that needs a schema', () => {
     const message = parseError(
       gated(
-        '  - id: refine\n    loop:\n      prompt: "Refine until done"\n      until_bash: "true"\n      max_iterations: 3',
+        '  - id: refine\n    loop:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
         "$refine.output == 'DONE'",
         'refine'
       )
     );
     expect(message).toContain("whole output of AI node 'refine'");
-    // Since #2563 a `loop:` is schema-capable, so it gets the SAME remedy as a
-    // prompt node: declare output_format and compare a field. (A `loop_group:` still
-    // gets its own reason — it never calls the provider itself.)
-    expect(message).toContain("Declare 'output_format'");
+    expect(message).toContain("'body'");
   });
 
-  it('rejects it for a loop_group producer', () => {
-    const message = parseError(
-      gated(
-        '  - id: refine\n    loop_group:\n      until_bash: "true"\n      max_iterations: 3\n      nodes:\n        - id: body\n          prompt: "Do a pass"',
-        "$refine.output == 'DONE'",
-        'refine'
-      )
-    );
-    expect(message).toContain("whole output of AI node 'refine'");
-    expect(message).toContain("last iteration's raw text");
-  });
-
-  it('rejects it for a loop_group producer that declares output_format, for its own reason', () => {
-    // Unlike `loop:`, a loop_group KEEPS `output_format` through the transform — so the
-    // "dropped at parse" reason would be wrong here. The group is still rejected
-    // because its completion returns the last iteration's text, never the JSON.
-    const message = parseError(
-      gated(
-        `  - id: refine
-    output_format:
-      type: object
-      properties:
-        status:
-          type: string
-    loop_group:
-      until_bash: "true"
-      max_iterations: 3
-      nodes:
-        - id: body
-          prompt: "Do a pass"`,
-        "$refine.output == 'DONE'",
-        'refine'
-      )
-    );
-    expect(message).toContain("last iteration's raw text");
-    expect(message).not.toContain("dropped from a 'loop:' node");
-  });
-
-  it('rejects it from a loop_group body referencing an enclosing AI node', () => {
+  it('rejects it from a loop body referencing an enclosing AI node', () => {
     expect(
       parseError(`name: ai-enclosing
 description: Body node branching on an outer AI node's whole output
@@ -520,7 +479,7 @@ nodes:
     prompt: "Analyze"
   - id: refine
     depends_on: [analyze]
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 3
       nodes:
@@ -572,21 +531,20 @@ nodes:
       "$analyze.output == '{}'",
       'analyze',
     ],
-    // `output_format` reaches a LoopNode — it runs its own sendQuery — so the loop's
-    // output IS the validated JSON document and declaring a schema is a real opt-out,
-    // exactly as it is for a prompt node (#2563).
     [
-      'a loop producer that declares an output_format (#2563)',
+      'a loop whose output node declares an output_format',
       `  - id: refine
-    output_format:
-      type: object
-      properties:
-        status:
-          type: string
     loop:
-      prompt: "Refine until done"
       until_bash: "true"
-      max_iterations: 3`,
+      max_iterations: 3
+      nodes:
+        - id: step
+          prompt: "Refine until done"
+          output_format:
+            type: object
+            properties:
+              status:
+                type: string`,
       "$refine.output == 'DONE'",
       'refine',
     ],
@@ -658,7 +616,7 @@ describe('$LOOP_PREV node refs (#5696)', () => {
 description: Prior-round refs
 nodes:
   - id: rounds
-    loop_group:
+    loop:
       until_bash: ${JSON.stringify(untilBash)}
       max_iterations: 2
       nodes:
@@ -685,7 +643,7 @@ ${body}`;
 
   it('refuses an unknown id in until_bash and accepts the group body there', () => {
     expectRejected(loop('', 'test "$LOOP_PREV.nope.output" = x'), [
-      "field 'loop_group.until_bash' references '$LOOP_PREV.nope.output'",
+      "field 'loop.until_bash' references '$LOOP_PREV.nope.output'",
     ]);
     parseWorkflowYaml(loop('', 'test "$LOOP_PREV.check.output.outcome" = return'));
   });
@@ -696,7 +654,7 @@ ${body}`;
           bash: echo $LOOP_PREV.inner-work.output
         - id: inner
           depends_on: [outer-reader]
-          loop_group:
+          loop:
             until_bash: "true"
             max_iterations: 1
             nodes:
@@ -726,7 +684,7 @@ nodes:
 description: Reads an include's previous round.
 nodes:
 ${verdictInBody ? '' : verdict('  ')}  - id: rounds
-${verdictInBody ? '' : '    depends_on: [verdict]\n'}    loop_group:
+${verdictInBody ? '' : '    depends_on: [verdict]\n'}    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -758,7 +716,7 @@ ${verdictInBody ? `${verdict('        ')}          depends_on: [fix]\n          
       const result = await load(outer("$LOOP_PREV.verdict.output.outcome == 'return'", false));
       const error = result.errors.find(e => e.filename.includes('outer'))?.error;
       expect(error).toContain(
-        "Node 'fix' field 'when' references '$LOOP_PREV.verdict.output', which is not a node in an enclosing loop_group body"
+        "Node 'fix' field 'when' references '$LOOP_PREV.verdict.output', which is not a node in an enclosing loop body"
       );
     });
   });
@@ -775,7 +733,7 @@ ${nodes}`;
     });
   const loopBody = (bodyNodes: string) =>
     body(`  - id: rounds
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -801,15 +759,6 @@ ${bodyNodes}`);
     expect(check(yaml, { hello: 'Status: $a.output.typo' })).toContain('$a.output.typo');
   });
 
-  it('checks a loop command body', () => {
-    const yaml = body(`  - id: l
-    loop: { command: hello, until_bash: "true", max_iterations: 2 }
-`);
-    expect(check(yaml, { hello: 'Use $nosuch.output' })).toContain(
-      "Node 'l' field 'loop.command hello.md' references unknown node '$nosuch.output'"
-    );
-  });
-
   it("judges a shared command file's $LOOP_PREV ref in each node's own scope", () => {
     const shared = { hello: '$LOOP_PREV.work.output' };
     const withWork = loopBody(`        - id: work
@@ -823,11 +772,11 @@ ${bodyNodes}`);
           command: hello
 `);
     expect(check(withoutWork, shared)).toContain(
-      "Node 'ask' field 'command hello.md' references '$LOOP_PREV.work.output', which is not a node in an enclosing loop_group body"
+      "Node 'ask' field 'command hello.md' references '$LOOP_PREV.work.output', which is not a node in an enclosing loop body"
     );
     // Two consumers of one file in one workflow: only the body without 'work' is refused.
     const twoLoops = body(`  - id: first
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -838,7 +787,7 @@ ${bodyNodes}`);
           depends_on: [work]
   - id: second
     depends_on: [first]
-    loop_group:
+    loop:
       until_bash: "true"
       max_iterations: 2
       nodes:
@@ -846,7 +795,7 @@ ${bodyNodes}`);
           command: hello
 `);
     expect(check(twoLoops, shared)).toBe(
-      "loop_group 'second' body: Node 'again' field 'command hello.md' references '$LOOP_PREV.work.output', which is not a node in an enclosing loop_group body"
+      "loop 'second' body: Node 'again' field 'command hello.md' references '$LOOP_PREV.work.output', which is not a node in an enclosing loop body"
     );
     // At top level a $LOOP_PREV ref is left to the pass where an include lands it.
     expect(check(body('  - id: ask\n    command: hello\n'), shared)).toBeNull();
@@ -961,12 +910,11 @@ describe('a reference reads only an upstream node (#8605)', () => {
   const loopGroup = (id: string, nodes: unknown[], extra: Record<string, unknown> = {}) => ({
     id,
     ...extra,
-    loop_group: { until_bash: 'true', max_iterations: 1, nodes },
+    loop: { until_bash: 'true', max_iterations: 1, nodes },
   });
   const missing = (reader: string, field: string, group = reader): string =>
     `Node '${reader}' field '${field}' references '$a.output', which is not an upstream dependency — add 'a' to '${group}'.depends_on so its output is produced first`;
 
-  const loop = { prompt: 'go', until_bash: 'true', max_iterations: 1 };
   const fanOut = { items: '["x"]', as: 'item' };
   // Node 'b' reading 'a' in each slot an author can write, with the field its error names.
   const slots = {
@@ -989,16 +937,10 @@ describe('a reference reads only an upstream node (#8605)', () => {
     'binding.if_skipped': 'literal data',
     'exec.bash': { field: 'bash', node: { bash: 'echo $a.output' } },
     'exec.script': { field: 'script', node: { script: 'String.raw`$a.output`', runtime: 'bun' } },
-    'loop.prompt': { field: 'loop.prompt', node: { loop: { ...loop, prompt: '$a.output' } } },
     'loop.until_bash': {
       field: 'loop.until_bash',
-      node: { loop: { ...loop, until_bash: 'test $a.output' } },
-    },
-    'loop.compiled_prompt': 'written by include expansion',
-    'loop_group.until_bash': {
-      field: 'loop_group.until_bash',
       node: {
-        loop_group: {
+        loop: {
           until_bash: 'own=$own.output; test "$own" = $a.output',
           max_iterations: 1,
           nodes: [{ id: 'own', bash: 'echo own' }],
@@ -1108,7 +1050,7 @@ describe('a reference reads only an upstream node (#8605)', () => {
     expect(error).not.toContain('add ');
   });
 
-  describe('from a loop_group body', () => {
+  describe('from a loop body', () => {
     const readers: [string, Record<string, unknown>, string][] = [
       ['bash', { bash: 'echo $a.output' }, 'bash'],
       ['a with: value', { command: 'go', with: { v: '$a.output' } }, 'with.v'],
@@ -1124,7 +1066,7 @@ describe('a reference reads only an upstream node (#8605)', () => {
       (_, node, field) => {
         const body = [{ id: 'work', ...node }];
         expect(parseError(yaml([a, loopGroup('g', body)]))).toBe(
-          `loop_group 'g' body: ${missing('work', field, 'g')}`
+          `loop 'g' body: ${missing('work', field, 'g')}`
         );
         parseWorkflowYaml(yaml([a, loopGroup('g', body, { depends_on: ['a'] })]));
       }
@@ -1133,7 +1075,7 @@ describe('a reference reads only an upstream node (#8605)', () => {
     it('names the outermost group that has to wait, through nested groups', () => {
       const nested = [loopGroup('inner', [{ id: 'work', bash: 'echo $a.output' }])];
       expect(parseError(yaml([a, loopGroup('outer', nested)]))).toBe(
-        `loop_group 'outer' body: loop_group 'inner' body: ${missing('work', 'bash', 'outer')}`
+        `loop 'outer' body: loop 'inner' body: ${missing('work', 'bash', 'outer')}`
       );
       parseWorkflowYaml(yaml([a, loopGroup('outer', nested, { depends_on: ['a'] })]));
       // A sibling of the inner group is that group's to wait for.
@@ -1141,21 +1083,31 @@ describe('a reference reads only an upstream node (#8605)', () => {
     });
   });
 
-  it('refuses it in the files of command: and loop.command, at discovery', async () => {
+  it('refuses it in the file of a command, in and outside a loop, at discovery', async () => {
     const root = getRoot();
     await mkdir(join(root, '.archon', 'commands'), { recursive: true });
     await writeFile(join(root, '.archon', 'commands', 'plan.md'), 'Read $a.output.');
     const files = {
       'agent.yaml': yaml([a, { id: 'b', command: 'plan' }], { name: 'agent' }),
       'loop.yaml': yaml(
-        [a, { id: 'b', loop: { command: 'plan', until_bash: 'true', max_iterations: 1 } }],
+        [
+          a,
+          {
+            id: 'b',
+            loop: {
+              until_bash: 'true',
+              max_iterations: 1,
+              nodes: [{ id: 'step', command: 'plan' }],
+            },
+          },
+        ],
         { name: 'loop' }
       ),
     };
     const { errors } = await discoverFiles(root, files);
     expect(errors.map(({ error }) => error).sort()).toEqual([
       missing('b', 'command plan.md'),
-      missing('b', 'loop.command plan.md'),
+      `loop 'b' body: ${missing('step', 'command plan.md', 'b')}`,
     ]);
     // A run that started before the rule continues on the graph it has.
     const admitted = await discoverWorkflows(root, { loadDefaults: false, admittedRun: true });
@@ -1235,9 +1187,11 @@ describe('a variable Archon no longer fills (#8977)', () => {
       'external.yaml': yaml('external', [{ id: 'fix', prompt: 'See $EXTERNAL_CONTEXT' }]),
       'issue.yaml': yaml('issue', [{ id: 'fix', prompt: 'See $ISSUE_CONTEXT' }]),
       'command.yaml': yaml('command', [{ id: 'fix', command: 'plan' }]),
-      'loop.yaml': yaml('loop', [{ id: 'fix', loop: { command: 'plan', ...loop } }]),
+      'loop.yaml': yaml('loop', [
+        { id: 'fix', loop: { ...loop, nodes: [{ id: 'step', command: 'plan' }] } },
+      ]),
       'body.yaml': yaml('body', [
-        { id: 'group', loop_group: { nodes: [{ id: 'fix', prompt }], ...loop } },
+        { id: 'group', loop: { nodes: [{ id: 'fix', prompt }], ...loop } },
       ]),
       'include.yaml': yaml('include', [{ id: 'inc', include: 'fine', with: { x: '$CONTEXT' } }]),
       'fine.yaml': yaml('fine', [{ id: 'fix', prompt: 'Fix $INPUTS.x' }], {
@@ -1249,8 +1203,8 @@ describe('a variable Archon no longer fills (#8977)', () => {
       'external.yaml': refused("Node 'fix' field 'prompt'", 'EXTERNAL_CONTEXT'),
       'issue.yaml': refused("Node 'fix' field 'prompt'", 'ISSUE_CONTEXT'),
       'command.yaml': refused("Node 'fix' field 'command plan.md'"),
-      'loop.yaml': refused("Node 'fix' field 'loop.command plan.md'"),
-      'body.yaml': `loop_group 'group' body: ${refused("Node 'fix' field 'prompt'")}`,
+      'loop.yaml': `loop 'fix' body: ${refused("Node 'step' field 'command plan.md'")}`,
+      'body.yaml': `loop 'group' body: ${refused("Node 'fix' field 'prompt'")}`,
       'include.yaml': refused("Include 'inc' of workflow 'fine' field 'with.x'"),
     });
     expect(workflows.map(({ workflow }) => workflow.name)).toEqual(['fine']);
@@ -1264,7 +1218,14 @@ describe('a variable Archon no longer fills (#8977)', () => {
       yaml('own', [
         { id: 'CONTEXT', bash: 'CONTEXT=mine; echo "$CONTEXT"' },
         { id: 'py', runtime: 'uv', script: 'print("$ISSUE_CONTEXT")' },
-        { id: 'loop', loop: { prompt: 'go', until_bash: 'test "$CONTEXT"', max_iterations: 1 } },
+        {
+          id: 'loop',
+          loop: {
+            until_bash: 'test "$CONTEXT"',
+            max_iterations: 1,
+            nodes: [{ id: 'step', prompt: 'go' }],
+          },
+        },
         {
           id: 'read',
           prompt: 'Use $CONTEXT_FILE, $ISSUE_CONTEXT_ID and $CONTEXT.output',

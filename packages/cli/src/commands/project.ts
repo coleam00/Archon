@@ -22,7 +22,7 @@ export async function projectCommand(
 ): Promise<PlainExit> {
   const { json } = opts;
   const [operand] = args;
-  if (args.length !== 1 || !operand) throw new WrongUse();
+  if (!operand) throw new WrongUse();
   const { createCliCommandHost } = await import('../utils/command-host');
   const host = await createCliCommandHost();
   return projectConfigCommand(host.records.codebases, operand, { json });

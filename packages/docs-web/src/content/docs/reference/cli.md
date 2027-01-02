@@ -45,11 +45,12 @@ The exit code says what happened:
 - This holds for every command, with two exceptions: [`state`](/reference/state/) and [`forge`](/reference/forge/) print answers of their own when a call does not work, and give 2 a meaning of their own.
 - `--help` lists each `code` with its meaning. Some refusals carry more fields, such as `candidates` when a project's name is not unique. Some commands also print fields beside `refusal`, such as the `runId` you passed.
 - The exit code is the same without `--json`.
+- A word or a flag that the command does not read is refused before the command does anything, with exit 1. This holds for `state` and `forge` too.
 - A check that finds problems, such as `validate`, `doctor` or `workflow test`, also exits 1. It prints its report and no `error`.
 - A command can have more exit codes, such as 3 when a `--timeout` passed. The **Exit codes** part of `--help` lists them. Without that part, there are only 0 and 1.
 - Test the exit code, not `ok`: some reads, such as `workflow runs --item`, print the data without it.
 - The reason a run failed is for reading, not parsing. Over 600 characters it keeps its start and its end, and says how many characters are left out and that `archon workflow get <run-id>` prints all of it.
-- Keep stderr apart. Without `--json`, errors go there, and logs always do. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
+- Keep stderr apart. Without `--json`, errors and warnings go there, one plain line each. A command writes log records there only with `--verbose` or `LOG_LEVEL`; a watch always does, and `workflow signal` and `workflow wake` do while they execute a run themselves. `workflow wait --json` also writes what it waits for to stderr. `archon serve` is the exception: its log is on stdout.
 - **Exit 0 of a run is not a verdict.** A run that completed with the outcome `failed`, and a run that paused to ask something, both exit 0.
 
 **One refusal means "not yet": `start_not_prepared`.** The start is recorded, so do not start it again. `retry` in the refusal says who tries it again and the command that does. With `retry.notBefore`, nothing does before that time.

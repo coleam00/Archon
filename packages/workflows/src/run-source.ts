@@ -42,6 +42,7 @@ import {
   workflowSourceConfigFrom,
   type FrozenPackSettings,
   type InstalledPacksRoot,
+  assertCapturedWorkflowLoads,
   type WorkflowSourceAnchor,
   type WorkflowSourceCapture,
   type WorkflowSourceConfig,
@@ -209,20 +210,15 @@ export async function withCapturedSource<T>(
 /**
  * The graph a run must continue with, read from the source IT recorded.
  *
- * Every continuation surface goes through here — `archon workflow resume`, `answer`,
- * and the console Resume button. That is the point. Before this
- * existed each surface discovered the graph itself and had to remember to pass the
- * capture's roots, and the ones nobody rewrote kept discovering live: the executor then
- * supplied commands and scripts from the frozen capture while the DAG came from whatever
- * the target held now. Editing a workflow between pause and resume silently ran the new
- * graph against the old command bytes.
- *
- * A single entry point makes that unforgettable rather than merely fixed once.
+ * Every continuation surface goes through here: `archon workflow resume`, `answer`, and the
+ * console Resume button. A surface that discovered the graph itself could read the live files
+ * while the executor takes commands and scripts from the frozen capture, so an edit between pause
+ * and resume would silently run the new graph against the old command bytes.
  *
  * Returns `undefined` only for a run created before captures existed — nothing recorded,
  * so the caller keeps its old live behavior. THROWS when a run recorded a source that
- * cannot be read, verified, or no longer contains its workflow: a run that froze its
- * source must continue with that source or stop.
+ * cannot be read or verified, or whose workflow is missing or no longer loads: a run that
+ * froze its source must continue with that source or stop.
  *
  * The result is the whole discovery entry of the definition the run froze (the workflow, where
  * it was discovered, its parse warnings), with the full discovery result, so a caller that
@@ -261,6 +257,7 @@ export async function resolveContinuationWorkflow(
         { cause: readErrors }
       );
     }
+    assertCapturedWorkflowLoads(run, errors);
     throw new WorkflowSourceIntegrityError(
       `Cannot continue run of '${run.workflow_name}': its captured source at ` +
         `${capture.anchor.root} no longer contains that workflow.`,

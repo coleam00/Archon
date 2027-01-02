@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { join } from 'node:path';
 import { ZodError } from 'zod';
 import {
@@ -68,11 +69,14 @@ function loadProviderReceipt(
   receipt: ProviderReceipt,
   options: ProviderPluginOptions
 ): ProviderRegistration | undefined {
-  const warn = (reason: string) =>
+  const warn = (reason: string): void => {
+    const remedy = `Run archon plugin update ${receipt.id} or archon plugin remove ${receipt.id}`;
     createLogger('core.provider-plugins').warn(
       { receipt: receiptPath(pluginsDir, receipt.id), reason },
-      `Plugin unavailable. Run archon plugin update ${receipt.id} or archon plugin remove ${receipt.id}`
+      `Plugin unavailable. ${remedy}`
     );
+    tellOperator(`Plugin ${receipt.id} is unavailable: ${reason}. ${remedy}`);
+  };
   const descriptor = receipt.descriptor;
   if (!shouldLoadMaintainedReceipt(pluginsDir, receipt, options, warn)) return undefined;
   if (receipt.manifest.executable !== `archon-provider-${descriptor.id}`) {

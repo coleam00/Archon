@@ -20,6 +20,7 @@ import {
   misnamedPackSettingsFiles,
 } from './pack-settings';
 import { packSettingsKey } from './pack-key';
+import { kindedPackBinding, packClockOf } from './schemas/pack-bindings';
 import type { PackSettingOrigin, PackSettingSpec } from './schemas/pack-settings';
 import type { ResolvedWorkflow } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
@@ -197,6 +198,9 @@ describe('parsePackDeclaration bindings', () => {
   const timer = (extra = ''): string =>
     `  sweep:\n    workflow: sweep\n    resource: sweep\n    overlap: skip\n    schedule: { interval_seconds: 60 }\n${extra}`;
 
+  const clock = (fields: string): string =>
+    `  report:\n    workflow: report\n    resource: report\n    overlap: queue\n    clock: { ${fields} }\n`;
+
   /** The rest of a binding that takes orders, whose item is made of `field`. */
   const orders = (field = 'subject.number'): string =>
     `    workflow: w\n    resource: r\n    overlap: queue\n    order:\n      kind: issue\n      item: { field: ${field}, prefix: ticket- }\n      inputs: { link: { event: subject.url } }\n`;
@@ -245,6 +249,21 @@ describe('parsePackDeclaration bindings', () => {
         },
       },
     });
+  });
+
+  it.each([
+    ['at: 08:00, days: weekdays', { at: '08:00', days: 'weekdays' }],
+    ['at: ["07:00", "13:30"], days: daily', { at: ['07:00', '13:30'], days: 'daily' }],
+    [
+      'at: "07:00", days: [monday], input: scheduled_for',
+      { at: '07:00', days: ['monday'], input: 'scheduled_for' },
+    ],
+    ['at: "18:00", days: { month_day: last }', { at: '18:00', days: { monthDay: 'last' } }],
+  ])('reads clock: { %s } as a trigger file spells it', (fields, expected) => {
+    const { bindings } = parsePackDeclaration(`bindings:\n${clock(fields)}`, 'p/.pack/pack.yaml');
+    const kinded = bindings?.report && kindedPackBinding(bindings.report);
+    if (kinded?.kind !== 'clock') throw new Error('Expected a clock binding');
+    expect(packClockOf(kinded.binding)).toEqual(expected as ReturnType<typeof packClockOf>);
   });
 
   it('reads a run-ended binding with its outcomes and the ended run inputs it maps', () => {
@@ -345,6 +364,9 @@ describe('parsePackDeclaration bindings', () => {
       'only an event binding has an event',
     ],
     [timer('    event: { kind: issue.lifecycle }\n'), "must set at most one of 'schedule'"],
+    [timer('    clock: { at: "08:00", days: daily }\n'), "must set at most one of 'schedule'"],
+    [clock('at: "08:00", days: daily, timeZone: UTC'), 'Unrecognized key: "timeZone"'],
+    [clock('at: "08:00", days: { monthDay: 1 }'), "binding 'report' is invalid at 'clock.days'"],
     [timer('    item: { field: number }\n'), 'Unrecognized key: "item"'],
     // Only a fire-only binding takes orders; its `order` needs an `item` it can fill whole.
     [timer('    order: { kind: issue, item: { field: subject.number } }\n'), 'key: "order"'],

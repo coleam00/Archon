@@ -4,7 +4,9 @@
  * cancelled sub-runs it would fail at again. Also the limits its `workflow:` children used up
  * (`failed.childLimits`), which a resume gets past once they are raised.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
+import { capturedWorkflowLoadError } from './captured-workflow-load';
 import { failuresNoJoinTook } from './fan-out-failures';
 import { readNodeRow } from './node-record-reader';
 import { readTerminalRecord } from './run-failure-reason';
@@ -59,9 +61,8 @@ function nodeFailures(run: WorkflowRun, events: readonly WorkflowEventRow[]) {
 /**
  * The limit a resume of `run` would only fail at again, since it keeps what the run used and the
  * workflow it started with (a child's is read again when its parent resumes, `readChildFailures`).
- * A run budget refuses on every pass, an unknown cost included. A `loop_group` that ran out of
- * rounds starts no other one, also inside another group, whose round runs again up to it. A plain
- * `loop` starts over from round one, so a resume of it works.
+ * A run budget refuses on every pass, an unknown cost included. A loop that ran out of rounds
+ * starts no other one, also inside another loop, whose round runs again up to it.
  */
 function usedUpLimit(
   run: WorkflowRun,
@@ -174,8 +175,8 @@ interface ResumeRefusalRead {
 /**
  * Whether failed run `run` can be resumed, and the limits its children used up, which a resume
  * and a restart both meet again until they are raised. `events` are the run's
- * `FAILED_RUN_EVENT_TYPES`. A used-up limit is the first reason: a restart meets it too, unless
- * the workflow changes.
+ * `FAILED_RUN_EVENT_TYPES`. A workflow that no longer loads is the first reason, then a used-up
+ * limit: a restart meets both too, unless the workflow changes.
  */
 export async function readFailedResume(
   store: FailedResumeStore,
@@ -184,6 +185,8 @@ export async function readFailedResume(
 ): Promise<ResumeRefusalRead & { childLimits?: ChildLimit[] }> {
   const { limited, cancelled } = await readChildFailures(store, run, events);
   const childLimits = limited.length === 0 ? {} : { childLimits: childLimitsOf(run, limited) };
+  if ((await capturedWorkflowLoadError(run)) !== undefined)
+    return { resumeRefusal: 'workflow_not_loadable', ...childLimits };
   const own = usedUpLimit(run, events);
   if (own !== undefined) return { resumeRefusal: own, ...childLimits };
   // Every resume takes installed packs from the parent's capture (`resolveChildInstalledPacks`),
@@ -228,6 +231,9 @@ async function readResumeRefusal(
     // One directory this host cannot read must not fail the whole attention read. The resume
     // makes the same check and reports the error to whoever runs it.
     getLog().warn({ err, runId: run.id }, 'attention.failed_run_checkout_unreadable');
+    tellOperator(
+      `Whether the checkout of run ${run.id} still exists could not be checked: ${(err as Error).message}`
+    );
     return { resumeRefusal: null };
   }
 }

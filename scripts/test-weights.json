@@ -203,8 +203,6 @@
     "src/dag/nodes/loop-group/loop-group-failure-resume.test.ts": 34.7,
     "src/dag/nodes/loop-group/loop-group-question.test.ts": 5.4,
     "src/dag/nodes/loop-group/loop-group.test.ts": 9.5,
-    "src/dag/nodes/loop/loop-completion.test.ts": 6.4,
-    "src/dag/nodes/loop/loop.test.ts": 10.9,
     "src/dag/nodes/wait/wait.test.ts": 5.3,
     "src/dag/operator-pause-loops.test.ts": 16.6,
     "src/dag/post-result-timeout.test.ts": 12.3,

@@ -6,6 +6,7 @@ import { PassThrough } from 'node:stream';
 import * as pluginProcess from '@archon/paths/plugin-process';
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
+import { PluginCheckError } from './inspect-plugin';
 import { inspectChatPlugin } from './platforms/inspect-chat-plugin';
 import { inspectProviderPlugin } from './providers/inspect-provider-plugin';
 import { chatKind, pluginKinds, providerKind, type PluginKind } from './test/plugin-kinds';
@@ -126,15 +127,15 @@ describe.each(pluginKinds)('$name plugin inspection', current => {
   });
 
   test.each([
-    'invalid',
-    'remote-error',
-    'eof',
-    'spawn-throw',
-    'spawn-error',
-    'stdin-error',
-    'cleanup-error',
-    'timeout',
-  ])('fails safely on %s', async failure => {
+    ['invalid', { kind: 'invalid_answer' }],
+    ['remote-error', { kind: 'invalid_answer' }],
+    ['eof', { kind: 'ended_early' }],
+    ['stdin-error', { kind: 'ended_early' }],
+    ['spawn-throw', { kind: 'did_not_start' }],
+    ['spawn-error', { kind: 'did_not_start' }],
+    ['timeout', { kind: 'timed_out' }],
+    ['cleanup-error', { kind: 'not_stopped', pid: 42 }],
+  ] as const)('fails safely on %s', async (failure, expected) => {
     mode = failure;
     const inspection = kind.inspect(command);
     if (failure === 'timeout') {
@@ -142,13 +143,12 @@ describe.each(pluginKinds)('$name plugin inspection', current => {
       expire();
     }
     const error: unknown = await inspection.catch((error: unknown) => error);
-    // The exact text and no cause, so nothing the plugin or the transport said is in either.
-    expect((error as Error).message).toBe(
-      failure === 'cleanup-error'
-        ? `${kind.label(command)}: process cleanup failed (pid 42)`
-        : kind.refusal(command)
-    );
-    expect((error as Error).cause).toBeUndefined();
+    if (!(error instanceof PluginCheckError)) throw error;
+    expect(error.failure).toEqual(expected);
+    // Nothing the plugin or the transport said is in the message or reachable from the error.
+    expect(error.message).toContain(command);
+    expect(error.message).not.toContain(sentinel);
+    expect(error.cause).toBeUndefined();
     if (failure !== 'spawn-throw') {
       expect(child.stdin.destroyed).toBe(true);
       expect(child.stdout.destroyed).toBe(true);
@@ -171,9 +171,7 @@ test('a provider plugin gets no arguments and the provider subprocess environmen
 });
 
 test('a command that is not an absolute path is refused before anything starts', async () => {
-  await expect(chatKind.inspect('plugin')).rejects.toThrow(chatKind.refusal('plugin'));
-  await expect(providerKind.inspect('plugin')).rejects.toThrow(
-    'plugin command must be an absolute executable path'
-  );
+  for (const { inspect } of pluginKinds)
+    await expect(inspect('plugin')).rejects.toThrow('absolute executable path');
   expect(launched).toBeUndefined();
 });

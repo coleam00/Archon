@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { chmodSync, closeSync, fchmodSync, openSync, realpathSync, statSync } from 'node:fs';
 import { createLogger } from '@archon/paths';
 
@@ -23,6 +24,9 @@ export function restrictToOwner(dbPath: string): void {
       chmodSync(path, mode & 0o700);
     } catch (err) {
       createLogger('db.sqlite').warn({ path, err }, 'db.sqlite_file_rights_not_restricted');
+      tellOperator(
+        `Other users of this machine may read the database: the rights of ${path} could not be restricted: ${(err as Error).message}`
+      );
     }
   }
 }

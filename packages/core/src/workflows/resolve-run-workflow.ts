@@ -2,7 +2,7 @@ import {
   WorkflowSourceIntegrityError,
   resolveContinuationWorkflow,
 } from '@archon/workflows/run-source';
-import { RunFilesRetiredError } from '@archon/workflows/workflow-source';
+import { CapturedWorkflowLoadError, RunFilesRetiredError } from '@archon/workflows/workflow-source';
 import { resolveWorkflowName, suggestWorkflowNames } from '@archon/workflows/router';
 import {
   findWorkflowLoadError,
@@ -30,6 +30,8 @@ export async function resolveRunWorkflow(
       message: string;
       resumeHint?: string;
       sourceError?: WorkflowSourceIntegrityError;
+      /** The run's captured workflow is intact and this version refuses it. */
+      loadError?: CapturedWorkflowLoadError;
     }
 > {
   try {
@@ -37,6 +39,8 @@ export async function resolveRunWorkflow(
     if (continuation)
       return { ok: true, workflow: continuation.workflow, source: continuation.source };
   } catch (error) {
+    if (error instanceof CapturedWorkflowLoadError)
+      return { ok: false, message: error.problem, loadError: error };
     // Only a source that is positively gone or unverifiable is a refusal; any other failure
     // is a fault the caller reports as one.
     if (!(error instanceof WorkflowSourceIntegrityError || error instanceof RunFilesRetiredError))

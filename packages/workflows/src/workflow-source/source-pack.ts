@@ -5,6 +5,7 @@ import {
   describeIssues,
   PLUGIN_MANIFEST_FILE,
   workflowPackManifestSchema,
+  type WorkflowPackManifest,
 } from '@archon/plugin-manifest';
 import { hasGitMarker, runGit } from '../checkout-observation';
 import { isReservedScopeDirName } from '../workflow-discovery/pack-layout';
@@ -61,6 +62,39 @@ export class AmbiguousSourcePackError extends Error {
 }
 
 /**
+ * The workflow-pack `archon-plugin.json` in the source folder `dir`, or undefined when it holds
+ * none or another kind's. Throws, naming the file, when it cannot be read or is invalid.
+ */
+export async function readWorkflowPackManifest(
+  dir: string
+): Promise<WorkflowPackManifest | undefined> {
+  const file = join(dir, PLUGIN_MANIFEST_FILE);
+  let text: string;
+  try {
+    text = await readFile(file, 'utf-8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw new Error(`Cannot read ${file}: ${(error as Error).message}`, { cause: error });
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    throw new InvalidSourcePackError(`Cannot read ${file}: ${(error as Error).message}`, {
+      cause: error,
+    });
+  }
+  // A provider or forge plugin checkout is not a pack; its source reads as before.
+  if (typeof raw !== 'object' || raw === null || !('kind' in raw) || raw.kind !== 'workflow-pack')
+    return undefined;
+  const parsed = workflowPackManifestSchema.safeParse(raw);
+  if (!parsed.success)
+    throw new InvalidSourcePackError(`Invalid ${file}: ${describeIssues(parsed.error)}`);
+  return parsed.data;
+}
+
+/**
  * The pack folder `dir` is, or null when its root has no plugin manifest or the manifest
  * is not a workflow pack. Every reader that maps a project source to its packs (discovery,
  * script discovery, `packDirectory`, the run capture, the console lookup), live or captured,
@@ -80,34 +114,13 @@ export async function sourcePackFolder(
    */
   files: WorkflowFiles = liveFiles
 ): Promise<SourcePackFolder | null> {
-  const file = join(dir, PLUGIN_MANIFEST_FILE);
-  let text: string;
-  try {
-    text = await readFile(file, 'utf-8');
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR') return null;
-    throw new Error(`Cannot read ${file}: ${(error as Error).message}`, { cause: error });
-  }
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch (error) {
-    throw new InvalidSourcePackError(`Cannot read ${file}: ${(error as Error).message}`, {
-      cause: error,
-    });
-  }
-  // A provider or forge plugin checkout is not a pack; its source reads as before.
-  if (typeof raw !== 'object' || raw === null || !('kind' in raw) || raw.kind !== 'workflow-pack')
-    return null;
-  const parsed = workflowPackManifestSchema.safeParse(raw);
-  if (!parsed.success)
-    throw new InvalidSourcePackError(`Invalid ${file}: ${describeIssues(parsed.error)}`);
-  const { name, owner, entrypoints } = parsed.data;
+  const manifest = await readWorkflowPackManifest(dir);
+  if (manifest === undefined) return null;
+  const { name, owner, entrypoints } = manifest;
   const [workflowFolder] = archonPaths.getWorkflowFolderSearchPaths();
   const nested = join(dir, workflowFolder, name);
   if (!isReservedScopeDirName(name) && (await holdsDirectory(files, nested)))
-    throw new AmbiguousSourcePackError(name, file, nested);
+    throw new AmbiguousSourcePackError(name, join(dir, PLUGIN_MANIFEST_FILE), nested);
   return { name, dir, entrypoints, ...(owner !== undefined ? { owner } : {}) };
 }
 

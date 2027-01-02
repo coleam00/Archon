@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import { linkSync, unlinkSync } from 'node:fs';
@@ -211,6 +212,7 @@ async function discard(path: string): Promise<boolean> {
     return true;
   } catch (error) {
     log.warn({ path, err: error }, 'file_store.cleanup_failed');
+    tellOperator(`${path} could not be removed from the file store: ${(error as Error).message}`);
     return false;
   }
 }
@@ -476,6 +478,7 @@ async function sweepScratch(root: string): Promise<void> {
   } catch (error) {
     // The sweep is cleanup; failing to list the store must not fail the operation.
     log.warn({ path: root, err: error }, 'file_store.scratch_sweep_skipped');
+    tellOperator(`Old lock files in ${root} could not be looked at: ${(error as Error).message}`);
     return;
   }
   for (const name of names) {
@@ -486,6 +489,7 @@ async function sweepScratch(root: string): Promise<void> {
       if (owner && isOwnerProvablyGone(owner)) await discard(path);
     } catch (error) {
       log.warn({ path, err: error }, 'file_store.scratch_sweep_skipped');
+      tellOperator(`Old lock files in ${root} could not be looked at: ${(error as Error).message}`);
     }
   }
 }
@@ -527,6 +531,9 @@ function concludeLocked<T>(key: string, { operation, release }: LockedOutcome<T>
   if (operation.status === 'rejected') {
     if (release.status === 'rejected') {
       log.warn({ path, err: release.reason }, 'file_store.release_failed');
+      tellOperator(
+        `The file store's lock could not be released: ${(release.reason as Error).message}`
+      );
     }
     throw operation.reason;
   }

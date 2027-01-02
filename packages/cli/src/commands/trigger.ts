@@ -5,7 +5,7 @@ import {
   FireRefusedError,
 } from '@archon/core/workflows/fire-binding';
 import { drainResourceStartHost } from '@archon/core/workflows/resource-start-host';
-import { clockTimes } from '@archon/core/workflows/clock-times';
+import { nextClockTime } from '@archon/core/workflows/clock-times';
 import { getTriggersPath, readWatchedBindings } from '@archon/core/workflows/trigger-files';
 import { installTriggerHost } from '@archon/core/workflows/trigger-host';
 import { storedFault } from '@archon/core/workflows/host-drain-record';
@@ -33,7 +33,7 @@ import {
 } from './trigger-fire-flags';
 import { unservedCommand } from '../routes/context';
 import { writeJsonLine } from '../utils/stdout';
-import { addTriggerFile, removeTriggerFile } from '../triggers/add-trigger-file';
+import { addTriggerFile, removeTriggerFile, setTriggerClock } from '../triggers/add-trigger-file';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { type FiringRun, registeredRuleFile } from '../triggers/registered-rule';
 import { cliRunAsUser } from '../utils/cli-run-as';
@@ -43,6 +43,7 @@ import {
   readCallingPack,
   readCallingSimulation,
 } from '../utils/calling-node';
+import { type ClockFlags, clockSettingsOf } from './clock-flags';
 import { executeStart } from './start';
 import { checkTriggers } from './trigger-check';
 import { recordByHand } from './pack-apply-standing';
@@ -74,11 +75,12 @@ export function drainHost(
   });
 }
 
-type TriggerOptions = FireFlagOptions & {
-  host?: string;
-  limit?: string;
-  requireBindings?: boolean;
-};
+type TriggerOptions = FireFlagOptions &
+  ClockFlags & {
+    host?: string;
+    limit?: string;
+    requireBindings?: boolean;
+  };
 
 /**
  * Hands an admitted request to its executor and names the process running it, or null when
@@ -334,8 +336,8 @@ async function scheduleTrigger(
 }
 
 async function addTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [file, ...rest] = args;
-  if (file === undefined || rest.length > 0) throw new WrongUse();
+  const [file] = args;
+  if (file === undefined) throw new WrongUse();
   const added = await addTriggerFile(host.deps.store, file);
   await recordByHand(file);
   await writeJsonLine({ added, ...(await addedRule(added)) });
@@ -348,19 +350,29 @@ async function addedRule(added: string): Promise<{
 }> {
   const { clock, attention } = await readWatchedBindings(getTriggersPath());
   const timed = clock.find(({ file }) => file === added);
-  if (timed !== undefined) {
-    const { next } = clockTimes(timed.clock, new Date());
-    return { clock: { next: next.scheduledFor, timeZone: timed.clock.timeZone } };
-  }
+  if (timed !== undefined) return { clock: nextClockTime(timed.clock, new Date()) };
   const watching = attention.find(({ file }) => file === added);
   return watching === undefined
     ? {}
     : { attention: { minIntervalSeconds: watching.attention.minIntervalSeconds } };
 }
 
+async function setTrigger(
+  host: WorkflowHost,
+  args: string[],
+  { at, days, timeZone }: ClockFlags
+): Promise<void> {
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
+  if (at === undefined && days === undefined && timeZone === undefined)
+    throw new WrongUse('Pass what to set: --at, --days or --time-zone.');
+  const chosen = clockSettingsOf({ at, days, timeZone });
+  await writeJsonLine(await setTriggerClock(host.deps.store, id, chosen));
+}
+
 async function removeTrigger(host: WorkflowHost, args: string[]): Promise<void> {
-  const [id, ...rest] = args;
-  if (id === undefined || rest.length > 0) throw new WrongUse();
+  const [id] = args;
+  if (id === undefined) throw new WrongUse();
   await writeJsonLine({ removed: await removeTriggerFile(host.deps.store, id) });
 }
 
@@ -431,6 +443,8 @@ export async function triggerCommand(
       return triggerList(host, options);
     case 'add':
       return addTrigger(host, args);
+    case 'set':
+      return setTrigger(host, args, options);
     case 'remove':
       return removeTrigger(host, args);
     case 'check':
