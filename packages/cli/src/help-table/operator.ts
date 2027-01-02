@@ -218,6 +218,27 @@ const triggerCommands: HelpEntry[] = [
   {
     kind: 'command',
     command: 'trigger',
+    subcommand: 'set',
+    spec: 'trigger set <binding-id> [--at <HH:MM,...>] [--days <days>] [--time-zone <zone>] [--json]',
+    description:
+      'Change when a registered clock rule starts, at least one of its times, days and time zone;\npack bindings --apply keeps the choice',
+    prints: `${ONE_DOCUMENT} { set: <path>, settings, clock: { next, timeZone } }${ON_FAILURE}`,
+    scopedFlags: [
+      { spec: '--at <HH:MM,...>', description: 'The times of day, such as 07:30 or 07:00,13:30' },
+      {
+        spec: '--days <days>',
+        description:
+          'daily, weekdays, weekdays by name such as monday,thursday, or a day of the month:\n1 to 28 or last',
+      },
+      {
+        spec: '--time-zone <zone>',
+        description: 'The IANA time zone the times are in, such as Europe/Stockholm',
+      },
+    ],
+  },
+  {
+    kind: 'command',
+    command: 'trigger',
     subcommand: 'remove',
     spec: 'trigger remove <binding-id> [--json]',
     description:
@@ -425,7 +446,7 @@ export const operatorHelp: HelpGroup = {
       description:
         "Write a pack's recommended trigger bindings as files for one repository;\nwith --apply, also register them and bring its files and timers in step with the pack. Needs --repo; prints each default it uses",
       prints:
-        'the values it defaulted, the files it wrote, with --apply each change to triggers, events\nand timers, and what to do next; with --json, { pack, defaulted, written, applied, ... }',
+        'the values it defaulted, the files it wrote, with --apply each change to triggers, events\nand timers and the next time of each clock rule, and what to do next; with --json, { pack, defaulted, written, applied, ... }',
       deletes:
         'with --apply, the triggers, event bindings, --out files and timers of bindings the pack\ndropped and of the name the repository had before a rename, never a file written or edited by hand. --force replaces binding files that already\nexist; see its row',
       scopedFlags: [
@@ -468,6 +489,11 @@ export const operatorHelp: HelpGroup = {
           spec: '--labellers <login,...>',
           description:
             'Only these forge logins start the label bindings; later applies keep the choice',
+        },
+        {
+          spec: '--time-zone <zone>',
+          description:
+            "The IANA time zone of the clock bindings (default: this machine's); later applies keep the choice",
         },
         {
           spec: '--apply',

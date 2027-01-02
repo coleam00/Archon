@@ -5,7 +5,13 @@ import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getTriggerHostPath } from '@archon/paths/archon-paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { addTriggerFile, changeTriggerFiles, removeTriggerFile } from './add-trigger-file';
+import { triggerConfigSchema } from '@archon/workflows/schemas/resource-start';
+import {
+  addTriggerFile,
+  changeTriggerFiles,
+  removeTriggerFile,
+  setTriggerClock,
+} from './add-trigger-file';
 
 const tempRoot = trackTempRoots();
 const store = { listQueuedStartsOffHosts: async () => [] };
@@ -231,6 +237,29 @@ describe('changeTriggerFiles', () => {
   });
 });
 
+describe('setTriggerClock', () => {
+  it('sets a hand-written rule, and the same choice again leaves the file as it is', async () => {
+    const placed = await addTriggerFile(store, await source('report.json', rule(clockAt('08:00'))));
+    const set = () => setTriggerClock(store, 'proof', { at: '07:30' });
+    expect(await set()).toMatchObject({ set: placed, clock: { timeZone: 'UTC' } });
+    const saved = triggerConfigSchema.parse(JSON.parse(await readFile(placed, 'utf8')));
+    expect(saved.clock?.at).toBe('07:30');
+    const { ctimeMs, ino } = await stat(placed);
+    await Bun.sleep(20);
+    expect((await set()).clock.next).toContain('T07:30:00');
+    expect(await stat(placed)).toMatchObject({ ctimeMs, ino });
+  });
+
+  it('refuses a rule without a clock, and changes nothing', async () => {
+    const text = rule({ schedule: { intervalSeconds: 60, runAtLoad: false } });
+    const placed = await addTriggerFile(store, await source('timer.json', text));
+    await expect(setTriggerClock(store, 'proof', { at: '07:30' })).rejects.toMatchObject({
+      refusal: { code: 'no_clock' },
+    });
+    expect(await readFile(placed, 'utf8')).toBe(text);
+  });
+});
+
 describe('removeTriggerFile', () => {
   const file = (bindingId: string) => JSON.stringify({ version: 1, binding: { bindingId } });
 
@@ -253,7 +282,7 @@ describe('removeTriggerFile', () => {
     await expect(removeTriggerFile(store, 'twice')).rejects.toMatchObject({
       refusal: {
         code: 'binding_ambiguous',
-        message: expect.stringContaining('Nothing was removed'),
+        message: expect.stringContaining('Nothing was changed'),
       },
     });
     expect((await readdir(triggers)).sort()).toEqual(['a.json', 'b.json']);

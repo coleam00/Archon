@@ -2409,6 +2409,7 @@ const WRONG_USES: readonly (readonly [command: string, args: string[], says?: st
   ['trigger fire', [], '--delivery-id'],
   ['trigger remove', []],
   ['trigger schedule', ['install'], '--binding <file>'],
+  ['trigger set', ['x'], 'Pass what to set: --at'],
   ['user link', ['x']],
   ['user list', ['x']],
   ['user role', ['x']],

@@ -16,8 +16,13 @@ import { stageAskOptions, stageAskOptionsSchema } from './schemas/ask-option';
 import { z } from 'zod';
 import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-outcome';
 import { packGraphSettingSchema, packGraphSettingsFileSchema } from './schemas/pack-settings';
-import type { PackBinding } from './schemas/pack-bindings';
-import { asksSettledOptions, kindedPackBinding, runEndedOutcomes } from './schemas/pack-bindings';
+import {
+  asksSettledOptions,
+  kindedPackBinding,
+  type PackBinding,
+  packEntryKindSchema,
+  runEndedOutcomes,
+} from './schemas/pack-bindings';
 import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { stageRoleSchema, stageRoles, stageRuleSchema } from './stage-roles';
 import { isBinaryBuild } from './defaults/bundled-defaults';
@@ -49,7 +54,7 @@ const packGraphStageSchema = z.object({
    * records as `pack.workflow` (`runPack`). Match a run to its stage by this and the pack key.
    */
   workflow: z.string(),
-  /** A timer, event or fire binding of the pack starts the stage: work enters here. */
+  /** A timer, clock, event or fire binding of the pack starts the stage: work enters here. */
   entry: z.boolean(),
   /**
    * The roles the stage's nodes name: each `model:` that names an `@alias`. What one resolves
@@ -189,13 +194,8 @@ export const packGraphSchema = z.object({
   otherCopies: z.array(packCopySchema),
   /** In the order work flows through them: see `inFlowOrder`. */
   stages: z.array(packGraphStageSchema),
-  /**
-   * How work enters the pack: each timer, event or fire binding it declares, with the stage
-   * it starts. The graph does not say whether this install serves one; `trigger check` does.
-   */
-  entries: z.array(
-    z.object({ binding: z.string(), kind: z.enum(['timer', 'event', 'fire']), stage: z.string() })
-  ),
+  /** How work enters the pack: each such binding, with its stage; `trigger check` says if this install serves it. */
+  entries: z.array(z.object({ binding: z.string(), kind: packEntryKindSchema, stage: z.string() })),
   /**
    * The pack's document (manifest `document`, else `how-it-works.md`), with what is wrong
    * with it and its groups; null for a pack with neither. See `pack-document.ts`.
@@ -704,7 +704,7 @@ function startedStages(stages: readonly Stage[], bindings: readonly PackBinding[
   return bindings.flatMap(binding => packWorkflowName(names, binding.workflow) ?? []);
 }
 
-/** The stages a timer, event or fire binding of the pack starts, in declaration order. */
+/** The stages a timer, clock, event or fire binding of the pack starts, in declaration order. */
 function entryStages(input: GraphInput): string[] {
   return startedStages(
     input.stages,
@@ -715,7 +715,7 @@ function entryStages(input: GraphInput): string[] {
 /**
  * The stages in the order work flows through them, which the pack declares nowhere else:
  * breadth-first along the arrows that start work on the run's own item, from the stages the
- * pack's timer, event and fire bindings start, then from each stage no arrow (then only an
+ * pack's timer, clock, event and fire bindings start, then from each stage no arrow (then only an
  * answer) leads to; then along linked arrows, which start work on other items, out of the stages
  * placed; then from any stage still unplaced. Arrows keep the order the pack declares them in.
  */
