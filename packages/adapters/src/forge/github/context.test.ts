@@ -87,6 +87,8 @@ mock.module('@archon/core', () => ({
 
 const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
+  cachedDefaultBranch: mock(async () => undefined),
+  lastFetchedAt: mock(async () => null),
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeWorktreeCommand: mock(() => 'git worktree remove'),

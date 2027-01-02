@@ -96,8 +96,14 @@ export function toWorkflow(raw: RawWorkflowEntry): Workflow {
   };
 }
 
-/** Discovered workflows plus the repo-curated recommended names (declared order). */
-export interface WorkflowListResult {
+/**
+ * The workflows a start can run, the repo-curated recommended names among them (declared order),
+ * those a start cannot run, and the version of the project's files the list is of.
+ */
+export interface WorkflowListResult
+  extends Pick<
+    components['schemas']['WorkflowListResponse'],
+    'recommended' | 'notStartable' | 'definitions'
+  > {
   workflows: Workflow[];
-  recommended: components['schemas']['WorkflowListResponse']['recommended'];
 }

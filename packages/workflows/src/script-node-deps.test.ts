@@ -22,6 +22,8 @@ const mockExecFileAsync = mock(
 );
 
 mock.module('@archon/git', () => ({
+  cachedDefaultBranch: mock(async () => undefined),
+  lastFetchedAt: mock(async () => null),
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeWorktreeCommand: mock(() => 'git worktree remove'),

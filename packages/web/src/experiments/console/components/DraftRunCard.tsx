@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { useSearchParams } from 'react-router';
 import { StartedNote, type SentStart } from './StartedNote';
+import { WorkflowListNote } from './WorkflowListNote';
 import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
 import { ReadFailure } from './ReadFailure';
@@ -525,6 +526,13 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
             </span>
           </button>
         </div>
+
+        {workflowData === undefined ? null : (
+          <WorkflowListNote
+            notStartable={workflowData.notStartable}
+            definitions={workflowData.definitions}
+          />
+        )}
 
         {/* Declared inputs (#2554) — only for workflows that declare a signature. The card
             shows the declaration and checks nothing itself: runStart answers with the

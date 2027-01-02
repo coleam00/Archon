@@ -98,7 +98,7 @@ recommendedWorkflows: [explain]   # listed first in the console
 
 A run that works in a worktree reads this file, like its workflows, from **the base branch as fetched when the run starts, with your uncommitted changes on top**. So an edit applies as soon as you save it, and **a change that is committed only on your own branch is not used**. [Where a run works](/guides/worktrees/#which-files-a-run-reads) has the details.
 
-`archon workflow list` reads your checkout as it is, so it can list a workflow that a start then refuses. The `worktree` settings that locate the base branch come from the registered checkout.
+`archon workflow list`, the console and chat show a project's workflows by the same rule, but with the base branch as last fetched. They name the ones a start cannot run. The `worktree` settings that locate the base branch come from the registered checkout.
 
 A run keeps the models, tiers and settings it started with. A resume and its child runs use the same ones, so an edit applies to the next run. Credentials are the exception: they are read fresh. `archon workflow restart` keeps the old settings too. For new ones, start a new run.
 

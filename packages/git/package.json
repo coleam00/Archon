@@ -66,6 +66,9 @@
       "src/fetch.test.ts"
     ],
     [
+      "src/fetch-time.test.ts"
+    ],
+    [
       "src/branch.test.ts"
     ],
     [

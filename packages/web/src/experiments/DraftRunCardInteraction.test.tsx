@@ -110,6 +110,7 @@ for (const refusal of ['long', 'detailed', 'empty', 'proxy'] as const) {
     set(K.workflows(projectCwd), {
       workflows: [toWorkflow({ workflow: { name: 'review-block' }, source: 'project' })],
       recommended: [],
+      notStartable: [],
     });
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
@@ -162,6 +163,7 @@ test('a required input does not block Start run, and the engine refusal is shown
       }),
     ],
     recommended: [],
+    notStartable: [],
   });
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {

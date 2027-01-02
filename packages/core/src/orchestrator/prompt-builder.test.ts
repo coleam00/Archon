@@ -6,6 +6,7 @@ import {
   buildOrchestratorSystemAppend,
   buildRunManagementSection,
   formatWorkflowSection,
+  type PromptWorkflows,
   formatPausedGateSection,
   formatProjectSection,
   type LaunchChannel,
@@ -19,7 +20,6 @@ import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { LimitFailure } from '@archon/workflows/node-record-reader';
 import { rowNeeds } from '@archon/workflows/run-needs';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 
 /** The operator's chat, and a member who is not an admin. */
 const OPERATOR: PromptAudience = { member: false, mayAdmin: true };
@@ -121,47 +121,84 @@ describe('formatWorkflowContextSection', () => {
   });
 });
 
+/** What the assistant is told when a start can run every one of `workflows`. */
+const offering = (workflows: PromptWorkflows['workflows']): PromptWorkflows => ({
+  workflows,
+  notStartable: [],
+});
+
 describe('formatWorkflowSection', () => {
   test('carries deprecation guidance only for deprecated workflows', () => {
-    const section = formatWorkflowSection([
-      { name: 'current', description: 'Current', nodes: [] },
-      { name: 'legacy', description: 'Legacy', nodes: [], deprecated: { message: 'Use current.' } },
-    ]);
+    const section = formatWorkflowSection(
+      offering([
+        { name: 'current', description: 'Current', nodes: [] },
+        {
+          name: 'legacy',
+          description: 'Legacy',
+          nodes: [],
+          deprecated: { message: 'Use current.' },
+        },
+      ])
+    );
     expect(section).toContain('**current**\n  Current\n  Type:');
     expect(section).toContain('**legacy**\n  Legacy\n  Deprecated: Use current.\n  Type:');
   });
 
   test('lists declared inputs so the agent can supply them', () => {
-    const section = formatWorkflowSection([
-      {
-        name: 'release',
-        description: 'Release',
-        nodes: [],
-        inputs: {
-          base_branch: { required: true, description: 'Branch to release from' },
-          dry_run: { default: false },
-          note: {},
-          task: { required: true, from: 'message', description: 'The bug' },
+    const section = formatWorkflowSection(
+      offering([
+        {
+          name: 'release',
+          description: 'Release',
+          nodes: [],
+          inputs: {
+            base_branch: { required: true, description: 'Branch to release from' },
+            dry_run: { default: false },
+            note: {},
+            task: { required: true, from: 'message', description: 'The bug' },
+          },
         },
-      },
-    ]);
+      ])
+    );
     expect(section).toContain(
       '  Inputs:\n    - base_branch (required): Branch to release from\n    - dry_run (default: false)\n    - note (optional)\n    - task (required; the message you send fills it, so do not pass it as an input too): The bug\n  Type:'
     );
   });
 
   test('leaves out a block with a session input, which runs only when included', () => {
-    const section = formatWorkflowSection([
-      { name: 'implement', description: 'Implement', nodes: [] },
-      {
-        name: 'review-cycle',
-        description: 'Review cycle',
-        nodes: [],
-        inputs: { implementor: { session: true } },
-      },
-    ]);
+    const section = formatWorkflowSection(
+      offering([
+        { name: 'implement', description: 'Implement', nodes: [] },
+        {
+          name: 'review-cycle',
+          description: 'Review cycle',
+          nodes: [],
+          inputs: { implementor: { session: true } },
+        },
+      ])
+    );
     expect(section).toContain('**implement**');
     expect(section).not.toContain('review-cycle');
+  });
+
+  test('names what cannot be started apart, and never claims an unreadable project has none', () => {
+    const refused = { name: 'demo', reason: 'refused', message: 'Served problem.' } as const;
+    const section = formatWorkflowSection({
+      workflows: [{ name: 'current', description: 'Current', nodes: [] }],
+      notStartable: [{ name: 'mine', reason: 'branch_only', message: 'Served reason.' }],
+    });
+    expect(section).toContain('**current**');
+    expect(section).toContain('- mine: Served reason.');
+    expect(section).not.toContain('**mine**');
+
+    const unreadable = formatWorkflowSection({
+      workflows: [],
+      notStartable: [refused],
+      problem: refused.message,
+    });
+    expect(unreadable).toContain(refused.message);
+    expect(unreadable).toContain('- demo: ');
+    expect(unreadable).not.toContain('No workflows available');
   });
 });
 
@@ -199,7 +236,7 @@ describe('buildOrchestratorSystemAppend', () => {
     },
   ];
 
-  const workflows: WorkflowDefinition[] = [
+  const workflows = offering([
     {
       name: 'assist',
       description: 'General assistance',
@@ -212,7 +249,7 @@ describe('buildOrchestratorSystemAppend', () => {
         },
       ],
     },
-  ];
+  ]);
 
   test.each([
     ['tools', null],
@@ -489,8 +526,20 @@ describe('workspaces root in the prompt', () => {
   });
 
   const promptsFor = async (channel: LaunchChannel): Promise<string[]> => [
-    await buildOrchestratorSystemAppend(conversation(null), [codebase], [], channel, OPERATOR),
-    await buildOrchestratorSystemAppend(conversation('cb-1'), [codebase], [], channel, OPERATOR),
+    await buildOrchestratorSystemAppend(
+      conversation(null),
+      [codebase],
+      offering([]),
+      channel,
+      OPERATOR
+    ),
+    await buildOrchestratorSystemAppend(
+      conversation('cb-1'),
+      [codebase],
+      offering([]),
+      channel,
+      OPERATOR
+    ),
   ];
 
   test.each([

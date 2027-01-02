@@ -210,6 +210,8 @@ export const mockCountCommitsNotReachedBy = mock<typeof Git.countCommitsNotReach
 export const mockInspectRemoteBranch = mock<typeof Git.inspectRemoteBranch>();
 export const mockIsWorktreeRegistered = mock<typeof Git.isWorktreeRegistered>();
 mock.module('@archon/git', () => ({
+  cachedDefaultBranch: mock(async () => undefined),
+  lastFetchedAt: mock(async () => null),
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeWorktreeCommand: mock(() => 'git worktree remove'),

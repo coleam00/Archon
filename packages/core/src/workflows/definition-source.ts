@@ -15,6 +15,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  cachedDefaultBranch,
   commitOf,
   ConfiguredBaseBranchNotFoundError,
   fetchBranch,
@@ -113,6 +114,13 @@ export interface LayeredDefinitionsInput {
    * resolving it can fail.
    */
   remoteIdentity?: () => Promise<RemoteReadIdentity>;
+  /**
+   * Read the base as this repository last fetched it, for a list that shows what a start can
+   * run; a start leaves it unset and fetches. Where git has no local answer (it stored no default
+   * branch for the remote, or never fetched the base), the remote is read as a start reads it,
+   * because there is nothing to show yet.
+   */
+  asLastFetched?: boolean;
 }
 
 export interface ComposedDefinitions {
@@ -314,6 +322,9 @@ export async function resolveDefinitionsBase(
       remote,
       branch:
         base.branch ??
+        (input.asLastFetched
+          ? await cachedDefaultBranch(toRepoPath(input.checkout), remote)
+          : undefined) ??
         (await readRemoteAs(await input.remoteIdentity?.(), env =>
           getDefaultBranch(toRepoPath(input.checkout), remote, env)
         )),
@@ -361,8 +372,9 @@ async function refuseInvalidConfig(
 }
 
 /**
- * The base commit, fetched now from its remote. With no remote there is nothing to fetch:
- * the local branch is the base, as it is for the worktree cut from it.
+ * The base commit, fetched now from its remote unless the input asks for it `asLastFetched`.
+ * With no remote there is nothing to fetch: the local branch is the base, as it is for the
+ * worktree cut from it.
  */
 async function fetchBase(
   input: LayeredDefinitionsInput
@@ -370,12 +382,14 @@ async function fetchBase(
   const repo = toRepoPath(input.checkout);
   const { remote, branch, source } = await resolveDefinitionsBase(input);
   const ref = baseRefName({ remote, branch });
+  const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
   try {
+    const known = input.asLastFetched ? await commitOf(repo, local) : undefined;
+    if (known !== undefined) return { remote, branch, commit: known };
     if (remote !== undefined)
       await readRemoteAs(await input.remoteIdentity?.(), env =>
         fetchBranch(repo, remote, toBranchName(branch), { timeout: FETCH_TIMEOUT_MS, env })
       );
-    const local = remote === undefined ? `refs/heads/${ref}` : `refs/remotes/${ref}`;
     const commit = await commitOf(repo, local);
     if (commit === undefined) throw new Error(`${local} names no commit in ${input.checkout}.`);
     return { remote, branch, commit };

@@ -24,6 +24,7 @@ describe('listWorkflows — declared inputs survive the wire mapping (#2554)', (
               },
             ],
             recommended: [],
+            notStartable: [],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )

@@ -1,16 +1,16 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { statSync } from 'fs';
-import { loadConfig, loadRepoConfig } from '@archon/core';
+import { type Codebase, loadConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
+import { readProjectWorkflows } from '@archon/core/workflows/project-workflows';
 import { canonicalPath } from '@archon/paths/canonical-path';
-import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { nodeTypeName } from '@archon/workflows/node-type-name';
 import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
 import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
 import type { DagNode } from '@archon/workflows/schemas/dag-node';
-import type { WorkflowLoadResult, WorkflowWithSource } from '@archon/workflows/schemas/workflow';
+import type { WorkflowWithSource } from '@archon/workflows/schemas/workflow';
 import {
   apiError,
   getLog,
@@ -45,21 +45,21 @@ const workflowBadRequest = {
 
 const cwdQuerySchema = z.object({
   // Optional to the validator so the handler answers a missing cwd with its own code
-  // (`resolveProjectRoot`); published as required, which is what the handler enforces.
+  // (`resolveProject`); published as required, which is what the handler enforces.
   cwd: z
     .string()
     .optional()
     .openapi({
       param: { required: true },
       description:
-        "A path inside a registered project. The route acts on that project's root. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD.",
+        'A path inside a registered project. The route answers for that project. Missing is 400 CWD_REQUIRED; in no registered project, 400 INVALID_CWD.',
     }),
 });
 const getWorkflowsRoute = createRoute({
   method: 'get',
   path: '/api/workflows',
   tags: ['Workflows'],
-  summary: 'List available workflows',
+  summary: 'List the workflows a start of a project can run, and name those it cannot',
   request: { query: cwdQuerySchema },
   responses: {
     200: {
@@ -72,13 +72,13 @@ const getWorkflowsRoute = createRoute({
 });
 
 /**
- * The root (`default_cwd`) of the registered project `cwd` is in, or why it is refused.
+ * The registered project `cwd` is in, or why it is refused.
  * Membership is the resolver's, as everywhere else in Archon: `~`, symlinks and linked
  * worktrees resolve as core resolves them.
  */
-async function resolveProjectRoot(
+async function resolveProject(
   cwd: string | undefined
-): Promise<{ root: string } | { refused: CwdRefusal }> {
+): Promise<{ project: Codebase } | { refused: CwdRefusal }> {
   if (!cwd) return { refused: 'CWD_REQUIRED' };
   const path = await canonicalPath(cwd);
   // The resolver runs git in `cwd` and throws for a missing path or a file; for a request
@@ -95,33 +95,28 @@ async function resolveProjectRoot(
     return { refused: 'INVALID_CWD' };
   }
   const project = await registeredProjectForPath(path, codebaseDb);
-  return project ? { root: project.default_cwd } : { refused: 'INVALID_CWD' };
+  return project ? { project } : { refused: 'INVALID_CWD' };
 }
 
 function refuseCwd(c: Context, code: CwdRefusal): Response {
   return c.json({ error: CWD_REFUSALS[code], code }, 400);
 }
 
-/** The workflows of a project: its own, the home ones and the bundled ones. */
-function discover(cwd: string): Promise<WorkflowLoadResult> {
-  return discoverWorkflowsWithConfig(cwd, loadConfig);
-}
-
 /**
- * The repo owner's curated recommended list (per-project only), filtered to discovered
+ * The repo owner's curated recommended list (per-project only), filtered to listed
  * names in declared order. Stale names are ignored (advisory).
  */
-async function resolveRecommendedWorkflows(
-  workingDir: string,
-  discoveredNames: ReadonlySet<string>
-): Promise<string[]> {
-  const repoConfig = await loadRepoConfig(workingDir);
-  const recommended = new Set<string>();
-  for (const name of repoConfig.recommendedWorkflows ?? []) {
-    if (discoveredNames.has(name)) recommended.add(name);
-    else getLog().debug({ workingDir, name }, 'workflows.recommended_workflow_not_found');
+function listedRecommended(
+  recommended: readonly string[],
+  listedNames: ReadonlySet<string>,
+  projectId: string
+): string[] {
+  const listed = new Set<string>();
+  for (const name of recommended) {
+    if (listedNames.has(name)) listed.add(name);
+    else getLog().debug({ projectId, name }, 'workflows.recommended_workflow_not_found');
   }
-  return [...recommended];
+  return [...listed];
 }
 
 /**
@@ -157,28 +152,31 @@ function workflowListEntry(ws: WorkflowWithSource): Record<string, unknown> {
   };
 }
 
-async function listWorkflows(c: Context, workingDir: string): Promise<Response> {
-  const result = await discover(workingDir);
-  const discoveredNames = new Set(result.workflows.map(ws => ws.workflow.name));
+async function listWorkflows(c: Context, project: Codebase): Promise<Response> {
+  const { workflows, errors, recommended, notStartable, definitions } = await readProjectWorkflows(
+    project,
+    loadConfig
+  );
+  const listedNames = new Set(workflows.map(ws => ws.workflow.name));
   return c.json({
-    workflows: result.workflows.map(workflowListEntry),
-    recommended: await resolveRecommendedWorkflows(workingDir, discoveredNames),
+    workflows: workflows.map(workflowListEntry),
+    recommended: listedRecommended(recommended, listedNames, project.id),
     errors:
-      result.errors.length > 0
-        ? result.errors.map(error => workflowLoadErrorSchema.parse(error))
-        : undefined,
+      errors.length > 0 ? errors.map(error => workflowLoadErrorSchema.parse(error)) : undefined,
+    notStartable,
+    definitions,
   });
 }
 
 export function registerWorkflowListRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
-  // GET /api/workflows - Discover available workflows
+  // GET /api/workflows - What a start of the project can run
   registerOpenApiRoute(getWorkflowsRoute, async c => {
     try {
-      const project = await resolveProjectRoot(getValidatedQuery(c, cwdQuerySchema).cwd);
-      if ('refused' in project) return refuseCwd(c, project.refused);
-      return await listWorkflows(c, project.root);
+      const resolved = await resolveProject(getValidatedQuery(c, cwdQuerySchema).cwd);
+      if ('refused' in resolved) return refuseCwd(c, resolved.refused);
+      return await listWorkflows(c, resolved.project);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err }, 'workflow_discovery_failed');

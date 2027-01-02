@@ -175,7 +175,12 @@ export const commandRefusals = {
   'workflow attention': { ...projectTargetRefusals, unknown_run, run_ambiguous },
   'workflow dry-run': { unknown_workflow },
   'workflow get': { unknown_run: endedStart, run_ambiguous },
-  'workflow list': { unknown_workflow },
+  'workflow list': {
+    unknown_workflow: {
+      meaning:
+        'No workflow that a start can run has this name. The message says why a start does not run it, or names those that come close.',
+    },
+  },
   'workflow notice': {
     invalid: { meaning: 'The text or a label is over its bound or not one line.' },
     run_not_running: { meaning: 'The run no longer runs, so it can say nothing.' },

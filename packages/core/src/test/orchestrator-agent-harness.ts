@@ -55,7 +55,7 @@ import type { IAgentProvider, ProviderCapabilities } from '@archon/providers/typ
 import type * as Git from '@archon/git';
 import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
-import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
+import type * as ProjectWorkflowsReader from '../workflows/project-workflows';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
 
@@ -423,14 +423,21 @@ mock.module('@archon/isolation', () => ({
   classifyIsolationError: (err: Error) => err.message,
 }));
 
-export const mockResolveWorkflowSourceRoot = mock<
-  typeof WorkflowSourceRoot.resolveWorkflowSourceRoot
->(() => Promise.resolve(undefined));
-mock.module('../utils/workflow-source-root', () => ({
-  resolveWorkflowSourceRoot: mockResolveWorkflowSourceRoot,
-}));
+// The reader composes real git trees (its own test does). Here a project's list is what the
+// mocked discovery finds in its folder.
+const readProjectWorkflows: typeof ProjectWorkflowsReader.readProjectWorkflows = async (
+  project,
+  loadConfig
+) => ({
+  ...(await mockDiscoverWorkflowsWithConfig(project.default_cwd, loadConfig)),
+  recommended: [],
+  notStartable: [],
+});
+mock.module('../workflows/project-workflows', () => ({ readProjectWorkflows }));
 
 mock.module('@archon/git', () => ({
+  cachedDefaultBranch: mock(async () => undefined),
+  lastFetchedAt: mock(async () => null),
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
   removeWorktreeCommand: mock(() => 'git worktree remove'),
@@ -536,8 +543,6 @@ export function resetDispatchMocks(): void {
   mockGetCodebase.mockImplementation(() => Promise.resolve(null));
   mockUpdateConversation.mockClear();
   mockSelectConversationProject.mockClear();
-  mockResolveWorkflowSourceRoot.mockClear();
-  mockResolveWorkflowSourceRoot.mockResolvedValue(undefined);
   mockDiscoverWorkflowsWithConfig.mockReset();
   mockDiscoverWorkflowsWithConfig.mockResolvedValue({
     workflows: [makeTestWorkflowWithSource({ name: 'test-workflow' })],

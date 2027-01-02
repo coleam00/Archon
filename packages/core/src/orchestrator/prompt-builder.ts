@@ -15,6 +15,7 @@ import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import { defaultCwdProblem } from '../utils/codebase-path';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+import type { NotStartableWorkflow } from '@archon/workflows/schemas/validation-result';
 import { isIncludeOnly } from '@archon/workflows/workflow-inputs';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { pauseAnswerLines, queueItemPause } from '@archon/workflows/pause-answer';
@@ -34,6 +35,14 @@ import { maskRemoteCredentials } from '@archon/paths/git-remote';
 type PromptWorkflow = Pick<WorkflowDefinition, 'name' | 'description' | 'deprecated' | 'inputs'> & {
   readonly nodes: readonly unknown[];
 };
+
+/** What the assistant is told about the workflows of its project, or of the install without one. */
+export interface PromptWorkflows {
+  readonly workflows: readonly PromptWorkflow[];
+  readonly notStartable: readonly NotStartableWorkflow[];
+  /** Why the project's files cannot be read. */
+  readonly problem?: string;
+}
 
 /**
  * Format a single project for the orchestrator prompt.
@@ -77,21 +86,39 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
 }
 
 /**
- * Format workflow list for the orchestrator prompt.
+ * Format workflow list for the orchestrator prompt: what can be started, then what cannot and why.
+ * When the base branch was last fetched is left out: it changes on every turn, and with it the
+ * prompt the provider caches.
  */
-export function formatWorkflowSection(workflows: readonly PromptWorkflow[]): string {
+export function formatWorkflowSection({
+  workflows,
+  notStartable,
+  problem,
+}: PromptWorkflows): string {
   // Every launch of an include-only workflow is refused, so it is not offered here.
   const launchable = workflows.filter(w => !isIncludeOnly(w.inputs));
-  if (launchable.length === 0) {
+  const offered = launchable.map(w => {
+    const deprecation = w.deprecated ? `  Deprecated: ${w.deprecated.message}\n` : '';
+    return `**${w.name}**\n  ${w.description}\n${deprecation}${formatInputs(w.inputs)}  Type: DAG (${String(w.nodes.length)} nodes)\n\n`;
+  });
+  const withheld = [
+    ...(problem === undefined
+      ? []
+      : [`The workflows here cannot be read as a start reads them: ${problem}\n\n`]),
+    ...(notStartable.length === 0
+      ? []
+      : [
+          'These workflows exist but cannot be started. Do not start them. When the user wants one, say why:\n',
+          ...notStartable.map(
+            ({ name, message }) =>
+              `- ${name}: ${message === problem ? 'the reason above' : message}\n`
+          ),
+          '\n',
+        ]),
+  ];
+  if (offered.length === 0 && withheld.length === 0)
     return 'No workflows available. Users can create workflows in `.archon/workflows/` as YAML files.\n';
-  }
-
-  return launchable
-    .map(w => {
-      const deprecation = w.deprecated ? `  Deprecated: ${w.deprecated.message}\n` : '';
-      return `**${w.name}**\n  ${w.description}\n${deprecation}${formatInputs(w.inputs)}  Type: DAG (${String(w.nodes.length)} nodes)\n\n`;
-    })
-    .join('');
+  return [...offered, ...withheld].join('');
 }
 
 /** WorkflowResult type for prompt context injection */
@@ -509,7 +536,7 @@ ${cliProjectSetup(taught, projectChoice)}`;
  */
 export function buildOrchestratorPrompt(
   codebases: readonly Codebase[],
-  workflows: readonly PromptWorkflow[],
+  workflows: PromptWorkflows,
   channel: LaunchChannel,
   audience: PromptAudience
 ): string {
@@ -550,7 +577,7 @@ You can answer questions directly or invoke workflows for structured development
 export async function buildProjectScopedPrompt(
   scopedCodebase: Codebase,
   allCodebases: readonly Codebase[],
-  workflows: readonly PromptWorkflow[],
+  workflows: PromptWorkflows,
   channel: LaunchChannel,
   audience: PromptAudience
 ): Promise<string> {
@@ -630,7 +657,7 @@ Every \`archon\` command and operation you run here acts as the user you are cha
 export async function buildOrchestratorSystemAppend(
   conversation: Conversation,
   codebases: readonly Codebase[],
-  workflows: readonly PromptWorkflow[],
+  workflows: PromptWorkflows,
   channel: LaunchChannel,
   audience: PromptAudience
 ): Promise<string> {

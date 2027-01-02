@@ -11,8 +11,9 @@ export const workflowHelp: HelpGroup = {
       subcommand: 'list',
       spec: 'workflow list [name] [--full] [--json]',
       description:
-        'List compact workflow descriptions\nUse <name> --full for one exact description',
-      prints: 'each workflow, then those that failed to load; with --json, { workflows, errors }',
+        "List the workflows a start of this project can run: those of its base branch as last fetched,\nwith the uncommitted files of the project's checkout on top. It names those a start cannot run,\nsuch as one committed only on your branch. Outside a project it lists the folder as it is.\nUse <name> --full for one exact description",
+      prints:
+        'which base branch it read and when that was last fetched, each workflow, those a start\ncannot run and why, then those that failed to load; with --json,\n{ workflows, errors, notStartable, definitions }, the last two only for a project',
       scopedFlags: [
         {
           spec: '--full',
