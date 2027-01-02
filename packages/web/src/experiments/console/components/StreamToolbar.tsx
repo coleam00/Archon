@@ -132,7 +132,7 @@ export function StreamToolbar({
       </div>
 
       {round !== null && view !== 'artifacts' ? (
-        <span className="ml-3 inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface-elevated py-0.75 pl-2.5 pr-1.5 font-mono text-console-12 text-text-primary">
+        <span className="ml-3 inline-flex items-center gap-1.5 wrap-anywhere rounded-md border border-border bg-surface-elevated py-0.75 pl-2.5 pr-1.5 font-mono text-console-12 text-text-primary">
           {round.map(loop => `${loop.groupId}, round ${loop.iteration.toString()}`).join(' · ')}
           <button
             type="button"
@@ -153,7 +153,7 @@ export function StreamToolbar({
       ) : null}
 
       {isLog ? (
-        <div className="ml-auto flex items-center gap-4.5 font-mono text-console-12">
+        <div className="ml-auto flex flex-wrap items-center gap-x-4.5 gap-y-2 font-mono text-console-12">
           {nodeOptions.length > 0 || selectedNodeId !== null ? (
             <label className="flex items-center gap-1.5 text-text-secondary">
               <span className="text-text-tertiary">Node</span>
