@@ -51,10 +51,8 @@ export async function resolveCliUser(
     const user = await lookup(cliId);
     return user ? { kind: 'user', userId: user.id } : { kind: 'unidentified' };
   } catch (error) {
-    // Warnings print to the caller's stderr by default, so the cause needs --verbose.
-    const log = createLogger('cli.user');
-    log.warn('cli.user_identity_resolve_failed');
-    log.debug({ err: error as Error, cliId }, 'cli.user_identity_resolve_failure_cause');
+    // The caller reports the cause, from `error`.
+    createLogger('cli.user').warn({ err: error as Error }, 'cli.user_identity_resolve_failed');
     return { kind: 'unresolved', error: error as Error };
   }
 }

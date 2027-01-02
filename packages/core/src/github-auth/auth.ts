@@ -20,6 +20,7 @@
  * its 401 is seen, behind `withApiToken` and `withRepositoryToken`. Everyone else gets a
  * token string and no retry.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { githubRefusal, githubSend, GitHubError } from './github-client';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -140,6 +141,7 @@ export function createGitHubAppAuthProvider(
     const skewSeconds = response.status === 401 ? clockSkewSeconds(response) : 0;
     if (Math.abs(skewSeconds) > APP_JWT_BACKDATE_SECONDS) {
       getLog().warn({ skewSeconds }, 'github_auth.clock_skew_corrected');
+      tellOperator(`This machine's clock is off from GitHub's by ${String(skewSeconds)} seconds.`);
       response = await send(skewSeconds);
     }
     if (!response.ok) throw await githubRefusal(response);

@@ -3495,7 +3495,7 @@ declare module 'archon:script' {
           readonly branch: string | null;
         };
       };
-      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'source_home_unknown';
+      readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'workflow_not_loadable' | 'source_home_unknown';
       readonly detail: string;
       readonly cause?: string;
       readonly moves?: ReadonlyArray<{
@@ -3822,7 +3822,7 @@ declare module 'archon:script' {
       readonly failed?: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
         readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
@@ -3858,7 +3858,7 @@ declare module 'archon:script' {
       readonly failed: {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
-        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+        readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
         readonly resumeHost?: string;
         readonly childLimits?: ReadonlyArray<{
           readonly workflow: string;
@@ -5392,7 +5392,7 @@ declare module 'archon:script' {
             readonly branch: string | null;
           };
         };
-        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'source_home_unknown';
+        readonly reason: 'malformed_tool_call_attention' | 'paused_without_wait' | 'removed_approval_gate' | 'wait_without_pause_id' | 'child_run_missing' | 'child_chain_too_deep' | 'source_release_not_continued' | 'continuation_given_up' | 'requirement_unmet' | 'checkout_unlinked' | 'ai_not_ready' | 'checkout_missing' | 'workflow_not_loadable' | 'source_home_unknown';
         readonly detail: string;
         readonly cause?: string;
         readonly moves?: ReadonlyArray<{
@@ -5719,7 +5719,7 @@ declare module 'archon:script' {
         readonly failed?: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
           readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;
@@ -5755,7 +5755,7 @@ declare module 'archon:script' {
         readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
-          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | null;
+          readonly resumeRefusal: 'files_retired' | 'source_unavailable' | 'no_checkout' | 'checkout_released' | 'checkout_missing' | 'other_home' | 'source_home_unknown' | 'budget_refused' | 'max_iterations' | 'child_limit' | 'child_cancelled' | 'workflow_not_loadable' | null;
           readonly resumeHost?: string;
           readonly childLimits?: ReadonlyArray<{
             readonly workflow: string;

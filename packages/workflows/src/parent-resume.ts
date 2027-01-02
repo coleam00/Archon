@@ -19,6 +19,7 @@ import { resolveWorkflowName } from './router';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
+import { CapturedWorkflowLoadError } from './workflow-source';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -189,6 +190,14 @@ export async function continueBlockedRun(
     parentWorkflow = await resolveParentResumeWorkflow(deps, parent, parentCwd);
   } catch (err) {
     getLog().error({ err: err as Error, parentRunId }, 'workflow.parent_resume_discovery_failed');
+    if (err instanceof CapturedWorkflowLoadError) {
+      await recordParentRefusal(deps, parent, {
+        kind: 'workflow_not_loadable',
+        message: err.message,
+      });
+      await notifyStuck(err.message);
+      return undefined;
+    }
     await notifyStuck('workflow discovery failed');
     return undefined;
   }
@@ -270,24 +279,30 @@ async function meetsRequirements(
       { err: error, parentRunId: parent.id },
       'workflow.parent_resume_requirement_unmet'
     );
-    try {
-      await deps.store.updateWorkflowRun(parent.id, {
-        metadata: {
-          [CONTINUATION_REFUSED_METADATA_KEY]: continuationRefusal(parent.metadata, {
-            kind: 'requirement_unmet',
-            message: error.message,
-          }),
-        },
-      });
-    } catch (err) {
-      // The notice below still tells the operator; only the record attention reads is missing.
-      getLog().error(
-        { err: err as Error, parentRunId: parent.id },
-        'workflow.parent_resume_refusal_record_failed'
-      );
-    }
+    await recordParentRefusal(deps, parent, { kind: 'requirement_unmet', message: error.message });
     await notifyStuck(error.message);
     return false;
+  }
+}
+
+/** Keep why the parent was not continued on its row, where attention reads it. */
+async function recordParentRefusal(
+  deps: WorkflowDeps,
+  parent: WorkflowRun,
+  refusal: Parameters<typeof continuationRefusal>[1]
+): Promise<void> {
+  try {
+    await deps.store.updateWorkflowRun(parent.id, {
+      metadata: {
+        [CONTINUATION_REFUSED_METADATA_KEY]: continuationRefusal(parent.metadata, refusal),
+      },
+    });
+  } catch (err) {
+    // The caller still tells the operator; only the record attention reads is missing.
+    getLog().error(
+      { err: err as Error, parentRunId: parent.id },
+      'workflow.parent_resume_refusal_record_failed'
+    );
   }
 }
 

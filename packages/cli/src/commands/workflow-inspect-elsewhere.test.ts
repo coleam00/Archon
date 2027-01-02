@@ -404,7 +404,7 @@ describe('workflow get and status match attention for quiet remote sub-runs and 
       await workflowStatusCommand(host, '/tmp/wt', { all: true });
       const statusOut = printed();
       expect(statusOut).toContain(`ID:     ${parentId}`);
-      expect(statusOut).toContain('Sub-run facts unavailable — see logs');
+      expect(statusOut).toContain('Sub-run facts unavailable');
       expect(statusOut).not.toContain('continues by itself');
     } finally {
       spy.mockRestore();

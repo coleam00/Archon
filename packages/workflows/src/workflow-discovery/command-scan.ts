@@ -54,15 +54,17 @@ export function emptyCommandProblems(
   nodes: readonly AuthoredNode[],
   contents: ReadonlyMap<string, IncludeCommandContent>
 ): NodeLoadProblem[] {
-  return commandFileUses(nodes).flatMap(({ nodeId, field, name }) => {
+  return commandFileUses(nodes).flatMap(({ nodeId, name }) => {
     const content = contents.get(name);
-    return content?.kind === 'empty' ? [{ nodeId, field, message: content.message }] : [];
+    return content?.kind === 'empty'
+      ? [{ nodeId, field: 'command', message: content.message }]
+      : [];
   });
 }
 
 /**
- * Resolve the file contents of every file-backed command node (including `loop.command` and
- * loop_group bodies) of `workflows`, for each reader of included commands: discovery passes
+ * Resolve the file contents of every file-backed command node (loop
+ * bodies included) of `workflows`, for each reader of included commands: discovery passes
  * its whole catalog, whose include expander compiles an included block's bodies from this map
  * and whose flattened graph check reads each remaining command's output references (#5706);
  * composed fan-out passes the block it materializes per item. `verifiedFiles` are the run's

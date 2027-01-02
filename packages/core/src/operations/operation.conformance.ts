@@ -316,6 +316,7 @@ export function runOperatorConformance(
         projects: {
           codebases: records.codebases,
           renameProject: renameCodebase,
+          isolation: records.isolation,
           moveProject: moveCodebase,
           deleteProject,
         },

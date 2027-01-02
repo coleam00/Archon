@@ -38,6 +38,7 @@ import {
   ActiveWorktreeEnvironmentsError,
   WorktreeRegistrationChangedError,
 } from '../db/codebase-delete-error';
+import { explainWorktreeLink, type LinkedProject } from '../services/worktree-link';
 import { unverifiedCheckoutAdvice } from '../services/cleanup/unverified-checkout';
 import { projectAtStorageRoot, storageRoot } from '../services/project-registration-identity';
 import { operatorDeclarations } from './operator-declarations';
@@ -434,7 +435,7 @@ interface ClaimedWorktree {
  * project's own folder is gone. Throws the refusal when one is held or cannot be removed.
  */
 async function removeWorktrees(
-  codebase: Pick<Codebase, 'id' | 'default_cwd'>,
+  codebase: LinkedProject,
   worktrees: readonly IsolationEnvironmentRow[],
   force: boolean
 ): Promise<string[]> {
@@ -447,9 +448,7 @@ async function removeWorktrees(
   const outcome = await withEveryClaim(
     worktrees,
     force,
-    hasFolder
-      ? claimed => removeCheckouts(toRepoPath(codebase.default_cwd), claimed)
-      : retireWithoutRepository
+    hasFolder ? claimed => removeCheckouts(codebase, claimed) : retireWithoutRepository
   );
   switch (outcome.kind) {
     case 'held':
@@ -491,16 +490,17 @@ async function withEveryClaim(
  * there: the worktrees removed before it still retire, the rest keep their registrations.
  */
 async function removeCheckouts(
-  repo: RepoPath,
+  project: LinkedProject,
   claimed: readonly ClaimedWorktree[]
 ): Promise<RemovalOutcome> {
+  const repo = toRepoPath(project.default_cwd);
   for (const { env } of claimed) {
-    const refusal = await removalRefusal(repo, env);
+    const refusal = await removalRefusal(project, env);
     if (refusal) return refusal;
   }
   const removed: string[] = [];
   for (const { env, markDestroyed } of claimed) {
-    const refusal = await removalRefusal(repo, env);
+    const refusal = await removalRefusal(project, env);
     if (refusal) return { ...refusal, removed };
     try {
       await removeCheckout(repo, env);
@@ -563,20 +563,21 @@ function leftoverAdvice(path: string): string {
  * it can. One Git does not list may be the rest of an earlier removal.
  */
 async function removalRefusal(
-  repo: RepoPath,
+  project: LinkedProject,
   env: IsolationEnvironmentRow
 ): Promise<FailedRemoval | null> {
   const failed = (error: unknown): FailedRemoval => ({ kind: 'failed', envId: env.id, error });
   const path = env.working_path;
+  const worktree = toWorktreePath(path);
   try {
-    const blocker = await worktreeRemovalBlocker(repo, toWorktreePath(path));
+    const blocker = await worktreeRemovalBlocker(toRepoPath(project.default_cwd), worktree);
     if (!blocker) return null;
     const reason = `Git will not remove the checkout at ${path}: ${blocker.message}`;
     return blocker.kind === 'unregistered'
       ? { ...failed(new Error(`${reason}. ${leftoverAdvice(path)}`)), partlyRemoved: path }
       : failed(new Error(reason));
   } catch (error) {
-    return failed(error);
+    return failed(await explainWorktreeLink(error, worktree, project));
   }
 }
 

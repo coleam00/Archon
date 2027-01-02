@@ -16,12 +16,13 @@ import { z } from 'zod';
 import { getArchonHome } from '@archon/paths';
 import { replaceFileAsync } from '@archon/paths/replace-file';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
+import { resourceStartBindingIntentSchema } from '@archon/workflows/schemas/resource-start';
 import type { TriggerFileReport } from '@archon/workflows/schemas/run-metadata';
 import { triggerProvenanceSchema } from '@archon/workflows/schemas/trigger-provenance';
 import { shellWord } from '@archon/paths/shell-word';
 import { eventBindingSettingsSchema } from '@archon/workflows/webhook-source-plugin';
 import { problemsText } from './config-problems';
-import { isTriggerFileName, readListedFile } from './trigger-files';
+import { isTriggerFileName, readListedFile, type StartFile } from './trigger-files';
 
 /** `ARCHON_HOME/events`: where the owned sources and event bindings are read from. */
 export function getEventsPath(): string {
@@ -315,6 +316,27 @@ export async function readObservedBindingHosts(directory = getEventsPath()): Pro
     return host.success ? [host.data] : [];
   });
   return [...new Set(hosts)];
+}
+
+/** Not `pick`, which keeps the intent strict: a plugin's binding holds fields of its own. */
+const { bindingId, runAsUserId, launch } = resourceStartBindingIntentSchema.shape;
+const eventStartSchema = z.object({ bindingId, runAsUserId, launch });
+
+/**
+ * The start each event binding without a fault makes, read as a trigger file's is, without
+ * loading its plugin. A plugin may give its binding another shape: one that holds no such
+ * `launch` and `runAsUserId` is left out, and `archon event list` shows it. Throws when the
+ * directory cannot be listed, as the readers of the triggers directory do.
+ */
+export async function readEventStarts(directory = getEventsPath()): Promise<StartFile[]> {
+  const { bindings, unlisted } = await readEventFiles(directory);
+  if (unlisted.length > 0) throw new Error(unlisted.map(({ reason }) => reason).join('; '));
+  return bindings.flatMap(({ file, entry, fault }) => {
+    const start = eventStartSchema.safeParse(entry?.binding);
+    return fault === undefined && start.success
+      ? [{ file, binding: start.data, ...(entry?.pack && { pack: entry.pack }) }]
+      : [];
+  });
 }
 
 /** The faults that show without loading a plugin: the files', and an unlisted directory's. */

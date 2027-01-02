@@ -63,7 +63,7 @@ for (const change of ['none', 'message', 'options', 'form', 'body', 'nested'] as
     const group = {
       id: 'grp',
       ...(bodyProducer ? {} : { depends_on: ['question'] }),
-      loop_group: {
+      loop: {
         max_iterations: 2,
         until_bash: 'test $ask.output.decision = approve',
         nodes: [
@@ -91,7 +91,7 @@ for (const change of ['none', 'message', 'options', 'form', 'body', 'nested'] as
                 {
                   id: 'outer',
                   depends_on: ['question'],
-                  loop_group: {
+                  loop: {
                     max_iterations: 2,
                     until_bash: 'true',
                     nodes: [{ ...group, depends_on: [] }],
@@ -199,7 +199,7 @@ test('keeps prior-iteration question references without replaying body work', as
       nodes: [
         {
           id: 'grp',
-          loop_group: {
+          loop: {
             max_iterations: 3,
             until_bash: 'test $ask.output.text = done',
             nodes: [
@@ -279,7 +279,7 @@ test("a question in a loop group is filled with the run's id", async () => {
           nodes: [
             {
               id: 'grp',
-              loop_group: {
+              loop: {
                 max_iterations: 1,
                 until_bash: 'true',
                 nodes: [{ id: 'ask', wait: { attention: 'See archon workflow get $WORKFLOW_ID' } }],
@@ -305,7 +305,7 @@ for (const reference of [undefined, '$LOOP_PREV.work.output']) {
         nodes: [
           {
             id: 'grp',
-            loop_group: {
+            loop: {
               max_iterations: 2,
               until_bash: 'true',
               nodes: [

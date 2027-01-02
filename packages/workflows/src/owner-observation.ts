@@ -3,6 +3,7 @@
  * before it lists a run as `owner_lost`, or as `owner_elsewhere` when its process ran on
  * another host, where nothing here can prove it gone. Observing never changes a run.
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { hostname } from 'node:os';
 import { createLogger } from '@archon/paths';
 import { runExecutor, type RunExecutorReadStore } from './run-attention-resolution';
@@ -67,6 +68,9 @@ function warnObservationFailed(run: WorkflowRun, error: unknown): void {
   createLogger('workflow.attention_queue').warn(
     { err: error as Error, runId: run.id },
     'workflow.owner_observation_failed'
+  );
+  tellOperator(
+    `Whether run ${run.id} has a live process could not be read: ${(error as Error).message}`
   );
 }
 
@@ -249,6 +253,9 @@ export async function observeElsewhere(
       createLogger('workflow.attention_queue').warn(
         { err: error as Error, runId: run.id },
         'workflow.owner_elsewhere_read_failed'
+      );
+      tellOperator(
+        `Where the process of run ${run.id} is could not be read: ${(error as Error).message}`
       );
       return 'unreadable';
     }

@@ -15,6 +15,7 @@
  * (The filename avoids a `key(s).ts` / `token(s).ts` basename, which a local secret-guard
  * hook blocks.)
  */
+import { tellOperator } from '@archon/paths/operator-warning';
 import { getDatabase, getDialect, pool } from './connection';
 import { createLogger } from '@archon/paths';
 import { registerSecret } from '@archon/paths/credential-redaction';
@@ -511,6 +512,9 @@ async function saveRotatedOAuthCredentials(
     } catch (err) {
       if (attempt === 2) {
         getLog().error({ err: err as Error, ...ref }, 'credential.oauth_resave_failed');
+        tellOperator(
+          `The refreshed ${ref.vendor} credential '${ref.name}' could not be saved: ${(err as Error).message}`
+        );
       }
     }
   }

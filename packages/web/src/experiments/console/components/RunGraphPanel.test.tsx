@@ -81,7 +81,8 @@ test("the run graph draws each node under the kind the server served, with that 
   expect(drawn).toEqual(
     kinds.map(kind => ({
       id: `n-${kind}`,
-      title: `n-${kind} · ${kind} · pending`,
+      // The console shows the word the author wrote.
+      title: `n-${kind} · ${kind === 'loop_group' ? 'loop' : kind} · pending`,
       glyph: GLYPHS[kind],
     }))
   );
@@ -135,12 +136,12 @@ test('a loop opens in place at its current round, and an earlier round shows its
   const loop = (): HTMLButtonElement | null => container.querySelector('[data-step="rounds"]');
 
   // Closed, the loop says its round and that the run waits inside it.
-  expect(titles()).toEqual(['rounds · loop_group · waiting']);
+  expect(titles()).toEqual(['rounds · loop · waiting']);
   expect(loop()?.textContent).toContain('Round 2 of 24');
 
   await act(async () => loop()?.click());
   expect(titles()).toEqual([
-    'rounds · loop_group · running',
+    'rounds · loop · running',
     'rounds.pr · includes pr',
     'rounds.pr__open · bash · waiting',
     'rounds.ask · wait · pending',
@@ -164,7 +165,7 @@ test('a loop opens in place at its current round, and an earlier round shows its
     select.dispatchEvent(event);
   });
   expect(titles()).toEqual([
-    'rounds · loop_group · running',
+    'rounds · loop · running',
     'rounds.pr · includes pr',
     'rounds.pr__open · bash · failed',
     'rounds.ask · wait · completed',

@@ -404,7 +404,7 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'itemChangeRecord',
-      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. Recording\nagain replaces it"
+      "Record the change proposed for an item, such as its pull request URL. A run's end on\nthe item records a merge the forge reports for it, however it was merged. So does a\nwaker while the item has no merge, no active run and no end. Once the item has a\nmerge, that of a later pull request needs a run's end or item merge-record.\nRecording again replaces it"
     ),
     {
       kind: 'command',

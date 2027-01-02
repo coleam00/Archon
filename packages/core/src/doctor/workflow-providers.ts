@@ -218,7 +218,7 @@ function userAiPrefsProblems(userAiPrefs: UserAiPrefsLayer | UserAiPrefsError): 
   // The error's own repair is to run doctor.
   return [
     userAiPrefs.kind === 'unreadable'
-      ? `${userAiPrefs.problem} Fix the Database check if it fails; if it passes, the cause is in the \`workflow.user_ai_prefs_unusable\` warning on stderr.`
+      ? `${userAiPrefs.problem} Fix the Database check if it fails; if it passes, \`archon --verbose doctor\` shows the cause.`
       : userAiPrefs.message,
   ];
 }

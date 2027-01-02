@@ -104,14 +104,14 @@ nodes:
     ]);
   });
 
-  it('warns inside a loop_group body', () => {
+  it('warns inside a loop body', () => {
     const { warnings } = parseWorkflowYaml(`name: conditional-loop-join
 description: Conditional join inside a loop
 inputs:
   run: {}
 nodes:
   - id: group
-    loop_group:
+    loop:
       until_bash: exit 0
       max_iterations: 1
       nodes:
@@ -344,11 +344,11 @@ describe('unknown key warnings (#2213)', () => {
       ).toEqual([]);
     });
 
-    it('should warn on an unknown key on a loop_group body node', async () => {
+    it('should warn on an unknown key on a loop body node', async () => {
       const pw = await discoveredWarnings([
         'nodes:',
         '  - id: refine',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "exit 0"',
         '      max_iterations: 3',
         '      nodes:',
@@ -357,7 +357,7 @@ describe('unknown key warnings (#2213)', () => {
         '          contxt: fresh',
       ]);
       expect(pw.length).toBe(1);
-      expect(pw[0]).toContain("Node 'refine' → loop_group node 'check'");
+      expect(pw[0]).toContain("Node 'refine' → loop node 'check'");
       expect(pw[0]).toContain("unknown key 'contxt'");
     });
 
@@ -365,7 +365,7 @@ describe('unknown key warnings (#2213)', () => {
       const pw = await discoveredWarnings([
         'nodes:',
         '  - id: refine',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "exit 0"',
         '      max_iterations: 3',
         '      max_attempts: 4', // not a loop control field
@@ -374,7 +374,7 @@ describe('unknown key warnings (#2213)', () => {
         '          prompt: check it',
       ]);
       expect(pw.length).toBe(1);
-      expect(pw[0]).toContain("unknown key 'loop_group.max_attempts'");
+      expect(pw[0]).toContain("unknown key 'loop.max_attempts'");
     });
 
     it('should warn on an unknown key inside a workflow-level worktree block', () => {
@@ -391,13 +391,13 @@ describe('unknown key warnings (#2213)', () => {
       expect(pw[0]).toContain("unknown key 'worktree.base_branch'");
     });
 
-    it('should not warn on valid nested keys, including a clean loop_group body', async () => {
+    it('should not warn on valid nested keys, including a clean loop body', async () => {
       const pw = await discoveredWarnings([
         'worktree:',
         '  enabled: true',
         'nodes:',
         '  - id: refine',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "exit 0"',
         '      max_iterations: 3',
         '      nodes:',
@@ -444,7 +444,7 @@ name: loop-group-attention-terminal
 description: An attention wait as the body's sole terminal sink, completion reading its decision
 nodes:
   - id: grp
-    loop_group:
+    loop:
       until_bash: 'decision=$check.output.decision; [ "$decision" = "approve" ]'
       max_iterations: 3
       nodes:
@@ -466,7 +466,7 @@ name: loop-group-conditional-attention
 description: Ask only when blocked
 nodes:
   - id: grp
-    loop_group:
+    loop:
       until_bash: test $work.output != blocked
       max_iterations: 3
       nodes:
@@ -488,7 +488,7 @@ name: loop-group-pause-completion-not-referenced
 description: A pause-terminated body whose completion channel ignores the answer
 nodes:
   - id: grp
-    loop_group:
+    loop:
       until_bash: "exit 0"
       max_iterations: 3
       nodes:
@@ -519,7 +519,7 @@ describe('loop_group sinks and the attention wait migration', () => {
     const groupLines = (bodyLines: string[]): string[] => [
       'nodes:',
       '  - id: grp',
-      '    loop_group:',
+      '    loop:',
       '      until_bash: \'decision=$review.output.decision; test "$decision" = approve\'',
       '      max_iterations: 3',
       '      nodes:',
@@ -597,7 +597,7 @@ describe('loop_group sinks and the attention wait migration', () => {
       'description: composes a block as the loop sink',
       'nodes:',
       '  - id: outer',
-      '    loop_group:',
+      '    loop:',
       `      until_bash: ${untilBash}`,
       '      max_iterations: 5',
       '      nodes:',
@@ -624,7 +624,7 @@ describe('loop_group sinks and the attention wait migration', () => {
           'description: composes a wait block mid-body',
           'nodes:',
           '  - id: outer',
-          '    loop_group:',
+          '    loop:',
           '      until_bash: "exit 0"',
           '      max_iterations: 5',
           '      nodes:',
@@ -667,18 +667,12 @@ describe('loop_group sinks and the attention wait migration', () => {
     });
   });
 
-  it('does NOT warn on until_bash or until_field alone', async () => {
+  it('does not warn on until_bash alone', async () => {
     expect(
       await discoveredWarnings([
         'nodes:',
-        '  - id: iterate',
-        '    loop:',
-        '      prompt: work',
-        '      until_bash: "exit 0"',
-        '      max_iterations: 5',
         '  - id: grp',
-        '    depends_on: [iterate]',
-        '    loop_group:',
+        '    loop:',
         '      until_bash: "exit 0"',
         '      max_iterations: 3',
         '      nodes:',

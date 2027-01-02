@@ -129,6 +129,7 @@ The start is written together with the end of the plan run, so a hand-off cannot
 | `asks_settled` | The questions a run left are all answered or withdrawn | `plan-after-answers` |
 | `event` and `wake` | An event arrives that an item waits for | `land-after-checks` |
 | `schedule` | A timer ticks | none |
+| `clock` | A [time of day](/guides/workflow-packs/#start-at-a-time-of-day) comes | none |
 | None of these | Something fires it, or `archon item order` when it has `order` | none |
 
 `resource`, `capacity` and `overlap` limit [how many run at once](/guides/starts/#limit-how-many-run-at-once). `sdlc-land` has one slot, so each change is judged against a branch that already holds the one before it.
@@ -275,10 +276,12 @@ A `run_ended` rule with `linked: { kind: part_of, holder: to }` starts its stage
 |---|---|
 | Say that nothing more will happen on an item | `archon item end` |
 | Record a decision nobody asked for, which later stages read with the answers | `archon ruling record` |
-| Record a merge that happened after the item's last run | `archon item merge-record` |
+| Record a merge now, or one that Archon cannot read | `archon item merge-record` |
 | Name the item's pull request, so the lists show it and Archon sees how it merged | `archon item change-record`, with `--number` |
 | Change the models or config for the item's next runs | `archon workflow config` with `--item`. Without it, every open item of the project changes |
 | Start an issue by its address | `archon item order --url <issue-url>` |
+
+While a [waker](/guides/starts/#who-starts-the-work) runs, Archon reads the recorded pull request of an item with no active run about once an hour, and records its merge, whoever made it. It does not read an item that has ended, or one that already has a merge: the merge of a later pull request needs a run's end or `archon item merge-record`.
 
 `item end` is refused while something on the item is active, and a later stage opens the item again. A ruling does not reach starts that are already waiting; the reply lists them.
 

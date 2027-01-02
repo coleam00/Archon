@@ -224,7 +224,7 @@ describe('expandWorkflowIncludes — nested includes sharing an include id (#914
     );
   });
 
-  test('still renames when: on loop_group body steps once under nested shared include ids', () => {
+  test('still renames when: on loop body steps once under nested shared include ids', () => {
     const leaf = wf('leaf', [{ id: 'seed', bash: 'echo leaf' }]);
     const mid = wf('mid', [
       { id: 'seed', bash: 'echo mid' },
@@ -232,7 +232,7 @@ describe('expandWorkflowIncludes — nested includes sharing an include id (#914
       {
         id: 'grp',
         depends_on: ['seed', 'one'],
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 2,
           nodes: [

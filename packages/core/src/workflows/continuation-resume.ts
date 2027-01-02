@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import {
   CONTINUATION_GIVEN_UP_METADATA_KEY,
   type ContinuationGiveUp,
@@ -97,6 +98,17 @@ export type ContinuationAdmission =
   /** `error` is what was thrown, when the refusal came from one, for diagnostics. */
   | { kind: 'refused'; refusal: ResumeRefusal; error?: unknown }
   | { kind: 'unavailable'; reason: string; sourceError?: runSource.WorkflowSourceIntegrityError };
+
+/** What a run whose workflow cannot be resolved gets: a refusal when this version rejects it. */
+function withoutWorkflow(
+  found: Extract<Awaited<ReturnType<typeof resolveRunWorkflow>>, { ok: false }>
+): ContinuationAdmission {
+  const { message: reason, sourceError, loadError: error } = found;
+  return error
+    ? { kind: 'refused', refusal: resumeRefusalOf(error), error }
+    : { kind: 'unavailable', reason, sourceError };
+}
+
 export type ContinuationContext =
   | {
       kind: 'ready';
@@ -229,8 +241,7 @@ export async function resumeRunContinuation(
     project.sourceCwd ?? cwd,
     context.platform
   );
-  if (!source.ok)
-    return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
+  if (!source.ok) return withoutWorkflow(source);
   return resumeWithLiveOwner(
     host,
     {
@@ -296,6 +307,7 @@ async function resumeWithLiveOwner(
         releaseGuard?.();
         releasing = owner.close().catch((error: unknown) => {
           log.error({ err: error, runId: run.id }, 'workflow_continuation_owner_close_failed');
+          tellOperator(`Run ${run.id}'s owner did not close cleanly: ${(error as Error).message}`);
         });
       }
       return releasing;
@@ -428,6 +440,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'checkout_unlinked':
     case 'ai_not_ready':
     case 'checkout_missing':
+    case 'workflow_not_loadable':
     case 'source_home_unknown':
       return { kind: refusal.kind, message: refusal.message };
     case 'other_home':
@@ -678,6 +691,9 @@ async function stopOnUnknownOutcome(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_outcome_unknown_stop_failed');
+    tellOperator(
+      `That run ${run.id} ended with an unknown outcome could not be recorded, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -697,6 +713,9 @@ async function dropRefusedSchedule(
     return true;
   } catch (error) {
     log.error({ err: error, runId: run.id }, 'workflow_continuation_schedule_drop_failed');
+    tellOperator(
+      `Run ${run.id}'s scheduled resume could not be dropped, and the next wake tries again: ${(error as Error).message}`
+    );
     return false;
   }
 }
@@ -738,6 +757,9 @@ async function recordGiveUp(
   } catch (error) {
     // The host still stops resuming it; only the record attention reads is missing.
     log.error({ err: error, runId }, 'workflow_continuation_give_up_record_failed');
+    tellOperator(
+      `That run ${runId} is no longer resumed by itself could not be recorded: ${(error as Error).message}`
+    );
   }
 }
 

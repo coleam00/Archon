@@ -122,7 +122,7 @@ ${workflowProvider === undefined ? '' : `provider: ${workflowProvider}`}
 nodes:
   - id: group
     ${groupProvider === undefined ? '' : `provider: ${groupProvider}`}
-    loop_group:
+    loop:
       max_iterations: 1
       until_bash: "true"
       nodes:
@@ -213,8 +213,8 @@ describe('bundled tier coverage', () => {
           const provider = ownProvider ?? scope.provider;
           const model = ownModel ?? (provider === scope.provider ? scope.model : undefined);
 
-          // `agent` and `loop` both invoke a provider. `loop_group` runs none itself.
-          if ((node.kind === 'agent' || node.kind === 'loop') && model === undefined) {
+          // A loop runs no turn itself; its body nodes do.
+          if (node.kind === 'agent' && model === undefined) {
             uncovered.push(`${workflow.name}:${id}`);
           }
           if (node.kind === 'loop_group') {

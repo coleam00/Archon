@@ -25,6 +25,8 @@ import {
   type RunFailedExit,
 } from './utils/exit-codes';
 import { trackerExit } from './utils/tracker-exit';
+import { writesBackgroundLog } from './utils/background-log';
+import { applyOutputPolicy } from './output-policy';
 import { parseArgs } from 'util';
 import { cliArgOptionsServing } from './args';
 import { cliStartStore, shouldReportCliStart } from './utils/cli-start-telemetry';
@@ -54,19 +56,18 @@ import {
   type CliOperations,
 } from './routes/operator-operations';
 import {
-  setLogDestination,
   setLogLevel,
-  getLogLevel,
   checkForUpdate,
   takeCachedUpdateNotice,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   shutdownTelemetry,
   captureArchonStarted,
-  isVerboseBoot,
+  getArchonHome,
   refreshCompiledInstallManifest,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { envLogLevel } from '@archon/paths/logger';
 import { TURN_CREDENTIAL_ENV } from '@archon/paths/turn-credential-env';
 import { type CliCaller, OPERATOR_CALLER } from './utils/cli-caller';
 
@@ -109,6 +110,8 @@ export async function runCli(
   env: CliEnv,
   operations: CliOperations = operatorCliOperations
 ): Promise<number> {
+  // Until the output policy knows the command, and for the answers below that never reach it.
+  setLogLevel(envLogLevel() ?? 'silent');
   // Anonymous startup event (self-gates on opt-out, sent once per day). Emitted
   // before any early return so every invocation — including bare `archon`,
   // `--help`, and `--version` — can count; `serve` and detached run owners are counted
@@ -191,30 +194,6 @@ async function parseCliArgs(
 }
 
 /**
- * Commands default to warn: info records are engine internals that bury the
- * command's own output, even on stderr. `serve` is the exception: its logs are
- * its output, so they stay at info on stdout, as when the server runs directly.
- */
-function applyOutputPolicy(
-  values: Record<string, unknown>,
-  command: string | undefined,
-  subcommand: string | undefined
-): void {
-  const isServe = command === 'serve';
-  if (isServe) setLogDestination('stdout');
-  const suppressByDefault = !isServe && !values.verbose && !isVerboseBoot();
-  const rawTranscriptCommand = command === 'workflow' && subcommand === 'logs';
-  if (values.json || rawTranscriptCommand) {
-    setLogLevel('silent');
-  } else if (values.quiet || suppressByDefault) {
-    // Only ever quieter: an explicit LOG_LEVEL of error, fatal, or silent stays.
-    if (['trace', 'debug', 'info'].includes(getLogLevel())) setLogLevel('warn');
-  } else if (values.verbose) {
-    setLogLevel('debug');
-  }
-}
-
-/**
  * A compiled binary tells a human who starts or resumes a run that a newer release exists;
  * a source build, `--quiet` and `--json` output never carry the notice.
  */
@@ -249,7 +228,12 @@ async function runParsedCommand(
   const turnCredential = takeTurnCredential(inheritedEnv, forgeTrustedEnv);
   // Apply output policy before install discovery: its best-effort debug logs
   // must never prefix a machine-readable response.
-  applyOutputPolicy(values, command, subcommand);
+  applyOutputPolicy({
+    path: modeOf(positionals, values, operations.declarations)?.path,
+    values,
+    explicit: envLogLevel(),
+    unattended: writesBackgroundLog(getArchonHome()),
+  });
   refreshInstallManifest(args);
 
   // Before help, so `--help` on a word that names no command does not answer as if it did.

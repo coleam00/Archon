@@ -256,7 +256,7 @@ test('missing default fails with the remedy; explicit provider scopes remain sup
   expect((await loadConfig(project)).assistant).toBeUndefined();
   for (const body of [
     '  - id: ai\n    prompt: hello\n',
-    '  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n        - id: ai\n          prompt: hello\n',
+    '  - id: group\n    loop:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n        - id: ai\n          prompt: hello\n',
   ]) {
     await workflow(body);
     const result = await focusedDoctor();
@@ -353,7 +353,7 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   await writeFile(join(tree, 'archon-plugin.json'), JSON.stringify(manifest));
   await writeFile(
     join(tree, 'grouped/grouped.yaml'),
-    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop_group:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n${bunNode('inner', '        ')}` +
+    `name: grouped\ndescription: Doctor fixture\nnodes:\n  - id: group\n    loop:\n      max_iterations: 1\n      until_bash: "true"\n      nodes:\n${bunNode('inner', '        ')}` +
       '  - id: py\n    script: print(1)\n    runtime: uv\n'
   );
   const receipt = receiptPath(plugins, 'acme/kit');
