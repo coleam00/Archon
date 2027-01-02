@@ -1,13 +1,16 @@
 // @archon-test-isolated
 // @archon-test-windows
 import { afterAll, expect, mock, test } from 'bun:test';
+import { spawn } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { processTableSupported } from '@archon/paths/process-table';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { ResourceStartRequestInspection } from '@archon/workflows/resource-start-store';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 // The executor is a script run by this Bun, which writes its own pid where it starts.
 let program: [string, ...string[]] = [process.execPath];
@@ -19,6 +22,7 @@ mock.module('@archon/paths/cli-command', () => ({
 const { spawnAdmitted } = await import('./spawn-admitted');
 const { RUN_JOB_ESCAPE_ENV } = await import('@archon/paths/run-job-broker');
 const { HandOffUncertainError } = await import('@archon/core/workflows/start-executor');
+const { currentLeftovers } = await import('@archon/core/services/leftover-processes');
 
 const track = trackTempRoots();
 const archonHome = process.env.ARCHON_HOME;
@@ -77,6 +81,54 @@ test('the hand-off names the process it started', async () => {
   }
   expect(executor).toEqual({ pid: Number(written) });
 });
+
+test.skipIf(!processTableSupported)(
+  "an executor a run's node started is no leftover of that run, recorded or not; a process its agent started is",
+  async () => {
+    const root = track(await mkdtemp(join(tmpdir(), 'spawn-admitted-')));
+    process.env.ARCHON_HOME = root;
+    const first = '11111111-1111-4111-8111-111111111111';
+    const saved = {
+      WORKFLOW_ID: process.env.WORKFLOW_ID,
+      ARCHON_NODE_EXECUTION: process.env.ARCHON_NODE_EXECUTION,
+    };
+    const script = join(root, 'idle.ts');
+    await writeFile(script, 'setInterval(() => {}, 1000);\n');
+    program = [process.execPath, script];
+    const started: number[] = [];
+    try {
+      process.env.WORKFLOW_ID = first;
+      process.env.ARCHON_NODE_EXECUTION = JSON.stringify({ runId: first, path: 'start' });
+      const executor = await spawnAdmitted(admittedIn(root), 'request', 'host');
+      if (executor === null) throw new Error('No executor');
+      started.push(executor.pid);
+      const agents = spawn(process.execPath, [script], {
+        detached: true,
+        stdio: 'ignore',
+        env: process.env,
+      });
+      if (agents.pid === undefined) throw new Error('No agent process');
+      agents.unref();
+      started.push(agents.pid);
+
+      // The first run has ended, and no unfinished run names the executor: the state before its
+      // run is recorded, and after that run ended.
+      const left = await currentLeftovers({
+        getWorkflowRunsByIds: async () => [
+          { id: first, status: 'completed', metadata: {} } as WorkflowRun,
+        ],
+        listUnfinishedRuns: async () => [],
+      });
+      expect(left.map(({ process: { pid } }) => pid)).toEqual([agents.pid]);
+    } finally {
+      for (const pid of started) process.kill(pid, 'SIGKILL');
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) Reflect.deleteProperty(process.env, key);
+        else process.env[key] = value;
+      }
+    }
+  }
+);
 
 interface ExecutorIdentity {
   ghToken: string;
