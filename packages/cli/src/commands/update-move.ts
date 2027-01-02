@@ -1,7 +1,7 @@
 /**
  * What one kind of install changes in `archon update`. The update's sequence (preflight,
- * hold, drain, backup, checks, wake restart, withdraw) is the same for every kind it updates and
- * lives in `Update`; a `Move` is the part that differs: how the install's code is read,
+ * hold, drain, backup, checks, wake restart, withdraw) is the same for every kind that
+ * changes its own code and lives in `Update`; a `Move` is the part that differs: how the install's code is read,
  * prepared and replaced. A source checkout fast-forwards (`CheckoutMove`); a quick-installer
  * binary is swapped for a verified release (`ReleaseMove`).
  *

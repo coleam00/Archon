@@ -62,6 +62,7 @@
     "./home-identity": "./src/home-identity.ts",
     "./home-backup": "./src/home-backup.ts",
     "./install-kind": "./src/install-kind.ts",
+    "./image-build": "./src/image-build.ts",
     "./managed-script": "./src/managed-script.ts",
     "./source-commit": "./src/source-commit.ts",
     "./git-config-env": "./src/git-config-env.ts",
