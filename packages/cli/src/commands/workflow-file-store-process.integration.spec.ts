@@ -107,14 +107,6 @@ import {appendFileSync} from 'node:fs';
 const {reenterCliThrough}=await import(${src('packages/cli/src/test-support/reenter-cli.ts')});
 await reenterCliThrough(import.meta.path);
 appendFileSync(${JSON.stringify(loaded)}, process.pid + String.fromCharCode(10));
-const childProcess = await import('node:child_process');
-const spawn = childProcess.spawn;
-// Detached owners and bash nodes lead separate process groups; teardown needs both.
-mock.module('node:child_process', () => ({...childProcess, spawn: (...args) => {
-  const child = spawn(...args);
-  if (args[2]?.detached && child.pid) appendFileSync(${JSON.stringify(scope.detachedPids)}, child.pid + String.fromCharCode(10));
-  return child;
-}}));
 const fail=() => {appendFileSync(${JSON.stringify(trap)},'open\\n');throw new Error('SQL open trap');};
 const connection=await import(${src('packages/core/src/db/connection.ts')});
 mock.module(${src('packages/core/src/db/connection.ts')},()=>({...connection,getDatabase:fail,getDialect:fail,pool:{query:fail,connect:fail}}));

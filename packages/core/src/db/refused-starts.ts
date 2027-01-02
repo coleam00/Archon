@@ -145,10 +145,10 @@ function messagesStart(start: StoredRefusedStart, messages: RefusedMessages): St
 }
 
 /**
- * Which messages are one entry, as a key, for a message its source refused on no item, naming
- * the fault (`MappingFault`): those of one source instance and binding with the same fault,
- * whatever the binding's revision. Undefined for any other refusal. One that names no fault was
- * refused by the engine (a wake it could not resolve) or stored by an older binary: only
+ * Which messages are one entry, as a key, for a message refused on no item before its start was
+ * recorded, naming the fault (`MappingFault`): those of one source instance and binding with the
+ * same fault, whatever the binding's revision. Undefined for any other refusal. One that names no fault was
+ * refused for a wake the engine could not resolve or stored by an older binary: only
  * `archon trigger list` shows it.
  */
 function messageEntryKey(row: RefusedStartRow): string | undefined {

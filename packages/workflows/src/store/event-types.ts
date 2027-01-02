@@ -249,9 +249,12 @@ export const WORKFLOW_EVENT_TYPES = [
   // or a trigger fire is skipped. `data` is `workflowNoticeDataSchema`: `text`, `labels` and
   // the emitting `node`, null for the engine's; the row's timestamp is when.
   'workflow_notice',
-  // The engine sent a stalled session a message, or found its provider cannot take one.
+  // The engine's message to a stalled session: handed over, or why it was not.
   // `data` is `stallMessageEventDataSchema` (`schemas/workflow-event.ts`).
   'stall_message',
+  // An operator's message to a running step, and what became of it. `data` is
+  // `operatorMessageEventDataSchema` (`schemas/workflow-event.ts`).
+  'operator_message',
   // #2512 — audit snapshot of a composed fan-out's ordered instance set (identity +
   // item per ordinal), written before the first instance schedules.
   'fan_out_instances',

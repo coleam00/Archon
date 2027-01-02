@@ -18,6 +18,7 @@ import { spellWorkflowCommand } from '../../../deps';
 import { readNodeArtifacts } from '../../../artifacts-index';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { readComposedMeta } from '../../../compiled-command';
+import { endOperatorMessages } from '../../../operator-message';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { aiConfigTextResolver } from '../../references';
@@ -130,7 +131,15 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork, record: session.record },
           checkout
         );
-      }),
+      }).finally(() =>
+        endOperatorMessages({
+          store: ctx.deps.store,
+          logDir: ctx.logDir,
+          runId: ctx.workflowRun.id,
+          stepName: ctx.stepNamePrefix + node.id,
+          provider,
+        })
+      ),
     runRetryBoundary({
       node,
       platform: ctx.platform,

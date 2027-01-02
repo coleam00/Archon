@@ -3,7 +3,9 @@ import { toolCallDisplayName } from '@archon/provider-contract';
 import { open as openFile } from 'node:fs/promises';
 import type { WorkflowEvent } from '@archon/workflows/logger';
 import {
+  describeOperatorMessage,
   describeStallMessage,
+  operatorMessageEventDataSchema,
   stallMessageEventDataSchema,
 } from '@archon/workflows/schemas/workflow-event';
 import {
@@ -232,6 +234,8 @@ function formatTranscriptRow(row: WorkflowEvent, state: TranscriptRenderState): 
       return formatExecOutput(row, step);
     case 'stall_message':
       return formatStallMessage(row, step);
+    case 'operator_message':
+      return formatOperatorMessage(row, step);
     // Liveness bookkeeping and a historical row: nothing a reader of the run needs.
     case 'watchdog_reset':
     case 'validation':
@@ -250,6 +254,13 @@ function formatStallMessage(row: WorkflowEvent, step: string): string | undefine
   if (!parsed.success) return undefined;
   const line = describeStallMessage(step, row.workflow_id, parsed.data);
   return parsed.data.sent ? `${line}:\n${indentLines(parsed.data.text, '  ')}` : line;
+}
+
+/** An operator's message to the step with what became of it, and its text. */
+function formatOperatorMessage(row: WorkflowEvent, step: string): string | undefined {
+  const parsed = operatorMessageEventDataSchema.safeParse(row.operator_message);
+  if (!parsed.success) return undefined;
+  return `${describeOperatorMessage(step, parsed.data)}:\n${indentLines(parsed.data.text, '  ')}`;
 }
 
 function formatNodeStart(row: WorkflowEvent, step: string): string {

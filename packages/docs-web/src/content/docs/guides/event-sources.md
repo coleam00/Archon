@@ -86,9 +86,7 @@ Polling runs inside a watcher, which is the same process as a [waker](/guides/st
 
 ## Receive GitHub webhooks
 
-Webhooks are faster than polling, and some events arrive no other way.
-
-There are two ways in. The [webhook address](/deployment/public-url/#the-webhook-address) of the watcher opens one narrow path and only makes a poll happen at once. Prefer it when the events you need are in the first four rows [below](#which-events-need-a-webhook). `archon serve` takes every event, but puts the server on the internet.
+Webhooks are faster than polling. The [webhook address](/deployment/public-url/#the-webhook-address) of the watcher opens one narrow path and only makes a poll happen at once. Prefer it when the events you need are in the first four rows [below](#which-events-need-a-webhook). `archon serve` takes every event, but puts the server on the internet.
 
 1. For `archon serve`, give the server a [public address](/deployment/public-url/#1-add-a-login-first). For the webhook address, do step 2 and go on there.
 2. Put a secret in `~/.archon/.env`, for example as `WEBHOOK_SECRET`. Save `{ "version": 1, "host": "github.com", "webhookSecretEnv": "WEBHOOK_SECRET" }` as `github-config.json` and run `archon event source set github --config github-config.json`.
@@ -204,7 +202,9 @@ Add both with `event source add` and `event add`, restart the server, and send t
 
 A message can lack a field that a binding maps, or hold a value its `item` cannot use. `archon workflow attention` shows a `refused_start` in the project of the binding's `launch.cwd`. A GitHub event that a binding matches but cannot map shows the same way; if its item was mapped, it shows on that item instead.
 
-Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the field, how many messages there are, and when the first and the last came. A message that lacks two fields names the first.
+Messages that one binding refused for the same fault are one entry. It names the binding, its workflow, the field, how many messages there are, and when the first and last came.
+
+A binding whose `runAsUserId` this install does not know refuses its messages the same way, and the other bindings start. Until you correct the user, which the entry names, the command below starts nothing.
 
 To start the messages:
 
@@ -215,13 +215,13 @@ To start the messages:
 archon start retry --start <start-id> --same-fault
 ```
 
-It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, and works however long ago the messages came. Without `--same-fault`, it starts only the message it names.
+It takes every message in the entry up to the one it names, maps each with the binding as it is now, and starts each once. It needs neither the sender nor the signing secret, however old the messages are. Without `--same-fault`, it starts only the message it names.
 
-It prints how many started, how many did not, and why, and exits with 1 when any did not. What to do depends on the reason:
+It prints how many started and why the others did not, and exits with 1 if any did not:
 
 - **The message still does not fit.** It stays in attention with its current reason, under a new start id, so take the next command from attention.
-- **The message fits, but its start was refused**, for example because the binding names a workflow that the project does not have. The message has left the entry, and attention shows each refused start by itself. If the cause is:
-  - **Outside the rule**: fix it, for example by adding the workflow under that name or restoring the remote. Then run the command that the output names for each start: `archon start retry --start <its-new-start>`.
+- **The message fits, but its start was refused**. The message has left the entry, and attention shows each refused start by itself. If the cause is:
+  - **Outside the rule**: fix it, for example by adding the missing workflow or restoring the remote. Then run the command that the output names for each start: `archon start retry --start <its-new-start>`.
   - **In the rule**: that command does not help, because it [repeats the start as it was recorded](/guides/starts/#retry-a-refused-start), without your later edits to the rule. Start the right workflow by hand with the inputs that `archon start inspect <its-new-start>` shows, or have the sender send it as a new message with a new `webhook-id`.
 
   If you no longer have the output, `archon trigger list --limit 1000` prints these starts with their `retry` command.
@@ -353,7 +353,7 @@ archon event remove widgets-intake
 
 - Use `event set` for the label and the labellers. A pack update keeps them. If you edit `binding` inside a pack's file instead, that binding no longer gets the pack's changes.
 - Running watchers pick up a change on their next pass. A changed `.env`, or new code of a source plugin, needs a [restart of the watcher](/guides/starts/#who-starts-the-work).
-- A file that does not load stops only itself. `archon event list` and attention name the file and the fix.
+- A file that does not load stops only itself, and so does a binding whose `runAsUserId` this install does not know. `archon event list` and `archon trigger check` name the file and the fix.
 
 ## Event text is untrusted
 

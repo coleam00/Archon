@@ -56,7 +56,7 @@ const AXES: readonly { key: keyof ProviderCapabilities; label: string }[] = [
     label:
       'Immutable session fork (`context.resume`, cross-run `persist_session` and `context: same`)',
   },
-  { key: 'turnMessages', label: 'Engine message to a stalled session' },
+  { key: 'turnMessages', label: 'Message to a running agent' },
   { key: 'mcp', label: 'MCP servers (`mcp:`)' },
   { key: 'hooks', label: 'Hooks (`hooks:`)' },
   { key: 'skills', label: 'Skills (`skills:`)' },

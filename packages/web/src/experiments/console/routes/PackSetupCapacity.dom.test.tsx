@@ -11,7 +11,7 @@ import { capacitySetLines, PackSetupPage } from './PackSetupPage';
 const { dom, mount, settle } = await installDom();
 
 const holder = { runId: 'run-1', workflowName: 'check' };
-const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check' };
+const waiting = { requestId: 'run-2', hostId: 'host', workflowName: 'check', rank: 'new' as const };
 /** What `GET /api/capacity/list` answers now. */
 let listed: CapacityListResult;
 /** What `POST /api/capacity/set` answers. */
@@ -257,8 +257,8 @@ test('a saved limit whose drain failed, or whose starts wait on another host, sa
       holders: [],
       waiters: [],
       queued: [
-        { requestId: 'r', hostId: 'other-host', workflowName: 'check' },
-        { requestId: 's', hostId: 'server-host', workflowName: 'check' },
+        { requestId: 'r', hostId: 'other-host', workflowName: 'check', rank: 'new' },
+        { requestId: 's', hostId: 'server-host', workflowName: 'check', rank: 'new' },
       ],
     },
     undrainedHosts: ['other-host'],
