@@ -62,7 +62,6 @@ import type {
   ResumeRequestCursor,
   WorkflowResumeCursor,
 } from '@archon/workflows/store';
-import type { RerunRequest } from '@archon/workflows/schemas/run-rerun';
 import {
   RESUMABLE_WORKFLOW_STATUSES,
   answeredPauseContinuation,
@@ -123,9 +122,8 @@ export type ContinuationContext =
 /** What a host passes through to the execution of a resumed run. */
 export interface ResumeExecutionOptions
   extends Pick<WorkflowResumeOptions, 'deferScratchCleanup'>,
+    Pick<WorkflowResumeInput, 'rerun'>,
     OwnedRunHooks {
-  /** Finished steps the operator asked to do again; a wake never asks for any. */
-  rerun?: RerunRequest;
   /**
    * Restart the container of `run`, which the engine has admitted, for a surface that can
    * (`restartRunContainer`). A surface that omits it refuses every container run.
@@ -227,7 +225,6 @@ export async function resumeRunContinuation(
     resolveProject = resolveWithoutRecords,
     actorUserId,
     deferScratchCleanup,
-    rerun,
     ...hooks
   } = options;
   const context = await resolveContext(run);
@@ -257,7 +254,7 @@ export async function resumeRunContinuation(
       origin: run.origin ?? undefined,
       run,
       cursor,
-      rerun,
+      rerun: options.rerun,
       options: { ...project.options, deferScratchCleanup, source: source.source },
     },
     hooks,
@@ -292,7 +289,7 @@ async function resumeWithLiveOwner(
     guardOwnedRun,
     detachedProcessPid,
     restartContainer,
-  }: Omit<ResumeExecutionOptions, 'deferScratchCleanup' | 'rerun'>,
+  }: Omit<ResumeExecutionOptions, 'deferScratchCleanup'>,
   onAccepted: (() => Promise<void>) | undefined
 ): Promise<ContinuationAdmission> {
   const { run, cwd, legacyWorkflow: workflow } = input;
@@ -461,8 +458,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
     case 'outcome_unknown':
     // Reported failed: the resume already failed the run, or dropped its schedule.
     case 'source_unavailable':
-    // Never met: a wake names no steps to do again.
-    case 'rerun_refused':
+    case 'rerun_refused': // Never met: a wake names no steps to do again.
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, or the hold is withdrawn, so a later pass retries it as it does
     // a busy resource.

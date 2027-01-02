@@ -2,7 +2,11 @@ import { readFile } from 'fs/promises';
 import * as archonPaths from '@archon/paths';
 import type { ParsedWorkflowLoadError, WorkflowDefinition } from '../schemas';
 import { PACK_SHARED_SCRIPTS_PATH, parsePackagedResourceReference } from '../packaged-workflow';
-import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
+import {
+  discoverScriptsForCwd,
+  DuplicateScriptNameError,
+  resolveNamedScript,
+} from '../script-discovery';
 import {
   collectExecInputValidationTargets,
   inlineExecInputSource,
@@ -12,6 +16,8 @@ import {
 } from '../exec-input-validation';
 import type { DiscoveryContext } from './context';
 import type { ScopeFile } from './load-dir';
+import { getLog } from './log';
+import { gitIgnoredMessage } from './scopes';
 
 interface NamedScriptTargets {
   workflow: WorkflowDefinition;
@@ -116,16 +122,16 @@ async function validateFileScripts(
       new Set(targets.map(target => target.slot.value))
     );
   } catch (error) {
-    return {
-      error: {
-        error: `Script discovery failed: ${error instanceof Error ? error.message : String(error)}`,
-        workflowName: workflow.name,
-        errorType: 'read_error',
-        cause: error,
-      },
-    };
+    return discoveryFailed(workflow, error);
   }
-  const sources = await readTargetSources(context, workflow, targets, scripts, readScript);
+  const sources = await readTargetSources(
+    context,
+    discoveryRoot,
+    workflow,
+    targets,
+    scripts,
+    readScript
+  );
   if (!(sources instanceof Map)) return sources;
 
   const validation = validateExecInputTargets(
@@ -146,8 +152,20 @@ async function validateFileScripts(
   return { warnings: validation.warnings, sources };
 }
 
+function discoveryFailed(workflow: WorkflowDefinition, error: unknown): ScriptsError {
+  return {
+    error: {
+      error: `Script discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+      workflowName: workflow.name,
+      errorType: 'read_error',
+      cause: error,
+    },
+  };
+}
+
 async function readTargetSources(
   { roots }: DiscoveryContext,
+  discoveryRoot: string,
   workflow: WorkflowDefinition,
   targets: readonly ExecInputValidationTarget[],
   scripts: Awaited<ReturnType<typeof discoverScriptsForCwd>>,
@@ -169,7 +187,12 @@ async function readTargetSources(
       };
     }
     if (!resolved.ok) {
-      const error = packagedScriptNotFound(target.slot.value, roots);
+      let error: string | undefined;
+      try {
+        error = await packagedScriptNotFound(target.slot.value, discoveryRoot, roots);
+      } catch (lookupError) {
+        return discoveryFailed(workflow, lookupError);
+      }
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
       return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };
@@ -196,15 +219,43 @@ async function readTargetSources(
   return sources;
 }
 
-function packagedScriptNotFound(
+/**
+ * Why a pack's script reference resolves to no file, for a `script:` node and a tool alike;
+ * undefined for a flat script name.
+ */
+export async function packagedScriptNotFound(
   reference: string,
+  cwd: string,
   roots: DiscoveryContext['roots']
-): string | undefined {
+): Promise<string | undefined> {
   const packaged = parsePackagedResourceReference(reference);
   if (packaged === null) return undefined;
   const { pack, workflow: folder } = packaged.owner;
   const missing = `Named script '${packaged.name}' was not found in ${pack}/${folder}/scripts/ or ${pack}/${PACK_SHARED_SCRIPTS_PATH}/.`;
-  return roots.kind === 'live' && roots.packCopy !== undefined
-    ? `${missing} A script Git ignores counts as missing: a run leaves it out.`
-    : missing;
+  if (roots.kind !== 'live' || roots.packCopy === undefined) return missing;
+  const ignored = await ignoredScriptPath(reference, cwd, roots);
+  return ignored !== undefined
+    ? gitIgnoredMessage(ignored)
+    : `${missing} A script Git ignores counts as missing: a run leaves it out.`;
+}
+
+/** The file the folder itself holds for a reference its run copy lacks: Git ignores it. */
+async function ignoredScriptPath(
+  reference: string,
+  cwd: string,
+  roots: Extract<DiscoveryContext['roots'], { kind: 'live' }>
+): Promise<string | undefined> {
+  try {
+    const live = await discoverScriptsForCwd(
+      cwd,
+      { ...roots, packCopy: undefined },
+      new Set([reference])
+    );
+    return live.get(reference)?.path;
+  } catch (err) {
+    // Two ignored files of one name: the folder cannot resolve it either.
+    if (!(err instanceof DuplicateScriptNameError)) throw err;
+    getLog().debug({ err, reference }, 'ignored_script_lookup_failed');
+    return undefined;
+  }
 }

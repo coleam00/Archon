@@ -52,7 +52,7 @@ export async function fail(json: boolean | undefined, message: string): Promise<
   return 1;
 }
 
-/** A command declared in `COMMAND_FLAGS` or by an operation, which no route serves: a bug here. */
+/** A command declared in `COMMANDS` or by an operation, which no route serves: a bug here. */
 export function unservedCommand({ positionals }: Pick<CliRouteContext, 'positionals'>): never {
   throw new Error(`No route serves 'archon ${positionals.join(' ')}'.`);
 }
