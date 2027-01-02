@@ -1,13 +1,13 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
-import type { LoopGroupNode } from '../schemas';
-import { exhaustLoop } from './loop-completion';
-import { createMockPlatform, makeWorkflowRun } from './test-utils';
+import type { LoopNode } from '../../../schemas';
+import { exhaustLoop } from './completion';
+import { createMockPlatform, makeWorkflowRun } from '../../test-utils';
 
-const group: LoopGroupNode = {
+const loop: LoopNode = {
   id: 'review',
   kind: 'loop_group',
-  loop_group: {
+  loop: {
     max_iterations: 3,
     until_bash: 'true',
     fresh_context: true,
@@ -24,7 +24,7 @@ describe('exhaustLoop', () => {
 
   it('fails with the exceeded-max-iterations notice', async () => {
     const platform = createMockPlatform();
-    const verdict = await exhaustLoop(ctx(platform), group, {
+    const verdict = await exhaustLoop(ctx(platform), loop, {
       startIteration: 1,
       iterationLimit: 3,
     });
@@ -37,9 +37,9 @@ describe('exhaustLoop', () => {
 
   it('completes under on_exhausted: complete, counting a resume past the cap', async () => {
     const platform = createMockPlatform();
-    const completing: LoopGroupNode = {
-      ...group,
-      loop_group: { ...group.loop_group, on_exhausted: 'complete' },
+    const completing: LoopNode = {
+      ...loop,
+      loop: { ...loop.loop, on_exhausted: 'complete' },
     };
     const verdict = await exhaustLoop(ctx(platform), completing, {
       startIteration: 5,

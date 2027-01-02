@@ -206,6 +206,11 @@ export const HOME_ENTRIES = {
     backup: 'skip',
     reason: 'update check cache',
   },
+  'prepared-update.json': {
+    holds: 'on Docker, the update whose first `archon update` ran and whose second did not yet',
+    backup: 'skip',
+    reason: 'the state of one update, written and removed by archon update',
+  },
   restores: {
     holds: 'what `archon home restore` replaced; delete it when you no longer need it',
     backup: 'skip',

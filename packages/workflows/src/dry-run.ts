@@ -28,7 +28,7 @@ import { runWithRunScope } from './workflow-variables';
 import {
   isExecNode,
   isAgentNode,
-  isLoopGroupNode,
+  isLoopNode,
   outputContractNode,
   type DagNode,
   type NodeOutput,
@@ -99,7 +99,7 @@ function collectCheckoutProducers(
   into = new Set<string>()
 ): Set<string> {
   for (const node of nodes) {
-    if (isLoopGroupNode(node)) collectCheckoutProducers(node.loop_group.nodes, into);
+    if (isLoopNode(node)) collectCheckoutProducers(node.loop.nodes, into);
     const nodeWith = checkoutConsumerBindings(node);
     for (const value of Object.values(nodeWith ?? {})) {
       const producer =
@@ -220,7 +220,7 @@ function createDryRunContext(
     checkoutProducers: collectCheckoutProducers(options.workflow.nodes),
     inputs: { values: inputs, declaration: inputDeclaration(options.workflow) },
     loopBodyScopes: [],
-    loopGroupPath: [],
+    loopPath: [],
     typedOutputs: [],
     nodeOutcomes: { recorded: outcomeList, firstFailedNode: null },
     outcomeList,

@@ -39,6 +39,7 @@ import {
  * `pluginRoot` is the directory the operator ran from, before `cwd` was resolved to the
  * project root: the nearest `archon-plugin.json` at or above it is checked, so a plugin in a
  * repository subdirectory is checked too. `source` is an explicit `--workflow-source`.
+ * `outsideProject` says that `cwd` is in no project (`CheckTarget`).
  */
 export async function validateWorkflowsCommand(
   cwd: string,
@@ -48,10 +49,11 @@ export async function validateWorkflowsCommand(
   pluginRoot: string = cwd,
   source?: string,
   { userAiPrefs, projectOf }: ValidationInstall = { projectOf: async () => null },
-  all = false
+  all = false,
+  outsideProject = false
 ): Promise<PlainExit> {
   const check = await checkWorkflows(
-    { cwd, pluginRoot, source },
+    { cwd, pluginRoot, source, outsideProject },
     { name, all },
     {
       loadConfig,
@@ -70,8 +72,8 @@ export async function validateWorkflowsCommand(
     console.log(
       workflowReportText(
         source === undefined
-          ? `Validating workflows in ${cwd}`
-          : `Validating workflows from --workflow-source ${source} (project ${cwd})`,
+          ? `Validating workflows ${outsideProject ? 'outside every project' : `in ${cwd}`}`
+          : `Validating workflows from --workflow-source ${source} (${outsideProject ? 'outside every project' : `project ${cwd}`})`,
         report,
         'Name one to check it, or pass --all.'
       )

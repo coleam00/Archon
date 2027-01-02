@@ -8,7 +8,7 @@ import {
   isExecNode,
   isHaltNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   isWorkflowNode,
 } from './node-guards';
@@ -61,7 +61,7 @@ export const LOOP_TURN_FIELDS = [
  * forwarded to each body AI node (overridable per-node), so they remain meaningful on the
  * loop; `LOOP_TURN_FIELDS` are refused outright and never reach this warn set.
  */
-export const LOOP_GROUP_NODE_AI_FIELDS: readonly string[] = [
+export const LOOP_NODE_AI_FIELDS: readonly string[] = [
   ...BASH_NODE_AI_FIELDS.filter(
     f => f !== 'model' && f !== 'provider' && !LOOP_TURN_FIELDS.some(turn => turn === f)
   ),
@@ -156,7 +156,7 @@ export function ignoredFieldsForNode(
   if (isHaltNode(node)) return { type: 'cancel', fields: HALT_IGNORED_FIELDS };
   if (isWorkflowNode(node)) return { type: 'workflow', fields: WORKFLOW_NODE_IGNORED_FIELDS };
   if (isWaitNode(node)) return { type: 'wait', fields: WAIT_NODE_IGNORED_FIELDS };
-  if (isLoopGroupNode(node)) return { type: 'loop', fields: LOOP_GROUP_NODE_AI_FIELDS };
+  if (isLoopNode(node)) return { type: 'loop', fields: LOOP_NODE_AI_FIELDS };
   if (isExecNode(node)) {
     return { type: node.runtime === 'sh' ? 'bash' : 'script', fields: BASH_NODE_AI_FIELDS };
   }

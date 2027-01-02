@@ -37,6 +37,8 @@ export interface ValidationConfig {
    */
   sourceRoots?: LiveWorkflowSourceRoots;
   workflowSource?: WorkflowSource;
+  /** The check runs in no project, so what only a project supplies cannot be found (`reportMissing`). */
+  outsideProject?: boolean;
   assistant?: string;
   aliases?: RawAliasesConfig;
   tiers?: RawTiersConfig;

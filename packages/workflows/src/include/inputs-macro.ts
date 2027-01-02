@@ -1,5 +1,5 @@
 import type { AuthoredDagNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { inputEnvKey, isBindingDirectiveShape, isLoopGroupNode } from '../schemas';
+import { inputEnvKey, isBindingDirectiveShape, isLoopNode } from '../schemas';
 import { execInputReferences } from '../exec-references';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
 import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
@@ -121,7 +121,7 @@ export function applyInputsMacro(
     return expanded;
   };
 
-  // A loop_group body node carries the enclosing include's boundary too, so a gate that
+  // A loop body node carries the enclosing include's boundary too, so a gate that
   // names an input is substituted there as well. Left as `$INPUTS.<name>`, the body's
   // copy cannot be evaluated and every body node is skipped on the first iteration.
   const substituteResumeAndBoundaries = (target: DagNode): void => {
@@ -129,8 +129,8 @@ export function applyInputsMacro(
     for (const boundary of readComposedMeta(target)?.boundaries ?? []) {
       if (boundary.when !== undefined) boundary.when = substituteWhen(boundary.when);
     }
-    if (isLoopGroupNode(target)) {
-      for (const body of target.loop_group.nodes) {
+    if (isLoopNode(target)) {
+      for (const body of target.loop.nodes) {
         substituteResumeAndBoundaries(body);
       }
     }
@@ -179,7 +179,7 @@ export function applyInputsMacro(
     // scoped to that one surface — a `when:` or `systemPrompt:` naming the same input
     // still reads the run's bag, and a caller who never supplied it still gets the load
     // error. The slot's owner, not `node`, holds the bindings: the walk also visits
-    // loop_group body nodes.
+    // loop body nodes.
     if (slot.name === 'agent.prompt') {
       const owner = slot.owner;
       return substitute(

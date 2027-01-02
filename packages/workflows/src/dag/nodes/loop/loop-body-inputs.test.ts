@@ -47,7 +47,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     await removeTempTree(testDir);
   });
 
-  it('completes a loop_group when until_bash passes on iteration N', async () => {
+  it('completes a loop when until_bash passes on iteration N', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -67,7 +67,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       {
         id: 'fixer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'case $work.output in *DONE) true;; *) false;; esac',
           max_iterations: 5,
           fresh_context: false,
@@ -113,7 +113,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     expect(starts[0].data?.invocation).not.toEqual(starts[1].data?.invocation);
   });
 
-  it('re-executes a load-time included body block on every loop_group iteration (#2623)', async () => {
+  it('re-executes a load-time included body block on every loop iteration (#2623)', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -131,7 +131,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       nodes: [{ id: 'review', prompt: 'review this iteration' }],
     });
     const parent = workflowDefinitionSchema.parse({
-      name: 'included-loop-group',
+      name: 'included-loop',
       description: 'Repeats a composed block',
       nodes: [
         {
@@ -194,7 +194,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       nodes: [{ id: 'review', prompt: 'review this iteration', output_type: 'findings' }],
     });
     const parent = workflowDefinitionSchema.parse({
-      name: 'typed-included-loop-group',
+      name: 'typed-included-loop',
       description: 'Repeats a typed composed block',
       nodes: [
         {
@@ -257,7 +257,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     ]);
   });
 
-  it('preserves complete nested loop_group lineage when inner iterations repeat (#2480)', async () => {
+  it('preserves complete nested loop lineage when inner iterations repeat (#2480)', async () => {
     let callCount = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       callCount++;
@@ -275,12 +275,12 @@ describe('loop body inputs: included blocks, command files and loop variables', 
         conversationId: 'conv-lg',
         cwd: testDir,
         workflow: {
-          name: 'nested-typed-loop-group',
+          name: 'nested-typed-loop',
           nodes: [
             {
               id: 'outer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: false,
@@ -288,7 +288,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
                   {
                     id: 'inner',
                     kind: 'loop_group',
-                    loop_group: {
+                    loop: {
                       until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
@@ -332,8 +332,8 @@ describe('loop body inputs: included blocks, command files and loop variables', 
 
   it('resolves an included inner body previous output in nested loop until_bash (#2623)', async () => {
     // This runs the authored include through real load-time expansion before executing the
-    // nested groups. The inner gate combines three scopes: its included body's previous
-    // iteration, that body's current output, and the enclosing group's previous iteration.
+    // nested loops. The inner gate combines three scopes: its included body's previous
+    // iteration, that body's current output, and the enclosing loop's previous iteration.
     // Apostrophes in every carried value make unsafe shell interpolation fail visibly.
     //
     // Cost recomposition (flaky-fan-out): executing this 2x2 nesting end-to-end forks a
@@ -356,7 +356,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     const seedScript =
       `if [ -f ${outerCounterRef} ]; then echo "outer's second"; ` +
       `else touch ${outerCounterRef}; echo "outer's first"; fi`;
-    /** Outer-group previous-seed scopes: iteration 1 saw none, iteration 2 saw "first". */
+    /** Outer-loop previous-seed scopes: iteration 1 saw none, iteration 2 saw "first". */
     const innerGateScript = (outerIteration: 1 | 2, seenPrevOutput: boolean) =>
       `${seenPrevOutput ? `test ${READY}` : "test ''"} = "inner's ready" && ` +
       `test ${READY} = "inner's ready" && ` +
@@ -375,7 +375,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       nodes: [{ id: 'check', bash: `echo "inner's ready"` }],
     });
     const parent = workflowDefinitionSchema.parse({
-      name: 'nested-included-loop-group',
+      name: 'nested-included-loop',
       description: 'Repeats an included block inside nested groups',
       nodes: [
         {
@@ -443,7 +443,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       if (script.includes(`= "outer's second"`)) {
         outerGatesRun += 1;
         if (outerGatesRun === 2) return { stdout: '', stderr: '' }; // second seed output
-        throw exitCodeErr(1); // first seed output -> repeat the enclosing group
+        throw exitCodeErr(1); // first seed output -> repeat the enclosing loop
       }
       throw new Error(`unexpected bash subprocess while pinning #2623 substitutions: '${script}'`);
     });
@@ -466,7 +466,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     }
 
     // Every fork the executor makes carries exactly the scoped values #2623 fixes: the
-    // included body's previous/current output and the enclosing group's previous/current
+    // included body's previous/current output and the enclosing loop's previous/current
     // seed stay distinct per nesting level and per outer iteration (empty snapshot on
     // first pass, prior value afterwards).
     expect(observedScripts).toEqual([
@@ -512,7 +512,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       nodes: [{ id: 'check', bash: `echo "inner's ready"` }],
     });
     const parent = workflowDefinitionSchema.parse({
-      name: 'included-shellsafe-loop-group',
+      name: 'included-shellsafe-loop',
       description: 'Repeats an included block gated by until_bash',
       nodes: [
         {
@@ -566,7 +566,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     [0.01, 0.03, false],
     [0, 0, false],
   ] as const)(
-    'retains retry cost proof for %s then %s through nested groups',
+    'retains retry cost proof for %s then %s through nested loops',
     async (first, last, partial) => {
       let calls = 0;
       mockSendQueryDag.mockImplementation(async function* () {
@@ -584,10 +584,10 @@ describe('loop body inputs: included blocks, command files and loop variables', 
           yield { type: 'result', cost: last };
         }
       });
-      const group = (id: string, child: DagNode): DagNode => ({
+      const loop = (id: string, child: DagNode): DagNode => ({
         id,
         kind: 'loop_group',
-        loop_group: { until_bash: 'true', max_iterations: 1, fresh_context: false, nodes: [child] },
+        loop: { until_bash: 'true', max_iterations: 1, fresh_context: false, nodes: [child] },
       });
       const store = createMockStore();
       await executeDagWorkflow(
@@ -598,9 +598,9 @@ describe('loop body inputs: included blocks, command files and loop variables', 
           workflow: {
             name: 'retry-proof',
             nodes: [
-              group(
+              loop(
                 'outer',
-                group('inner', {
+                loop('inner', {
                   id: 'work',
                   kind: 'agent',
                   source: { kind: 'inline', prompt: 'Work' },
@@ -630,7 +630,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
   );
 
   it.each([false, true])(
-    'preserves inner loop cost completeness through nested=%s groups',
+    'preserves inner loop cost completeness through nested=%s loops',
     async nested => {
       let call = 0;
       mockSendQueryDag.mockImplementation(async function* () {
@@ -644,7 +644,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
       const inner: DagNode = {
         id: 'inner',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           // Completes on iteration 2, the first with a previous output.
           until_bash: 'test -n "$LOOP_PREV_OUTPUT"',
           max_iterations: 2,
@@ -652,10 +652,10 @@ describe('loop body inputs: included blocks, command files and loop variables', 
           nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Work' } }],
         },
       };
-      const group = (id: string, child: DagNode): DagNode => ({
+      const loop = (id: string, child: DagNode): DagNode => ({
         id,
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
@@ -670,7 +670,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
           cwd: testDir,
           workflow: {
             name: 'nested-cost',
-            nodes: [group('outer', nested ? group('middle', inner) : inner)],
+            nodes: [loop('outer', nested ? loop('middle', inner) : inner)],
           },
           workflowRun: makeWorkflowRun('nested-cost'),
         })
@@ -688,7 +688,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
     }
   );
 
-  it('retains an all-unpriced middle group beside a priced outer sibling', async () => {
+  it('retains an all-unpriced middle loop beside a priced outer sibling', async () => {
     mockSendQueryDag.mockImplementation(async function* (prompt) {
       yield { type: 'agent_message_chunk', text: 'DONE' };
       yield {
@@ -710,7 +710,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
             {
               id: 'outer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'true',
                 max_iterations: 1,
                 fresh_context: false,
@@ -718,7 +718,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
                   {
                     id: 'middle',
                     kind: 'loop_group',
-                    loop_group: {
+                    loop: {
                       until_bash: 'true',
                       max_iterations: 1,
                       fresh_context: false,
@@ -778,7 +778,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
             {
               id: 'outer',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'case $inner.output in *OUTER_DONE) true;; *) false;; esac',
                 max_iterations: 2,
                 fresh_context: true,
@@ -792,7 +792,7 @@ describe('loop body inputs: included blocks, command files and loop variables', 
                   {
                     id: 'inner',
                     kind: 'loop_group',
-                    loop_group: {
+                    loop: {
                       until_bash: 'case $polish.output in *INNER_DONE*) true;; *) false;; esac',
                       max_iterations: 2,
                       fresh_context: true,

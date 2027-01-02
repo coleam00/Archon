@@ -338,7 +338,7 @@ test('Script runtimes warns once per runtime a run would not find, counting work
   await write('two-bun', bunNode('a') + bunNode('b'));
   await write('shell', '  - id: sh\n    bash: "true"\n');
   // An installed plugin pack, written where `archon plugin add` leaves one: its entrypoint
-  // runs bun only inside a loop group, and uv.
+  // runs bun only inside a loop, and uv.
   const plugins = join(root, 'home/plugins');
   const manifest = {
     schemaVersion: 1,

@@ -32,7 +32,7 @@ const planner = (model: string): RawAliasesConfig => ({
 });
 
 describe('the roles of a stage', () => {
-  test('are each alias list once, in a loop group and a fan-out body too; a plain tier is none', () => {
+  test('are each alias list once, in a loop and a fan-out body too; a plain tier is none', () => {
     const body = wf('body', [node('inner', '@lens')]);
     const { nodes } = stage(
       [
@@ -54,7 +54,7 @@ describe('the roles of a stage', () => {
     const rounds: DagNode = {
       id: 'rounds',
       kind: 'loop_group',
-      loop_group: {
+      loop: {
         nodes: stage([node('write', ['@reviewer', '@writer', 'large'])]).nodes,
         until_bash: 'true',
         max_iterations: 2,

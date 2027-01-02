@@ -9,7 +9,7 @@
  *     expect: completed          # or failed / paused / cancelled
  *     fail-node: gate-ready      # required iff expect: failed; a list names the
  *                                # exact failed set (a loop body failure is two
- *                                # entries: the node and its group)
+ *                                # entries: the node and its loop)
  *     reached: [review__docs]    # nodes that must complete or be stubbed, under any expect
  *     inputs:                    # caller-supplied declared-input values
  *       branch: "task-123"
@@ -103,7 +103,7 @@ export const fixtureDeclarationSchema = z
     // `returns.outcome`, the value itself for an enum one.
     authored: z.string().min(1).optional(),
     // A single node id, or the exact set of failed entries when one failure
-    // implies another — a node failing inside a loop_group fails the group
+    // implies another — a node failing inside a loop fails the loop
     // too, so that shape is always two entries and was inexpressible before.
     'fail-node': z.union([z.string(), z.array(z.string()).nonempty()]).optional(),
     reached: z.array(z.string()).optional(),

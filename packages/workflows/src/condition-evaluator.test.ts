@@ -212,7 +212,7 @@ describe('evaluateCondition', () => {
   });
 
   it('failed producer (#2713): whole-text $node.output throws instead of evaluating stale output', () => {
-    // Mirrors a loop_group's failure paths: the stored output is real, non-empty text
+    // Mirrors a loop's failure paths: the stored output is real, non-empty text
     // (lastIterationOutput), not '' — the premise the old version of this test assumed.
     // A when: condition joined past the failure via trigger_rule: all_done must not
     // silently evaluate that stale text as if the producer had succeeded.
@@ -226,8 +226,8 @@ describe('evaluateCondition', () => {
   });
 
   it('failed producer (#2713): fielded $node.output.field throws even on valid JSON leftover output', () => {
-    // The issue's own reproduction: a failed loop_group whose leftover output happens
-    // to be valid JSON must not resolve a field from it as if the group had succeeded.
+    // The issue's own reproduction: a failed loop whose leftover output happens
+    // to be valid JSON must not resolve a field from it as if the loop had succeeded.
     const outputs = new Map([
       ['corrections', makeOutput(JSON.stringify({ ready: true }), 'failed')],
     ]);

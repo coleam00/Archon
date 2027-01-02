@@ -250,7 +250,7 @@ describe('expandWorkflowIncludes — nested includes sharing an include id (#914
     const { workflows, errors } = expandWorkflowIncludes(mapOf(leaf, mid, top));
     expect(errors).toEqual([]);
     const grp = nodeById(workflows.get('top')!, 'one__grp');
-    expect(grp && 'loop_group' in grp ? grp.loop_group.nodes[0]?.when : undefined).toBe(
+    expect(grp && 'loop' in grp ? grp.loop.nodes[0]?.when : undefined).toBe(
       "$one__seed.output == 'mid'"
     );
   });

@@ -1,8 +1,9 @@
 /**
  * The persisted wait a paused run sits at (`metadata.wait`): time, event, quota and
- * attention waits owned by a node or a loop_group body, a node's wait on its sub-runs,
+ * attention waits owned by a node or a loop body, a node's wait on its sub-runs,
  * and the readers that answer what an attention wait accepts.
  */
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { z } from 'zod';
 import {
   APPROVAL_ATTENTION_OPTIONS,
@@ -228,7 +229,7 @@ export const sessionCursorSchema = z.object({
   // Absent for other sessions and in metadata written by older binaries.
   lineage: z.array(sessionLineageEntrySchema).optional(),
   // Sessions of parallel resumer branches this session's chain joined and gave up, as the
-  // top-level rule gives them up at a join: a group never exports them past it.
+  // top-level rule gives them up at a join: a loop never exports them past it.
   resolves: z.array(z.string().min(1)).optional(),
 });
 export type SessionCursor = z.infer<typeof sessionCursorSchema>;
@@ -246,7 +247,7 @@ export const bodySessionCursorAncestrySchema = z.record(
 export type BodySessionCursorAncestry = z.infer<typeof bodySessionCursorAncestrySchema>;
 
 const workflowWaitLoopOwnerFields = {
-  owner: z.literal('loop_group'),
+  owner: z.literal(STORED_LOOP_KIND),
   nodeId: z.string().min(1),
   bodyWaitId: z.string().min(1),
   iteration: z.number().int().positive(),
@@ -324,7 +325,7 @@ export function isWorkflowWaitContext(value: unknown): value is WorkflowWaitCont
 }
 
 export function workflowWaitStepName(wait: WorkflowWaitContext): string {
-  return wait.owner === 'loop_group' ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
+  return wait.owner === STORED_LOOP_KIND ? `${wait.nodeId}.${wait.bodyWaitId}` : wait.nodeId;
 }
 
 /**

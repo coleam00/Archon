@@ -13,7 +13,7 @@
  *   $nodeId.output.a.b        — an object-field path of a node's JSON output
  *   $nodeId.field             — shorthand for the line above (cannot nest)
  *   $INPUTS.name              — a named workflow input (#2470)
- *   $LOOP_PREV.node.output    — prior loop-group body output (loop context only)
+ *   $LOOP_PREV.node.output    — prior loop body output (loop context only)
  *   <op> is == != <= >= < >, RHS is a single-quoted literal or a bare
  *   number/boolean. A numeric operator (<= >= < >) needs an RHS that parses as a
  *   finite number, quoted or not; anything else could never compare true.

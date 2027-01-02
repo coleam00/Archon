@@ -84,17 +84,17 @@ for (const failed of [true, false]) {
       const bodyError = events.find(
         event => event.event_type === 'node_failed' && event.step_name === 'cycle.broken'
       )?.data.error;
-      const groupFailure = events.find(
+      const loopFailure = events.find(
         event => event.event_type === 'node_failed' && event.step_name === 'cycle'
       );
       if (failed) {
         expect(bodyError).toBe(
           `Bash node 'broken' failed [exit 7] running '${resolveBashPath()}': no diagnostic output`
         );
-        expect(groupFailure?.data.error).toBe(
+        expect(loopFailure?.data.error).toBe(
           `Loop node 'cycle' failed at iteration 1: 'broken': ${String(bodyError)}`
         );
-        expect(groupFailure?.data.cost_usd).toBe(0.02);
+        expect(loopFailure?.data.cost_usd).toBe(0.02);
         expect(persisted?.status).toBe('failed');
         expect(persisted?.metadata.wait).toBeUndefined();
         expect(await listAttentionQueue({ store, branchOf: async () => null })).toEqual([]);
@@ -108,7 +108,7 @@ for (const failed of [true, false]) {
         expect(events.some(event => event.event_type === 'workflow_failed')).toBe(true);
       } else {
         expect(bodyError).toBeUndefined();
-        expect(groupFailure).toBeUndefined();
+        expect(loopFailure).toBeUndefined();
         expect(persisted?.status).toBe('paused');
         expect(pauseWait).toHaveBeenCalledTimes(1);
       }
@@ -179,7 +179,7 @@ test('an outer failure sharing the terminal wait id does not suppress a clean bo
   }
 });
 
-test('included cleanup failure fails the run and group before included attention can start', async () => {
+test('included cleanup failure fails the run and loop before included attention can start', async () => {
   const root = await mkdtemp(join(tmpdir(), 'archon-loop-include-failure-'));
   try {
     const stage = workflowDefinitionSchema.parse({

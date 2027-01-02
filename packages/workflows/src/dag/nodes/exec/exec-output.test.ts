@@ -292,6 +292,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     return call?.[2]?.timeout;
   }
 
+  // The body is a prompt, so the only node command here is the until_bash check itself.
   it('applies the node timeout to a loop until_bash subprocess', async () => {
     const node = dagNodeSchema.parse({
       id: 'my-loop',
@@ -326,77 +327,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     }
   });
 
-  it('passes no deadline when a loop node declares no timeout', async () => {
-    const node = dagNodeSchema.parse({
-      id: 'my-loop-no-timeout',
-      loop: {
-        until_bash: 'true',
-        max_iterations: 1,
-        nodes: [{ id: 'step', prompt: 'Do a task.' }],
-      },
-    });
-
-    const execSpy = spyOnExec();
-    try {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'working on it' };
-        yield { type: 'result', sessionId: 'loop-default-timeout-session' };
-      });
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: { name: 'dag-loop-default-timeout', nodes: [node] },
-          workflowRun: makeWorkflowRun(),
-        })
-      );
-
-      expect(untilBashTimeout(execSpy)).toBeUndefined();
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  // The loop_group predicate call site (groupBashPath). The body node is AI-only (prompt),
-  // not bash, so the ONLY node command here is the until_bash invocation itself.
-  it('applies the node timeout to a loop until_bash subprocess', async () => {
-    const node = dagNodeSchema.parse({
-      id: 'my-group',
-      timeout: 600_000,
-      loop: {
-        until_bash: 'true',
-        max_iterations: 1,
-        nodes: [{ id: 'work', prompt: 'Do a task.', depends_on: [] }],
-      },
-    });
-
-    const execSpy = spyOnExec();
-    try {
-      mockSendQueryDag.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: 'working on it' };
-        yield { type: 'result', sessionId: 'group-timeout-session' };
-      });
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(),
-          platform: createMockPlatform(),
-          cwd: testDir,
-          workflow: { name: 'dag-group-timeout', nodes: [node] },
-          workflowRun: makeWorkflowRun('lg-timeout'),
-        })
-      );
-
-      expect(untilBashTimeout(execSpy)).toBe(600_000);
-    } finally {
-      execSpy.mockRestore();
-    }
-  });
-
-  // A node that declares no timeout reaches runSubprocess with no deadline. The loop until_bash site is covered
-  // above and the resumed loop_group probe in the '#2707 step 3' escalation block.
+  // A node that declares no timeout reaches runSubprocess with no deadline.
   it.each([
     ['bash node', { id: 'b', bash: 'echo UNDECLARED' }],
     ['script node', { id: 's', script: 'console.log("UNDECLARED")', runtime: 'bun' }],
@@ -1050,10 +981,9 @@ describe('retained exec output', () => {
     );
   });
 
-  it("retains a loop_group's until_bash probe under the group's own iteration key", async () => {
-    // loop_group resolves its own probe at a different call site than `loop:`, with its
-    // own iteration variable — a site that writes no per-iteration transcript row of any
-    // other kind, so this row is the only per-iteration evidence the group produces.
+  it("retains a loop's until_bash probe under the loop's own iteration key", async () => {
+    // The check writes no per-iteration transcript row of any other kind, so this row is the
+    // only per-iteration evidence the loop produces.
     const logDir = join(testDir, 'group-probe-logs');
     const counterPath = join(testDir, 'group-iterations');
     const workflowRun = makeWorkflowRun('retain-group-probe');
@@ -1069,7 +999,7 @@ describe('retained exec output', () => {
             {
               id: 'group',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 fresh_context: false,
                 until_bash: `printf 'x' >> ${JSON.stringify(counterPath)}; printf 'probe spoke\\n'; test "$(wc -c < ${JSON.stringify(counterPath)} | tr -d ' ')" -ge 2`,
@@ -1102,7 +1032,7 @@ describe('retained exec output', () => {
     expect(probeRows.map(row => row.exit_code)).toEqual([1, 0]);
     for (const row of probeRows) expect(row.stdout_tail).toBe('probe spoke');
 
-    // The group's body node is retained too, under its own bare id.
+    // The loop's body node is retained too, under its own bare id.
     expect(
       rows.filter(candidate => candidate.type === 'exec_output' && candidate.step === 'body')
     ).toHaveLength(2);

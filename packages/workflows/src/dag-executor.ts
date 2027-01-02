@@ -698,7 +698,7 @@ async function createRunContext(
     totalTokensUnknown: priorUsage?.tokensUnknown,
     stepNamePrefix: '',
     returnsCheckout: await returnsCheckout(options, execContext),
-    loopGroupPath: [],
+    loopPath: [],
     fanOutPath: [],
     loopBodyScopes: [],
   };

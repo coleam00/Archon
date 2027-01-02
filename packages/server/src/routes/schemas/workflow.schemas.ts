@@ -362,7 +362,7 @@ export const workflowRunDetailSchema = z
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:
-          'Each round of each loop_group the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
+          'Each round of each loop the run has entered, in order: the body nodes it reached, with state, timing and output. Absent when the run ran no loop.',
       }),
       known_paths: z
         .array(

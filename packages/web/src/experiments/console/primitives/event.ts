@@ -85,7 +85,7 @@ export interface NodeOutput {
 
 /**
  * What a node row's `cost_usd` measures. `own` is the node's own spend; `total` is a
- * restatement of spend other rows of the same run already carry (a `loop_group` roll-up,
+ * restatement of spend other rows of the same run already carry (a loop's roll-up,
  * a composed fan-out wrapper or instance terminal, a retry amendment). Summing only `own`
  * costs lands on the run total. The server decides it by the engine's rule.
  */

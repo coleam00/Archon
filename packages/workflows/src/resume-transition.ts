@@ -101,7 +101,7 @@ export function resumeTransition(
   }
   if (rerun !== undefined) {
     // The wait of a step that runs again asks from the new results, also when it was answered.
-    // A loop group's wait names the group, and only a group of the run's own graph holds one.
+    // A loop's wait names the loop, and only a loop of the run's own graph holds one.
     if (rerun.steps.some(({ node }) => node.id === wait?.nodeId)) metadataPatch.wait = null;
     // Asking for steps again answers no other question, so that one is asked again as it was.
     else if (wait?.kind === 'attention' && wait.answer === undefined)

@@ -12,7 +12,7 @@ import type {
 } from '../schemas';
 import {
   definedOutputPaths,
-  isLoopGroupNode,
+  isLoopNode,
   isNodeContextResume,
   isNodeContextSame,
   persistScopeKey,
@@ -166,7 +166,7 @@ function openScope(store: WorkflowDeps['store'], workflowName: string, key: stri
 }
 
 /**
- * True when some node, loop_group bodies included, declares `context: same`, or a
+ * True when some node, loop bodies included, declares `context: same`, or a
  * composed fan-out could, since its body resolves only when it runs.
  */
 function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
@@ -174,12 +174,12 @@ function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
     node =>
       node.kind === 'compose_fan_out' ||
       isNodeContextSame(node.context) ||
-      (isLoopGroupNode(node) && runMayContinueItemSessions(node.loop_group.nodes))
+      (isLoopNode(node) && runMayContinueItemSessions(node.loop.nodes))
   );
 }
 
 /**
- * Nodes whose completed provider session a `context: { resume }` node may fork, loop_group
+ * Nodes whose completed provider session a `context: { resume }` node may fork, loop
  * bodies included: every named source (a loop by its own id), and every node that itself resumes one, since a
  * later resumer of the same source continues it (#6470).
  */
@@ -191,7 +191,7 @@ function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
         forkable.add(node.context.resume);
         forkable.add(node.id);
       }
-      if (isLoopGroupNode(node)) collect(node.loop_group.nodes);
+      if (isLoopNode(node)) collect(node.loop.nodes);
     }
   };
   collect(nodes);
@@ -209,7 +209,7 @@ function restorableExports(
   const exports = new Map<string, string>();
   for (const node of nodes) {
     const invocationId = nodeOutputs.get(node.id)?.execution?.invocation.id;
-    if (!isLoopGroupNode(node) || invocationId === undefined) continue;
+    if (!isLoopNode(node) || invocationId === undefined) continue;
     for (const sourceId of exportableSources(node)) {
       exports.set(
         exportedSessionKey(node.id, sourceId),

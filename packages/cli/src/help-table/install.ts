@@ -61,7 +61,7 @@ export const installHelp: HelpGroup = {
       command: 'update',
       spec: 'update [--json]',
       description:
-        'Update a source, quick-installer or Homebrew install: hold new starts, wait for live runs,\nback up, move to the new code, check, and withdraw only the hold it set; Docker is told what to run',
+        'Update this install: hold new starts, wait for live runs, back up, move to the new code,\ncheck, and withdraw only the hold it set. In Docker, run it before and after you replace the\nimage: the first call ends after the backup, the second starts at the checks',
       prints:
         'each step and what came of it, what to restart, and after a failure how to go on or back;\nwith --json, the same as one JSON document',
       deletes:
@@ -74,12 +74,12 @@ export const installHelp: HelpGroup = {
         {
           spec: '--ref <ref>',
           description:
-            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release)",
+            "Source: a commit the checkout knows (default: its branch's upstream). Quick installer: a release tag such as v0.20.0 (default: the latest release). Homebrew and Docker refuse it",
         },
         {
           spec: '--backup-dir <dir>',
           description:
-            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home)',
+            'Where the backup of the database and operator files goes (default: <home>-backups, beside the home; in Docker in /home/appuser)',
         },
         {
           spec: '--database-backed-up',

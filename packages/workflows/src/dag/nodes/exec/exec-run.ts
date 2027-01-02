@@ -31,7 +31,7 @@ export async function startExecNode(
   ctx: RunLayersContext,
   node: ExecNode
 ): Promise<NodeExecutionRecord> {
-  const iteration = ctx.loopGroupPath.at(-1)?.iteration;
+  const iteration = ctx.loopPath.at(-1)?.iteration;
   const execution: NodeExecutionRecord = {
     ...beginExecution(ctx, node, { checkoutStart: await observeNodeCheckout(ctx) }),
     diagnostics: { ...(iteration !== undefined ? { iteration } : {}) },
@@ -55,7 +55,7 @@ export function runExecSite(ctx: RunLayersContext, node: ExecNode): ExecSite {
     execContext: ctx.execContext,
     workflowSourceRoots: ctx.workflowSourceRoots,
     artifactsDir: ctx.artifactsDir,
-    // Namespaced persisted step_name for loop_group bodies ('' → node.id at top level, #2090).
+    // Namespaced persisted step_name for loop bodies ('' → node.id at top level, #2090).
     stepName: ctx.stepNamePrefix + node.id,
     run: workflowRun,
     spawn: (command, args, options) =>

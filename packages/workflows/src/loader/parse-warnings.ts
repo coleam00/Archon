@@ -1,10 +1,5 @@
-import type { AuthoredNode, DagNode, LoopGroupNode } from '../schemas';
-import {
-  isIncludeDirective,
-  isLoopGroupNode,
-  isWaitNode,
-  loopGroupSoleTerminalSink,
-} from '../schemas';
+import type { AuthoredNode, DagNode, LoopNode } from '../schemas';
+import { isIncludeDirective, isLoopNode, isWaitNode, loopSoleTerminalSink } from '../schemas';
 import { KNOWN_DAG_NODE_KEYS, KNOWN_NODE_NESTED_KEYS } from '../schemas/dag-node';
 import type { NestedKeySpec } from '../schemas/dag-node';
 import {
@@ -209,14 +204,14 @@ export function collectConditionalJoinWarnings(
           'a failure. See /guides/order-and-conditions/#choose-a-join.'
       );
     }
-    if (!isIncludeDirective(node) && isLoopGroupNode(node)) {
-      collectConditionalJoinWarnings(node.loop_group.nodes, warnings);
+    if (!isIncludeDirective(node) && isLoopNode(node)) {
+      collectConditionalJoinWarnings(node.loop.nodes, warnings);
     }
   }
 }
 
 /**
- * Loop-group sink-shape warnings, judged against the EXPANDED node graph (#2756).
+ * Loop sink-shape warnings, judged against the EXPANDED node graph (#2756).
  *
  * The check below reads resolved nodes only — `depends_on` edges and node kinds —
  * never the raw YAML, so they describe the graph the executor will run rather than
@@ -228,40 +223,40 @@ export function collectConditionalJoinWarnings(
  * directly-authored sink keeps its id and its verdict through expansion, so it
  * still warns exactly once.
  */
-export function collectLoopGroupSinkWarnings(nodes: readonly DagNode[], warnings: string[]): void {
+export function collectLoopSinkWarnings(nodes: readonly DagNode[], warnings: string[]): void {
   for (const node of nodes) {
-    if (!isLoopGroupNode(node)) continue;
+    if (!isLoopNode(node)) continue;
 
     // An `include:` is already gone from the body here — expansion replaced it with the
     // block's namespaced nodes, which is what makes a composed terminal sink visible to
     // these checks at all.
-    const soleSink = loopGroupSoleTerminalSink(node.loop_group.nodes);
+    const soleSink = loopSoleTerminalSink(node.loop.nodes);
     collectTerminalPauseCompletionWarning(node, soleSink, warnings);
-    collectLoopGroupSinkWarnings(node.loop_group.nodes, warnings);
+    collectLoopSinkWarnings(node.loop.nodes, warnings);
   }
 }
 
 function collectTerminalPauseCompletionWarning(
-  node: LoopGroupNode,
+  node: LoopNode,
   soleSink: DagNode | undefined,
   warnings: string[]
 ): void {
   // An attention wait that is the body's sole terminal sink (any other
-  // placement is a load error in `validateDagStructure`). The group's own
+  // placement is a load error in `validateDagStructure`). The loop's own
   // 'until_bash' is the completion channel, and it either reads the pause's
   // '$<id>.output' or it doesn't. If it doesn't, the answer is recorded but never
   // consulted for completion — the loop just runs to max_iterations, silently
   // ignoring every answer. Structural check (does the until_bash string reference
   // the pause's node id), not prose-sniffing. A pause with its own `when:` is exempt:
   // when it skips it has no output, so an until_bash reading it would fail the
-  // group (#4043).
+  // loop (#4043).
   if (
     soleSink !== undefined &&
     isWaitNode(soleSink) &&
     soleSink.wait.attention !== undefined &&
     soleSink.when === undefined
   ) {
-    const untilBash = node.loop_group.until_bash;
+    const untilBash = node.loop.until_bash;
     const untilBashRefsPause = Array.from(
       untilBash.matchAll(new RegExp(OUTPUT_REF_SOURCE, 'g'))
     ).some(m => m[1] === soleSink.id);
@@ -275,10 +270,7 @@ function collectTerminalPauseCompletionWarning(
         `'decision=${pauseRef}.decision; [ "$decision" = "approve" ]') so the answer ` +
         'drives completion.';
       warnings.push(message);
-      getLog().debug(
-        { id: soleSink.id, warning: message },
-        'loop_group_pause_completion_not_referenced'
-      );
+      getLog().debug({ id: soleSink.id, warning: message }, 'loop_pause_completion_not_referenced');
     }
   }
 }

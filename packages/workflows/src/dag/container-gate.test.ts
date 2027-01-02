@@ -337,9 +337,9 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       { until: '2099-01-01T00:00:00.000Z' },
       { event: 'ready', deadline_ms: 60_000 },
     ])(
-      `keeps an unresolved loop-group wait paused at the iteration cap (container=${container}, %j)`,
+      `keeps an unresolved loop wait paused at the iteration cap (container=${container}, %j)`,
       async wait => {
-        const group = dagNodeSchema.parse({
+        const loop = dagNodeSchema.parse({
           id: 'group',
           loop: {
             nodes: [{ id: 'delay', wait }],
@@ -347,7 +347,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
             max_iterations: 1,
           },
         });
-        const { options, backend, store, run } = await realPauseFixture([group]);
+        const { options, backend, store, run } = await realPauseFixture([loop]);
         if (!container) {
           options.execContext = { kind: 'host' };
           options.containerCtx = undefined;
@@ -538,7 +538,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
   });
 
   it.each(['time', 'event', 'attention'] as const)(
-    'records only the selected loop-group terminal %s wait as suspended',
+    'records only the selected loop terminal %s wait as suspended',
     async kind => {
       const wait =
         kind === 'time'

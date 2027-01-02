@@ -93,7 +93,7 @@ nodes:
     expect(result.error).toBeNull();
   });
 
-  it('reserves the namespace of a loop group export key from authored ids', () => {
+  it('reserves the namespace of a loop export key from authored ids', () => {
     const result = parseSessionContext(`
 name: reserved-export
 description: reserved export
@@ -107,8 +107,8 @@ nodes:
 
   it('rejects scalar shared in a structurally parallel loop body', () => {
     const result = parseSessionContext(`
-name: loop-group-parallel-shared
-description: loop group parallel shared
+name: loop-parallel-shared
+description: loop parallel shared
 nodes:
   - id: group
     loop:
@@ -774,7 +774,7 @@ ${suspensionNode}
     }
   });
 
-  it('rejects waits nested below more than one loop_group boundary', () => {
+  it('rejects waits nested below more than one loop boundary', () => {
     expect(
       parseError(`
 name: nested-wait

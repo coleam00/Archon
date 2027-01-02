@@ -347,7 +347,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('waits when the quota failure comes from a loop-group body node', async () => {
+  it('waits when the quota failure comes from a loop body node', async () => {
     const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
     fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
     const store = createMockStore();
@@ -363,7 +363,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
             {
               id: 'refine',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 fresh_context: false,
@@ -390,15 +390,15 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(limitedOn(store, 'credit-wait-group-run', 'refine')).toEqual(onWork);
   });
 
-  it('a nested loop group forwards the body provider and credential of the limit it waits for', async () => {
+  it('a nested loop forwards the body provider and credential of the limit it waits for', async () => {
     const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
     fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
     const store = createMockStore();
-    const group = (id: string, nodes: DagNode[]) =>
+    const loop = (id: string, nodes: DagNode[]) =>
       ({
         id,
         kind: 'loop_group',
-        loop_group: { until_bash: 'false', max_iterations: 2, fresh_context: false, nodes },
+        loop: { until_bash: 'false', max_iterations: 2, fresh_context: false, nodes },
       }) as DagNode;
 
     await executeDagWorkflow(
@@ -409,8 +409,8 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
         workflow: {
           name: 'credit-wait-nested-group',
           nodes: [
-            group('outer', [
-              group('inner', [
+            loop('outer', [
+              loop('inner', [
                 { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'draft' } },
               ]),
             ]),
@@ -433,7 +433,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
     expect(limitedOn(store, 'credit-wait-nested-run', 'outer')).toEqual(onWork);
   });
 
-  it('waits when a loop-group body node failed reading the limited node output', async () => {
+  it('waits when a loop body node failed reading the limited node output', async () => {
     const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
     fixture.useQuery(fixture.quotaExhaustedQuery(resetAt));
     const store = createMockStore();
@@ -449,7 +449,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
             {
               id: 'refine',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 fresh_context: false,

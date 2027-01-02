@@ -187,11 +187,7 @@ describe('an output no code computed', () => {
     ['a failed node', [entry({ state: 'failed', reason: 'exit 1' })], 'it failed'],
     ['a waiting node', [entry({ state: 'paused', reason: 'waits' })], 'waiting'],
     ['a stub', [entry({ state: 'stubbed', output: 'same' })], 'is a stub'],
-    [
-      'a loop group',
-      [entry({ nodeType: 'loop_group', output: 'same' })],
-      'Check the node in its body',
-    ],
+    ['a loop', [entry({ nodeType: 'loop_group', output: 'same' })], 'Check the node in its body'],
   ])('refuses %s, also when the expected value is the same', (_name, trace, reason) => {
     const refused = failure(trace, { outputs: { n: 'same' } });
     expect(refused).toContain("node 'n'");

@@ -1,3 +1,4 @@
+import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { authoredNodeWord } from './node-type-name';
 import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { isRecord } from '@archon/paths/record';
@@ -201,7 +202,7 @@ function computedValue(
       return {
         refusal:
           `a '${authoredNodeWord(entry.nodeType)}' node runs no code of its own` +
-          (entry.nodeType === 'loop_group' ? '. Check the node in its body' : ''),
+          (entry.nodeType === STORED_LOOP_KIND ? '. Check the node in its body' : ''),
       };
     }
   }

@@ -112,7 +112,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
  *
  * A row reports `cost_usd` and `tokens` as its OWN spend only when the record's
  * `accounting` is `'node'`. Every other value restates spend other rows of the same run
- * already carry — a `loop_group` roll-up over its `<groupId>.<nodeId>` body rows, a
+ * already carry — a loop's roll-up over its `<groupId>.<nodeId>` body rows, a
  * composed fan-out wrapper over its instances, an instance terminal over its own leaves,
  * an amendment over the attempt it amends — so those rows omit both axes. The durable row
  * keeps its `cost_usd` and marks a restatement `aggregate: true`; the resume fold skips a

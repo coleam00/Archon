@@ -2,7 +2,7 @@
 import { describe, test, expect } from 'bun:test';
 import {
   isExecNode,
-  LOOP_GROUP_NODE_AI_FIELDS,
+  LOOP_NODE_AI_FIELDS,
   INCLUDE_NODE_IGNORED_FIELDS,
   HALT_IGNORED_FIELDS,
   KNOWN_DAG_NODE_KEYS,
@@ -355,7 +355,7 @@ describe('BASH_NODE_AI_FIELDS', () => {
       for (const field of BASH_NODE_AI_FIELDS) expect(list).toContain(field);
     }
     expect(HALT_IGNORED_FIELDS).toContain('output_format');
-    expect(LOOP_GROUP_NODE_AI_FIELDS).toContain('output_format');
+    expect(LOOP_NODE_AI_FIELDS).toContain('output_format');
     expect(INCLUDE_NODE_IGNORED_FIELDS).toContain('output_format');
     expect(WAIT_NODE_IGNORED_FIELDS).not.toContain('output_format');
     expect(
