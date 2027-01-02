@@ -1,6 +1,6 @@
 import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { getArchonHome } from '@archon/paths';
+import { dirname } from 'node:path';
+import { getStartLogPath } from '@archon/paths/archon-paths';
 import { archonCliInvocation } from '@archon/paths/cli-command';
 import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
@@ -48,8 +48,8 @@ export async function spawnAdmitted(
     identity.kind !== 'none'
       ? { ...identity.env, GITHUB_TOKEN: '', [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' }
       : {};
-  const logDirectory = join(getArchonHome(), 'logs');
-  await mkdir(logDirectory, { recursive: true });
+  const log = getStartLogPath(requestId);
+  await mkdir(dirname(log), { recursive: true });
   let pid: number | undefined;
   try {
     // Inside a Windows run this starts through the run's job broker: the executor is another
@@ -59,7 +59,7 @@ export async function spawnAdmitted(
         command: { kind: 'execute', requestId, hostId },
         cwd: request.launch.execution.cwd,
         env: { ...detachedChildEnv(true), ...identityHandoff },
-        log: join(logDirectory, `trigger-run-${requestId}.log`),
+        log,
       },
       program
     );

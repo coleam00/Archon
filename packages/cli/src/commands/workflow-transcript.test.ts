@@ -4,6 +4,7 @@ import {
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { WORKTREE_SETUP_EVENT_TYPES } from '@archon/workflows/schemas/worktree-setup';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { appendFileSync, mkdirSync, mkdtempSync, truncateSync, writeFileSync } from 'node:fs';
@@ -45,6 +46,17 @@ describe('workflowLogsCommand', () => {
     checkout_baseline: null,
     files_retired_at: null,
   });
+
+  /** A host whose run recorded that a step failed. */
+  const hostWithStep = (): ReturnType<typeof createTestWorkflowHost> => {
+    const host = createTestWorkflowHost();
+    const row = { event_type: 'node_failed', step_name: 'build', data: {} };
+    host.deps.store.listEventsForRuns = async ids =>
+      new Map(
+        ids.map(id => [id, [{ ...row, id: 'e-1', workflow_run_id: id } as WorkflowEventRow]])
+      );
+    return host;
+  };
 
   const stdoutText = (): string =>
     stdoutSpy.mock.calls.map((call: unknown[]) => String(call[0] ?? '')).join('');
@@ -186,7 +198,7 @@ describe('workflowLogsCommand', () => {
       .mockResolvedValueOnce(run('failed'))
       .mockResolvedValueOnce(run('completed'));
 
-    expect(await workflowLogsCommand(createTestWorkflowHost(), run('failed').id, false)).toBe(1);
+    expect(await workflowLogsCommand(hostWithStep(), run('failed').id, false)).toBe(1);
     writeFileSync(transcriptPath, '');
     expect(await workflowLogsCommand(createTestWorkflowHost(), run('completed').id, false)).toBe(1);
 
@@ -194,6 +206,29 @@ describe('workflowLogsCommand', () => {
     expect(stderrText()).toContain('is failed, but its transcript is missing or empty');
     expect(stderrText()).toContain('is completed, but its transcript is missing or empty');
   });
+
+  it.each([false, true])(
+    'a run that failed before its first step says so with its error and its start log (follow: %p)',
+    async follow => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const failed = { ...run('failed'), metadata: { error: 'git fetch timed out in /work' } };
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValue(failed);
+      const logs = (): Promise<number> =>
+        workflowLogsCommand(createTestWorkflowHost(), failed.id, follow);
+      const startLog = join(archonHome, 'logs', `trigger-run-${failed.id}.log`);
+
+      expect(await logs()).toBe(1);
+      expect(stderrText()).toContain('git fetch timed out in /work');
+      expect(stderrText()).not.toContain('missing or empty');
+      expect(stderrText()).not.toContain(startLog);
+
+      mkdirSync(join(archonHome, 'logs'), { recursive: true });
+      writeFileSync(startLog, 'boom');
+      expect(await logs()).toBe(1);
+      expect(stderrText()).toContain(startLog);
+      expect(stdoutText()).toBe('');
+    }
+  );
 
   it('follows paused, running, and completed states and drains after terminal status', async () => {
     const workflowDb = await import('@archon/core/db/workflows');

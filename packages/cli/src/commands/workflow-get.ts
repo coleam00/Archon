@@ -24,6 +24,7 @@ import { readLeftArtifacts, runDetailLines } from './workflow-inspect';
 import { refusedStartLines } from './workflow-run-output';
 import {
   getLog,
+  readNoStepRan,
   resolveRunIdArg,
   resolveRunTranscriptPath,
   RunIdRefusedError,
@@ -97,6 +98,14 @@ export const runGetText = (
       'where the transcript is',
       () => resolveRunTranscriptPath(host, run)
     );
+    const noStepRan = transcriptPath
+      ? await textFact(
+          run,
+          'cli.workflow_get_transcript_failed',
+          'whether the transcript exists',
+          () => readNoStepRan(run, read.read.events, transcriptPath)
+        )
+      : undefined;
     const artifacts = await textFact(
       run,
       'cli.workflow_get_leave_behind_failed',
@@ -105,6 +114,7 @@ export const runGetText = (
     );
     return runDetailLines(read, {
       transcriptPath: transcriptPath ?? null,
+      noStepRan,
       artifacts,
       refusedStarts: await refusedStartLines(host, run),
       verbose: input.verbose,

@@ -13,6 +13,9 @@ import type { CliReaders } from '../utils/command-host';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
+import { getStartLogPath } from '@archon/paths/archon-paths';
+import { stat } from 'node:fs/promises';
+import { failedBeforeFirstStep } from '@archon/workflows/run-failure-reason';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -31,6 +34,46 @@ export async function resolveRunTranscriptPath(
     : null;
   const root = archonPaths.resolveRunStorageRoot(run, codebase);
   return root ? archonPaths.getRunLogPathForRoot(root, run.id) : null;
+}
+
+/** What is left to read of a run that failed before any step and wrote no transcript. */
+export interface NoStepRan {
+  error: string | undefined;
+  /** The log of the process that executed the start, when it is on this machine. */
+  startLog: string | undefined;
+}
+
+/**
+ * Why `run` has nothing at `transcriptPath`, when that is because no step ran; undefined when a
+ * step did or the file has content, as after a failed worktree setup. `events` are
+ * `failedBeforeFirstStep`'s.
+ */
+export async function readNoStepRan(
+  run: WorkflowRun,
+  events: Parameters<typeof failedBeforeFirstStep>[1],
+  transcriptPath: string
+): Promise<NoStepRan | undefined> {
+  if (!failedBeforeFirstStep(run, events) || (await fileSize(transcriptPath))) return undefined;
+  const startLog = getStartLogPath(run.id);
+  return {
+    error: recordedRunError(run),
+    startLog: (await fileSize(startLog)) === undefined ? undefined : startLog,
+  };
+}
+
+/** The error `run` recorded, if any. */
+export function recordedRunError({ metadata }: WorkflowRun): string | undefined {
+  return typeof metadata.error === 'string' && metadata.error !== '' ? metadata.error : undefined;
+}
+
+/** The size of the file at `path`; undefined when there is none. */
+async function fileSize(path: string): Promise<number | undefined> {
+  try {
+    return (await stat(path)).size;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
 }
 
 /**

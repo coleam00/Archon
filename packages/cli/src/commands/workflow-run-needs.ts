@@ -1,9 +1,13 @@
 /** What one run needs, read and worded for the CLI's views of it. */
 import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
+import { FAILED_RUN_EVENT_TYPES, readFailedResume } from '@archon/workflows/failed-run-resume';
+import { readFailedRunWayOn } from '@archon/workflows/failed-run-way-on';
+import type { FailedRunWayOn } from '@archon/workflows/run-failed-text';
 import { waitedRunText } from '@archon/workflows/owner-elsewhere-text';
 import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
+import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { CliReaders } from '../utils/command-host';
 
@@ -13,6 +17,17 @@ export type RunNeedsReaders = Pick<CliReaders, 'deps' | 'records'>;
 /** What `run` needs, by attention's own read. */
 export function runNeeds(host: RunNeedsReaders, run: WorkflowRun): Promise<RunNeeds> {
   return readRunNeeds(attentionQueueSource(host.deps.store, host.records.isolation), run);
+}
+
+/** How failed run `run` goes on, null for any other run, and the failure events it was read from. */
+export async function readRunWayOn(
+  store: CliReaders['deps']['store'],
+  run: WorkflowRun
+): Promise<{ wayOn: FailedRunWayOn | null; events: WorkflowEventRow[] }> {
+  const events =
+    (await store.listEventsForRuns([run.id], FAILED_RUN_EVENT_TYPES)).get(run.id) ?? [];
+  const resume = await readFailedResume(store, run, events);
+  return { wayOn: await readFailedRunWayOn(store, run, resume), events };
 }
 
 /**

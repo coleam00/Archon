@@ -9,6 +9,7 @@ import {
   retryStartCommand,
   withdrawCommand,
 } from '../start-commands';
+import { startAndEnd } from '../start-and-end';
 import { latestReceiptsCommand } from '../trigger-commands';
 import { fileSettingRefusalSchema } from './pack-settings';
 import {
@@ -74,20 +75,21 @@ export type BindingRefusal = z.infer<typeof bindingRefusalSchema>;
 
 /**
  * The longest `problem` a refusal stores. A git or setup error can run to pages; its start
- * holds what an operator needs, and attention, the CLI and the console show it whole.
+ * names the step and its end is what the program said last, so both are kept, and attention, the
+ * CLI and the console show what is stored whole.
  */
 export const PROBLEM_MAX_LENGTH = 2000;
 
 /**
  * A refusal's `problem` as an operator may see it: remote addresses and every secret Archon
- * knows masked (`redactCredentialText`), then cut to its first {@link PROBLEM_MAX_LENGTH}
- * characters, saying so. Every writer of `problem` stores through it.
+ * knows masked (`redactCredentialText`), then cut to `maxLength` characters of its start and its
+ * end, most of them the end, saying how many are left out. Every writer of `problem` stores
+ * through it, and so does a failed launch's error.
  */
-export function storedProblem(text: string): string {
+export function storedProblem(text: string, maxLength = PROBLEM_MAX_LENGTH): string {
+  const start = Math.floor(maxLength / 4);
   // Mask before the cut, so a secret the cut splits cannot survive in part.
-  const masked = redactCredentialText(text);
-  if (masked.length <= PROBLEM_MAX_LENGTH) return masked;
-  return `${masked.slice(0, PROBLEM_MAX_LENGTH)} … (cut to the first ${String(PROBLEM_MAX_LENGTH)} of ${String(masked.length)} characters)`;
+  return startAndEnd(redactCredentialText(text), { start, end: maxLength - start });
 }
 
 /**

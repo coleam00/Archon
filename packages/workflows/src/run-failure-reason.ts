@@ -6,6 +6,7 @@ import { launchFailureReason } from './schemas/run-terminal-reason';
 import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { shortError } from './short-error';
+import { NODE_STATE_EVENT_TYPES } from './store';
 import { getTerminalRecord, terminalReason, type TerminalRecordEvent } from './terminal-record';
 
 /**
@@ -40,6 +41,21 @@ export function launchError(run: Pick<WorkflowRun, 'id' | 'status' | 'metadata'>
     typeof error === 'string'
     ? shortError(error, run.id)
     : null;
+}
+
+/**
+ * Whether failed run `run` ended before any of its steps began, by `events`, which hold at least
+ * its `NODE_STATE_EVENT_TYPES` rows. Not read from `launch_failed`: a run can fail in its setup
+ * after its launch too, and a resumed run has the steps of its earlier attempts.
+ */
+export function failedBeforeFirstStep(
+  run: Pick<WorkflowRun, 'status'>,
+  events: readonly { event_type: string }[]
+): boolean {
+  return (
+    run.status === 'failed' &&
+    !events.some(event => NODE_STATE_EVENT_TYPES.some(type => type === event.event_type))
+  );
 }
 
 /**

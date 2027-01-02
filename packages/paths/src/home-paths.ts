@@ -238,6 +238,14 @@ export function getCredentialKeyPath(): string {
 }
 
 /**
+ * The log of the process that executes start `startId` (`<ARCHON_HOME>/logs/trigger-run-<id>.log`).
+ * An admitted start's id is its run's id. It is on the machine that executed the start alone.
+ */
+export function getStartLogPath(startId: string): string {
+  return join(getArchonHome(), 'logs', `trigger-run-${startId}.log`);
+}
+
+/**
  * Get the home's bindings directory (`~/.archon/bindings/`), where `archon pack bindings`
  * keeps the operator's binding choices for each repository.
  */

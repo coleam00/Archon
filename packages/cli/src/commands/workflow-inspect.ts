@@ -47,7 +47,7 @@ import { runNeedLines } from '@archon/workflows/run-needs-text';
 import { waitedElsewhereText } from '@archon/workflows/owner-elsewhere-text';
 import { waitedRunIdNeedsText, type RunNeedsReaders } from './workflow-run-needs';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { getLog } from './workflow-shared';
+import { getLog, type NoStepRan, recordedRunError } from './workflow-shared';
 import {
   endedStartLines,
   type MissingTarget,
@@ -459,6 +459,8 @@ export function runTimeLine(run: {
 /** What the text of `workflow get` says beside the run that was read. */
 export interface RunDetailFacts {
   transcriptPath: string | null;
+  /** Set when there is no transcript because no step ran. */
+  noStepRan: NoStepRan | undefined;
   /** Undefined when they could not be listed. */
   artifacts: LeftArtifacts | undefined;
   /** What the run's end could not start (`refusedStartLines`). */
@@ -469,7 +471,7 @@ export interface RunDetailFacts {
 /** The text view of `workflow get`, in its fixed line order. */
 export function runDetailLines(
   { read, needs }: Extract<NamedRunRead, { kind: 'run' }>,
-  { transcriptPath, artifacts, refusedStarts, verbose }: RunDetailFacts
+  { transcriptPath, noStepRan, artifacts, refusedStarts, verbose }: RunDetailFacts
 ): string[] {
   const { run, events, terminalRecord } = read;
   const outcome = displayedRunOutcome(run);
@@ -477,7 +479,7 @@ export function runDetailLines(
   // with the key still set (cancelWorkflowRun abandons a failed run without touching
   // metadata), and the console's runStatusLabel applies the same rule.
   const stopped = run.status === 'failed' ? describeRunStopReason(run.metadata) : null;
-  const runError = typeof run.metadata.error === 'string' ? run.metadata.error : undefined;
+  const runError = recordedRunError(run);
   return [
     `  ID:     ${run.id}`,
     `  Name:   ${run.workflow_name}`,
@@ -486,7 +488,8 @@ export function runDetailLines(
     `  Start:  ${describeCheckoutBaseline(run.checkout_baseline)}`,
     ...definitionLines(run),
     ...archonLines(run, events),
-    `  Transcript: ${transcriptPath ?? '(unavailable)'}`,
+    `  Transcript: ${noStepRan ? '(none: no step ran)' : (transcriptPath ?? '(unavailable)')}`,
+    ...(noStepRan?.startLog === undefined ? [] : [`  Start log: ${noStepRan.startLog}`]),
     `  Status: ${runStatusText(run)}`,
     ...(outcome === null ? [] : [`  Authored outcome: ${outcome}`]),
     ...refusedStarts,
@@ -524,7 +527,7 @@ function verboseLines(run: WorkflowRun, events: RunRead['events']): string[] {
 }
 
 /** How a failed run goes on, in the words attention and the run's document use. */
-function wayOnLines(runId: string, wayOn: RunRead['wayOn']): string[] {
+export function wayOnLines(runId: string, wayOn: RunRead['wayOn']): string[] {
   if (wayOn === undefined) return ['  Next: (unavailable)'];
   if (wayOn === null) return [];
   return ['  Next:', ...failedRunWayOnLines(runId, wayOn).map(line => `    ${line}`)];

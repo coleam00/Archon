@@ -7,6 +7,7 @@ import { observeItemMerge } from '@archon/workflows/item-merge-observe';
 import { runForgeCliContext } from '@archon/workflows/run-forge-access';
 import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight';
 import { RunPreflightRefusedError } from '@archon/workflows/run-preflight-refusal';
+import { storedProblem } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
@@ -22,8 +23,14 @@ export interface LaunchMergeObserveContext {
 }
 
 /**
- * Mark a still-pending admitted run failed as `launch_failed` and, once written, observe its
- * item's merge using the run's prepared GitHub credential and registered repository URL.
+ * The longest error a failed launch records. A failed `worktree.postCreate` command holds up to
+ * 2000 characters each of its stderr and its stdout, which `workflow get` shows whole.
+ */
+const LAUNCH_ERROR_MAX_LENGTH = 6000;
+
+/**
+ * Mark a still-pending admitted run failed as `launch_failed`, with the error masked and cut
+ * (`storedProblem`), and, once written, observe its item's merge using the run's prepared GitHub credential and registered repository URL.
  * Returns the failure result when a preflight refusal caused the failure; undefined otherwise.
  */
 export async function recordAdmittedLaunchFailure(
@@ -32,7 +39,10 @@ export async function recordAdmittedLaunchFailure(
   error: unknown,
   prepared: LaunchMergeObserveContext | undefined
 ): Promise<WorkflowExecutionResult | undefined> {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = storedProblem(
+    error instanceof Error ? error.message : String(error),
+    LAUNCH_ERROR_MAX_LENGTH
+  );
   const preflightRefusal = error instanceof RunPreflightRefusedError;
   const failure = {
     pendingOnly: true,

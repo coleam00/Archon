@@ -24,12 +24,12 @@ import type { RunStarted } from '@archon/core/operations/run-start-operation';
 import { endedStartText, startStateOf, type StartState } from '@archon/core/workflows/start-state';
 import { refusedStartReportLines } from '@archon/workflows/attention-text';
 import { rowQueuedAttention } from '@archon/workflows/given-up-attention';
+import { failedBeforeFirstStep } from '@archon/workflows/run-failure-reason';
 import { runNeedLines } from '@archon/workflows/run-needs-text';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { runAttention } from '@archon/workflows/schemas/run-attention';
 import {
   cancelledByNodeLabel,
-  preflightRefusalText,
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import { preparationRetryText } from '@archon/workflows/schemas/preparation-retry';
@@ -38,7 +38,6 @@ import { readCapacityWait } from '@archon/workflows/schemas/run-metadata';
 import { runStopRequest } from '@archon/workflows/schemas/run-stop-request';
 import { pausedUsageLimitWait, workflowWaitDue } from '@archon/workflows/schemas/run-wait';
 import {
-  readRunStopReason,
   TERMINAL_WORKFLOW_STATUSES,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -50,13 +49,15 @@ import { followWakeEnv } from '../utils/follow-wake';
 import { startTriggerExecutor } from '../utils/run-job-escape';
 import { writeStderr } from '../utils/stdout';
 import { readCapacityWaitNow } from '@archon/workflows/capacity-wait';
+import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
 import { callerWait, type CallerWait } from './caller-wait';
 import { capacityWaitLines } from './capacity-wait-text';
 import { followOwner, ownerLostText } from './workflow-follow-owner';
 import { followRunTranscript } from './workflow-query';
-import { runNeeds, waitedRunNeedsText } from './workflow-run-needs';
+import { wayOnLines } from './workflow-inspect';
+import { readRunWayOn, runNeeds, waitedRunNeedsText } from './workflow-run-needs';
 import { printRefusedStart } from './workflow-run-output';
-import { getLog, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, recordedRunError, resolveRunTranscriptPath } from './workflow-shared';
 import {
   drainTranscript,
   finishTranscriptDecode,
@@ -240,9 +241,42 @@ function settlesFollow(host: Follow, cwd: string): (run: WorkflowRun) => Promise
 }
 
 /**
+ * Read a fact of failed run `run` for the follow's last lines; undefined, and said, when it cannot
+ * be read, since the lines that were read must still be printed.
+ */
+async function endFact<T>(
+  run: WorkflowRun,
+  what: string,
+  read: () => Promise<T>
+): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    getLog().warn({ err: error as Error, runId: run.id, what }, 'cli.workflow_follow_end_failed');
+    tellOperator(`Could not read ${what} of run ${run.id}: ${(error as Error).message}`);
+    return undefined;
+  }
+}
+
+/**
+ * The last lines of a follow whose run failed: where to inspect it, and when no step ran, so that
+ * the transcript says nothing of it, the recorded error and the ways on, as `workflow get` does.
+ */
+async function failedEndLines(host: Follow, run: WorkflowRun, inspect: string): Promise<string[]> {
+  const { store } = host.deps;
+  const events = await endFact(run, 'the steps', () =>
+    store.listEventsForRuns([run.id], NODE_STATE_EVENT_TYPES)
+  );
+  if (!events || !failedBeforeFirstStep(run, events.get(run.id) ?? [])) return [inspect];
+  const error = recordedRunError(run);
+  const read = await endFact(run, 'how the work goes on', () => readRunWayOn(store, run));
+  return [...(error === undefined ? [] : [error]), inspect, ...wayOnLines(run.id, read?.wayOn)];
+}
+
+/**
  * What a follow prints of the run it ended on, and its exit code: its result, or the wait it is
  * on. A run its own `cancel:` node ended stopped on purpose, so it exits 0 as the engine's result
- * counts it. A run refused in preflight wrote no transcript, so its refusal comes first.
+ * counts it. A run that failed before its first step says why (`failedEndLines`).
  */
 async function endOf(
   host: Follow,
@@ -253,11 +287,8 @@ async function endOf(
   if (byNode !== undefined) return { line: cancelledByNodeLabel(byNode), code: 0 };
   if (TERMINAL_WORKFLOW_STATUSES.includes(run.status)) {
     const inspect = `Workflow run ${run.id} ${run.status}. Inspect it: archon workflow get ${run.id}`;
-    const refusal =
-      run.status === 'failed'
-        ? preflightRefusalText(readRunStopReason(run.metadata), run.metadata.error)
-        : undefined;
-    return { line: refusal === undefined ? inspect : `${refusal}\n${inspect}`, code: 1 };
+    const lines = run.status === 'failed' ? await failedEndLines(host, run, inspect) : [inspect];
+    return { line: lines.join('\n'), code: 1 };
   }
   return {
     line:

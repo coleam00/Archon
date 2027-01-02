@@ -24,7 +24,13 @@ import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-r
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { COMMAND_EXITS, type CommandExit, type PlainExit } from '../utils/exit-codes';
 import { refused } from '../utils/print-refusal';
-import { getLog, resolveRunTranscriptPath, RunIdRefusedError } from './workflow-shared';
+import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
+import {
+  getLog,
+  readNoStepRan,
+  resolveRunTranscriptPath,
+  RunIdRefusedError,
+} from './workflow-shared';
 import { missingStartField } from '@archon/core/workflows/start-state';
 import { readWaitingStart } from '@archon/core/workflows/waiting-start-read';
 import { waitingStartLines } from './queued-start-text';
@@ -268,6 +274,24 @@ async function readTranscriptRun(
   return undefined;
 }
 
+/** Why a run has no transcript content to print: no step ran, or the file is missing. */
+async function noTranscriptText(
+  host: CliReaders,
+  run: WorkflowRun,
+  transcriptPath: string,
+  follow: boolean
+): Promise<string> {
+  const events = await host.deps.store.listEventsForRuns([run.id], NODE_STATE_EVENT_TYPES);
+  const noStepRan = await readNoStepRan(run, events.get(run.id) ?? [], transcriptPath);
+  if (noStepRan === undefined) return transcriptUnavailableMessage(run, transcriptPath, follow);
+  const { error, startLog } = noStepRan;
+  return [
+    `Run ${run.id} failed before its first step. No step ran, so it has no transcript.`,
+    ...(error === undefined ? [] : [`  Error:  ${error}`]),
+    ...(startLog === undefined ? [] : [`  Start log: ${startLog}`]),
+  ].join('\n');
+}
+
 /** Print or follow one run's append-only JSONL transcript, verbatim or as text, without mutating the run. */
 export async function workflowLogsCommand(
   host: CliReaders,
@@ -297,7 +321,7 @@ export async function workflowLogsCommand(
     if (!follow) {
       const exists = await drainTranscript(transcriptPath, state);
       if (!exists || state.offset === 0) {
-        await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, false)}\n`);
+        await writeStderr(`${await noTranscriptText(host, run, transcriptPath, false)}\n`);
         return 1;
       }
       await finishTranscriptDecode(state);
@@ -317,7 +341,7 @@ export async function workflowLogsCommand(
       return false;
     });
     if (state.offset === 0) {
-      await writeStderr(`${transcriptUnavailableMessage(run, transcriptPath, true)}\n`);
+      await writeStderr(`${await noTranscriptText(host, run, transcriptPath, true)}\n`);
       return 1;
     }
     await finishTranscriptDecode(state);

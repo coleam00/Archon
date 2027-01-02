@@ -51,10 +51,13 @@ describe('storedProblem', () => {
     expect(storedProblem(text)).toBe(text);
   });
 
-  test('a longer problem is cut to the bound, says so, and still reads as a refusal', () => {
-    const problem = storedProblem('e'.repeat(5000));
-    expect(problem.startsWith('e'.repeat(PROBLEM_MAX_LENGTH))).toBe(true);
-    expect(problem.slice(PROBLEM_MAX_LENGTH)).toBe(' … (cut to the first 2000 of 5000 characters)');
+  test('a longer problem is cut, keeps what failed and what was said last, and still reads as a refusal', () => {
+    const problem = storedProblem(
+      `git fetch origin failed\n${'e'.repeat(5000)}\nfatal: no route to host`
+    );
+    expect(problem).toStartWith('git fetch origin failed\n');
+    expect(problem).toEndWith('\nfatal: no route to host');
+    expect(problem.length).toBeLessThan(PROBLEM_MAX_LENGTH + 100);
     expect(
       storedBindingRefusalSchema.parse({ reason: 'launch_preparation_failed', problem }).problem
     ).toBe(problem);
@@ -62,9 +65,13 @@ describe('storedProblem', () => {
 
   test('a secret the cut would split is masked before the cut', () => {
     const remote = 'https://someone:ghp_straddlingsecret@example.com/repo.git';
-    const text = `${'x'.repeat(PROBLEM_MAX_LENGTH - 30)}${remote}${'y'.repeat(100)}`;
-    const problem = storedProblem(text);
-    expect(problem).toContain('cut to the first 2000');
-    expect(problem).not.toContain('ghp_');
+    // The kept start ends, or the kept end begins, in the middle of the secret.
+    const atStart = `${'x'.repeat(PROBLEM_MAX_LENGTH / 4 - 30)}${remote}${'y'.repeat(3000)}`;
+    const atEnd = `${'x'.repeat(3000)}${remote}${'y'.repeat((PROBLEM_MAX_LENGTH * 3) / 4 - 30)}`;
+    for (const text of [atStart, atEnd]) {
+      const problem = storedProblem(text);
+      expect(problem.length).toBeLessThan(text.length);
+      expect(problem).not.toMatch(/ghp_|secret/);
+    }
   });
 });
