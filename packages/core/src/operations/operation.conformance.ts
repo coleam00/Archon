@@ -35,6 +35,7 @@ import { itemRecordConformance } from './item-record-operations.conformance';
 import { conformancePullRequest, holdConformance } from './hold-operations.conformance';
 import { credentialConformance } from './credential-operations.conformance';
 import { itemEndConformance } from './item-end-operations.conformance';
+import { itemGetConformance } from './item-get-operation.conformance';
 import { itemListConformance } from './item-list-operations.conformance';
 import { rulingConformance } from './ruling-operations.conformance';
 import { landingConformance } from './landing-operations.conformance';
@@ -155,6 +156,7 @@ const FIXTURES: readonly ((host: ConformanceHost) => void)[] = [
   itemOrderConformance,
   itemRecordConformance,
   itemEndConformance,
+  itemGetConformance,
   itemListConformance,
   rulingConformance,
   landingConformance,
@@ -449,7 +451,7 @@ export function runOperatorConformance(
             users: records.users,
             getUserAiPrefs: createWorkflowDeps().getUserAiPrefs,
           }),
-          forgeAccess: () => Promise.reject(new Error('No fixture project has a remote.')),
+          forgeCredentialEnv: () => Promise.reject(new Error('No fixture project has a remote.')),
         },
         operatorTokens,
         oauthGrants,

@@ -312,7 +312,7 @@ describe('expandWorkflowIncludes — with input mapping', () => {
     const { workflows, errors } = expandWorkflowIncludes(mapOf(block, parent));
     expect(errors).toHaveLength(0);
     const expanded = workflows.get('parent')!;
-    const group = nodeById(expanded, 'review__group');
+    const loop = nodeById(expanded, 'review__group');
     // Shell slots keep the reference, which the executor renders as an env read.
     expect(nodeById(expanded, 'review__shell')).toMatchObject({
       script: 'echo $INPUTS.value',
@@ -326,8 +326,8 @@ describe('expandWorkflowIncludes — with input mapping', () => {
       // JSON.parses it and spawns a child per unsubstituted placeholder.
       fan_out: { items: '["done"]' },
     });
-    expect(group).toMatchObject({
-      loop_group: {
+    expect(loop).toMatchObject({
+      loop: {
         until_bash: 'test $INPUTS.value = done',
         nodes: [{ id: 'body', script: 'echo $INPUTS.value', runtime: 'sh' }],
       },

@@ -255,7 +255,7 @@ describe('resolveNodeOutputField — producer failed (#2713)', () => {
   });
 
   it("throws producer-failed even when the failed producer's leftover output is real, valid JSON", () => {
-    // Mirrors a loop_group's failure paths: lastIterationOutput is real, non-empty text
+    // Mirrors a loop's failure paths: lastIterationOutput is real, non-empty text
     // that happens to be valid JSON — exactly the shape that let the failed producer's
     // stale output silently resolve before this fix (run 6607bf20 / #2696).
     const failed: NodeOutput = {

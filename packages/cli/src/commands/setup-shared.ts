@@ -17,8 +17,9 @@ export interface SetupConfig {
     claudeAuthType?: 'global' | 'apiKey' | 'oauthToken';
     claudeApiKey?: string;
     claudeOauthToken?: string;
-    /** Absolute path to Claude Code SDK's cli.js. Written as CLAUDE_BIN_PATH
-     *  in ~/.archon/.env. Required in compiled Archon binaries; harmless in dev. */
+    /** Absolute path to the Claude Code executable. Written as CLAUDE_BIN_PATH
+     *  in ~/.archon/.env. When unset, a compiled Archon searches for Claude Code and a
+     *  source install uses the Claude Agent SDK's own binary. */
     claudeBinaryPath?: string;
     codex: boolean;
     codexTokens?: CodexTokens;

@@ -74,7 +74,7 @@ export async function failRunOnUnknownOutcome(
  * Called where a node of a walk settled: whether it failed over a live unknown outcome it
  * owns. When it did, the walk starts nothing more, and the run fails once its other nodes have
  * stopped (`RunEnding`).
- * Only what the failed node ran decides: its own record, the body of the loop group it is,
+ * Only what the failed node ran decides: its own record, the body of the loop it is,
  * or the instances of the composed fan-out it is. Another node's unknown outcome does not
  * make an ordinary failure stop the walk.
  *
@@ -99,21 +99,21 @@ export async function reachedUnknownOutcome(
 }
 
 function ownedBy(
-  { stepNamePrefix, loopGroupPath }: Pick<RunLayersContext, 'stepNamePrefix' | 'loopGroupPath'>,
+  { stepNamePrefix, loopPath }: Pick<RunLayersContext, 'stepNamePrefix' | 'loopPath'>,
   nodeId: string,
   { path, invocation }: UnknownOutcome
 ): boolean {
   const step = stepNamePrefix + nodeId;
   if (path === step) return true;
   // A record that cannot say where it ran is owned by any failing node: err toward stopping.
-  const loopPath = invocation?.loopPath;
+  const ranIn = invocation?.loopPath;
   const fanOutPath = invocation?.fanOutPath;
-  if (loopPath === undefined || fanOutPath === undefined) return true;
-  const depth = loopGroupPath.length;
+  if (ranIn === undefined || fanOutPath === undefined) return true;
+  const depth = loopPath.length;
   const inBody =
-    loopPath[depth]?.groupId === nodeId &&
-    loopGroupPath.every((frame, index) => loopPath[index]?.groupId === frame.groupId) &&
+    ranIn[depth]?.groupId === nodeId &&
+    loopPath.every((frame, index) => ranIn[index]?.groupId === frame.groupId) &&
     path.startsWith(loopBodyStepNamePrefix(step));
-  const scope = stepNamePrefix + composeFanOutScopeSegment(nodeId, loopGroupPath);
+  const scope = stepNamePrefix + composeFanOutScopeSegment(nodeId, loopPath);
   return inBody || fanOutPath.some(frame => frame.scope === scope);
 }

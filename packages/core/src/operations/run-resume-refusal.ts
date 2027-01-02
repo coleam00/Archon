@@ -130,7 +130,7 @@ export const runResumeStateRefusals = {
   checkout_released: {
     kind: 'conflict',
     meaning:
-      "The run's worktree was removed (gone is true) or is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
+      "The run's worktree or container was removed (gone is true), or its worktree is being removed (gone is false), and a resume can work again only if that removal fails. restartCommand, when present, starts the run, or its parent, again once it has ended; message says what else does.",
   },
   checkout_missing: {
     kind: 'conflict',

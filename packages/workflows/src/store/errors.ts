@@ -5,7 +5,7 @@ import { describeItemsLimit, type ItemsLimit } from '../schemas/items-limit';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
 import { statSync } from 'node:fs';
 import { hostname } from 'node:os';
-import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
+import { isContainerRun, type WorkflowRun, type WorkflowRunStatus } from '../schemas/workflow-run';
 import { readParentRecord } from '../item-of-run';
 import { startAgainOf, type RunRecord } from '../schemas/restart-from';
 import { startWorkAgainWith } from '../run-failed-text';
@@ -345,8 +345,8 @@ export function parentStartAgain(
 }
 
 /**
- * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because the worktree it
- * runs in was released: no record of its checkout is active (`gone`), or one is being
+ * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because the worktree or
+ * container it runs in was released: no record of it is active (`gone`), or a worktree is being
  * removed, a claim that may still clear and leave the checkout in place. Nothing was written
  * and the run keeps `status`. Unlike `PendingClaimRefusedError`, the caller must not fail the
  * run again.
@@ -368,10 +368,11 @@ export class ResumeCheckoutReleasedError extends Error {
   ) {
     const { id: runId, status } = run;
     const advice = checkoutGoneAdvice(run, parent);
+    const checkout = isContainerRun(run) ? 'container' : 'worktree';
     super(
       (gone
-        ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
-        : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
+        ? `Run ${runId} cannot resume: the ${checkout} it runs in was removed. It stays ${status}. `
+        : `Run ${runId} cannot resume: the ${checkout} it runs in is being removed. It stays ${status}. ` +
           'Resuming again can work if the removal fails and leaves its checkout in place. ') +
         advice.text
     );

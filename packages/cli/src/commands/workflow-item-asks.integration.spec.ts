@@ -327,8 +327,17 @@ test('a run on an item opens its asks when it completes; they are listed, answer
     // The item read shows both closes and the settled set, once.
     const read = itemReadSchema.parse(
       JSON.parse(
-        (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
-          .stdout
+        (
+          await runCli(fixture, route.item, [
+            'item',
+            'get',
+            '--project',
+            'project',
+            '--item',
+            'issue-1',
+            '--json',
+          ])
+        ).stdout
       )
     );
     // No asks-settled binding is registered, so nothing follows the settled set: the asking
@@ -350,8 +359,16 @@ test('a run on an item opens its asks when it completes; they are listed, answer
       chosen: { id: 'keep', does: 'Keep the flag.' },
     });
     expect(read.answers[1]).toMatchObject({ question: 'Rename it?', withdrawn: true });
-    const history = (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-1']))
-      .stdout;
+    const history = (
+      await runCli(fixture, route.item, [
+        'item',
+        'get',
+        '--project',
+        'project',
+        '--item',
+        'issue-1',
+      ])
+    ).stdout;
     expect(history).toContain('ask "Keep it?" answered keep');
     expect(history).toContain('(Keep the flag.)');
 
@@ -413,8 +430,17 @@ test('the asks of a workflow that declares its options carry them; a recommendat
   // retry what to write.
   const [strayRun] = itemReadSchema.parse(
     JSON.parse(
-      (await runCli(fixture, route.runs, ['workflow', 'runs', '--item', 'issue-4', '--json']))
-        .stdout
+      (
+        await runCli(fixture, route.item, [
+          'item',
+          'get',
+          '--project',
+          'project',
+          '--item',
+          'issue-4',
+          '--json',
+        ])
+      ).stdout
     )
   ).runs;
   const got = await runCli(fixture, route.get, ['workflow', 'get', String(strayRun?.id)]);

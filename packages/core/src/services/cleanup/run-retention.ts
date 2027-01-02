@@ -12,7 +12,7 @@ import type { DeletedWorkflowRun, IWorkflowStore } from '@archon/workflows/store
 import { assertWithdrawable } from '@archon/workflows/workflow-source';
 import { loadRetentionDays } from '../../config/retention-config';
 import { getLog } from './log';
-import type { RetentionReport } from './reports';
+import { eventRetentionReport, type RetentionReport } from './reports';
 import {
   checkRemovable,
   locateRunFiles,
@@ -132,10 +132,7 @@ async function compactRunEvents(
   let removed = 0;
   try {
     if (!report.applied) {
-      const counted = await store.countRunEventsPastRetention(report.days);
-      return counted.kind === 'append_only'
-        ? { kept: 'append_only_store' }
-        : { removed: counted.events };
+      return eventRetentionReport(await store.countRunEventsPastRetention(report.days));
     }
     let after: string | null = null;
     do {

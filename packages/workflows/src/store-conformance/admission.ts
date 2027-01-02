@@ -772,7 +772,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         }))
       );
 
-      // A loop group's failure names the provider of the body failure it forwarded.
+      // A loop's failure names the provider of the body failure it forwarded.
       const forwarded = await pausedOnLimit({ failure_provider: 'pi', error: 'group failed' });
       expect(await store.admitResourceStart(on('pi'))).toMatchObject({
         status: 'queued',

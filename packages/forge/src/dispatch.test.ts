@@ -441,6 +441,32 @@ test.skipIf(process.platform === 'win32').each([
   }
 );
 
+test('a configured plugin that fails gives a next step, without its output or its args', async () => {
+  const code = "console.log('sentinel-out'); console.error('sentinel-err'); process.exit(3)";
+  const check = await checkForgeAccess(
+    { host: 'github.com', operations: [] },
+    {
+      config: {
+        hosts: {
+          'forge.example': {
+            plugin: 'broken',
+            command: process.execPath,
+            args: ['--no-env-file', '-e', code],
+          },
+        },
+        scanPath: false,
+      },
+      env: {},
+    }
+  );
+  expect(check).toMatchObject({
+    ok: false,
+    error: { kind: 'process_failed', message: expect.stringContaining('broken') },
+    remedy: expect.stringContaining('broken'),
+  });
+  expect(JSON.stringify(check)).not.toContain('sentinel');
+});
+
 describe('an operation refused as no_credential gives the remedy of the check', () => {
   const repo = { host: 'forge.example', path: 'a/b' };
   const ownText = 'Connect your fixture login.';

@@ -27,7 +27,7 @@ export interface InvocationListings {
 }
 
 export interface InvocationListingsSource
-  extends Pick<RunLayersContext, 'stepNamePrefix' | 'loopGroupPath'> {
+  extends Pick<RunLayersContext, 'stepNamePrefix' | 'loopPath'> {
   deps: { store: Pick<IWorkflowStore, 'listEventsForRuns'> };
   artifactsDir: string;
   workflowRun: Pick<WorkflowRun, 'id' | 'metadata'>;
@@ -40,7 +40,7 @@ export interface InvocationListingsSource
  * or write failure propagates as a provisioning error, never as an empty listing.
  */
 export async function writeInvocationListings(
-  { deps, artifactsDir, workflowRun, stepNamePrefix, loopGroupPath }: InvocationListingsSource,
+  { deps, artifactsDir, workflowRun, stepNamePrefix, loopPath }: InvocationListingsSource,
   node: Pick<DagNode, 'id'>
 ): Promise<InvocationListings> {
   const typedArtifactsFile = await writeNodeArtifactsListing(artifactsDir, workflowRun.id);
@@ -54,7 +54,7 @@ export async function writeInvocationListings(
     JSON.stringify(
       buildNodeOutcomes(workflowRun, events, {
         path: stepNamePrefix + node.id,
-        loopPath: loopGroupPath,
+        loopPath,
       }),
       null,
       2

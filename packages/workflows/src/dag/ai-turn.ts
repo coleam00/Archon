@@ -110,10 +110,9 @@ export function formatWatchdogResetDiagnostic(lastReset: WatchdogReset | undefin
 
 /**
  * Max validate-and-reask attempts for a provider that declares `structuredOutputCorrection`,
- * when its structured output is missing or fails schema validation (separate from the
- * retries in dag/retry.ts, which start the node again). A provider that declares none is not
- * asked again in the attempt: Claude's SDK retries an invalid answer itself, so a miss that
- * reaches Archon ends the attempt.
+ * when its structured output is missing or not accepted (separate from the retries in
+ * dag/retry.ts, which start the node again). A provider that declares none is not asked
+ * again in the attempt.
  */
 export const STRUCTURED_OUTPUT_MAX_REASKS = 3;
 
@@ -132,12 +131,12 @@ export function structuredOutputMaxReasks(
     : 0;
 }
 
-/** The schema errors a correction feeds back, with nothing else around them. */
+/** What a correction says: the errors, which may name a schema miss or a rule only Archon checks. */
 export function structuredOutputCorrectionBlock(errors: readonly string[]): string {
   return (
     '--- CORRECTION ---\n' +
-    `Your previous response did not satisfy the required JSON schema: ${errors.join('; ')}. ` +
-    'Respond again with ONLY a JSON object matching the schema — no prose, no code fences.'
+    `Your previous answer was not accepted: ${errors.join('; ')}. ` +
+    'Give the whole answer again, corrected, in the structured format the task requires.'
   );
 }
 
@@ -162,6 +161,8 @@ export interface StructuredOutputPass {
    * not the node's own resume, so it does not change whether the node counts as resumed.
    */
   continuesThread: boolean;
+  /** What is left of the node's `maxBudgetUsd` for this pass. Absent when the node has no cap. */
+  maxBudgetUsd?: number;
 }
 
 /**

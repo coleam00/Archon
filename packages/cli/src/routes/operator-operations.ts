@@ -116,6 +116,19 @@ function inputFlags(cli: CliAddress): { key: string; input: CliInputFlag }[] {
   ];
 }
 
+/** The command line of `cli`'s operation with the inputs `keys`, each with its placeholder. */
+export function operationCall<const Cli extends CliAddress>(
+  cli: Cli,
+  keys: readonly (keyof Cli['input'] & string)[]
+): string {
+  const given = inputFlags(cli).filter(({ key }) => keys.includes(key));
+  return [
+    'archon',
+    ...cli.command,
+    ...given.map(({ key, input }) => inputSpec(cli, key, input)),
+  ].join(' ');
+}
+
 /**
  * The sentence naming the flags a call left out, from the ways `parseOperationInput` found to
  * complete its input: `Missing --run <run-id>, or --project <project> and --item <key>.` Flags

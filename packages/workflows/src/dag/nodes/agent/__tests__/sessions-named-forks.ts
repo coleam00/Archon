@@ -230,7 +230,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
       {
         id: 'loop-source',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,
@@ -554,7 +554,7 @@ export function registerSessionCheckpointTests(fixture: ReturnType<typeof setupA
         {
           id: 'loop-source',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             fresh_context: false,

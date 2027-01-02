@@ -240,6 +240,49 @@ for (const configuredSource of ['plugins', 'hosts'] as const) {
   }
 }
 
+/** Each plugin that failed discovery, with how. */
+async function configuredFailures(
+  scripts: Record<string, string>,
+  timeoutMs?: number
+): Promise<[string, string][]> {
+  const plugins = Object.entries(scripts).map(([plugin, code]) => ({
+    plugin,
+    command: process.execPath,
+    args: ['--no-env-file', '-e', code],
+  }));
+  const absent = { plugin: 'absent', command: join(tmpdir(), `missing-configured${exe}`) };
+  const error: unknown = await discoverPlugins({
+    config: { plugins: [healthyPlugin, ...plugins, absent], scanPath: false },
+    env: {},
+    timeoutMs,
+  }).catch((caught: unknown) => caught);
+  if (!(error instanceof PluginDiscoveryError)) throw new Error('Expected discovery to fail');
+  for (const name of Object.keys(scripts)) expect(error.message).toContain(`forge plugin ${name} `);
+  return error.failed.map(({ candidate, failure }) => [candidate.expectedName, failure.kind]);
+}
+
+test('discovery names every configured plugin that failed, and how', async () => {
+  expect(
+    await configuredFailures({
+      exits: 'process.exit(3)',
+      silent: '',
+      prose: "console.log('hello')",
+      renamed: `console.log(JSON.stringify({ protocol: 1, name: 'other', version: '1', forge: 'x', hosts: [], capabilities: [], token_env: [] }))`,
+    })
+  ).toEqual([
+    ['exits', 'ended_early'],
+    ['silent', 'ended_early'],
+    ['prose', 'invalid_answer'],
+    ['renamed', 'invalid_answer'],
+    ['absent', 'did_not_start'],
+  ]);
+});
+
+test('a configured plugin that hangs is named as timed out', async () => {
+  const failed = await configuredFailures({ hangs: 'setInterval(() => {}, 1000)' }, 1_000);
+  expect(failed).toContainEqual(['hangs', 'timed_out']);
+});
+
 test('a plugin configured by name runs instead of the source plugin of that name', async () => {
   const discovery = await discoverPlugins({
     config: { plugins: [healthyPlugin], scanPath: false },

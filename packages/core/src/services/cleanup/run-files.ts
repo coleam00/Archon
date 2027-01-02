@@ -159,7 +159,7 @@ export async function containment(
   return engineLink ? 'contained' : { linksTo: target };
 }
 
-function emptyReport(): RunFilesReport {
+export function emptyReport(): RunFilesReport {
   return {
     removedBytes: 0,
     removedSourceEntries: 0,
@@ -294,9 +294,9 @@ export async function sweepSourceStores(
 export async function removeRunFiles(
   runs: readonly DeletedWorkflowRun[],
   store: Pick<IWorkflowStore, 'getCodebase'>,
-  remove: RemovePath = removeTree
+  remove: RemovePath = removeTree,
+  report: RunFilesReport = emptyReport()
 ): Promise<RunFilesReport> {
-  const report = emptyReport();
   const roots = new Set<string>();
   for (const run of runs) {
     const location = await locateRunFiles(run, store);

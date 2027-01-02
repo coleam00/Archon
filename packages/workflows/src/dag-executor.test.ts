@@ -409,7 +409,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
     expect(skipRow?.cause).toEqual({ kind: 'upstream_failed', origin: 'step1' });
   });
 
-  it('the seven functions emit transcript rows: child workflow, fan-out, loop group, durable wait produce completions in transcript', async () => {
+  it('the seven functions emit transcript rows: child workflow, fan-out, loop, durable wait produce completions in transcript', async () => {
     await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
     await writeFile(
       join(testDir, '.archon', 'workflows', 'dummy-child-fanout.yaml'),
@@ -453,11 +453,11 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
         join: 'all_success',
       },
     };
-    const loopGroupNode: DagNode = {
-      id: 'loop-group-node',
+    const loopNode: DagNode = {
+      id: 'loop-node',
       kind: 'loop_group',
       depends_on: ['fanout-node'],
-      loop_group: {
+      loop: {
         max_iterations: 1,
         fresh_context: true,
         until_bash: 'true',
@@ -487,7 +487,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
         runChildWorkflow,
         workflow: {
           name: 'all-four-completions',
-          nodes: [waitNode, childNode, fanOutNode, loopGroupNode],
+          nodes: [waitNode, childNode, fanOutNode, loopNode],
         },
       })
     );
@@ -498,7 +498,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
     expect(completeSteps).toContain('wait-node');
     expect(completeSteps).toContain('child-node');
     expect(completeSteps).toContain('fanout-node');
-    expect(completeSteps).toContain('loop-group-node');
+    expect(completeSteps).toContain('loop-node');
   });
 
   it('assertCheckoutUntouched writes node_error transcript row on mutates_checkout failure', async () => {

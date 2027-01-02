@@ -238,7 +238,7 @@ export function describeLinkedStartConformance(makeHarness: () => Promise<Harnes
           bindings: [{ bindingId: 'ship', status: 'pending' }],
         });
         expect(receipt.bindings[0]?.intent?.eventInputs).toEqual({ member: members[index] });
-        // What `workflow runs --item order` shows as the cause of the run it starts.
+        // What `item get --item order` shows as the cause of the run it starts.
         expect(startCause(receipt)).toEqual({
           kind: 'run_ended',
           runId: end.runId,

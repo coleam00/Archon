@@ -37,7 +37,7 @@ afterAll(async () => {
 
 const noRecords = () => Promise.reject(new Error('no check here needs the records'));
 const deps = (folder?: DoctorDeps['folder']): DoctorDeps => ({
-  host: { readHolds: noRecords, openRecords: noRecords, forgeAccess: noRecords },
+  host: { readHolds: noRecords, openRecords: noRecords, forgeCredentialEnv: noRecords },
   actor: { kind: 'operator' },
   env: process.env,
   version: '1.2.3',

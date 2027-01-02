@@ -23,7 +23,7 @@ export type LoopRoundNode = z.infer<typeof loopRoundNodeSchema>;
 /**
  * One iteration of the innermost loop in `loop_group_path` (frames outermost first,
  * iterations 1-based). A nested loop's rounds are separate entries whose path extends the
- * outer round's path; the inner group node itself lists under the outer round. Body nodes
+ * outer round's path; the inner loop node itself lists under the outer round. Body nodes
  * a running round has not reached yet are absent.
  */
 export const loopRoundSchema = z.object({

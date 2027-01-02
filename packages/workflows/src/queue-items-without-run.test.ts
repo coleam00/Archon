@@ -509,7 +509,7 @@ describe("a refused start's cause", () => {
           checkoutHeld: { runId: 'run-held', waitingFor: 'waits', itemKey: 'ITEM-2' },
         },
       },
-      'archon workflow runs --item ITEM-2',
+      'archon item get --run run-held',
     ],
     ['refused messages', { itemKey: null, messages }, '3 messages'],
   ];

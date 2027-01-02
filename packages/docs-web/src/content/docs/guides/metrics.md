@@ -97,7 +97,7 @@ Codex accepts only schemas in which every property is required, as here. If a re
 | `instrument_node` | The node that judged. Archon looks up which model ran it |
 | `calibrates` | On a score: the metric whose judge this score checks |
 
-A record with a missing, wrong or unknown field fails the node. If a node needs a `metrics` key for something else, rename the key.
+A record with a missing, wrong or unknown field fails the node. An agent is [asked to correct it](/guides/results/#what-happens-when-the-output-does-not-fit) first. If a node needs a `metrics` key for something else, rename the key.
 
 Beside `metrics`, a node can return `metric_dimensions`: one object per record, in the same order, such as `[{ "route": "plan" }, {}]`. You can split a metric by these values.
 

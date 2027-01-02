@@ -84,6 +84,65 @@ export type RunEventRetention = { kind: 'events'; events: number } | { kind: 'ap
 export type RunEventRetentionBatch =
   { kind: 'events'; events: number; next: string | null } | { kind: 'append_only' };
 
+/**
+ * Old-run cleanup and retention methods on `IWorkflowStore`. Kept in `run-writes.ts` so every
+ * store contract stays documented in full without pushing `store.ts` past its line ceiling.
+ */
+export interface IRunRetentionStore {
+  /**
+   * Delete one bounded batch of at most `options.limit` terminal workflow runs older than
+   * `olderThanDays` days, except those kept by the retention guards. Returns the deleted rows
+   * so the caller can remove each batch's files right after it commits, and leaves orphaned
+   * archived event copies for `deleteOrphanedArchivedEvents`.
+   */
+  deleteOldWorkflowRuns(
+    olderThanDays: number,
+    options: { limit: number }
+  ): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /** All terminal workflow runs eligible for deletion now, by the retention guards. Reads only. */
+  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
+  /**
+   * Preview of the complete cleanup: live and archived events of all eligible old runs, plus
+   * orphaned archived copies left behind by earlier run deletions. Reads only.
+   */
+  countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention>;
+  /**
+   * One bounded batch removing archived event copies whose owning run no longer exists,
+   * examining at most `limit` ordered rows (or selecting at most `limit` legacy NULL-order
+   * rows) from `after` (null to start) and preserving the event-order high-water mark before
+   * deleting any row. A caller repeats with `next` until it is null.
+   */
+  deleteOrphanedArchivedEvents(batch: {
+    after: string | null;
+    limit: number;
+  }): Promise<RunEventRetentionBatch>;
+  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
+  listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
+  /**
+   * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
+   * call eligible, re-checking every guard in the write; returns exactly the ids it stamped.
+   * The row and its events stay, and a run it returns can no longer be resumed or adopted,
+   * so the caller may remove its files. A run claimed once is never returned again.
+   */
+  retireRunFiles(runIds: readonly string[], olderThanDays: number): Promise<{ runIds: string[] }>;
+  /**
+   * How many rows retention would delete (`DISPOSABLE_PROVIDER_EVENT_TYPES`), in the events
+   * table or its archive, of every run `listRunFilesRetention` would call eligible, whether
+   * or not its files were retired. Reads only.
+   */
+  countRunEventsPastRetention(olderThanDays: number): Promise<RunEventRetention>;
+  /**
+   * One bounded batch of the deletion `countRunEventsPastRetention` counts, for good: it
+   * examines at most `limit` rows from `after` (null to start), deletes those the rule
+   * matches with their archive copies, and checks the guards again inside its transaction.
+   * A caller repeats with `next` until it is null.
+   */
+  deleteRunEventsPastRetention(
+    olderThanDays: number,
+    batch: { after: string | null; limit: number }
+  ): Promise<RunEventRetentionBatch>;
+}
+
 /** Durable wait outcome committed atomically with consumption of its active cursor. */
 export interface WorkflowWaitCompletion {
   execution?: NodeExecutionRecord;

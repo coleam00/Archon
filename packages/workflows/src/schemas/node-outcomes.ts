@@ -5,10 +5,10 @@ import { runNodeStateSchema, terminalRecordSchema } from './terminal-record';
 /**
  * One node invocation's outcome as a running node observes it: the terminal record's
  * per-node state, one entry per loop iteration. `node_id` is the step path the run's
- * events and terminal record use, so a loop body node reads `<group>.<body id>`.
+ * events and terminal record use, so a loop body node reads `<loop>.<body id>`.
  */
 export const nodeOutcomeSchema = runNodeStateSchema.extend({
-  /** Outermost-to-innermost loop frames; absent outside a `loop_group` body. */
+  /** Outermost-to-innermost loop frames; absent outside a loop body. */
   loop_group_path: z.array(nodeArtifactLoopFrameSchema).min(1).optional(),
   /**
    * A completed node's certified structured output (`output_format`). Never present

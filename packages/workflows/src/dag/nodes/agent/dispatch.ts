@@ -75,7 +75,7 @@ export async function dispatchAgentNode(
   node: AgentNode,
   isParallelLayer: boolean
 ): Promise<LayerNodeResult> {
-  const iteration = ctx.loopGroupPath.at(-1)?.iteration;
+  const iteration = ctx.loopPath.at(-1)?.iteration;
   // Agent nodes reach a provider, so AI-configuration text gets this
   // observation; the body prompt is substituted per attempt below.
   const listings = await writeInvocationListings(ctx, node);

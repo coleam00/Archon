@@ -11,7 +11,7 @@ import type { Holds } from '@archon/workflows/schemas/hold';
 import { loadStoreSelection } from '../config/store-selection';
 import { readActorAiPrefs, readActorUserId } from '../operations/execution-user-ai-prefs';
 import type { RunActor } from '../operations/run-authorization';
-import type { ProjectForgeAccess } from '../services/project-forge-access';
+import { hostForgeAccess, type ProjectCredentialEnv } from '../services/project-forge-access';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import { checkAssistantLogin, loadAssistantLoginDeps } from './assistant-login';
 import { doctorLog, loadMergedConfig } from './check';
@@ -64,7 +64,7 @@ export interface DoctorHost {
     /** Absent on a store that keeps no preferences. */
     getUserAiPrefs?: (userId: string) => Promise<UserAiPrefsLayer>;
   }>;
-  forgeAccess: () => Promise<ProjectForgeAccess>;
+  forgeCredentialEnv: () => Promise<ProjectCredentialEnv>;
 }
 
 /** What only the shell of the person who runs doctor has. */
@@ -116,9 +116,13 @@ export function doctorChecks(deps: DoctorDeps): DoctorChecks {
     (read ??= inspectWorkflowSelection(cwd, async () =>
       readActorAiPrefs(await host.openRecords(), actor)
     ));
+  const forge = hostForgeAccess(env);
+  // Shared, so the plugins start once and the two checks that read them cannot disagree.
+  let found: ReturnType<typeof forge.discover> | undefined;
+  const forgePlugins = (): ReturnType<typeof forge.discover> => (found ??= forge.discover());
   return {
     'config-files': () => checkConfigFiles(cwd),
-    'forge-config': () => checkForgeConfig(env),
+    'forge-config': () => checkForgeConfig(env, forgePlugins),
     'chat-config': () => checkChatConfig(env),
     'target-repo-env': inFolder('Target repo .env', ({ cwdEnvStrip }) =>
       checkCwdEnvIsolation(cwdEnvStrip)
@@ -176,7 +180,11 @@ export function doctorChecks(deps: DoctorDeps): DoctorChecks {
           renames: (await loadStoreSelection()) !== 'files',
           forge: async () => ({
             userId: await readActorUserId(users, actor),
-            access: await host.forgeAccess(),
+            access: {
+              dispatch: forge.dispatch,
+              discover: forgePlugins,
+              credentialEnv: await host.forgeCredentialEnv(),
+            },
           }),
         };
       }),

@@ -528,7 +528,7 @@ test('walks dynamic template slots without mutating the source node', () => {
     kind: 'loop_group',
     systemPrompt: '$setup.output',
     agents: { reviewer: { prompt: '$setup.output', description: '$setup.output' } },
-    loop_group: {
+    loop: {
       until_bash: 'test $setup.output',
       nodes: [
         {
@@ -571,17 +571,17 @@ test('walks dynamic template slots without mutating the source node', () => {
   expect(mapped).not.toBe(node);
   expect(JSON.stringify(node)).toContain('$setup.output');
   expect(JSON.stringify(mapped)).toContain('$renamed.output');
-  if (mapped.kind !== 'loop_group') throw new Error('expected loop group');
-  expect(mapped.loop_group.nodes[0]).toMatchObject({
+  if (mapped.kind !== 'loop_group') throw new Error('expected loop');
+  expect(mapped.loop.nodes[0]).toMatchObject({
     with: { literal: true },
   });
 
   const values = mapNodeTemplateValueSlots(node, slot =>
     slot.value === '$setup.output' ? { forwarded: true } : slot.value
   );
-  if (values.kind !== 'loop_group' || values.loop_group.nodes[0]?.kind !== 'exec')
-    throw new Error('expected loop group exec node');
-  expect(values.loop_group.nodes[0].with).toMatchObject({
+  if (values.kind !== 'loop_group' || values.loop.nodes[0]?.kind !== 'exec')
+    throw new Error('expected loop exec node');
+  expect(values.loop.nodes[0].with).toMatchObject({
     value: { forwarded: true },
     required: { from: '$setup.output', if_skipped: { forwarded: true } },
     literal: true,

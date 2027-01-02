@@ -60,6 +60,7 @@
       "src/commands/setup-github-authentication.test.ts",
       "src/commands/setup-env.test.ts",
       "src/commands/setup-provider-auth.test.ts",
+      "src/commands/setup-claude-path.test.ts",
       "src/commands/setup-pi-credential.test.ts",
       "src/commands/setup-saved-answers.test.ts",
       "src/commands/skill.test.ts",
@@ -274,6 +275,7 @@
     ],
     [
       "src/commands/update.test.ts",
+      "src/commands/update-image.test.ts",
       "src/commands/update-swap.test.ts",
       "src/commands/update-move.test.ts"
     ]

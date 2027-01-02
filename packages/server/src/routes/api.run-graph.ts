@@ -17,7 +17,7 @@ const getRunGraphRoute = createRoute({
   tags: ['Workflows'],
   summary: 'Get the nodes and dependencies of the workflow a run ran',
   description:
-    'Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop group follow it, with its id as their loopGroup, and the loop group carries its round limit as maxIterations. The states of the nodes are in the run detail.',
+    'Read from the workflow source the run recorded, so a later change to the workflow does not change the answer. A run from before Archon recorded sources is answered from the current definition, as a resume continues it. The nodes of a loop follow it, with its id as their loopGroup, and the loop carries its round limit as maxIterations. The states of the nodes are in the run detail.',
   request: { params: z.object({ runId: z.string() }) },
   responses: {
     200: {

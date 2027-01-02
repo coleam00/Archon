@@ -163,7 +163,7 @@ export function registerInPlaceTests(fixture: ReturnType<typeof setupAddressable
           id: 'rounds',
           kind: 'loop_group',
           depends_on: ['implement'],
-          loop_group: {
+          loop: {
             max_iterations: 2,
             fresh_context: false,
             until_bash: 'test "$LOOP_ITERATION" = 2',
@@ -186,7 +186,7 @@ export function registerInPlaceTests(fixture: ReturnType<typeof setupAddressable
           kind: 'loop_group',
           depends_on: ['implement'],
           when: "$implement.output == 'broken'",
-          loop_group: {
+          loop: {
             max_iterations: 2,
             fresh_context: false,
             until_bash: 'true',

@@ -26,6 +26,7 @@ import { itemAct } from './item-act';
 import { inputInvalidRefusalSchema, operationOver, refusalSet } from './operation';
 import { operatorDeclarations } from './operator-declarations';
 import { notPermittedRefusalSchema, notPermittedRefusals } from './run-authorization';
+import { itemReadListsIds } from '@archon/workflows/item-get-command';
 import {
   itemTargetSchema,
   projectAmbiguousRefusalSchema,
@@ -154,7 +155,7 @@ const linkWithdraw = operation(operatorDeclarations.linkWithdraw, {
       if (error instanceof ItemLinkNotFoundError)
         return linkWithdrawRefusals.refuse({
           code: 'unknown_link',
-          message: `No link '${input.link}'. An item's read lists its links with their ids (on the CLI: \`archon workflow runs --item <key> --json\` in its project; over HTTP: \`GET /api/items\`).`,
+          message: `No link '${input.link}'. ${itemReadListsIds('links')}.`,
         });
       if (error instanceof ItemLinkOutsideProjectError)
         return linkWithdrawRefusals.refuse({

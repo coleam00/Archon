@@ -484,8 +484,8 @@ function failedNodeErrors(nodeOutputs: ReadonlyMap<string, NodeOutput>): string 
  * parent_run_id: a top-level run's summary stays the sink-scan chat/CLI affordance, not a
  * caller contract. A `returns` node that didn't complete / produced blank output threads
  * '' with a WARN and does NOT fall through to the sink scan (that would resurrect the
- * positional accident under a new name). The loop_group per-iteration terminal scan
- * (~executeLoopGroupNode) is byte-identical and DELIBERATELY unchanged — its result is
+ * positional accident under a new name). The loop per-iteration terminal scan
+ * (~executeLoopNode) is byte-identical and DELIBERATELY unchanged — its result is
  * the iteration's, never a caller's.
  */
 function selectTerminalOutput(

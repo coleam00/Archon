@@ -1,6 +1,6 @@
 import { readSessionArgument } from '../compiled-command';
 import { INPUTS_REF, parseWholeInputsRef } from '../output-ref';
-import { isIncludeDirective, isLoopGroupNode, isNodeContextResume } from '../schemas';
+import { isIncludeDirective, isLoopNode, isNodeContextResume } from '../schemas';
 import type { AuthoredNode } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 
@@ -54,8 +54,8 @@ export function sessionValueError(
         bindingVisitor: binding => check(binding.value, binding.path),
         valueVisitor: slot => check(slot.value, slot.path),
       });
-      if (error === null && isLoopGroupNode(node)) {
-        error = sessionValueError(node.loop_group.nodes, sessionInputs);
+      if (error === null && isLoopNode(node)) {
+        error = sessionValueError(node.loop.nodes, sessionInputs);
       }
     }
     if (error !== null) return error;
@@ -84,7 +84,7 @@ export function unusedSessionInputWarnings(
         continue;
       }
       if (isNodeContextResume(node.context)) markUsed(node.context.resume);
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   if (unused.size > 0) visit(nodes);
