@@ -20,9 +20,9 @@ This page is about what a workflow does by itself on a failure, and what you can
 
 ## What is beside a stop
 
-An error can point the wrong way. So the [attention entries](/getting-started/operate/#what-an-entry-means) `stopped`, `run_failed` and `refused_start` also say what Archon recorded around them (in JSON, `facts`), and so does `workflow get` for a failed run:
+An error can point the wrong way. So the [attention entries](/getting-started/operate/#what-an-entry-means) `stopped`, `run_failed` and `refused_start` also say what Archon recorded around them (in JSON, `facts`), and so do `workflow get` and the console's run page for a failed run:
 
-- **What else stopped.** The failed runs and refused starts of the same project from five minutes before to five minutes after, also those repaired since. The entry counts them, shows the nearest five with their errors, and prints the command that lists them all.
+- **What else stopped.** The failed runs and refused starts of the same project from five minutes before to five minutes after. A start refused then counts also when it was retried, withdrawn or replaced since; a failed run that was resumed no longer counts. The entry counts them, shows the nearest five with their errors, and prints the command that lists them all.
 - **What came before.** The run that caused this one or its refused start: how it ended, its summary, and the inputs it handed over. An input that was handed over empty reads `(empty)`.
 
 These are facts, not a verdict. Two stops at the same time can have two causes.

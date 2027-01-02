@@ -21727,7 +21727,6 @@ export interface components {
       unread: (
         | 'refusedResume'
         | 'attentionItems'
-        | 'stopFacts'
         | 'requestedBy'
         | 'links.continuedBy'
         | 'links.subRuns'
@@ -30952,6 +30951,8 @@ export interface components {
         } | null;
         /** @description The sentence that nothing is left to do for a failed run, by the rule that keeps its failure out of attention, for an operator to read; a resume would do finished work again. Null while something is left to do, and for a run that is not failed. The `lines` of `refused_resume` hold it too. */
         failure_closed: string | null;
+        /** @description What is beside a failed run, in the words attention uses, for an operator to read: what else failed or was refused in its project around then, the run that caused it with what it handed over, and what of this could not be read. `runGet` gives the same facts as data (`stopFacts`). Empty when nothing is beside it, and for a run that is not failed. */
+        stop_facts_lines: string[];
         usage: {
           totals: {
             usd: number | null;

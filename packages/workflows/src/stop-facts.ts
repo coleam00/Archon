@@ -129,6 +129,19 @@ export async function readStopFacts(
   }));
 }
 
+/**
+ * What is beside the one stop `subject` reads. A subject that does not read leaves both parts
+ * unread. Never throws.
+ */
+export async function readStopFactsOf(
+  store: StopFactsStore,
+  subject: () => Promise<StopSubject>
+): Promise<StopFacts> {
+  const stop = await attempt('subject', subject);
+  const [facts] = stop === undefined ? [] : await readStopFacts(store, [stop]);
+  return facts ?? { around: null, causedBy: null, unread: ['around', 'causedBy'] };
+}
+
 /** What `read` gives, or undefined when it fails: the stop is shown, and says what did not read. */
 async function attempt<T>(part: string, read: () => Promise<T>): Promise<T | undefined> {
   try {

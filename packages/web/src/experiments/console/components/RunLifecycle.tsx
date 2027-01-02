@@ -8,6 +8,7 @@ import {
   workflowEnding,
 } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatDateTime, ensureUtc } from '../lib/format';
+import { TextLines } from './AttentionEntryList';
 import { ReportedCost, ReportedTokens } from './ReportedCost';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 import { RunReturnDetails } from './RunReturnDetails';
@@ -81,6 +82,17 @@ export function RunFinishedLine({ run }: { run: Run }): ReactElement | null {
             {failure}
           </p>
         </div>
+      ) : null}
+      {run.stopFactsLines !== undefined && run.stopFactsLines.length > 0 ? (
+        <section
+          aria-label="Beside it"
+          className="mt-2 rounded border border-border/60 px-4 py-3 [overflow-wrap:anywhere]"
+        >
+          <p className="text-console-10 font-semibold uppercase tracking-console-label text-text-tertiary">
+            Beside it
+          </p>
+          <TextLines lines={run.stopFactsLines} />
+        </section>
       ) : null}
       {/* A status, not an alert, and not in error colours: the workflow ended the run as its author meant. */}
       {ending !== null ? (

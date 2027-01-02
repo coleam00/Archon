@@ -12,7 +12,12 @@ import {
 import { readOpenRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { listedStartsSchema, readListedStarts } from '@archon/core/workflows/listed-starts';
-import { readContinuingRuns, readNeedsOf, readSubRuns } from '@archon/core/workflows/run-facts';
+import {
+  readContinuingRuns,
+  readNeedsOf,
+  readRunStopFacts,
+  readSubRuns,
+} from '@archon/core/workflows/run-facts';
 import type { RunAttentionQueueItem } from '@archon/workflows/attention-queue';
 import { withLoadRefusal } from '@archon/workflows/captured-workflow-load';
 import { readFailedResume } from '@archon/workflows/failed-run-resume';
@@ -42,6 +47,7 @@ import {
   buildRunNodeStates,
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
+import { stopFactsLines } from '@archon/workflows/stop-facts-text';
 import type { SubRun } from '@archon/workflows/sub-runs';
 import type { RouteStores } from '../services/route-stores';
 import { resolveWebUserId } from './api-request-auth';
@@ -249,7 +255,7 @@ export function registerDashboardRunsRoute(
 /**
  * What one failed run's read says over the run row: `resume_refusal` as attention decides it, from
  * its events and sub-runs too, what does its work again now, what a refused one says of itself,
- * and that nothing is left to do. A list serves what the row says, without these reads per run.
+ * that nothing is left to do, and what is beside it. A list serves what the row says, without these reads per run.
  */
 async function failedRunFields(
   store: RouteStores['store'],
@@ -260,16 +266,22 @@ async function failedRunFields(
   repair: ReportedRunRepair | null;
   refused_resume: RefusedResume | null;
   failure_closed: string | null;
+  stop_facts_lines: string[];
 }> {
-  if (run.status !== 'failed') return { repair: null, refused_resume: null, failure_closed: null };
+  if (run.status !== 'failed')
+    return { repair: null, refused_resume: null, failure_closed: null, stop_facts_lines: [] };
   const resume = await readFailedResume(store, run, events);
   const wayOn = await readFailedRunWayOn(store, run, resume);
   const repair = wayOn?.repair ?? null;
+  const facts = await readRunStopFacts(store, run);
   return {
     resume_refusal: resume.resumeRefusal,
     repair: repair === null ? null : reportRunRepair(repair),
     refused_resume: refusedResume(run.id, wayOn, { page: true }),
     failure_closed: failureClosed(wayOn),
+    stop_facts_lines: stopFactsLines(facts ?? undefined, {
+      project: { codebaseId: run.codebase_id },
+    }),
   };
 }
 

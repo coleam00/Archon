@@ -84,7 +84,9 @@ export const stopFactsSchema = z
   .object({
     /**
      * The other failed runs, sub-runs included, and refused starts of the project within a few
-     * minutes of the stop, also those repaired since. Null for a stop in no registered project.
+     * minutes of the stop, as they stand when it is read: a start refused then also when it was
+     * retried, withdrawn or replaced since, and a failed run until it is resumed. Null for a stop
+     * in no registered project.
      */
     around: stopsAroundSchema.nullable(),
     /**

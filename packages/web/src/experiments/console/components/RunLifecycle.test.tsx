@@ -48,6 +48,17 @@ test('a run that failed at launch shows the reason; a failed node leaves it to t
   );
 });
 
+test('a failed run shows what is beside it in the words the server sends', () => {
+  const run = toDetailRun({
+    ...detailFixture.run,
+    status: 'failed',
+    stop_facts_lines: ['caused by run-1', '  branch: (empty)'],
+  });
+  const html = renderToStaticMarkup(<RunFinishedLine run={run} />);
+  for (const line of run.stopFactsLines ?? []) expect(html).toContain(line);
+  expect(run.stopFactsLines).toHaveLength(2);
+});
+
 test('a run an operator cancelled says Cancelled', () => {
   const run = toDetailRun({
     ...detailFixture.run,

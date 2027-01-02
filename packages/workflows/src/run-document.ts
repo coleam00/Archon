@@ -60,7 +60,6 @@ const installedPackSchema = z.union([
 const unreadFieldSchema = z.enum([
   'refusedResume',
   'attentionItems',
-  'stopFacts',
   'requestedBy',
   'links.continuedBy',
   'links.subRuns',
@@ -176,7 +175,7 @@ export interface RunRead {
   /** How its work goes on; null for a run that has not failed. */
   wayOn: FailedRunWayOn | null | undefined;
   /** What is beside it; null for a run that has not failed. */
-  stopFacts: StopFacts | null | undefined;
+  stopFacts: StopFacts | null;
   requestedBy: RequestingRun | null | undefined;
   attentionItems: readonly RunAttentionQueueItem[] | undefined;
   capacityWait: CapacityWait | null | undefined;
@@ -192,7 +191,6 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
   const facts: Record<z.infer<typeof unreadFieldSchema>, unknown> = {
     refusedResume: read.wayOn,
     attentionItems: read.attentionItems,
-    stopFacts: read.stopFacts,
     requestedBy: read.requestedBy,
     'links.continuedBy': read.continuedBy,
     'links.subRuns': read.subRuns,
@@ -210,7 +208,7 @@ export function runDocument(read: RunRead, detail: { verbose: boolean }): RunDoc
     error: typeof error === 'string' ? error : (terminalRecord?.error ?? null),
     firstFailedNode: terminalRecord?.first_failed_node ?? null,
     refusedResume: refusedResume(run.id, read.wayOn ?? null),
-    stopFacts: read.stopFacts ?? null,
+    stopFacts: read.stopFacts,
     result: runResultOf(run, events).result,
     resultCommit: resultCommitOf(terminalRecord),
     nodes: runNodes(run, events, detail),

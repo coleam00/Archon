@@ -12,7 +12,7 @@ import type { RefusedStartQueueItem } from '@archon/workflows/attention-queue';
 import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
 import { readResourceStartOrigin } from '@archon/workflows/schemas/resource-start';
 import type { StopFacts } from '@archon/workflows/schemas/stop-facts';
-import { readStopFacts, refusalsShown, type StopFactsStore } from '@archon/workflows/stop-facts';
+import { readStopFactsOf, refusalsShown, type StopFactsStore } from '@archon/workflows/stop-facts';
 import { type ItemStopped, readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
@@ -71,17 +71,22 @@ export async function readRequestingRun(
   return cause?.kind === 'run_fired' ? { runId: cause.runId, nodePath: cause.node } : null;
 }
 
-/** What is beside failed run `run` (`StopFacts`), as attention shows it; null for any other run. */
+/**
+ * What is beside failed run `run` (`StopFacts`), as attention shows it; null for any other run.
+ * Unlike the facts above it never throws: `unread` names what failed.
+ */
 export async function readRunStopFacts(
   store: StopFactsStore & Parameters<typeof readRefusalsOf>[0],
   run: Parameters<typeof readRefusalsOf>[1] & Pick<WorkflowRun, 'codebase_id'>
 ): Promise<StopFacts | null> {
   if (run.status !== 'failed') return null;
-  const refused = refusalsShown(await readRefusalsOf(store, run));
-  const [facts = null] = await readStopFacts(store, [
-    { runId: run.id, failed: true, codebaseId: run.codebase_id, at: null, refused },
-  ]);
-  return facts;
+  return readStopFactsOf(store, async () => ({
+    runId: run.id,
+    failed: true,
+    codebaseId: run.codebase_id,
+    at: null,
+    refused: refusalsShown(await readRefusalsOf(store, run)),
+  }));
 }
 
 /**

@@ -527,7 +527,6 @@ function verboseLines(run: WorkflowRun, events: RunRead['events']): string[] {
 
 /** What is beside a failed run, in the words attention uses. */
 function besideLines(run: WorkflowRun, facts: RunRead['stopFacts']): string[] {
-  if (facts === undefined) return ['  Beside it: (unavailable)'];
   const lines = stopFactsLines(facts ?? undefined, { project: { codebaseId: run.codebase_id } });
   return lines.length === 0 ? [] : ['  Beside it:', ...lines.map(line => `    ${line}`)];
 }

@@ -164,7 +164,7 @@ export function runReader({ store, isolation, codebases }: RunReadDeps): RunRead
             ? readFailedRunWayOn(store, run, await readFailedResume(store, run, history.events))
             : null
         ),
-        stopFacts: await optionalFact(run.id, 'stop_facts', () => readRunStopFacts(store, run)),
+        stopFacts: await readRunStopFacts(store, run),
         requestedBy: await optionalFact(run.id, 'requested_by', () =>
           readRequestingRun(store, run)
         ),

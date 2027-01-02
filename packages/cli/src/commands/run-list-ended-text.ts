@@ -40,6 +40,17 @@ function notJudgedLine(named: EndedRunList['namedOutcomes']): string {
 const countOf = (shown: number, total: number): string =>
   shown === total ? String(total) : `${String(shown)} of ${String(total)}`;
 
+/** How many of each kind the list leaves out, and how to see them; nothing when it has all. */
+function notShownLines(missing: Record<string, number>): string[] {
+  const counts = Object.entries(missing).flatMap(([what, count]) =>
+    count === 0 ? [] : [`${String(count)} ${what}`]
+  );
+  if (counts.length === 0) return [];
+  return [
+    `Not shown: ${counts.join(' and ')}. Raise --limit, or narrow the time with --since and --until.`,
+  ];
+}
+
 export const RUN_LIST_ENDED_TEXT: {
   [Name in keyof typeof runListEndedOperationEntries]: OperationText<
     (typeof runListEndedOperationEntries)[Name]
@@ -76,11 +87,10 @@ export const RUN_LIST_ENDED_TEXT: {
       ];
       const after = [
         ...unreadableRunLines(degraded),
-        ...(listed === total
-          ? []
-          : [
-              `${String(total - listed)} more not shown: raise --limit, or give --since a later time.`,
-            ]),
+        ...notShownLines({
+          'run(s)': total - listed,
+          'refused start(s)': refusedTotal - refusedStarts.length,
+        }),
         ...(note === undefined ? [] : [note]),
         ...(ending.kind === 'failed' ? [notJudgedLine(namedOutcomes)] : []),
         // A name nothing completed with may be a typo of one that something did.
