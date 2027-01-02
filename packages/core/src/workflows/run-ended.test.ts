@@ -18,7 +18,6 @@ import {
   launchProjectKey,
   readOnBindings,
   readStartFiles,
-  readTriggerFileHosts,
   rebuiltStart,
   startRevision,
   triggerRevision,
@@ -26,7 +25,7 @@ import {
 } from './run-ended';
 import { itemAnswers, type ItemAnswers } from './item-answers';
 import { runEndedStops } from './run-ended-stops';
-import { readUnknownTriggerKeys } from './trigger-files';
+import { readUnknownTriggerKeys, readTriggerFileHosts } from './trigger-files';
 
 const track = trackTempRoots();
 
@@ -670,7 +669,9 @@ describe('run-ended starts', () => {
   });
 
   test('a binding whose ended run left no checkout is rejected on its receipt, naming why', async () => {
-    const refused = 'the checkout of the ended run is gone';
+    const gone = 'the checkout of the ended run is gone';
+    const secret = 'ghp_0123456789abcdefghijklmnopqrstuvwxyz';
+    const refused = `${gone}: https://bot:${secret}@example.com/acme/widgets`;
     const starts = await triggersWith(
       {
         'build.json': trigger({
@@ -686,7 +687,11 @@ describe('run-ended starts', () => {
       evaluatedBindings: [{ bindingId: 'build', status: 'rejected' }],
     });
     expect(receipt?.reason).toContain('build.json');
-    expect(receipt?.reason).toContain(refused);
+    expect(receipt?.reason).toContain(gone);
+    const refusal = receipt?.evaluatedBindings?.[0]?.refused;
+    expect(refusal?.reason).toBe('checkout_refused');
+    expect(refusal?.problem).toContain(gone);
+    expect(refusal?.problem).not.toContain(secret);
   });
 
   test('a fixed isolation beside checkout: ended-run does not read, so the file starts nothing', async () => {

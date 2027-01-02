@@ -52,10 +52,11 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
  * is recorded as `problem` too, and uncut in `preparation_error`, and `route` names how
  * the event reaches the binding again; `fault` names what in the rule is at fault, when its
  * source or admission rejected it). A preparation refused at a bare stage
- * (`launch_preparation_failed` and the like) records what failed as `problem` too. Either is
- * stored through `storedProblem`, masked and cut. The reader takes any length, since an older
- * binary wrote it whole. An older binary drops it and reads the stage alone. An item's stop
- * records the limit and the setting on its refused entry too. `reason` reads through
+ * (`launch_preparation_failed` and the like) records what failed as `problem` too, and so does
+ * a hand-off or a wake refused with no `binding` report. Each is stored through
+ * `storedProblem`, masked and cut. The reader takes any length, since an older binary wrote it
+ * whole. An older binary drops it and reads the stage alone. An item's stop records the limit
+ * and the setting on its refused entry too. `reason` reads through
  * `storedRefusalReasonSchema`, so a code a newer binary writes still reads here.
  */
 export const bindingRefusalSchema = z.object({
