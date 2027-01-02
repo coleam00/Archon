@@ -576,7 +576,7 @@ async function readRepository(
   const answer = named(read, response, retries);
   if (answer.ok) return passed;
   const { error } = answer;
-  // With no installation no token was issued or rejected, and the message says how to install.
+  // With no installation, the message already says how to install.
   if (error.kind === 'authorization' && !dispatched.appNotInstalled) {
     return { ok: false, error, remedy: rejectedCredentialRemedy(passed.credentialSource) };
   }

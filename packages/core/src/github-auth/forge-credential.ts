@@ -33,9 +33,6 @@ function throwUnauthorized(response: ForgeResponse): void {
 
 /** Why no token could be had. An unexpected cause is only logged and told, which mask it. */
 function tokenFailure(error: unknown, path: string): ForgeError {
-  // Not `no_credential`: its next step is a `gh` login, which is not what is missing.
-  if (error instanceof AppNotInstalledError)
-    return { kind: 'authorization', message: error.message };
   if (error instanceof GitHubError) return error.detail;
   getLog().error({ err: error, repository: path }, 'github_auth.forge_token_failed');
   tellOperator(
@@ -76,10 +73,13 @@ export function githubAppForgeCredential(
           return { response };
         } catch (error) {
           if (error instanceof UnauthorizedCall) return { response: error.response };
-          return {
-            error: tokenFailure(error, path),
-            appNotInstalled: error instanceof AppNotInstalledError,
-          };
+          // Not `no_credential`: its next step is a `gh` login, which is not what is missing.
+          if (error instanceof AppNotInstalledError)
+            return {
+              error: { kind: 'authorization', message: error.message },
+              appNotInstalled: true,
+            };
+          return { error: tokenFailure(error, path) };
         }
       },
     };

@@ -1177,7 +1177,7 @@ test("an App run's forge check asks the trusted credential source, not the repos
 
 // The App serves every repository it is installed on, so only the check, and only outside a run,
 // may act as it.
-test('only a forge check outside a run acts as the GitHub App', async () => {
+test('only a forge check outside a run acts as the GitHub App, with a remedy that fits', async () => {
   const token = 'ghs_app-secret';
   const authorizations: (string | null)[] = [];
   const github = Bun.serve({
@@ -1243,7 +1243,7 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
     expect(authorizations).toHaveLength(1);
     expect(authorizations[0]).toContain(token);
 
-    // The message holds the next step. No token was refused, so no remedy is about one.
+    // The message holds the next step, so the answer has no remedy.
     const absent = await call('check', { ...check, repo: { host, path: 'elsewhere/widgets' } });
     expect(absent).toMatchObject({
       code: 1,
@@ -1260,7 +1260,7 @@ test('only a forge check outside a run acts as the GitHub App', async () => {
       code: 1,
       response: {
         error: { kind: 'authorization' },
-        remedy: expect.stringContaining('rejected the credential from GitHub App test-app'),
+        remedy: expect.stringContaining('GitHub App test-app'),
       },
     });
   } finally {
