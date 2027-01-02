@@ -1,4 +1,5 @@
-import type { Pool, PoolClient } from 'pg';
+/// <reference lib="esnext.temporal" />
+import type { ClientBase, Pool, PoolClient } from 'pg';
 
 /**
  * Report each connection PostgreSQL drops, once, and keep the drop from ending the process: an
@@ -24,4 +25,35 @@ export function onDroppedConnection(pool: Pool, report: (err: Error) => void): v
       onError(err, client);
     });
   });
+}
+
+/** The type id of `timestamp` without a time zone. */
+const TIMESTAMP_TYPE = 1114;
+
+/**
+ * Read this connection's `TIMESTAMP` values in the session's time zone, as `Date`s. PostgreSQL
+ * stored their `NOW()` as that zone's wall clock, and the driver would read it in this process's
+ * zone. A local time that comes twice reads as the first.
+ *
+ * Refuses a session zone Temporal does not read as PostgreSQL does: every time would be wrong.
+ */
+export async function readZonelessInSessionZone(client: ClientBase): Promise<void> {
+  const { rows } = await client.query<{ TimeZone: string }>('SHOW TimeZone');
+  const zone = rows[0].TimeZone;
+  const read = (value: string): Date =>
+    new Date(Temporal.PlainDateTime.from(value).toZonedDateTime(zone).epochMilliseconds);
+  try {
+    // Temporal takes `+02:00` as east of Greenwich, PostgreSQL as west.
+    if (/^[+-]/.test(zone)) throw new RangeError('PostgreSQL reads the sign of an offset as POSIX');
+    read('2000-01-01 00:00:00');
+  } catch (cause) {
+    throw new Error(
+      `Archon cannot read times in the PostgreSQL session time zone "${zone}": it needs a named ` +
+        'zone, such as Etc/UTC or Europe/Helsinki. Run ' +
+        "ALTER ROLE <role> SET timezone = '<name>'; for the role in DATABASE_URL, with the zone " +
+        `whose clock "${zone}" follows today, so that stored times keep their meaning.`,
+      { cause }
+    );
+  }
+  client.setTypeParser(TIMESTAMP_TYPE, read);
 }
