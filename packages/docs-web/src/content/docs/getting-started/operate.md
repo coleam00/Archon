@@ -68,7 +68,7 @@ Each entry has a `kind`. Its text says why it is there and what closes it.
 
 | Kind | What it is | What to do |
 |---|---|---|
-| `ask` | A question from a run | Answer it. If it shows a [deadline](/guides/waits/#when-nobody-answers-in-time), the run goes on without an answer then |
+| `ask` | A question from a run | Answer it. If it shows a deadline, Archon answers `expired` then. A [waiting run](/guides/waits/#when-nobody-answers-in-time) goes on. After a [finished run](/guides/asks/#set-a-deadline), a rule may start the next stage; without one, the item stops |
 | `stopped` | An item that nothing moves any more, or a [failed run on an item](#when-a-failure-on-an-item-closes) | Start a stage, or end the item. If its run failed, `workflow resume` keeps the finished nodes and `workflow restart` pays for all of them again |
 | `run_failed` | A failed run that no `stopped` entry covers, such as [one on no item](#when-a-failure-on-no-item-closes). The failures of one timer, clock rule or attention rule are one entry | Resume it if you can: a restart also repeats what the run did outside, such as mail it sent. Else restart or abandon it |
 | `refused_start` | A start that was refused | Fix the cause, then retry it. If nobody wants it, [withdraw it](/guides/starts/#withdraw-a-start) or end its item |
