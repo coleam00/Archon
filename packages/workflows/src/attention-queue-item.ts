@@ -124,7 +124,7 @@ const askItemSchema = z
     recommendation: attentionRecommendationSchema.optional(),
     /** Why an ask has no recommendation, in its stage's words, when the stage gave a reason. */
     noRecommendation: z.string().min(1).optional(),
-    /** When the engine answers the question `expired` and its run goes on, if nobody has. */
+    /** When the engine answers the question `expired` if nobody has; a run that holds it goes on. */
     deadline: z.string().datetime().optional(),
     /** An ask's context: what is at stake and why it came up. */
     context: z.string().optional(),
@@ -651,6 +651,19 @@ const noWakerItemSchema = z
       z.object({ runId: z.string(), workflow: z.string(), project: projectRefSchema.nullable() })
     ),
     /**
+     * Each finished run whose questions are past their deadline, which a wake pass answers
+     * `expired`: how many are, and that deadline.
+     */
+    questions: z.array(
+      z.object({
+        runId: z.string(),
+        workflow: z.string(),
+        project: projectRefSchema.nullable(),
+        asks: z.number().int().positive(),
+        deadline: z.string().datetime(),
+      })
+    ),
+    /**
      * Every event binding a watcher would read (one without a fault, of a source with
      * `observe`) and every trigger file with `clock` or `attention` that reads. Empty while a
      * process that watches events runs, such as `archon serve --no-wake`.
@@ -674,7 +687,7 @@ const noWakerItemSchema = z
   .meta({
     id: 'AttentionQueueNoWakerItem',
     description:
-      'Work only a waker moves, while none runs on this install: `continuations` that are due, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
+      'Work only a waker moves, while none runs on this install: `continuations` that are due, `questions` of finished runs past their deadline, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the four is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine.',
   });
 
 const unreadTriggerFilesItemSchema = z

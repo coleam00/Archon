@@ -157,6 +157,7 @@ export async function askQueueItem(
           },
         }),
     context: ask.ask.context,
+    ...(ask.ask.deadlineAt === undefined ? {} : { deadline: ask.ask.deadlineAt }),
     artifacts: ask.ask.artifacts.map(({ type, run_id, path }) => ({ type, run_id, path })),
     askedIn: { runId: ask.runId, workflow: ask.workflowName },
   };

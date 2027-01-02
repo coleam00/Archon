@@ -49,6 +49,7 @@ describe('work that waits for a waker while none passes', () => {
   ) => ({
     absence: async () => (lastPass === undefined ? undefined : { lastPass }),
     due: mock(async (_now: Date) => runs),
+    dueQuestions: async () => [],
     eventsWatched: async () => watched,
     rules: mock(async () => rules),
     starts: mock(async () => starts),

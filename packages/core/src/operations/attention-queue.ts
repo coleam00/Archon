@@ -97,7 +97,7 @@ import { eventSourceReports } from '../workflows/events-read';
 import { listLiveRuns, type HeldStartsReader } from '../workflows/live-runs';
 import { knownDrainedHosts } from '../workflows/trigger-host';
 import { wakerStanding } from '../workflows/wake-last-pass';
-import { eligibleDueContinuations } from '../workflows/continuation-eligibility';
+import { dueAskSets, eligibleDueContinuations } from '../workflows/continuation-eligibility';
 
 /** What a host's queue source reads from the store. */
 type QueueStore = AttentionQueueSource['store'] &
@@ -417,6 +417,7 @@ type NoWakerStore = Pick<
   | 'listDrainableStarts'
   | 'listFailedHostDrains'
 > &
+  Parameters<typeof dueAskSets>[0] &
   WaitingStartStore &
   HeldStartsReader['deps']['store'];
 
@@ -458,8 +459,8 @@ async function undrainedInstallStarts(store: NoWakerStore): Promise<WaitingStart
 }
 
 /**
- * The install's `no_waker` item, when it has one: the due continuations a wake pass would
- * take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
+ * The install's `no_waker` item, when it has one: the due continuations and questions a wake
+ * pass would take, while the wakers' records prove none can pass (`wakerStanding`), and, while no process
  * that watches events runs either, the event, clock and attention rules nothing runs and the starts
  * nothing drains. The two facts differ: a server started with `--no-wake` is no waker, and yet it runs
  * the rules and drains the starts.
@@ -475,6 +476,14 @@ export function installNoWakerItems(
     },
     // Every due run, not one pass's batch, so each reader can find their own among them.
     due: now => eligibleDueContinuations(store, now, Number.MAX_SAFE_INTEGER),
+    dueQuestions: async now =>
+      (await dueAskSets(store, now)).map(({ asks, run }) => ({
+        runId: asks[0].runId,
+        workflow: asks[0].workflowName,
+        asks: asks.length,
+        deadline: asks[0].ask.deadlineAt,
+        run,
+      })),
     eventsWatched,
     rules: async () => {
       const { clock, attention } = await watchedFiles();

@@ -8,7 +8,7 @@
  */
 import { asksStillOpen } from '@archon/workflows/queue-items-without-run';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
-import { isAskDue, type StoredItemAsk } from '@archon/workflows/schemas/item-ask';
+import { isAskDue, type DueItemAsk } from '@archon/workflows/schemas/item-ask';
 import { readContinuationRefusal } from '@archon/workflows/schemas/continuation-refusal';
 import { locateRunSource } from '@archon/workflows/workflow-source';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -45,7 +45,7 @@ export async function eligibleDueContinuations(
 /** The questions of one finished run that are past their deadline. */
 export interface DueAskSet {
   /** The due asks of the set; any of them names it to `expireItemAsks`. */
-  asks: readonly [StoredItemAsk, ...StoredItemAsk[]];
+  asks: readonly [DueItemAsk, ...DueItemAsk[]];
   /** The run that left them; null once it was deleted. */
   run: WorkflowRun | null;
 }
@@ -65,9 +65,9 @@ export async function dueAskSets(
   now: Date
 ): Promise<DueAskSet[]> {
   const due = (await store.listOpenItemAsks()).filter(
-    (ask): ask is StoredItemAsk => !isAttentionDegraded(ask) && isAskDue(ask, now)
+    (ask): ask is DueItemAsk => !isAttentionDegraded(ask) && isAskDue(ask, now)
   );
-  const byRun = new Map<string, [StoredItemAsk, ...StoredItemAsk[]]>();
+  const byRun = new Map<string, [DueItemAsk, ...DueItemAsk[]]>();
   for (const ask of await asksStillOpen(store, due)) {
     const set = byRun.get(ask.runId);
     if (set === undefined) byRun.set(ask.runId, [ask]);

@@ -384,11 +384,11 @@ export type ItemAskCloseResult =
   | { kind: 'claim_held'; claim: AttentionClaim };
 
 /** Whether `ask` is open past its deadline at `now`, so a wake pass answers it `expired`. */
-export function isAskDue({ ask, closed }: StoredItemAsk, now: Date): boolean {
-  return (
-    closed === null && ask.deadlineAt !== undefined && Date.parse(ask.deadlineAt) <= now.getTime()
-  );
+export function isAskDue(ask: StoredItemAsk, now: Date): ask is DueItemAsk {
+  const { deadlineAt } = ask.ask;
+  return ask.closed === null && deadlineAt !== undefined && Date.parse(deadlineAt) <= now.getTime();
 }
+export type DueItemAsk = StoredItemAsk & { ask: { deadlineAt: string } };
 
 /** What expiring the due asks of the set run `runId` left did. */
 export interface ItemAsksExpiry {

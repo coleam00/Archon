@@ -34,6 +34,7 @@ import { limitCredentialLines } from './credential-switch';
 import { stoppedItemRef } from './attention-item-refs';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand, spellWorkflowCommand } from './deps';
 import { waitAboutText } from './schemas/item-wait';
+import { EXPIRED_ATTENTION_DECISION } from './schemas/wait-node';
 import { fileSettingFix, fileSettingReason } from './file-setting-text';
 import {
   checkoutRelease,
@@ -149,6 +150,10 @@ function refItemLines(item: Ask): string[] {
       (item.other === true ? " ('other' needs text)" : '')
   );
   if (item.askedIn !== undefined) lines.push(`withdraw: ${command(`withdraw --ref ${item.ref}`)}`);
+  if (item.deadline !== undefined)
+    lines.push(
+      `if nobody answers by ${item.deadline}, Archon answers \`${EXPIRED_ATTENTION_DECISION}\``
+    );
   return lines;
 }
 

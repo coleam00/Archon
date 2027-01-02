@@ -176,7 +176,8 @@ export const WORKFLOW_EVENT_TYPES = [
   'ask_answered',
   'ask_withdrawn',
   // The last open ask of a run's set closed. Written once, on the run that left the set;
-  // `data` counts the asks `answered` and `withdrawn`, so `answered: 0` means none was.
+  // `data` counts the asks `answered` and `withdrawn`, so `answered: 0` means none was, and how
+  // many of those answered `expired` at their deadline.
   'asks_settled',
   'wait_completed',
   'wait_expired',

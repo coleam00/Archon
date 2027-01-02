@@ -3,6 +3,7 @@ import { Window } from 'happy-dom';
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
+import { formatDateTime } from '../lib/format';
 import { AttentionAnswerForm, AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { RunActionBar } from './RunActionBar';
 import { type Run, type RunsAttention, toAttentionRun } from '../primitives/run';
@@ -150,6 +151,22 @@ test('an ask that closed `other` shows only its declared options', () => {
   );
   expect(html.match(/<button/g)).toHaveLength(2);
   expect(html).not.toMatch(/other/i);
+});
+
+test('a deadline is shown to who can answer and to who cannot', () => {
+  const fields = { form: 'select', options: [{ id: 'keep' }] } as const;
+  const deadline = '2026-11-02T00:00:00.000Z';
+  const html = (props: { deadline?: string; refusal?: string }): string =>
+    renderToStaticMarkup(
+      <AttentionAnswerForm
+        fields={{ ...fields, options: [...fields.options], deadline: props.deadline }}
+        refusal={props.refusal}
+        submit={async () => undefined}
+      />
+    );
+  expect(html({ deadline })).toContain(formatDateTime(deadline));
+  expect(html({ deadline, refusal: 'not yours' })).toContain(formatDateTime(deadline));
+  expect(html({})).not.toContain('expired');
 });
 
 test('a message wait can be answered only while its text has a non-blank character', async () => {

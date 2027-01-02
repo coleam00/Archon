@@ -13071,6 +13071,7 @@ export interface components {
         }[];
         names?: true | string[];
         other?: boolean;
+        deadline_ms?: number;
         waits?: string;
         ends?: string[];
         stops?: string[];
@@ -14898,7 +14899,7 @@ export interface components {
       resetAt: string;
       heldBy: string;
     };
-    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the three is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
+    /** @description Work only a waker moves, while none runs on this install: `continuations` that are due, `questions` of finished runs past their deadline, event, clock and attention `rules` nothing runs and `starts` nothing drains. At least one of the four is not empty. Starting a waker closes it: the operator runs one of the `wakeWith` commands on the machine. */
     AttentionQueueNoWakerItem: {
       /** @enum {string} */
       kind: 'no_waker';
@@ -14929,6 +14930,18 @@ export interface components {
           codebaseId: string | null;
           name: string;
         } | null;
+      }[];
+      questions: {
+        runId: string;
+        workflow: string;
+        project: {
+          key: string;
+          codebaseId: string | null;
+          name: string;
+        } | null;
+        asks: number;
+        /** Format: date-time */
+        deadline: string;
       }[];
       rules: {
         sourceInstanceId: string;
@@ -28210,6 +28223,7 @@ export interface components {
             via: string | null;
             answered: number;
             withdrawn: number;
+            expired?: number;
           }
       )[];
       links: {
@@ -29362,6 +29376,7 @@ export interface components {
             via: string | null;
             answered: number;
             withdrawn: number;
+            expired?: number;
           }
       )[];
       links: {
