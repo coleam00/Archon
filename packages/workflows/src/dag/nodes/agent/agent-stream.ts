@@ -163,6 +163,7 @@ function passChunks(
   const queryOptions: SendQueryOptions = {
     ...pc.queryOptions,
     onAdmission,
+    ...(pass.maxBudgetUsd !== undefined ? { maxBudgetUsd: pass.maxBudgetUsd } : {}),
     ...(messages.turnMessages ? { turnMessages: messages.turnMessages } : {}),
   };
   // A same-session correction continues the thread this attempt wrote seconds ago, and a named

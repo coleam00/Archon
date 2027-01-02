@@ -16,6 +16,7 @@ import {
   structuredOutputPass,
   unsettledTurnError,
   NodeFailure,
+  type StructuredOutputPass,
   type TurnSession,
 } from '../../ai-turn';
 import {
@@ -187,14 +188,16 @@ function emptyOutputFailure(
 
 /**
  * Runs the attempt's stream passes. A provider that declares `structuredOutputCorrection` gets a
- * bounded validate-and-reask loop: a structured output that is missing or fails its schema is
+ * bounded validate-and-reask loop: a structured output that is missing or not accepted is
  * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi)
  * re-runs the original prompt plus the errors in a throwaway session; 'same-session'
- * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
+ * (Codex, Claude) sends only the errors into the thread the failed answer ended in, so its
+ * work is kept.
  * A named `context: resume` never continues a rejected pass: every reask forks the node's fixed
  * starting point with the original prompt plus the errors, so the session a later resumer
- * continues holds no rejected answer (#6470). Other providers and nodes without output_format
- * run exactly once.
+ * continues holds no rejected answer (#6470). Every pass gets what is left of the node's
+ * `maxBudgetUsd`, and none starts when nothing is left. Other providers and nodes without
+ * output_format run exactly once.
  *
  * Returns the structured verdict, or `undefined` when there is none to give: no
  * `output_format`, or a turn that is not a settled answer (other than an idle timeout before
@@ -213,12 +216,10 @@ async function runUntilStructuredOutputValid(
   let reaskPrompt = finalPrompt;
   while (true) {
     try {
-      await runStreamPass(
-        pc,
-        state,
-        reaskPrompt,
-        structuredOutputPass(reaskAttempt, session, correctionThreadId(pc, state, namedSource))
-      );
+      await runStreamPass(pc, state, reaskPrompt, {
+        ...structuredOutputPass(reaskAttempt, session, correctionThreadId(pc, state, namedSource)),
+        ...remainingBudget(pc, state),
+      });
     } finally {
       foldPassUsage(pc.node.id, state, total);
     }
@@ -255,14 +256,31 @@ function gateJudgesPass(pc: AgentPassContext, state: AgentAttemptState): boolean
 
 /**
  * Whether a miss may be asked again. Not after an idle timeout or an abort: those are genuine
- * failures, not validation misses, and they fall through to a cause-specific failure.
+ * failures, not validation misses, and they fall through to a cause-specific failure. Nor
+ * when the node's spend cap leaves nothing for another pass.
  */
 function canReask(pc: AgentPassContext, state: AgentAttemptState, namedSource: boolean): boolean {
   return (
     !state.cutOff &&
     !pc.abortController.signal.aborted &&
+    (remainingBudget(pc, state).maxBudgetUsd ?? Infinity) > 0 &&
     hasSessionToCorrect(pc, state, namedSource)
   );
+}
+
+/**
+ * What the attempt's finished passes leave of the node's `maxBudgetUsd`; empty without a cap. A
+ * provider counts the cap per query and every pass is a new one, so without this each
+ * correction could spend the whole cap again. An unknown or partial cost leaves nothing: the
+ * rest cannot be told.
+ */
+function remainingBudget(
+  pc: AgentPassContext,
+  state: AgentAttemptState
+): Pick<StructuredOutputPass, 'maxBudgetUsd'> {
+  const cap = pc.queryOptions.maxBudgetUsd;
+  if (cap === undefined) return {};
+  return { maxBudgetUsd: state.costReportMissing ? 0 : cap - (state.costUsd ?? 0) };
 }
 
 /** A correction continues the rejected pass's thread: same-session providers, outside a named resume. */
@@ -423,7 +441,7 @@ function structuredOutputFailure(
   };
 }
 
-// A fresh-session correction: the original prompt plus a correction block listing the schema
+// A fresh-session correction: the original prompt plus a correction block listing the
 // errors. The provider still augments with the JSON schema itself (best-effort providers add
 // their own JSON-only instruction), so this only appends the per-attempt feedback.
 function buildReaskPrompt(finalPrompt: string, errors: string[]): string {
@@ -442,7 +460,7 @@ async function emitReask(pc: AgentPassContext, attempt: number, maxReasks: numbe
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
-      `⚠️ Node \`${node.id}\`: structured output didn't match the schema — asking the model to correct it (up to ${maxReasks} attempt(s)).`,
+      `⚠️ Node \`${node.id}\`: structured output was not accepted — asking the model to correct it (up to ${maxReasks} attempt(s)).`,
       pc.nodeContext
     );
   }

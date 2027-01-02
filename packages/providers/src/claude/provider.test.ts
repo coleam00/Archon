@@ -3228,6 +3228,37 @@ describe('typed failures (#1797, #3524)', () => {
     expect(result.errorSubtype).toBe('error_max_structured_output_retries');
   });
 
+  test.each([
+    ['end_turn', { class: 'schema_unmet' }],
+    ['refusal', { class: 'schema_unmet' }],
+    // The engine refuses a cut-off reply itself, from the stop reason.
+    ['max_tokens', undefined],
+  ] as const)(
+    'prose instead of a requested structured answer, stopped by %s, reports %j',
+    async (stopReason, failure) => {
+      sdkYields({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'I cannot answer that.',
+        stop_reason: stopReason,
+        total_cost_usd: 0.2,
+        session_id: 'sid-prose',
+      });
+      const result = onlyResult(
+        await collect(
+          client.sendQuery('test', '/workspace', undefined, {
+            outputFormat: { type: 'json_schema', schema: { type: 'object' } },
+          })
+        )
+      );
+
+      if (failure === undefined) expect(result.failure).toBeUndefined();
+      else expect(result.failure).toMatchObject(failure);
+      expect(result).toMatchObject({ stopReason, cost: 0.2, sessionId: 'sid-prose' });
+    }
+  );
+
   test('an error_during_execution result keeps its subtype and reports unknown', async () => {
     sdkYields({
       type: 'result',
