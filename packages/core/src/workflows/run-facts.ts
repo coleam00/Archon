@@ -7,11 +7,14 @@
 import { existsSync } from 'node:fs';
 import { withObservedOwners } from '@archon/workflows/attention-queue';
 import type { RequestingRun } from '@archon/workflows/run-document';
+import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
+import type { RefusedStartQueueItem } from '@archon/workflows/attention-queue';
 import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
 import {
   readResourceStartReceiptId,
   requestingRun,
 } from '@archon/workflows/schemas/resource-start';
+import { type ItemStopped, readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
 import type { IWorkflowStore } from '@archon/workflows/store';
@@ -66,6 +69,33 @@ export async function readRequestingRun(
   const receiptId = readResourceStartReceiptId(run.metadata);
   if (receiptId === undefined) return null;
   return requestingRun((await store.getStartReceipt(receiptId))?.sourceActor ?? null);
+}
+
+/**
+ * What `run` records about the starts its end caused that were refused. A completed run's is its
+ * stop as stored. A failed run's is what attention still tells of them: its stop as attention reads
+ * it now (`listStoppedItemRuns`), without the refusals later work answered, and the refused starts
+ * attention lists by themselves (`refusedStarts`). A refusal is on one of the two, never on both.
+ */
+export async function readRefusalsOf(
+  store: Pick<
+    IWorkflowStore,
+    'getItem' | 'listRefusedStarts' | 'getItemPriority' | 'listStoppedItemRuns'
+  >,
+  run: Pick<WorkflowRun, 'id' | 'status' | 'item_id' | 'metadata'>
+): Promise<Omit<ItemStopped, 'summary'> & { refusedStarts?: RefusedStartQueueItem['start'][] }> {
+  if (run.status !== 'failed' || run.item_id === null) return readItemStopped(run.metadata) ?? {};
+  const [stopped] = await store.listStoppedItemRuns({ runs: [run.id], items: [] });
+  if (stopped !== undefined && 'type' in stopped)
+    throw new Error(`The stop of run ${run.id} does not read: ${stopped.reason}`);
+  const item = await store.getItem(run.item_id);
+  const listed = item === null ? [] : await refusedStartItems(store, item.key);
+  return {
+    ...(stopped && readItemStopped(stopped.metadata)),
+    refusedStarts: listed
+      .map(({ start }) => start)
+      .filter(start => start.causedBy?.runId === run.id),
+  };
 }
 
 /**

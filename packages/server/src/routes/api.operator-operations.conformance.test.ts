@@ -121,6 +121,7 @@ const REFUSAL_STATUS = {
   not_a_repository: 400,
   path_missing: 400,
   path_held: 409,
+  remote_held: 409,
   registration_refused: 400,
   kind_detection_failed: 500,
   name_taken: 409,

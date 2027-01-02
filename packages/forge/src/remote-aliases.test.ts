@@ -423,7 +423,7 @@ test('remote aliases do not add credential or qualified-operation host claims', 
   expect(checked).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });
 
-test('an undeclared non-default port stays unresolved and selects no plugin', async () => {
+test('an SSH port no claim names is refused on a served host and selects no plugin', async () => {
   const discovery = await discoverPlugins({
     config: config([{ ...metadata, remoteAliases: { 'ssh.forge.example': 'forge.example' } }]),
     env: {},
@@ -437,12 +437,13 @@ test('an undeclared non-default port stays unresolved and selects no plugin', as
     },
     { discovery, env: { CANONICAL_TOKEN: 'canonical-secret' } }
   );
-  expect(resolved.response).toEqual({
-    operationId: 'undeclared-port',
-    ok: true,
-    result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
-  });
+  expect(resolved.response).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
   expect(resolved.plugin).toBeNull();
+  const elsewhere = await dispatchForge(
+    { operationId: 'unserved', op: 'resolve', remote: 'ssh://git@git.example:8443/team/repo.git' },
+    { discovery, env: {} }
+  );
+  expect(elsewhere.response).toMatchObject({ ok: true, result: { value: { kind: 'none' } } });
   expect(
     await checkForgeAccess(
       {
@@ -453,3 +454,53 @@ test('an undeclared non-default port stays unresolved and selects no plugin', as
     )
   ).toMatchObject({ ok: false, error: { kind: 'no_plugin_for_host' } });
 });
+
+test.each(['forge.example', 'forge.example:22'])(
+  'an SSH remote on port 22 is the repository without a port, for a plugin that answers %s',
+  async answered => {
+    const discovery = await discoverPlugins({
+      config: config([metadata], {}, { host: answered, path: 'team/repo' }),
+      env: {},
+    });
+    const remote = 'ssh://git@forge.example:22/team/repo.git';
+    const resolved = await dispatchForge(
+      { operationId: 'ssh-22', op: 'resolve', remote },
+      { discovery, env: {} }
+    );
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: { value: { repo: { host: 'forge.example', path: 'team/repo' } } },
+    });
+  }
+);
+
+test.each(['forge.example', 'forge.example:22'])(
+  'an exact claim on port 22 keeps its own credential, for a plugin that answers %s',
+  async answered => {
+    const discovery = await discoverPlugins({
+      config: config(
+        [{ ...metadata, capabilities: ['resolve', 'repo.labels.list'] }],
+        { 'forge.example:22': { plugin: 'test', token_env: 'PORT_TOKEN' } },
+        { host: answered, path: 'team/repo' },
+        { 'forge.example': 'canonical-secret', 'forge.example:22': 'port-secret' }
+      ),
+      env: {},
+    });
+    const env = { CANONICAL_TOKEN: 'canonical-secret', PORT_TOKEN: 'port-secret' };
+    const resolved = await dispatchForge(
+      { operationId: 'port-22', op: 'resolve', remote: 'ssh://git@forge.example:22/team/repo.git' },
+      { discovery, env }
+    );
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: { value: { repo: { host: 'forge.example:22', path: 'team/repo' } } },
+    });
+    for (const [remote, credentialSource] of [
+      ['ssh://git@forge.example:22/team/repo.git', 'PORT_TOKEN'],
+      ['ssh://git@forge.example/team/repo.git', 'CANONICAL_TOKEN'],
+    ] as const)
+      expect(
+        await checkForgeAccess({ remote, operations: ['repo.labels.list'] }, { discovery, env })
+      ).toMatchObject({ credentialSource });
+  }
+);
