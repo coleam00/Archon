@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { holdUnconfirmed } from '@archon/workflows/run-hold';
 import { describeHold } from '@archon/workflows/schemas/hold';
 import { readRunEndUsage } from '@archon/workflows/run-end-usage';
@@ -90,6 +91,7 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
           { err: e, errorType: e.constructor.name, runId },
           'workflow.termination_cleanup_failed'
         );
+        tellOperator(`Stopping run ${runId} did not finish cleanly: ${e.message}`);
       })
       .then(() => {
         if (!registered || cleanupAllowed) return;
@@ -110,6 +112,7 @@ export function registerOwnedRunTermination(input: OwnedRunTerminationInput): ()
       })
       .catch((error: unknown) => {
         log.error({ err: error as Error, runId }, 'workflow.live_owner_close_failed');
+        tellOperator(`Run ${runId}'s owner did not close cleanly: ${(error as Error).message}`);
       })
       .finally(() => {
         // Drain queued output before exiting; a bare process.exit truncates it (#2400).
@@ -172,6 +175,7 @@ async function settleOnSignal(
     (err: unknown) => {
       // The stop must be recorded even when its spend cannot be, which is then unknown.
       log.error({ err, runId }, 'workflow.termination_usage_write_failed');
+      tellOperator(`What run ${runId} used could not be recorded: ${(err as Error).message}`);
       return fail({ rows: [] });
     }
   );

@@ -258,6 +258,8 @@ If the run's AI login no longer works when the wait is over, the run stays pause
 
 An `archon workflow signal` also tries to continue the run at once, and an `archon workflow run` that is still following the run continues it when a time is reached.
 
+After an answer, the console and the command line say when something else must continue the run, with the command.
+
 If an answered run stays paused, nothing is waking. `archon workflow attention` says so. When machines share a database, only [the machine that started the run](/guides/stop-and-resume/#the-run-was-started-on-another-machine) continues it.
 
 ## Keep others out while an operator decides
@@ -303,7 +305,7 @@ While the question is open, a second `release` queues and a `hotfix` goes throug
 ## Where a wait is not allowed
 
 - In a [container run](/guides/container-isolation/). The run is refused before it starts.
-- In the middle of a `loop_group`. It must be the one last node.
+- In the middle of a `loop`. It must be the one last node.
 - In a block that `include:` runs once per item with `fan_out`. Use a `workflow:` child per item.
 
 A wait takes no `output_format`, `retry` or `always_run`.

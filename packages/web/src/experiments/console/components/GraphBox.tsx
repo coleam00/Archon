@@ -5,6 +5,7 @@ import { BOX_HEADER_H, type PlacedItem } from '../lib/graph-layout';
 import { CompactSelect } from './CompactSelect';
 import {
   KIND_GLYPH,
+  kindWord,
   statusBorder,
   statusFill,
   statusGlyphClass,
@@ -44,7 +45,7 @@ function boxText(
       glyph: KIND_GLYPH[node.kind],
       name: nameInLoop(node),
       detail: roundText(box),
-      title: `${node.id} · ${node.kind}${state}`,
+      title: `${node.id} · ${kindWord(node.kind)}${state}`,
     };
   }
   const name = decodeURIComponent(box.include);

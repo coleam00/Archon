@@ -236,7 +236,7 @@ const unreadableItemSchema = z
   .meta({
     id: 'AttentionQueueUnreadableItem',
     description:
-      "A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. With `ai_not_ready` the run's AI configuration or login cannot be used, and `cause` says why; a waker or a resume continues it once that is repaired. A run that was waiting on its child runs needs the resume.",
+      "A paused run nothing can describe or continue. `cause` says why, `moves` what can be done now (`runResume`, `runAbandon`). With reason `requirement_unmet` the user the run runs as has to connect an account, which `cause` names; a waker or a resume then continues it. With `checkout_unlinked` git does not link the run's worktree to the project's repository, and `cause` says how to repair that; then the same continues it. With `checkout_missing` the host that last tried to continue the run did not find its working directory; wake passes keep trying, and one continues it where the directory exists. With `ai_not_ready` the run's AI configuration or login cannot be used, and `cause` says why; a waker or a resume continues it once that is repaired. With `workflow_not_loadable` this version of Archon no longer loads the workflow the run started with, as after an upgrade that removed a form it uses; `cause` gives the load error, and the run can only be abandoned and its work started again. A run that was waiting on its child runs needs the resume.",
   });
 
 const ownerLostItemSchema = z
@@ -300,7 +300,16 @@ const overdueWaitItemSchema = z
     /** The completed run that left the waits, which holds nothing while the item waits. */
     waitingIn: z.object({ runId: z.string(), workflow: z.string() }),
     /** What the item waits for: any one of them meets the set. */
-    waits: z.array(z.object({ event: z.string(), about: itemWaitAboutSchema })).min(1),
+    waits: z
+      .array(
+        z.object({
+          event: z.string(),
+          about: itemWaitAboutSchema,
+          /** Why this wait cannot end at the moment; absent when no source reported a reason. */
+          cannotEndReason: z.string().optional(),
+        })
+      )
+      .min(1),
     /** The earliest deadline of the set, which has passed. `pausedAt` is when it opened. */
     deadline: z.string().datetime(),
   })
@@ -443,23 +452,23 @@ const refusedStartItemSchema = z
      * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
      * run caused (a fire, a schedule, a webhook or a label), or that a run caused (`causedBy`;
      * that run's stop shows it too): one on another item, or one on this item once that stop no
-     * longer shows it. When the binding itself cannot start, `binding` names the file, why and the
-     * fix. While a stop on its item is listed, it shows on that stop (`refusedStarts`) instead.
-     * `pausedAt` is when it was refused; the description below says what closes it.
+     * longer shows it. `binding` names a file whose binding cannot start. While a stop on its item
+     * is listed, it shows there (`refusedStarts`) instead. `pausedAt` is when it was refused.
      */
     start: refusedStartSchema,
     /**
      * Set when the entry stands for every message one rule of an event source refused for the
      * same `fault` and that names no item. `start` is then the newest of them, and nothing the
-     * source wrote about them is on it (`problem`). Only the messages themselves close it:
-     * each leaves when it starts, by a retry or sent again, or is withdrawn.
+     * source wrote about them is on it (`problem`).
      */
     messages: refusedMessagesSchema.optional(),
+    /** Why it needs someone, in words (`refusedStartCause`); an older version left it out. */
+    cause: z.string().optional(),
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',
     description:
-      'A start that was refused, with why and the fix, that nothing has answered since. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
+      'A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run on the item closes it, unless an event made it (`standsAlone`): that one stays until it is retried, the end of the item hides it only until work opens the item, and `startWithdraw` closes it once a later run on the item is there (`laterRun`). The next start of its rule closes it when a timer made it (`timer`). `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it.',
   });
 
 const preparationLostItemSchema = z

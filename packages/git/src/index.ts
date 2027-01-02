@@ -21,7 +21,6 @@ export {
   getWorktreeBase,
   worktreeExists,
   listWorktrees,
-  findWorktreeByBranch,
   isWorktreePath,
   removeWorktree,
   worktreeRemovalBlocker,
@@ -29,17 +28,18 @@ export {
   type WorktreeRemovalBlocker,
   unlockWorktree,
   unlockWorktreeCommand,
+  removeWorktreeCommand,
   readWorktreeLock,
   refreshWorktreeIndex,
   getCanonicalRepoPath,
   getGitCheckoutIdentity,
   CanonicalRepoPathUnavailableError,
-  verifyWorktreeOwnership,
   isWorktreeRegistered,
   readWorktreeRegistration,
   isSameWorktreePath,
   toNativeWorktreePath,
 } from './worktree';
+export { verifyWorktreeOwnership } from './worktree-link';
 export type {
   WorktreeLayout,
   WorktreeBaseOverride,

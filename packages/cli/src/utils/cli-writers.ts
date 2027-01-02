@@ -6,12 +6,13 @@
  *
  * This module and `cli-host-writers.ts` are the one owner of that set.
  * `scripts/check-operator-surface.ts` reads both: each key needs its entry, with its reason, on
- * `scripts/operator-surface-paths.ts`, and a command that reaches a function wrapped here other
- * than through `cliWriters` fails `bun run lint`. So keep this module to the writes alone:
+ * `scripts/operator-surface-paths.ts`, and a command that reaches a function wrapped here, or any
+ * other function of `core/src/db` that writes, other than through these writers fails `bun run lint`. So keep this module to the writes alone:
  * every value it imports becomes one a command may not reach directly.
  */
 import {
   connectGithubForUser,
+  getCredentialStatus,
   persistProviderApiKey,
   pollOAuth,
   removeCredential,
@@ -40,6 +41,9 @@ export const cliWriters = {
   persistProviderApiKey: (...args: Parameters<typeof persistProviderApiKey>) =>
     persistProviderApiKey(...args),
   removeCredential: (...args: Parameters<typeof removeCredential>) => removeCredential(...args),
+  /** Checks a stored credential by reading it; an expired OAuth login is refreshed and saved. */
+  getCredentialStatus: (...args: Parameters<typeof getCredentialStatus>) =>
+    getCredentialStatus(...args),
   /** `archon ai login anthropic --token`: a setup token the vendor accepts, stored by name. */
   importSetupToken: (...args: Parameters<typeof persistAnthropicSetupToken>) =>
     persistAnthropicSetupToken(...args),

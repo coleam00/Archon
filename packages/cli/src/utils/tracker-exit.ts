@@ -5,11 +5,13 @@
  *
  * Everything heavier than the logger loads on use: CLI startup imports this module.
  */
+import type { TrackerPassReport } from '@archon/adapters/item-tracker/item-tracker';
 import { createLogger } from '@archon/paths';
+import { tellOperator } from '@archon/paths/operator-warning';
 
 /** An activated tracker, as the exit pass uses it. */
 export interface ExitTracker {
-  scan(options: { request: boolean }): Promise<unknown>;
+  scan(options: { request: boolean }): Promise<TrackerPassReport[]>;
 }
 
 /** Activate the configured tracker; undefined when nothing is tracked. */
@@ -27,8 +29,8 @@ export interface TrackerExit {
   /** This process ended a run on a host that did not prepare. */
   markOwed(): void;
   /**
-   * Run the owed pass. It never fails the command: a failure is logged, and what the pass
-   * did not write stays owed in the tracker's ledger for the next pass.
+   * Run the owed pass. It never fails the command: a failure is logged and told, and what the
+   * pass did not write stays owed in the tracker's ledger for the next pass.
    */
   syncIfOwed(forgeTrustedEnv: NodeJS.ProcessEnv): Promise<void>;
 }
@@ -42,6 +44,9 @@ export function createTrackerExit(activate: ActivateTracker = activateWhenConfig
   const activateLogged = (env: NodeJS.ProcessEnv): Promise<ExitTracker | undefined> =>
     activate(env).catch((err: unknown) => {
       log().error({ err }, 'item_tracker.activation_failed');
+      tellOperator(
+        `The item tracker could not start, so this command's changes are not on the tracked items yet: ${(err as Error).message}`
+      );
       return undefined;
     });
   return {
@@ -58,12 +63,28 @@ export function createTrackerExit(activate: ActivateTracker = activateWhenConfig
       owed = false;
       const tracker = await (prepared ?? activateLogged(forgeTrustedEnv));
       try {
-        await tracker?.scan({ request: true });
+        const reports = (await tracker?.scan({ request: true })) ?? [];
+        const missed = reports.filter(missedWrites);
+        if (missed.length > 0) {
+          const { reportLines } = await import('../commands/tracker');
+          for (const report of missed)
+            tellOperator(`The item tracker is not up to date. ${reportLines(report).trimEnd()}`);
+        }
       } catch (err) {
         log().error({ err }, 'item_tracker.exit_pass_failed');
+        tellOperator(`The item tracker could not be brought up to date: ${(err as Error).message}`);
       }
     },
   };
+}
+
+/** Whether a pass left something off the tracked items. A held project's holder runs the pass. */
+function missedWrites(report: TrackerPassReport): boolean {
+  return (
+    report.outcome === 'misconfigured' ||
+    report.outcome === 'failed' ||
+    (report.outcome === 'scanned' && report.notPosted.length > 0)
+  );
 }
 
 /** This process's tracker pass. */

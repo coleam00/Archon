@@ -5,7 +5,8 @@
  * observes changes (`../attention-observers.ts`, through {@link ATTENTION_SEQUENCE_ADVANCE_SQL}).
  * The watcher in `../attention-sequence.ts` is its only reader. It carries
  * no item content: it only says that the attention list may have changed, and the list read
- * says what did.
+ * says what did. The counted tables hold every start, hold and run row too, so the server also
+ * takes a move as the cue that the console's lists of runs and starts may have changed.
  *
  * SQLite keeps it in a one-row table, advanced in the writer's transaction. PostgreSQL keeps it
  * in a sequence and announces each advance with NOTIFY, which is delivered only if the writer
@@ -44,12 +45,16 @@ interface CountedTable {
  *
  * A run's `last_activity_at` (`updateWorkflowActivity`) and `owner_seen_at` (`recordOwnerSeen`)
  * change while it runs well. An item shows them only once its owner on another host was not seen
- * for a while, which no write announces: the host's observer finds it. When
+ * for a while, which no write announces: the host's observer finds it. Its settled marks
+ * (`../settled-ends.ts`) are the background passes' own and no item shows them. When
  * an awaited pull request was read, and how often it failed, changes on every read; what an item
  * shows of it changes with its other columns (`asks_since` when the failures need a person).
  */
 export const ATTENTION_SEQUENCE_TABLES: readonly CountedTable[] = [
-  { table: 'remote_agent_workflow_runs', ignores: ['last_activity_at', 'owner_seen_at'] },
+  {
+    table: 'remote_agent_workflow_runs',
+    ignores: ['last_activity_at', 'owner_seen_at', 'tracker_settled_end', 'push_settled_end'],
+  },
   { table: 'remote_agent_items' },
   { table: 'remote_agent_item_links' },
   { table: 'remote_agent_item_priorities' },

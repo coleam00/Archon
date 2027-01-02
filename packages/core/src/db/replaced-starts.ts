@@ -14,10 +14,11 @@
  * recorded (`refusalRedelivers`) is never closed either, though work on its item takes it off the
  * list: only the message itself, whose content may be kept, starts it.
  *
- * Reads ask the same two questions of a refusal still open (`refusalStanding`,
- * `listStoredRefusedStarts`), since its end is not always stored: an older binary may have recorded
- * the later work, the refusal may have no recorded project, it may have been retried, or its write
- * and the later work's may have overlapped without seeing each other.
+ * Reads ask the same two questions of a refusal still open (`refusalStanding` and the lists of
+ * refused starts, through `replacedByStart` and `laterWorkOn`), since its end is not always stored:
+ * an older binary may have recorded the later work, the refusal may have no recorded project, it
+ * may have been retried, or its write and the later work's may have overlapped without seeing each
+ * other.
  */
 import {
   madeByEvent,
@@ -31,7 +32,7 @@ import {
   type StartCause,
 } from '@archon/workflows/schemas/resource-start';
 import { codebaseProjectKey } from './codebase-project-key';
-import { getDialect } from './connection';
+import { getDatabaseType, getDialect } from './connection';
 import { runTree, unseenRuns } from './item-runs-seen';
 import { stepRun, storedStartCause } from './item-step';
 import { causingRun } from './item-stops';
@@ -114,9 +115,11 @@ export async function laterWorkOn(
   );
   const row = refused.rows[0];
   const engineEvent = causingRun(row?.source_actor) === undefined ? null : row?.source_actor;
-  const receiptOf = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
+  const startedBy = getDialect().jsonText('s.metadata', `${RESOURCE_START_METADATA_KEY}.receiptId`);
+  // The id column itself is compared, so the receipt is found by its key and not by a scan of all.
+  const receiptOf = getDatabaseType() === 'sqlite' ? startedBy : `CAST(${startedBy} AS UUID)`;
   const sameCause = `NOT EXISTS (SELECT 1 FROM remote_agent_start_receipts sibling
-                          WHERE CAST(sibling.id AS TEXT) = ${receiptOf}
+                          WHERE sibling.id = ${receiptOf}
                             AND (sibling.id = $2
                               OR (sibling.source_actor = $4 AND sibling.delivery_id = $5)))`;
   const recorded = row !== undefined && !byOlderBinary(row);
@@ -142,10 +145,7 @@ export async function laterWorkOn(
  * at one time by insertion. A binding that matched nothing, or an event its source rejected, made
  * no start. A start that was withdrawn still counts: it brings no earlier refusal back.
  */
-export async function laterStartOf(
-  query: TransactionQuery,
-  row: RefusedStartRow
-): Promise<string | null> {
+async function laterStartOf(query: TransactionQuery, row: RefusedStartRow): Promise<string | null> {
   const params: unknown[] = [row.source_instance_id, row.binding_id];
   const same = sameThing(params, row);
   return same === null ? null : nextStart(query, row, params, same);
@@ -154,12 +154,9 @@ export async function laterStartOf(
 /**
  * Whether an older binary refused start `row` on no item and any later start of its binding
  * exists: the rule that binary listed it by, so an update does not list years of old refusals.
- * Only the listing asks: it is no end, and nothing stores it.
+ * Only the lists ask: it is no end, and nothing stores it.
  */
-export async function hiddenByOlderRule(
-  query: TransactionQuery,
-  row: RefusedStartRow
-): Promise<boolean> {
+async function hiddenByOlderRule(query: TransactionQuery, row: RefusedStartRow): Promise<boolean> {
   // Operators' starts share one binding without being starts of one thing.
   if (
     !byOlderBinary(row) ||
@@ -169,6 +166,13 @@ export async function hiddenByOlderRule(
     return false;
   return (await nextStart(query, row, [row.source_instance_id, row.binding_id], '')) !== null;
 }
+
+/** Whether a later start takes open refusal `row` off every list of refused starts. */
+export const replacedByStart = async (
+  query: TransactionQuery,
+  row: RefusedStartRow
+): Promise<boolean> =>
+  (await laterStartOf(query, row)) !== null || (await hiddenByOlderRule(query, row));
 
 /** The first start of `row`'s binding after it that `same` admits (`$1` and `$2` name the binding). */
 async function nextStart(

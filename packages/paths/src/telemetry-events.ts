@@ -132,7 +132,6 @@ export interface WorkflowInvokedProperties {
   provider?: string;
   model?: string;
   nodeCount?: number;
-  usesLoop?: boolean;
   usesLoopGroup?: boolean;
   usesApproval?: boolean;
   usesScript?: boolean;
@@ -414,7 +413,6 @@ export function workflowInvokedEventProperties(props: WorkflowInvokedProperties)
     ...(props.provider ? { provider: props.provider } : {}),
     ...(model ? { model } : {}),
     ...(props.nodeCount !== undefined ? { node_count: props.nodeCount } : {}),
-    uses_loop: Boolean(props.usesLoop),
     uses_loop_group: Boolean(props.usesLoopGroup),
     uses_approval: Boolean(props.usesApproval),
     uses_script: Boolean(props.usesScript),

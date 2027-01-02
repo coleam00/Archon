@@ -358,6 +358,13 @@ export function isRemovedPauseReason(
   return reason === 'removed_approval_gate' || reason === 'wait_without_pause_id';
 }
 
+/** Whether nothing but an abandon works on a run with this reason, whatever it was paused at. */
+export function takesOnlyAbandon(
+  reason: RunAttentionUnreadableReason
+): reason is 'removed_approval_gate' | 'wait_without_pause_id' | 'workflow_not_loadable' {
+  return isRemovedPauseReason(reason) || reason === 'workflow_not_loadable';
+}
+
 /** An event or attention wait an older version recorded before pauses had an identity. */
 function waitWithoutPauseId(runId: string, wait: WorkflowWaitContext): RunAttention {
   return unreadableAttention(

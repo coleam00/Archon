@@ -10,26 +10,34 @@ import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
 import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
 import { declaredInputNames } from '@archon/workflows/workflow-inputs';
-import { type BindingCheck, missingCheckout } from './binding-acceptance';
+import { type BindingRefusal, missingCheckout } from './binding-acceptance';
 import {
   selectStartedWorkflow,
-  startedWorkflowInputProblems,
+  startedWorkflowRefusals,
   type StartedWorkflow,
 } from './binding-workflow';
 import { undeclaredInputReads } from './declared-inputs';
-import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
+import { discoverBindingWorkflows } from './checked-binding-workflows';
+import type { BindingDefinitionsDeps } from './definition-source';
 import {
   bindingProjectKey,
   runEndedBindingProblems,
   type RunEndedStartsDependencies,
 } from './run-ended';
-import type { AsksSettledBinding, OnBinding } from './trigger-files';
+import {
+  followsPack,
+  followsWorkflow,
+  type AsksSettledBinding,
+  type OnBinding,
+} from './trigger-files';
+import { duplicateFix, missingWorkflowFix, otherPackFix, ruleFix } from './trigger-fixes';
 
 /**
- * Every problem with a binding, read against the workflows of the project it launches in: the
- * workflow that fires it exists and declares what the binding reads of it
- * (`firedWorkflowProblems`), and the started workflow exists and accepts its inputs as a start
- * would: `launch.inputs` and the mapped names, none undeclared and no required one missing.
+ * Every problem with a binding, each with its fix, read against the workflows of the project it
+ * launches in: the workflow that fires it exists, in the pack that wrote the file when one did, and
+ * declares what the binding reads of it (`firedWorkflowProblems`), and the started workflow exists
+ * and accepts its inputs as a start would: `launch.inputs` and the mapped names, none undeclared
+ * and no required one missing.
  * With `checkout`, neither workflow may be pinned in place. `triggerChecks` reports it with the
  * rest. `startsStep` says whether the started workflow, as resolved, is a step of its item
  * (`observesItem`), as the static readers count a start; one that does not resolve is a problem
@@ -38,27 +46,49 @@ import type { AsksSettledBinding, OnBinding } from './trigger-files';
 export async function onBindingCheck(
   file: OnBinding,
   deps: BindingDefinitionsDeps
-): Promise<BindingCheck & { startsStep: boolean; read: boolean }> {
+): Promise<{ refusals: BindingRefusal[]; startsStep: boolean; read: boolean }> {
   const { binding, trigger } = file;
   const found = await discoverBindingWorkflows(file, deps);
-  if ('refused' in found) return { ...found.refused, startsStep: true, read: false };
-  // An event carries the run's own workflow name, so this matches it exactly.
-  const fired = found.discovered.workflows
-    .map(({ workflow }) => workflow)
-    .find(({ name }) => name === trigger.workflowName);
+  if ('refused' in found) return { refusals: [found.refused], startsStep: true, read: false };
+  const workflows = found.discovered.workflows.map(({ workflow }) => workflow);
+  const fired = workflows.find(({ name, pack }) =>
+    followsWorkflow(file, { workflowName: name, pack: pack?.key ?? null })
+  );
   const started = selectStartedWorkflow(binding.launch, found.discovered);
+  const ruleFault = (problem: string): BindingRefusal => ({ problem, fix: ruleFix(file) });
   return {
-    problems: [
+    refusals: [
       ...(fired
-        ? firedWorkflowProblems(file, fired)
-        : [`workflow '${trigger.workflowName}' is not in this project`]),
-      ...checkoutProblems(file, fired, started),
-      ...startedWorkflowInputProblems(started, binding.launch.inputs, {
-        mapped: Object.keys(trigger.inputs ?? {}),
-      }),
+        ? firedWorkflowProblems(file, fired).map(ruleFault)
+        : [unfollowedRefusal(file, workflows)]),
+      ...checkoutProblems(file, fired, started).map(ruleFault),
+      ...startedWorkflowRefusals(file, started, { mapped: Object.keys(trigger.inputs ?? {}) }),
     ],
     startsStep: !('workflow' in started && observesItem(started.workflow)),
     read: true,
+  };
+}
+
+/**
+ * Why no workflow of the project fires the binding: none has the name, or the one that has it
+ * is not of the pack that wrote the file, whose runs never start it.
+ */
+function unfollowedRefusal(
+  file: OnBinding,
+  workflows: readonly ResolvedWorkflow[]
+): BindingRefusal {
+  const { pack } = file;
+  const { workflowName } = file.trigger;
+  const named = workflows.find(({ name }) => name === workflowName);
+  if (named === undefined || pack === undefined)
+    return {
+      problem: `workflow '${workflowName}' is not in this project`,
+      fix: missingWorkflowFix(file, workflowName),
+    };
+  const owner = named.pack === undefined ? 'no pack' : `pack '${named.pack.key}'`;
+  return {
+    problem: `workflow '${workflowName}' in this project belongs to ${owner}, and pack '${pack.key}' wrote this binding, so no run of it starts this binding`,
+    fix: otherPackFix({ file: file.file, pack }, workflowName),
   };
 }
 
@@ -179,7 +209,7 @@ function selfStart(file: OnBinding, read: boolean): string | undefined {
 }
 
 /**
- * What `trigger check` prints, one check per binding in input order: the binding check, plus
+ * What `trigger check` reports, the refusals of each binding in input order: the binding check, plus
  * what no start is refused for. A missing `launch.cwd` (the binding is skipped and never
  * starts), a binding that loops (`selfStart`), two files that start the same stage on the same
  * event, and two that would both start when one option is chosen (`optionOverlaps`).
@@ -187,49 +217,54 @@ function selfStart(file: OnBinding, read: boolean): string | undefined {
 export async function triggerChecks(
   bindings: readonly OnBinding[],
   deps: BindingDefinitionsDeps & Pick<RunEndedStartsDependencies, 'projectKeyOf'>
-): Promise<BindingCheck[]> {
+): Promise<BindingRefusal[][]> {
   const checked: {
     file: OnBinding;
-    check: BindingCheck;
+    refusals: BindingRefusal[];
     project: string | null;
     stages: string[];
   }[] = [];
   for (const file of bindings) {
     const missing = await missingCheckout(file, deps.isKnownUser);
     if (missing !== null) {
-      checked.push({ file, check: missing, project: null, stages: [] });
+      checked.push({ file, refusals: missing, project: null, stages: [] });
       continue;
     }
     const { cwd, workflowName } = file.binding.launch;
     // Starts match an item by project, so two checkouts of one project start the stage
     // twice; a path not registered yet is a project of its own.
     const project = (await bindingProjectKey(file, deps)) ?? cwd;
-    const check = await onBindingCheck(file, deps);
-    const loop = selfStart(file, check.read);
-    if (loop !== undefined) check.problems.push(loop);
+    const { refusals, read } = await onBindingCheck(file, deps);
+    const loop = selfStart(file, read);
+    if (loop !== undefined) refusals.push({ problem: loop, fix: ruleFix(file) });
     const stages = firingEvent(file).keys.map(key =>
       JSON.stringify([file.kind, project, workflowName, key])
     );
-    checked.push({ file, check, project, stages });
+    checked.push({ file, refusals, project, stages });
   }
   for (const own of checked) {
     const others = checked.filter(
-      other => other !== own && other.stages.some(stage => own.stages.includes(stage))
+      other =>
+        other !== own &&
+        followsPack(own.file, other.file.pack?.key) &&
+        other.stages.some(stage => own.stages.includes(stage))
     );
     if (others.length > 0)
-      own.check.problems.push(
-        `binds the same ${firingEvent(own.file).event} to the same stage as ${others.map(({ file }) => file.file).join(', ')}: the stage starts once per file on the item`
-      );
+      own.refusals.push({
+        problem: `binds the same ${firingEvent(own.file).event} to the same stage as ${others.map(({ file }) => file.file).join(', ')}: the stage starts once per file on the item`,
+        fix: duplicateFix(own.file),
+      });
   }
-  const asks = checked.flatMap(({ file, check, project }) =>
-    file.kind === 'asksSettled' ? [{ file, check, project }] : []
+  const asks = checked.flatMap(({ file, refusals, project }) =>
+    file.kind === 'asksSettled' ? [{ file, refusals, project }] : []
   );
   const overlaps = optionOverlaps(
     asks.map(({ file }) => file),
     asks.map(({ project }) => project)
   );
-  for (const [index, { check }] of asks.entries()) check.problems.push(...overlaps[index]);
-  return checked.map(({ check }) => check);
+  for (const [index, { file, refusals }] of asks.entries())
+    refusals.push(...overlaps[index].map(problem => ({ problem, fix: duplicateFix(file) })));
+  return checked.map(({ refusals }) => refusals);
 }
 
 /**
@@ -248,7 +283,8 @@ export function optionOverlaps(
   return bindings.map((own, index) =>
     bindings.flatMap((other, at) => {
       if (at === index || projects[index] === null || projects[index] !== projects[at]) return [];
-      if (own.trigger.workflowName !== other.trigger.workflowName) return [];
+      const followed = { workflowName: other.trigger.workflowName, pack: other.pack?.key };
+      if (!followsWorkflow(own, followed)) return [];
       const mine = own.trigger.option;
       const theirs = other.trigger.option;
       const option = mine ?? theirs;

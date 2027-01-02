@@ -388,7 +388,10 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
       const claimed = await workflows.claimPendingWorkflowRun(id);
 
       expect(claimed?.status).toBe('running');
-      expect(await storedMetadata(id)).toEqual({ execution_owner: currentExecutionOwner() });
+      expect(await storedMetadata(id)).toEqual({
+        execution_owner: currentExecutionOwner(),
+        archon_builds: [expect.objectContaining({ on: 'start' })],
+      });
       if (stored !== null && stored !== 'null') {
         expect(workflowWarnings).toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
       } else {
@@ -409,6 +412,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     expect(workflowWarnings).not.toHaveBeenCalledWith(replaced(id), 'db.metadata_not_object');
     expect(await storedMetadata(id)).toEqual({
       execution_owner: currentExecutionOwner(),
+      archon_builds: [expect.objectContaining({ on: 'start' })],
       unrelated: { keep: null },
     });
   });
@@ -479,7 +483,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     }
   });
 
-  test('a run is found by the short id shown in listings', async () => {
+  test('a run is found by the start of its id', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_codebases (name, default_cwd) VALUES ('prefix', '/tmp') RETURNING id`
     );

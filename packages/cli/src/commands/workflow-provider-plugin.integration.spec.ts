@@ -358,7 +358,7 @@ integration(
       },
       {
         descriptor: { ...descriptor, credentials: { kind: 'dynamic' } },
-        error: 'failed initialize',
+        error: 'not valid',
       },
       {
         descriptor: {

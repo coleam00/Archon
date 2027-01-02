@@ -10,6 +10,7 @@ import { executeWorkflow } from './executor';
 import { FAILED_RUN_EVENT_TYPES, readFailedResume } from './failed-run-resume';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
+import { captureWorkflowSource } from './workflow-source';
 
 /** Whether a resume is offered for a run that failed over a sub-run, by the real executor. */
 
@@ -106,6 +107,32 @@ test.each([
   );
   expect(naming.map(({ data }) => data?.failure_kind)).toEqual(['cancelled']);
   expect(await resumeRefusal()).toBe('child_cancelled');
+});
+
+test.each([
+  ['a captured workflow that no longer loads', 'loop_group', 'workflow_not_loadable', {}],
+  ['one that loads', 'loop', null, {}],
+  // Its files can be readable here, but that home may have a version that loads them.
+  ["another home's", 'loop_group', 'other_home', { home_id: 'another' }],
+])('the resume of a failed run: %s', async (_case, key, refusal, home) => {
+  write('parent', '  - id: last\n    bash: exit 1\n');
+  await parentFails();
+  // What the run started from, by the version that started it: its loop ended before the failure.
+  write(
+    'parent',
+    `  - id: rounds\n    ${key}:\n      max_iterations: 1\n      until_bash: 'true'\n` +
+      "      nodes: [{ id: step, bash: 'true' }]\n" +
+      '  - id: last\n    depends_on: [rounds]\n    bash: exit 1\n'
+  );
+  const captureRoot = join(cwd, 'capture');
+  const { manifest } = await captureWorkflowSource({ sourceRoot: cwd, captureRoot });
+  runOf('parent').metadata.workflow_source = {
+    ...manifest,
+    ...home,
+    version: 1,
+    root: captureRoot,
+  };
+  expect(await resumeRefusal()).toBe(refusal);
 });
 
 test('a fan-out child the engine cancelled itself keeps the resume, which runs it again', async () => {

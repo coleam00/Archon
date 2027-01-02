@@ -3,7 +3,6 @@
  */
 import { executeWaitNode } from './nodes/wait/wait';
 import { executeHaltNode } from './nodes/halt/halt';
-import { executeLoopNode } from './nodes/loop/loop';
 import { executeLoopGroupNode } from './nodes/loop-group/loop-group';
 import { executeWorkflowNode } from './nodes/workflow/workflow';
 import { executeComposeFanOutNode } from './nodes/compose-fan-out/compose-fan-out';
@@ -15,7 +14,7 @@ import { writeInvocationListings } from '../invocation-listings';
 import { resolveNodeModelScope } from '../node-model-resolution';
 import { aiConfigTextResolver } from './references';
 import { resolveNodeProviderAndModel, runModelStart } from './provider-resolution';
-import { type LayerNodeResult, type RunLayersContext, sessionCheckpoint } from './run-context';
+import type { LayerNodeResult, RunLayersContext } from './run-context';
 
 /**
  * `isParallelLayer` is whether the node shares its layer with siblings; an agent node
@@ -32,39 +31,6 @@ export async function dispatchNode(
   switch (node.kind) {
     case 'exec': {
       return { nodeId: node.id, output: await runExecNode(ctx, node) };
-    }
-
-    case 'loop': {
-      // Materialized before provider resolution so AI-configuration text can
-      // reference the listing. executeLoopNode materializes its own fresh
-      // observation for each iteration's prompt and until_bash.
-      const listings = await writeInvocationListings(ctx, node);
-      // Loop node dispatch — manages its own AI sessions and iteration
-      const {
-        provider: loopProvider,
-        options: loopOptions,
-        model: resolvedLoopModel,
-        tier: resolvedLoopTier,
-        effort: resolvedLoopEffort,
-      } = await resolveNodeProviderAndModel(ctx, node, {
-        resolveAiText: aiConfigTextResolver(ctx, listings),
-        warnedProviderConflicts: ctx.warnedProviderConflicts,
-      });
-
-      const output = await executeLoopNode(
-        ctx,
-        node,
-        loopProvider,
-        loopOptions,
-        resolvedLoopModel,
-        resolvedLoopTier,
-        resolvedLoopEffort,
-        sessionCheckpoint(ctx, node, loopProvider)
-      );
-      // Loop nodes run every iteration on the same resolved provider, so the
-      // result session (if any) is attributable to loopProvider — tag it so a
-      // downstream sequential node on a different provider starts fresh (#1992).
-      return { nodeId: node.id, output, sessionProvider: loopProvider };
     }
 
     case 'loop_group': {

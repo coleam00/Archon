@@ -408,4 +408,6 @@ export const smallGraph: PackGraph = {
   fanOutBlocks: [],
   discoveryErrors: [],
   unreadTriggerFiles: [],
+  rules: [],
+  timerRulesRead: false,
 };

@@ -11,7 +11,7 @@ import { startCause } from '@archon/workflows/schemas/resource-start';
 import { shippedIntentSchema } from '../db/shipped-intent.test-fixture';
 import { storableIntent } from '../db/start-receipt-writes';
 import { operatorStart } from '../workflows/operator-start';
-import { runStartInputSchema, startIsolation, takenOverInputs } from './run-start-operation';
+import { runStartInputSchema, startIsolation, takenOver } from './run-start-operation';
 
 describe('startIsolation', () => {
   test('maps each checkout input to the isolation the drain reconciles', () => {
@@ -48,7 +48,8 @@ test.each([
     inputs: { issue: '7', strict: 'false' },
     inputs_values: { issue: 7, strict: false },
   };
-  expect(takenOverInputs({ ...inputs, ...recorded })).toEqual(expected);
+  const run = { id: 'run-1', user_message: 'go', metadata: { ...inputs, ...recorded } };
+  expect(takenOver(run, {})).toEqual({ takenOverInputs: expected });
 });
 
 describe('the runStart input', () => {
@@ -103,6 +104,7 @@ const startOverridesAt019 = z.object({
 
 /** An operator start with every choice set, adopting a run's checkout on an item. */
 const written = operatorStart({
+  startId: crypto.randomUUID(),
   hostId: 'host-1',
   runAsUserId: 'user-1',
   cwd: '/repo',
@@ -146,6 +148,7 @@ describe('an operator start read by a binary that predates it', () => {
 test("a start's pull request is stored in its own column, as a pr-head binding's is", () => {
   const pr = { repo: { host: 'github.com', path: 'acme/app' }, number: 7 };
   const { bindings } = operatorStart({
+    startId: crypto.randomUUID(),
     hostId: 'host-1',
     runAsUserId: 'user-1',
     cwd: '/repo',

@@ -4,6 +4,9 @@
  * the run config its starts use.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { getTriggersPath } from '@archon/core/workflows/trigger-files';
+import { withHeldSettings } from './pack-apply-clocks';
 import { readPackFile } from './pack-apply-plan';
 import { markOf, withMark } from './pack-apply-standing';
 import { fileText } from './pack-generated';
@@ -80,21 +83,28 @@ export async function checkReplacedFiles(
  * Write every file to `--out`, refusing any that exists unless `replace`. `--labellers` goes
  * into a label binding's `settings`, for `event add`; an apply sets it on the registered
  * binding instead, so the choice is kept in one place. A copy with a mark keeps
- * it (`pack-apply-standing`): what it records stays true, whoever writes the file again.
+ * it (`pack-apply-standing`): what it records stays true, whoever writes the file again. A clock
+ * binding keeps what the install chose, so registering the file loses none of it.
  */
 export async function writeGenerated(
   generated: readonly Generated[],
-  { outDir, labellers }: Target,
+  { outDir, labellers, timeZone }: Target,
   limited: readonly Generated[],
   replace: boolean
 ): Promise<void> {
   await checkReplacedFiles(generated, replace);
+  const files = await Promise.all(
+    generated.map(async item => {
+      const present = replace ? await readPackFile(item.path) : undefined;
+      const registered = await readPackFile(join(getTriggersPath(), basename(item.path)));
+      return { item: withHeldSettings(item, registered ?? present, timeZone), present };
+    })
+  );
   await mkdir(outDir, { recursive: true });
-  for (const item of generated) {
-    const present = replace ? await readPackFile(item.path) : undefined;
+  for (const { item, present } of files) {
     const document = {
       ...withMark(item.document, present && markOf(present)),
-      ...(limited.includes(item) && { settings: { labellers } }),
+      ...(limited.some(({ path }) => path === item.path) && { settings: { labellers } }),
     };
     // `wx` never replaces a file that appeared after the check above.
     await writeFile(item.path, fileText(document), { flag: replace ? 'w' : 'wx' });

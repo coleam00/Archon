@@ -148,7 +148,7 @@ nodes:
       Text, unchanged: $INPUTS.question
   - id: reply
     depends_on: [ask]
-    loop_group:
+    loop:
       max_iterations: 49          # now, then every half hour until a day has passed
       until_bash: 'answered=$look.output.answered; [ "$answered" = true ]'
       nodes:

@@ -103,7 +103,7 @@ export interface RetryableFailure {
 
 /**
  * The retry class of a failure that warrants another attempt, or `undefined` when it does
- * not. The one place a retry is decided, for every node type and for a `loop:` iteration.
+ * not. The one place a retry is decided, for every node type.
  * The class comes from {@link retryClassOf}: the kind recorded where the attempt failed
  * decides, never its error text, and {@link onErrorSelects} decides whether the node's
  * `on_error` re-runs it. Fatal failures (credentials, quota and spend windows, config
@@ -162,7 +162,7 @@ interface RetryTarget {
   workflowRun: WorkflowRun;
   store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>;
   stepName: string;
-  /** The `loop:` iteration whose attempts these are. */
+  /** The round whose attempts these are, inside a loop. */
   iteration?: number;
   /** What an agent's attempts run on; absent for a bash or script node, which has no provider and keeps its files. */
   agent?: RetriedAgent;
@@ -248,9 +248,8 @@ function retryPolicy({
 
 /**
  * Run attempts with the shared retry loop: which failures are retried, how often, the
- * exponential backoff and the widened rate-limit budget. An agent node, a deterministic node
- * and a `loop:` iteration all retry through here, in a run and in a dry run; `beforeRetry` is
- * what differs. `failure` reads a failed result; `undefined` means it succeeded.
+ * exponential backoff and the widened rate-limit budget. Agent and deterministic
+ * nodes retry through here, in a run and in a dry run; `beforeRetry` is what differs. `failure` reads a failed result; `undefined` means it succeeded.
  */
 export async function runAttemptsWithRetry<R>(
   retryConfig: RetryConfig,
@@ -282,9 +281,9 @@ export function runRetryBoundary(target: RetryTarget): BeforeRetry {
 }
 
 /**
- * Why an agent's attempt failed, for a chat that can be public. Masked here because a `loop:`
- * iteration's error arrives unmasked, and before it is shortened, so a cut never leaves part
- * of a secret.
+ * Why an agent's attempt failed, for a chat that can be public. The node's record already masked
+ * the error; masking it here too keeps the notice safe whatever a caller passes. It comes before
+ * the shortening, so a cut never leaves part of a secret.
  */
 function retryReason(error: string, retryClass: RetryClass): string {
   return shortError(maskFailureText(error)) || `${retryClass} (no error text)`;

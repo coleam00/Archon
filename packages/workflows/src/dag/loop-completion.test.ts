@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, expect, it } from 'bun:test';
 import type { LoopGroupNode } from '../schemas';
-import { checkLoopCompletion, exhaustLoop } from './loop-completion';
+import { exhaustLoop } from './loop-completion';
 import { createMockPlatform, makeWorkflowRun } from './test-utils';
 
 const group: LoopGroupNode = {
@@ -14,48 +14,6 @@ const group: LoopGroupNode = {
     nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'work' } }],
   },
 };
-
-describe('checkLoopCompletion', () => {
-  const noBash = (): Promise<boolean> => {
-    throw new Error('until_bash must not run');
-  };
-
-  it('reports the field first and skips until_bash once the field completed', async () => {
-    const result = await checkLoopCompletion(
-      { until_bash: 'exit 0', until_field: 'done' },
-      { payload: { done: true }, runUntilBash: noBash }
-    );
-
-    expect(result).toEqual({
-      kind: 'checked',
-      checks: [
-        { channel: 'until_field', field: 'done', completed: true },
-        { channel: 'until_bash', completed: false },
-      ],
-    });
-  });
-
-  it('evaluates only the declared channels', async () => {
-    const bashOnly = await checkLoopCompletion<never>(
-      { until_bash: 'exit 1' },
-      { runUntilBash: () => Promise.resolve(false) }
-    );
-
-    expect(bashOnly).toEqual({
-      kind: 'checked',
-      checks: [{ channel: 'until_bash', completed: false }],
-    });
-  });
-
-  it("passes the caller's until_bash failure through", async () => {
-    const result = await checkLoopCompletion(
-      { until_bash: 'sleep 1' },
-      { runUntilBash: () => Promise.resolve({ failed: 'cancelled' }) }
-    );
-
-    expect(result).toEqual({ kind: 'failed', failure: 'cancelled' });
-  });
-});
 
 describe('exhaustLoop', () => {
   const ctx = (platform = createMockPlatform()) => ({
@@ -71,9 +29,9 @@ describe('exhaustLoop', () => {
       iterationLimit: 3,
     });
 
-    const message =
-      "Loop-group node 'review' exceeded max iterations (3) without a passing 'until_bash' check";
-    expect(verdict).toEqual({ kind: 'fail', iterations: 3, maxIterations: 3, message });
+    expect(verdict).toMatchObject({ kind: 'fail', iterations: 3, maxIterations: 3 });
+    const message = verdict.kind === 'fail' ? verdict.message : '';
+    expect(message).toContain("Loop node 'review' exceeded max iterations (3)");
     expect(platform.sendMessage.mock.calls[0][1]).toBe(message);
   });
 

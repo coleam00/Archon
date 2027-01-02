@@ -56,7 +56,7 @@ nodes:
     depends_on: [route]
   - id: rounds
     depends_on: [shared]
-    loop_group:
+    loop:
       until_bash: 'true'
       max_iterations: 2
       nodes:

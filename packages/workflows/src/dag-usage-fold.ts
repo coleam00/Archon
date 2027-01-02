@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import { createLogger } from '@archon/paths';
 import {
   mergeTokenUsage,
@@ -269,6 +270,9 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
       { runId, stepName, tokenType: typeOf(tokens) },
       'db.workflow_dag_node_tokens_invalid_ignored'
     );
+    tellOperator(
+      `The token count of step '${stepName}' in run ${runId} cannot be read and is left out.`
+    );
     return undefined;
   }
   const normalized: TokenUsage = { input: tokens.input, output: tokens.output };
@@ -281,6 +285,9 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
       getLog().warn(
         { runId, stepName, axis, valueType: typeOf(value) },
         'db.workflow_dag_node_optional_tokens_invalid_ignored'
+      );
+      tellOperator(
+        `The ${axis} token count of step '${stepName}' in run ${runId} cannot be read and is left out.`
       );
     }
   }
@@ -303,6 +310,7 @@ function readCost(runId: string, stepName: string, costUsd: unknown): number | u
     { runId, stepName, costType: typeOf(costUsd) },
     'db.workflow_dag_node_cost_invalid_ignored'
   );
+  tellOperator(`The cost of step '${stepName}' in run ${runId} cannot be read and is left out.`);
   return undefined;
 }
 

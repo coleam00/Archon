@@ -35,7 +35,6 @@ export {
   listAttentionQueueRows,
   listWorkflowRuns,
   findAdoptingRuns,
-  listNotifiedTerminalRuns,
 } from './workflow-run-lists';
 export {
   listResumableRunsForConversation,

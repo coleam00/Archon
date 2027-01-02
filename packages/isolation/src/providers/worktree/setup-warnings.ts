@@ -5,6 +5,7 @@
  * checkout path, and no entry that could itself be one.
  */
 
+import { tellOperator } from '@archon/paths/operator-warning';
 import { isAbsolute } from 'path';
 
 import { readLocalWork } from '@archon/git';
@@ -55,6 +56,9 @@ export async function localWorkWarnings(repoPath: RepoPath): Promise<string[]> {
     return warning === undefined ? [] : [warning];
   } catch (err) {
     getLog().warn({ err: err as Error, repoPath }, 'worktree.local_work_read_failed');
+    tellOperator(
+      `Whether ${repoPath} holds unpushed work could not be checked: ${(err as Error).message}`
+    );
     return [];
   }
 }

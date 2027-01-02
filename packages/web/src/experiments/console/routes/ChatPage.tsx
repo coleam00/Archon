@@ -17,6 +17,7 @@ import { EmptyState } from '../components/EmptyState';
 import { SELECT_CLASS_COMPACT, SelectShell } from '../components/SettingsFormPrimitives';
 import { StreamContextProvider } from '../lib/stream-context';
 import { useConversationSSE } from '../lib/sse';
+import { EMPTY_DRAFT, useChatDrafts } from '../lib/chat-drafts';
 import { followTail } from '../lib/follow-tail';
 import { relativeTime } from '../lib/format';
 import { readPreference, writePreference } from '../lib/browser-preference';
@@ -81,12 +82,19 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
   // while the person has asked for a new chat.
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [newChat, setNewChat] = useState(false);
+  // The chat that is open when a send's answer arrives, which need not be the one it was sent from.
+  const openChatRef = useRef(activeConvId);
+  openChatRef.current = activeConvId;
+  const { draftOf, update: updateDraft, giveBack, move: moveDraft } = useChatDrafts();
+  const draft = draftOf(activeConvId);
   useEffect(() => {
     if (activeConvId !== null || newChat) return;
     const stored = readPreference(chatKey(scope));
     const pick = conversations?.find(c => c.id === stored) ?? conversations?.[0];
-    if (pick !== undefined) setActiveConvId(pick.id);
-  }, [conversations, activeConvId, newChat, scope]);
+    if (pick === undefined) return;
+    setActiveConvId(pick.id);
+    moveDraft(null, pick.id);
+  }, [conversations, activeConvId, newChat, scope, moveDraft]);
 
   const { data: messages, error: messagesError } = useEntity<Message[]>(
     activeConvId !== null ? K.messages(activeConvId) : 'noop:no-conv',
@@ -99,6 +107,7 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
   // the server has not said (the per-conversation SSE can drop or never connect,
   // cross-origin in dev), message content and the send action decide.
   const [busy, setBusy] = useState(false);
+  // Why a Stop failed. Why a send failed is in the draft of the chat it was sent from.
   const [error, setError] = useState<string | null>(null);
   // Non-error advisory (distinct channel from `error` so it doesn't read as a
   // send failure) — files dropped from a first message, or the server's warning that
@@ -203,7 +212,14 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
   // Reveal the raw tool trace inline (toggled from the working indicator).
   const [showTools, setShowTools] = useState(false);
 
-  const onSend = (text: string, files?: File[]): void => {
+  const onSend = (): void => {
+    const chat = activeConvId;
+    const sent = draft;
+    const text = sent.text.trim();
+    const files = sent.files.length > 0 ? sent.files.map(f => f.file) : undefined;
+    updateDraft(chat, () => EMPTY_DRAFT);
+    // A conversation list that loads during the send must not open another chat.
+    if (chat === null) setNewChat(true);
     setError(null);
     setNotice(null);
     setBusy(true); // optimistic: disable the composer immediately
@@ -213,10 +229,11 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
     serverTurnRef.current = 'unknown';
     void (async (): Promise<void> => {
       try {
-        if (activeConvId === null) {
+        if (chat === null) {
           const conv = await skill.createConversation(projectId, text);
           turnIdRef.current = conv.turnId;
           setActiveConvId(conv.conversationId);
+          moveDraft(null, conv.conversationId);
           setNewChat(false);
           writePreference(chatKey(scope), conv.conversationId);
           invalidate(K.conversations(scope));
@@ -225,18 +242,21 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
           // Surface it as a non-error notice (not silently dropped); phrased so
           // it's actionable once the agent replies (the composer is locked while
           // `busy`), not "now".
-          if (files !== undefined && files.length > 0) {
+          if (files !== undefined) {
             setNotice(
               "Files aren't attached to the first message of a new chat — re-attach and send them once the chat has started."
             );
           }
         } else {
-          turnIdRef.current = await skill.sendMessage(activeConvId, text, files);
-          writePreference(chatKey(scope), activeConvId);
-          invalidate(K.messages(activeConvId));
+          turnIdRef.current = await skill.sendMessage(chat, text, files);
+          writePreference(chatKey(scope), chat);
+          invalidate(K.messages(chat));
         }
       } catch (e: unknown) {
-        setError(e instanceof Error ? e.message : 'Send failed.');
+        giveBack(chat, sent, e instanceof Error ? e.message : 'Send failed.');
+        // After a switch, the Stop error and turn state below are about the chat that is open now.
+        if (openChatRef.current !== chat) return;
+        setError(null); // a Stop that failed during the send must not hide why the send failed
         setBusy(false); // unblock so the user can retry
         // No turn started, so the server's earlier word holds unless it has spoken since.
         if (serverTurnRef.current === 'unknown') serverTurnRef.current = turnBeforeSend;
@@ -389,9 +409,13 @@ function ScopedChat({ projectId }: { projectId: string | undefined }): ReactElem
         </div>
       ) : null}
 
-      <ChatError error={error} loadError={loadError} />
+      <ChatError error={error ?? draft.sendError} loadError={loadError} />
 
       <ChatComposer
+        draft={draft}
+        onDraftChange={change => {
+          updateDraft(activeConvId, change);
+        }}
         onSend={onSend}
         disabled={busy}
         onStop={activeConvId !== null ? onStop : undefined}

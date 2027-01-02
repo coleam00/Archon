@@ -33,7 +33,7 @@ function roundsGroup(group: Record<string, unknown>, failOnce: boolean): unknown
 function withCheck(group: Record<string, unknown>, check: Record<string, unknown>): unknown {
   return {
     id: 'rounds',
-    loop_group: {
+    loop: {
       max_iterations: 3,
       until_bash: 'exit 1',
       ...group,
@@ -166,7 +166,7 @@ for (const [name, afterFirstRun] of [
         "run=3 prev=['checked-1']",
         "run=4 prev=['checked-3']",
       ]);
-      expect(result.messages).toContain("Loop-group node 'rounds' completed after 3 iterations");
+      expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
       expect(result.lastGroupRecord?.metadata?.lifecycle.status).toBe('completed');
       expect(result.lastGroupRecord?.data.node_output).toBe('checked-4');
     }));
@@ -219,7 +219,7 @@ test('a group stopped between rounds resumes in the next round without replaying
       "run=2 prev=['checked-1']",
       "run=3 prev=['checked-2']",
     ]);
-    expect(result.messages).toContain("Loop-group node 'rounds' completed after 3 iterations");
+    expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
   }));
 
 test('a group stopped after its last round finished completes on resume without re-running it', () =>
@@ -236,7 +236,7 @@ test('a group stopped after its last round finished completes on resume without 
     expect(result.status).toBe('completed');
     expect(result.counter).toBe('2');
     expect(result.iterations).toEqual([1, 2]);
-    expect(result.messages).toContain("Loop-group node 'rounds' completed after 2 iterations");
+    expect(result.messages).toContain("Loop node 'rounds' completed after 2 iterations");
     expect(result.lastGroupRecord?.data.node_output).toBe('checked-2');
   }));
 
@@ -300,11 +300,11 @@ test('a group inside another that ran out of rounds is refused too: the outer ro
   inTempRoot(async root => {
     const { read, afterFirstRun } = refusalAfterFirstRun();
     const inner = roundsGroup({}, false);
-    const outer = { id: 'outer', loop_group: { max_iterations: 2, until_bash: 'exit 1' } };
+    const outer = { id: 'outer', loop: { max_iterations: 2, until_bash: 'exit 1' } };
     const result = await stopThenResume(root, {
       group: {},
       failOnce: false,
-      nodes: [{ ...outer, loop_group: { ...outer.loop_group, nodes: [inner] } }],
+      nodes: [{ ...outer, loop: { ...outer.loop, nodes: [inner] } }],
       afterFirstRun,
     });
     expect(read.refusal).toBe('max_iterations');
@@ -400,7 +400,7 @@ test('a group stopped after its first body node resumes in that round', () =>
       "run=3 prev=['checked-1']",
       "run=4 prev=['checked-3']",
     ]);
-    expect(result.messages).toContain("Loop-group node 'rounds' completed after 3 iterations");
+    expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
   }));
 
 test('a repeated resume continues the group execution that failed, not an earlier one', () =>
@@ -515,9 +515,9 @@ async function answeredPastLimit(
   const run = await store.claimPendingWorkflowRun(created.id, root);
   if (!run) throw new Error('Claim failed');
   const rounds = roundsGroup({ max_iterations: 1, ...group }, failOnce) as {
-    loop_group: { nodes: unknown[] };
+    loop: { nodes: unknown[] };
   };
-  rounds.loop_group.nodes.push({
+  rounds.loop.nodes.push({
     id: 'pause',
     depends_on: ['check'],
     when: "$check.output != 'checked-2'",
@@ -621,5 +621,5 @@ test('a finished answered round does not authorize another, and the limit report
     expect(await t.counter()).toBe('2');
     expect(await t.iterations()).toEqual([1, 2]);
     const resumeMessages = deliveredMessages(t.platform).slice(before).join('\n');
-    expect(resumeMessages).toContain("Loop-group node 'rounds' exceeded max iterations (2) ");
+    expect(resumeMessages).toContain("Loop node 'rounds' exceeded max iterations (2) ");
   }));

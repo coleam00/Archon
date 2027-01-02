@@ -33,7 +33,7 @@ const include = (id: string, target: string, from: unknown, depends_on = ['audit
 const loop = (id: string, nodes: unknown[], depends_on: string[] = []) => ({
   id,
   depends_on,
-  loop_group: { until_bash: 'true', max_iterations: 2, nodes },
+  loop: { until_bash: 'true', max_iterations: 2, nodes },
 });
 
 function parse(nodes: unknown[], declared: unknown = inputs, configured?: ReadonlySet<string>) {
@@ -137,7 +137,10 @@ test('CHECK-3 rejects session references in workflow value positions', () => {
 test('CHECK-4 rejects session references inside command and loop command files', () => {
   for (const node of [
     { id: 'read', command: 'check' },
-    { id: 'read', loop: { command: 'check', until_bash: 'true', max_iterations: 2 } },
+    {
+      id: 'read',
+      loop: { until_bash: 'true', max_iterations: 2, nodes: [{ id: 'step', command: 'check' }] },
+    },
   ]) {
     const block = wf('block', [node], { inputs });
     const caller = wf('caller', [source, include('use', 'block', 'audit')]);
@@ -171,11 +174,15 @@ test('CHECK-5 rejects code input reads before accepting a configured name or pac
   for (const node of [
     {
       id: 'loop',
-      loop: { prompt: 'Check', until_bash: 'test -n "$INPUTS_IMPLEMENTOR"', max_iterations: 2 },
+      loop: {
+        until_bash: 'test -n "$INPUTS_IMPLEMENTOR"',
+        max_iterations: 2,
+        nodes: [{ id: 'step', prompt: 'Check' }],
+      },
     },
     {
       id: 'loopgroup',
-      loop_group: {
+      loop: {
         nodes: [source],
         until_bash: 'test -n "$INPUTS_IMPLEMENTOR"',
         max_iterations: 2,
@@ -433,22 +440,22 @@ test('CHECK-9 validates resolved session producers and ancestry, including loop 
     {
       nodes: [{ id: 'audit', bash: 'true' }, include('use', 'block', 'audit')],
       error:
-        "Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' is not a session-producing command, prompt, or loop node",
+        "Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' is not a prompt or command node, or a loop whose one output node is one",
     },
     {
       nodes: [{ id: 'audit', include: 'deterministic' }, include('use', 'block', 'audit')],
       error:
-        "Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' (include returns 'audit__setup') is not a session-producing command, prompt, or loop node",
+        "Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' (include returns 'audit__setup') is not a prompt or command node, or a loop whose one output node is one",
     },
     {
       nodes: [{ id: 'audit', bash: 'true' }, include('use', 'relay', 'audit')],
       error:
-        "Node 'use' session input 'implementor' (resumed by 'use__inner__fix') source 'audit' is not a session-producing command, prompt, or loop node",
+        "Node 'use' session input 'implementor' (resumed by 'use__inner__fix') source 'audit' is not a prompt or command node, or a loop whose one output node is one",
     },
     {
       nodes: [source, loop('round', [include('use', 'block', 'audit', [])])],
       error:
-        "loop_group 'round' body: Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' is not an upstream dependency of the loop_group",
+        "loop 'round' body: Node 'use' session input 'implementor' (resumed by 'use__fix') source 'audit' is not an upstream dependency of the loop",
     },
   ];
   for (const { nodes, error } of scenarios) {

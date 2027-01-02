@@ -1,5 +1,7 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
-import { getArchonWorkspacesPath } from '@archon/paths/archon-paths';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import { SSEStreamingApi } from 'hono/streaming';
@@ -116,6 +118,7 @@ mockAllWorkflowModules();
 mock.module('@archon/git', () => ({
   RemoteUnreadableError: class RemoteUnreadableError extends Error {},
   unlockWorktreeCommand: mock(() => 'git worktree unlock'),
+  removeWorktreeCommand: mock(() => 'git worktree remove'),
   fetchBaseBranch: mock(async () => 'main'),
   fetchBranch: mock(async () => undefined),
   mergeBase: mock(async () => null),
@@ -408,6 +411,55 @@ describe('POST /api/conversations/:id/message', () => {
       body: form,
     });
     expect(response.status).toBe(400);
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockAddMessage).not.toHaveBeenCalled();
+  });
+
+  // scripts/upload-rules-conformance.test.ts compares the console's rule with this one.
+  // A FormData part with no type goes out as application/octet-stream, as a browser sends
+  // it, and the parser may guess another.
+  test.each([
+    ['logo.svg', 'image/svg+xml', 400],
+    ['p.heic', 'image/heic', 400],
+    ['a.bmp', 'image/bmp', 400],
+    ['a.yaml', 'application/x-yaml', 200],
+    ['a.toml', 'application/toml', 200],
+    ['a.sh', 'application/x-sh', 200],
+    ['a.yaml', '', 200],
+    ['a.xml', '', 200],
+    ['a.ini', '', 200],
+    ['a.env', '', 200],
+    ['a.swift', '', 200],
+    ['a.php', '', 200],
+    ['a.rs', '', 200],
+    ['a.json', '', 200],
+    ['a.zip', 'application/zip', 400],
+  ])('answers an upload of %s (%s) with %i', async (name, type, status) => {
+    mockFindConversationByPlatformId.mockResolvedValue(null);
+    const { app } = makeApp();
+    const form = new FormData();
+    form.set('message', 'Hello');
+    form.append('files', new File(['x'], name, { type }));
+    const response = await app.request('/api/conversations/web-test-abc/message', {
+      method: 'POST',
+      body: form,
+    });
+    expect(response.status).toBe(status);
+  });
+
+  test('refuses the whole send when a later file has an unsupported type', async () => {
+    mockFindConversationByPlatformId.mockResolvedValue(null);
+    const { app } = makeApp();
+    const form = new FormData();
+    form.set('message', 'Hello');
+    form.append('files', new File(['hello'], 'file.txt', { type: 'text/plain' }));
+    form.append('files', new File(['x'], 'p.heic', { type: 'image/heic' }));
+    const response = await app.request('/api/conversations/web-test-mixed/message', {
+      method: 'POST',
+      body: form,
+    });
+    expect(response.status).toBe(400);
+    expect(existsSync(join(getArchonHome(), 'artifacts', 'uploads', 'web-test-mixed'))).toBe(false);
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockAddMessage).not.toHaveBeenCalled();
   });

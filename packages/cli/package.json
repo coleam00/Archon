@@ -180,11 +180,13 @@
       "src/dispatch-guards.test.ts",
       "src/workflow-scope-boot.test.ts",
       "src/help.test.ts",
+      "src/documented-commands.docs.test.ts",
       "src/default-cwd-canonicalization.test.ts",
       "src/utils/stdout.test.ts",
       "src/utils/cli-user.test.ts",
       "src/utils/command-flags.test.ts",
       "src/utils/exit-codes.test.ts",
+      "src/utils/preparation-retries.test.ts",
       "src/utils/print-refusal.test.ts",
       "src/utils/safe-console.test.ts",
       "src/utils/cli-start-telemetry.test.ts",
@@ -213,7 +215,10 @@
       "src/commands/run-operation-text.test.ts",
       "src/commands/run-list-ended-text.test.ts",
       "src/commands/run-cleanup-operation-text.test.ts",
+      "src/commands/isolation-operation-text.test.ts",
       "src/commands/ruling-operation-text.test.ts",
+      "src/commands/project-operation-text.test.ts",
+      "src/commands/home-operation-text.test.ts",
       "src/commands/link-operation-text.test.ts",
       "src/commands/item-operation-text.test.ts",
       "src/commands/item-record-operation-text.test.ts",
@@ -246,6 +251,9 @@
       "src/triggers/native-schedule.test.ts"
     ],
     [
+      "src/utils/background-log.test.ts"
+    ],
+    [
       "src/triggers/windows-hidden-desktop.test.ts"
     ],
     [
@@ -253,6 +261,9 @@
     ],
     [
       "src/commands/workflow-continuations.test.ts"
+    ],
+    [
+      "src/commands/wake-webhook-address.test.ts"
     ],
     [
       "src/commands/workflow-continuation-source.test.ts"

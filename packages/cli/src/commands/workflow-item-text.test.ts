@@ -319,7 +319,7 @@ test('an unreadable member part prints under an open work order too, naming the 
 
 test('an item read prints its runs, open questions and answers', () => {
   const lines = itemReadLines(read, SERVED);
-  const runLine = lines.find(line => line.includes('run-done'));
+  const runLine = lines.find(line => line.startsWith('  run-done-1  '));
   expect(runLine).toContain('deliver');
   expect(runLine).toContain('completed');
   expect(runLine).toContain('succeeded');
@@ -719,6 +719,8 @@ test('a withdrawn start is listed on its own, not as waiting', () => {
     bindingId: 'build',
     workflow: 'build',
     receivedAt: '2026-11-01T09:40:00.000Z',
+    problem: null,
+    retry: null,
   };
   const lines = itemReadLines({ ...read, queued: [], withdrawn: [start] }, SERVED);
   expect(lines[lines.indexOf('Waiting to start:') + 1]).toBe('  none');
@@ -736,6 +738,8 @@ test('an unprepared start names what prepares it: the install hold, or its host'
     hostId: 'host',
     workflow: 'build',
     receivedAt: '2026-11-01T09:40:00.000Z',
+    problem: null,
+    retry: null,
   };
   const waiting = itemReadLines({ ...read, queued: [], held: [start] }, SERVED).join('\n');
   expect(waiting).toContain('receipt receipt-1');

@@ -1,3 +1,4 @@
+import { tellOperator } from '@archon/paths/operator-warning';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import { mkdir } from 'fs/promises';
@@ -46,6 +47,9 @@ export async function isFolderCodebase(
     return codebase?.kind === 'folder';
   } catch (err) {
     getLog().warn({ err: err as Error, codebaseId }, 'workflow.folder_kind_resolve_failed');
+    tellOperator(
+      `Whether project ${codebaseId} is a folder could not be read, so it is taken as a repository: ${(err as Error).message}`
+    );
     return false;
   }
 }
@@ -124,6 +128,9 @@ export async function resolveProjectPaths(
       { workflowRunId, persistedOutputRoot: opts.persistedOutputRoot },
       'workflow.output_root_outside_archon_home'
     );
+    tellOperator(
+      `The recorded output folder of run ${workflowRunId} is outside Archon's home and is not used: ${opts.persistedOutputRoot}`
+    );
   }
 
   const identity = codebaseId
@@ -159,6 +166,9 @@ async function lookupProjectIdentity(
             { codebaseName: codebase.name, cwd: codebase.default_cwd },
             'codebase_project_identity_unresolved'
           );
+          tellOperator(
+            `Project '${codebase.name}' has no readable identity, so its output is kept by its directory ${codebase.default_cwd}.`
+          );
         }
       }
       break;
@@ -174,6 +184,9 @@ async function lookupProjectIdentity(
       getLog().error(
         { err: error as Error, codebaseId, cwd },
         'project_paths_resolve_failed_using_fallback'
+      );
+      tellOperator(
+        `Project ${codebaseId} could not be read, so its output is kept by its directory ${cwd}: ${(error as Error).message}`
       );
     }
   }

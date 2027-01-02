@@ -16,16 +16,14 @@ import {
   newNodeInvocation,
   startNodeExecution,
 } from '@archon/workflows/node-execution';
-import {
-  serializeDeferredNodeUsage,
-  serializeNodeStateRecord,
-} from '@archon/workflows/node-record-serialization';
+import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock, setSystemTime } from 'bun:test';
+import { serializeDeferredNodeUsage } from '@archon/workflows/test-utils';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { EngineTablesLostError } from '@archon/core/db/postgres-tables';
@@ -772,6 +770,42 @@ describe('workflow get', () => {
       expect(JSON.stringify(body.spend)).not.toContain(marker);
   });
 
+  it("shows an installed pack's id, commit and tag once the run's stored source is gone", async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const pack = { id: 'acme/packs/kit', commit: 'c'.repeat(40), tag: 'v1.2.0' };
+    const gone = resolve('/reclaimed/source');
+    const run = await store.createWorkflowRun({
+      workflow_name: 'acme/kit:hi',
+      user_message: '',
+      metadata: {
+        workflow_source: {
+          version: 1,
+          root: gone,
+          origin: gone,
+          captured_at: '2026-08-24T10:00:00.000Z',
+          digest: 'd',
+          file_count: 1,
+          byte_count: 1,
+          installed_pack: { key: 'acme.kit', ...pack },
+        },
+      },
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    await store.completeWorkflowRun(run.id, { duration_ms: 1 });
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+
+    expect(await getRun(host, run.id, { json: true })).toBe(0);
+    const { archonBuilds, installedPack } = JSON.parse(firstJsonPayload(stdoutSpy));
+    expect(installedPack).toEqual(pack);
+    consoleSpy.mockClear();
+    expect(await getRun(host, run.id)).toBe(0);
+    const text = consoleSpy.mock.calls.flat().join('\n');
+    for (const shown of [pack.id, pack.commit, pack.tag, archonBuilds[0].version])
+      expect(text).toContain(shown);
+  });
+
   it('shows what a paused run has spent so far, as not final', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
@@ -780,11 +814,7 @@ describe('workflow get', () => {
     const started = startNodeExecution({
       runId: run.id,
       path: 'refine',
-      node: {
-        id: 'refine',
-        kind: 'loop',
-        loop: { prompt: 'work', until_bash: 'true', max_iterations: 2, fresh_context: false },
-      },
+      node: { id: 'refine', kind: 'agent', source: { kind: 'inline', prompt: 'work' } },
       invocation: newNodeInvocation(),
       provider: 'claude',
     });
@@ -794,7 +824,7 @@ describe('workflow get', () => {
       { status: 'suspended', point: 'wait' },
       { costUsd: 0.25, tokens: { input: 4, output: 2 } }
     );
-    // An interrupted loop leaves its spend in this row, as the loop node writes it.
+    // An interrupted node leaves its spend in this row.
     await store.persistWorkflowEvent(serializeDeferredNodeUsage(suspended));
     await store.pauseWorkflowRunForWait(
       run.id,
