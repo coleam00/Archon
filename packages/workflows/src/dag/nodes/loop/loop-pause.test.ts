@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { createEscalationStore, seedPreviousLoopGroupPass } from '../../pause-test-utils';
+import { createEscalationStore, seedPreviousLoopPass } from '../../pause-test-utils';
 import { describe, it, expect, beforeEach, afterEach, type Mock } from 'bun:test';
 import { mkdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -33,7 +33,7 @@ import { expandWorkflowIncludes } from '../../../include-expander';
 import type { IWorkflowStore, PersistedNodeOutput } from '../../../store';
 import type { AttentionAnswer } from '../../../schemas/run-wait';
 
-function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {
+function seedIncompleteLoop(store: MockWorkflowStore, runId: string): void {
   const node = makeTestResolvedNode({
     id: 'grp',
     loop: {
@@ -42,7 +42,7 @@ function seedIncompleteGroup(store: MockWorkflowStore, runId: string): void {
       nodes: [{ id: 'work', prompt: 'Work.' }],
     },
   });
-  if (node.kind !== 'loop_group') throw new Error('Expected loop group');
+  if (node.kind !== 'loop_group') throw new Error('Expected loop');
   const execution = startNodeExecution({
     runId,
     path: 'grp',
@@ -73,12 +73,12 @@ function checkWait(iteration: number, answer: AttentionAnswer): WorkflowWaitCont
   };
 }
 
-// ─── #2707 step 3: wait-terminated loop_group pause escalation ─────────────
+// ─── #2707 step 3: wait-terminated loop pause escalation ─────────────
 
-/** A loop_group whose body ends in an approval-form attention wait — the canonical Design A shape. */
-function approvalTerminatedLoopGroupWorkflow(): WorkflowDefinition {
+/** A loop whose body ends in an approval-form attention wait — the canonical Design A shape. */
+function approvalTerminatedLoopWorkflow(): WorkflowDefinition {
   return {
-    name: 'approval-terminated-loop-group',
+    name: 'approval-terminated-loop',
     description: 'Design A canonical shape',
     nodes: [
       dagNodeSchema.parse({
@@ -104,9 +104,9 @@ function approvalTerminatedLoopGroupWorkflow(): WorkflowDefinition {
   };
 }
 
-function waitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
+function waitTerminatedLoopWorkflow(): WorkflowDefinition {
   return {
-    name: 'wait-terminated-loop-group',
+    name: 'wait-terminated-loop',
     description: 'wait escalation shape',
     nodes: [
       dagNodeSchema.parse({
@@ -121,13 +121,13 @@ function waitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
   };
 }
 
-function attentionTerminatedLoopGroupWorkflow(
+function attentionTerminatedLoopWorkflow(
   probeCountPath: string,
   greenMarkerPath: string,
   maxIterations = 2
 ): WorkflowDefinition {
   return {
-    name: 'attention-terminated-loop-group',
+    name: 'attention-terminated-loop',
     description: 'attention wait escalation shape',
     nodes: [
       dagNodeSchema.parse({
@@ -163,7 +163,7 @@ function attentionTerminatedLoopGroupWorkflow(
   };
 }
 
-function includedProbeWaitTerminatedLoopGroupWorkflow(
+function includedProbeWaitTerminatedLoopWorkflow(
   markerPath: string,
   quoteOutputRef = false
 ): ResolvedWorkflow {
@@ -205,9 +205,9 @@ function includedProbeWaitTerminatedLoopGroupWorkflow(
   return expanded;
 }
 
-function eventWaitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
+function eventWaitTerminatedLoopWorkflow(): WorkflowDefinition {
   return {
-    name: 'event-wait-terminated-loop-group',
+    name: 'event-wait-terminated-loop',
     description: 'event wait ownership must be final at first visibility',
     nodes: [
       dagNodeSchema.parse({
@@ -227,7 +227,7 @@ function eventWaitTerminatedLoopGroupWorkflow(): WorkflowDefinition {
   };
 }
 
-describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
+describe('#2707 step 3: wait-terminated loop pause escalation', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -257,7 +257,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         deps: createMockDeps(store),
         platform,
         cwd: testDir,
-        workflow: ready(approvalTerminatedLoopGroupWorkflow()),
+        workflow: ready(approvalTerminatedLoopWorkflow()),
         workflowRun: makeWorkflowRun('run-escalation-1'),
       })
     );
@@ -279,7 +279,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       iteration: 1,
       pauseId: expect.any(String),
     });
-    const groupSuspension = (
+    const loopSuspension = (
       store.createWorkflowEvent as Mock<IWorkflowStore['persistWorkflowEvent']>
     ).mock.calls
       .map(
@@ -291,13 +291,13 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
           }
       )
       .find(event => event.event_type === 'node_suspended' && event.step_name === 'grp');
-    expect(groupSuspension?.data?.suspend_point).toBe('wait');
-    expect(groupSuspension?.data?.cost_usd).toBe(0);
+    expect(loopSuspension?.data?.suspend_point).toBe('wait');
+    expect(loopSuspension?.data?.cost_usd).toBe(0);
     expect(store.getState().status).toBe('paused');
   });
 
   it("#3532: each pause persists the paused iteration's own session, so fresh_context: false continues it", async () => {
-    const workflow = ready(approvalTerminatedLoopGroupWorkflow());
+    const workflow = ready(approvalTerminatedLoopWorkflow());
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'draft 1' };
       yield { type: 'result', sessionId: 'iteration-1-session' };
@@ -364,7 +364,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         deps,
         platform,
         cwd: testDir,
-        workflow: ready(waitTerminatedLoopGroupWorkflow()),
+        workflow: ready(waitTerminatedLoopWorkflow()),
         workflowRun: makeWorkflowRun('run-wait-escalation'),
       })
     );
@@ -376,7 +376,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       bodyWaitId: 'delay',
       iteration: 1,
     });
-    const groupSuspension = (
+    const loopSuspension = (
       store.createWorkflowEvent as Mock<IWorkflowStore['persistWorkflowEvent']>
     ).mock.calls
       .map(
@@ -388,19 +388,19 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
           }
       )
       .find(event => event.event_type === 'node_suspended' && event.step_name === 'grp');
-    expect(groupSuspension?.data?.suspend_point).toBe('wait');
-    expect(groupSuspension?.data?.cost_usd).toBeUndefined();
+    expect(loopSuspension?.data?.suspend_point).toBe('wait');
+    expect(loopSuspension?.data?.cost_usd).toBeUndefined();
 
     const persisted = workflowWaitContextSchema.parse(paused.metadata.wait);
     const earlyStore = createEscalationStore('run-wait-escalation');
-    seedIncompleteGroup(earlyStore, 'run-wait-escalation');
+    seedIncompleteLoop(earlyStore, 'run-wait-escalation');
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(earlyStore),
         priorCompletedNodes: new Map(),
         platform,
         cwd: testDir,
-        workflow: ready(waitTerminatedLoopGroupWorkflow()),
+        workflow: ready(waitTerminatedLoopWorkflow()),
         workflowRun: makeWorkflowRun('run-wait-escalation', {
           metadata: { wait: { ...persisted, futureField: true } },
         }),
@@ -425,7 +425,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       metadata: { wait: expiredWait },
     });
     const resumedStore = createEscalationStore('run-wait-escalation');
-    seedIncompleteGroup(resumedStore, 'run-wait-escalation');
+    seedIncompleteLoop(resumedStore, 'run-wait-escalation');
 
     await executeDagWorkflow(
       dagOptions({
@@ -433,7 +433,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         priorCompletedNodes: new Map(),
         platform,
         cwd: testDir,
-        workflow: ready(waitTerminatedLoopGroupWorkflow()),
+        workflow: ready(waitTerminatedLoopWorkflow()),
         workflowRun: resumeRun,
       })
     );
@@ -450,7 +450,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
   it('probes once per explicit action resume and creates a fresh loop wait cursor', async () => {
     const probeCountPath = join(testDir, 'attention-probe-count');
     const greenMarkerPath = join(testDir, 'attention-green');
-    const workflow = ready(attentionTerminatedLoopGroupWorkflow(probeCountPath, greenMarkerPath));
+    const workflow = ready(attentionTerminatedLoopWorkflow(probeCountPath, greenMarkerPath));
     const initialStore = createEscalationStore('run-attention-loop');
 
     await executeDagWorkflow(
@@ -505,9 +505,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
   it('keeps an attention loop resumable beyond its autonomous iteration bound', async () => {
     const probeCountPath = join(testDir, 'attention-unbounded-probe-count');
     const greenMarkerPath = join(testDir, 'attention-unbounded-green-marker');
-    const workflow = ready(
-      attentionTerminatedLoopGroupWorkflow(probeCountPath, greenMarkerPath, 13)
-    );
+    const workflow = ready(attentionTerminatedLoopWorkflow(probeCountPath, greenMarkerPath, 13));
     const thirteenthWait: WorkflowWaitContext = {
       owner: 'loop_group',
       nodeId: 'grp',
@@ -521,7 +519,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       message: 'windows tests failed Re-run the check, then resume.',
     };
     const store = createEscalationStore('run-attention-unbounded');
-    seedPreviousLoopGroupPass(
+    seedPreviousLoopPass(
       store,
       'run-attention-unbounded',
       'grp',
@@ -564,7 +562,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
 
   it('#2794: an included wait-resume rechecks the restored JSON field without extra quoting', async () => {
     const markerPath = join(testDir, 'included-resume-restored-ref-ran.marker');
-    const workflow = includedProbeWaitTerminatedLoopGroupWorkflow(markerPath);
+    const workflow = includedProbeWaitTerminatedLoopWorkflow(markerPath);
     const expiredWait: WorkflowWaitContext = {
       owner: 'loop_group',
       nodeId: 'deliver__await-checks',
@@ -617,7 +615,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
-        workflow: ready(eventWaitTerminatedLoopGroupWorkflow()),
+        workflow: ready(eventWaitTerminatedLoopWorkflow()),
         workflowRun: makeWorkflowRun('run-immediate-signal'),
       })
     );
@@ -632,7 +630,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
     });
   });
 
-  it('resuming after "approve" completes the group without re-running the body', async () => {
+  it('resuming after "approve" completes the loop without re-running the body', async () => {
     mockSendQueryDag.mockClear();
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'should not run' };
@@ -640,7 +638,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
     });
 
     const store = createEscalationStore('run-escalation-2');
-    seedIncompleteGroup(store, 'run-escalation-2');
+    seedIncompleteLoop(store, 'run-escalation-2');
     const platform = createMockPlatform();
     const approvedDecision = { decision: 'approve', text: '' };
     const priorCompletedNodes = new Map<string, PersistedNodeOutput>([
@@ -661,7 +659,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         deps: createMockDeps(store),
         platform,
         cwd: testDir,
-        workflow: ready(approvalTerminatedLoopGroupWorkflow()),
+        workflow: ready(approvalTerminatedLoopWorkflow()),
         workflowRun,
         priorCompletedNodes,
       })
@@ -680,7 +678,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       .map(call => call[0])
       .filter(data => data.event_type === 'node_completed' && data.step_name === 'grp');
     expect(completedEvents.length).toBe(1);
-    // until_bash read the answer; the group's output is still the work (#4043).
+    // until_bash read the answer; the loop's output is still the work (#4043).
     expect(completedEvents[0].data?.node_output).toBe('work output');
     expect(completedEvents[0].data?.structured_output).toBeUndefined();
     expect(completedEvents[0].data?.spend).toMatchObject({
@@ -712,11 +710,11 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
       },
     });
 
-    const workflow = approvalTerminatedLoopGroupWorkflow();
+    const workflow = approvalTerminatedLoopWorkflow();
     workflow.inputs = { target: { required: true } };
-    const group = workflow.nodes[0];
-    if (group?.kind !== 'loop_group') throw new Error('expected group');
-    group.loop_group.until_bash = '[ "$INPUTS_TARGET" = done ]';
+    const loop = workflow.nodes[0];
+    if (loop?.kind !== 'loop_group') throw new Error('expected loop');
+    loop.loop.until_bash = '[ "$INPUTS_TARGET" = done ]';
 
     await executeDagWorkflow(
       dagOptions({
@@ -762,7 +760,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
         deps: createMockDeps(store),
         platform,
         cwd: testDir,
-        workflow: ready(approvalTerminatedLoopGroupWorkflow()),
+        workflow: ready(approvalTerminatedLoopWorkflow()),
         workflowRun,
         priorCompletedNodes,
       })
@@ -802,7 +800,7 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
     });
 
     const outerRefWorkflow: WorkflowDefinition = {
-      ...approvalTerminatedLoopGroupWorkflow(),
+      ...approvalTerminatedLoopWorkflow(),
       nodes: [
         dagNodeSchema.parse({ id: 'outer', bash: 'echo ok' }),
         dagNodeSchema.parse({
@@ -846,10 +844,10 @@ describe('#2707 step 3: wait-terminated loop_group pause escalation', () => {
   });
 });
 
-// A pause asks about the work; it is not the work. The group's output reads past it
+// A pause asks about the work; it is not the work. The loop's output reads past it
 // to the nodes it depends on, while `until_bash` and `$LOOP_PREV.<pause>.output`
 // keep reading the answer (#4043).
-describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', () => {
+describe('executeDagWorkflow -- loop output with a pause sink (#4043)', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -865,16 +863,16 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
     await removeTempTree(testDir);
   });
 
-  function groupCompletion(store: MockWorkflowStore): Record<string, unknown> | undefined {
+  function loopCompletion(store: MockWorkflowStore): Record<string, unknown> | undefined {
     return store.createWorkflowEvent.mock.calls
       .map(([event]) => event)
       .find(event => event.event_type === 'node_completed' && event.step_name === 'grp')?.data;
   }
 
-  function loopGroupWorkflow(nodes: unknown[], untilBash = 'true'): WorkflowDefinition {
+  function loopWorkflow(nodes: unknown[], untilBash = 'true'): WorkflowDefinition {
     return {
-      name: 'loop-group-output',
-      description: 'loop_group output selection',
+      name: 'loop-output',
+      description: 'loop output selection',
       nodes: [
         dagNodeSchema.parse({
           id: 'grp',
@@ -884,14 +882,14 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
     };
   }
 
-  it('a skipped attention wait leaves the work as the group output', async () => {
+  it('a skipped attention wait leaves the work as the loop output', async () => {
     const store = createEscalationStore('run-skipped-gate');
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
         workflow: ready(
-          loopGroupWorkflow(
+          loopWorkflow(
             [
               { id: 'work', bash: "printf 'the plan'" },
               {
@@ -909,17 +907,17 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
     );
 
     expect(store.pauseWorkflowRunForWait).not.toHaveBeenCalled();
-    expect(groupCompletion(store)?.node_output).toBe('the plan');
+    expect(loopCompletion(store)?.node_output).toBe('the plan');
   });
 
-  it('an answered attention wait leaves the work as the group output', async () => {
+  it('an answered attention wait leaves the work as the loop output', async () => {
     const store = createEscalationStore('run-answered-attention');
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
         workflow: ready(
-          attentionTerminatedLoopGroupWorkflow(join(testDir, 'probe-count'), join(testDir, 'green'))
+          attentionTerminatedLoopWorkflow(join(testDir, 'probe-count'), join(testDir, 'green'))
         ),
         workflowRun: makeWorkflowRun('run-answered-attention', {
           metadata: {
@@ -945,17 +943,17 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
 
     // The restored probe satisfied until_bash on the resume recheck: no fresh iteration.
     expect(await Bun.file(join(testDir, 'probe-count')).exists()).toBe(false);
-    expect(groupCompletion(store)?.node_output).toBe('{"state":"concluded","detail":"rerun"}');
+    expect(loopCompletion(store)?.node_output).toBe('{"state":"concluded","detail":"rerun"}');
   });
 
-  it('a group without a pause sink still takes its output from its terminal sink', async () => {
+  it('a loop without a pause sink still takes its output from its terminal sink', async () => {
     const store = createEscalationStore('run-no-pause');
     await executeDagWorkflow(
       dagOptions({
         deps: createMockDeps(store),
         cwd: testDir,
         workflow: ready(
-          loopGroupWorkflow([
+          loopWorkflow([
             { id: 'work', bash: "printf 'draft'" },
             { id: 'polish', depends_on: ['work'], bash: "printf 'final'" },
           ])
@@ -964,6 +962,6 @@ describe('executeDagWorkflow -- loop_group output with a pause sink (#4043)', ()
       })
     );
 
-    expect(groupCompletion(store)?.node_output).toBe('final');
+    expect(loopCompletion(store)?.node_output).toBe('final');
   });
 });

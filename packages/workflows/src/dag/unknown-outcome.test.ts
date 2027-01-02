@@ -482,7 +482,7 @@ describe('a failure whose outcome is unknown', () => {
         new WorkflowSourceUnavailableError(join(testDir, 'capture'), new Error('read denied'))
       );
       try {
-        // Inside a loop body: the writer's record is nested, and the group has not settled
+        // Inside a loop body: the writer's record is nested, and the loop has not settled
         // when the sibling's source read fails.
         return await run(
           'unknown-source',
@@ -490,7 +490,7 @@ describe('a failure whose outcome is unknown', () => {
             {
               id: 'refine',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
@@ -884,7 +884,7 @@ describe('a failure whose outcome is unknown', () => {
     });
   });
 
-  describe('inside a loop group body', () => {
+  describe('inside a loop body', () => {
     /** A body writer and an all_done cleanup after it, which an ordinary failure still runs. */
     const loopRun = async (write: Partial<DagNode>) => {
       const marker = join(testDir, 'cleaned');
@@ -892,7 +892,7 @@ describe('a failure whose outcome is unknown', () => {
         {
           id: 'refine',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 3,
             fresh_context: false,
@@ -951,7 +951,7 @@ describe('a failure whose outcome is unknown', () => {
           {
             id: 'refine',
             kind: 'loop_group',
-            loop_group: {
+            loop: {
               until_bash: 'false',
               max_iterations: 3,
               fresh_context: false,
@@ -990,7 +990,7 @@ describe('a failure whose outcome is unknown', () => {
         {
           id: 'refine',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 3,
             fresh_context: false,
@@ -1011,7 +1011,7 @@ describe('a failure whose outcome is unknown', () => {
       await expectEnded(store, runId);
     });
 
-    it('starts no later body layer, fails the group, then ends the run', async () => {
+    it('starts no later body layer, fails the loop, then ends the run', async () => {
       spy = failingWithOutcomeUnknown(['write']);
       const { store, runId, marker } = await loopRun({});
       expect(existsSync(marker)).toBe(false);
@@ -1054,7 +1054,7 @@ describe('a failure whose outcome is unknown', () => {
         {
           id: 'refine',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'false',
             max_iterations: 2,
             fresh_context: false,
@@ -1111,12 +1111,12 @@ describe('a failure whose outcome is unknown', () => {
       { id: 'prep', kind: 'exec', runtime: 'sh', script: 'exit 1' },
     ],
     [
-      'a dotted sibling of a loop group',
+      'a dotted sibling of a loop',
       'prep.write',
       {
         id: 'prep',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'false',
           max_iterations: 1,
           fresh_context: false,

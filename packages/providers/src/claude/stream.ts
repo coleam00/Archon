@@ -108,6 +108,7 @@ type StreamStep = 'next' | 'stop';
 interface StreamState extends ResultSpendState {
   readonly toolResultQueue: ToolResultEntry[];
   readonly closeInput: () => void;
+  readonly structuredOutputRequested: boolean;
   readonly onSessionState: ((state: string | undefined) => void) | undefined;
   // Synthetic error message recorded while waiting for the terminal result to
   // confirm it (#1797). Detection is two-signal: the typed wrapper `error`
@@ -150,11 +151,13 @@ export async function* streamClaudeMessages(
   toolResultQueue: ToolResultEntry[],
   spendBaseline: SpendBaseline,
   closeInput: () => void,
+  structuredOutputRequested: boolean,
   onSessionState?: (state: string | undefined) => void
 ): AsyncGenerator<MessageChunk> {
   const state: StreamState = {
     toolResultQueue,
     closeInput,
+    structuredOutputRequested,
     onSessionState,
     spendBaseline,
     pendingSdkError: undefined,
@@ -610,7 +613,12 @@ function* streamResult(
     if (syntheticError.text) yield { type: 'agent_message_chunk', text: syntheticError.text };
   }
 
-  const verdict = judgeResult(resultMsg, syntheticError, state.lastRateLimit);
+  const verdict = judgeResult(
+    resultMsg,
+    syntheticError,
+    state.lastRateLimit,
+    state.structuredOutputRequested
+  );
   logResultVerdict(resultMsg, syntheticError, verdict);
   state.resultSeen = true;
   state.resultReported = true;

@@ -64,11 +64,8 @@ import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { RunFailure, StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
-  DeletedWorkflowRun,
   FanOutCancelReason,
-  RunEventRetention,
-  RunEventRetentionBatch,
-  RunFilesRetention,
+  IRunRetentionStore,
   OperatorPauseRequest,
   SourceReleaseWrite,
   WorkflowCancellationEventDetails,
@@ -190,7 +187,8 @@ export interface IWorkflowStore
     IEndedRunStore,
     IWaitStartStore,
     IRunListStore,
-    IAttentionClaimStore {
+    IAttentionClaimStore,
+    IRunRetentionStore {
   setToolCallAttention(
     runId: string,
     streamId: string,
@@ -463,34 +461,6 @@ export interface IWorkflowStore
    * With `runIds`, those it names.
    */
   listUnfinishedRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
-  deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
-  listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /** Runs ended over `olderThanDays` days ago with unretired files: eligible, or kept. Reads only. */
-  listRunFilesRetention(olderThanDays: number): Promise<RunFilesRetention>;
-  /**
-   * Record `files_retired_at` on each of `runIds` that `listRunFilesRetention` would still
-   * call eligible, re-checking every guard in the write; returns exactly the ids it stamped.
-   * The row and its events stay, and a run it returns can no longer be resumed or adopted,
-   * so the caller may remove its files. A run claimed once is never returned again.
-   */
-  retireRunFiles(runIds: readonly string[], olderThanDays: number): Promise<{ runIds: string[] }>;
-  /**
-   * How many rows retention would delete (`DISPOSABLE_PROVIDER_EVENT_TYPES`), in the events
-   * table or its archive, of every run `listRunFilesRetention` would call eligible, whether
-   * or not its files were retired. Reads only.
-   */
-  countRunEventsPastRetention(olderThanDays: number): Promise<RunEventRetention>;
-  /**
-   * One bounded batch of the deletion `countRunEventsPastRetention` counts, for good: it
-   * examines at most `limit` rows from `after` (null to start), deletes those the rule
-   * matches with their archive copies, and checks the guards again inside its transaction.
-   * A caller repeats with `next` until it is null.
-   */
-  deleteRunEventsPastRetention(
-    olderThanDays: number,
-    batch: { after: string | null; limit: number }
-  ): Promise<RunEventRetentionBatch>;
   /** Event reads use explicit UTC offsets; batched reads preserve durable append order. */
   listWorkflowEvents(
     runId: string,

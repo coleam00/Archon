@@ -138,7 +138,7 @@ export interface LimitFailure {
 
 /**
  * What a usage-limit wait on `nodeId` waits for, from the node's latest `node_failed` record:
- * the provider and credential a loop group or a composed fan-out recorded for the failure it
+ * the provider and credential a loop or a composed fan-out recorded for the failure it
  * forwarded (`failure_provider`, `failure_credential`), else the ones the node was bound to
  * ({@link failureSource}). An aggregate's record without them, which an older version wrote or
  * whose failure named none, names no provider rather than a guessed one.

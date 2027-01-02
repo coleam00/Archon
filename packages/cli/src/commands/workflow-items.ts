@@ -1,6 +1,6 @@
 /**
  * `archon workflow items`: the project's items with a run started in a window, each read
- * as `workflow runs --item` reads it, a page at a time. The host command behind the
+ * as `item get` reads it, a page at a time. The host command behind the
  * `archon:script` `items()` export; `GET /api/items/window` returns the same document.
  */
 import type { CliReaders } from '../utils/command-host';
@@ -32,7 +32,7 @@ export async function workflowItemsCommand(
   query: ItemWindowQuery,
   json: boolean | undefined
 ): Promise<PlainExit> {
-  // The project is found as `workflow runs --item` finds it: the selected one, else the checkout's.
+  // The project is found as `workflow wait --item` finds it: the selected one, else the checkout's.
   const codebase =
     (await inheritedWorkflowCodebase(host)) ??
     (await findCodebaseForCheckoutPath(cwd, host.records.codebases));

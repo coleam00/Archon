@@ -38,11 +38,15 @@ export function describeRunHoldConformance(getHarness: () => WorkflowStoreHarnes
       expect(eligible.map(run => run.id)).toEqual([idOf(free)]);
       expect(kept).toMatchObject([{ run: { id: idOf(held) }, reason: 'run_hold' }]);
       expect((await store.retireRunFiles([idOf(held)], 7)).runIds).toEqual([]);
-      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([idOf(free)]);
+      expect(
+        (await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([idOf(free)]);
       expect(await store.getWorkflowRun(idOf(held))).not.toBeNull();
 
       await store.withdrawHold({ scope: 'run', runId: idOf(held) });
-      expect((await store.deleteOldWorkflowRuns(7)).runs.map(run => run.id)).toEqual([idOf(held)]);
+      expect(
+        (await store.deleteOldWorkflowRuns(7, { limit: 100 })).runs.map(run => run.id)
+      ).toEqual([idOf(held)]);
     });
 
     test('a held ended run keeps its slot and checkout until the hold is withdrawn', async () => {

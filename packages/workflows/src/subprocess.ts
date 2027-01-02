@@ -219,7 +219,7 @@ interface SubprocessRetention {
    * A node body uses the bare `node.id`, NOT the namespaced `stepName` the persisted
    * events carry. That is a deliberate trade: it keeps this row correlated with the
    * `node_start`/`node_complete` rows beside it, which have always used the bare id, at
-   * the cost of collapsing fan-out instances and loop_group body iterations of one node
+   * the cost of collapsing fan-out instances and loop body iterations of one node
    * onto the same `step` — those are then told apart by row order.
    */
   nodeId: string;

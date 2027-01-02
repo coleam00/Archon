@@ -51,7 +51,7 @@ const trackerKeyRuleSchema = z.object({
   kind: z.enum(['issue', 'pr']),
 });
 const trackedProjectSchema = z.object({
-  /** The engine's project key, as `GET /api/items` shows it. */
+  /** The engine's project key, as `itemGet` shows it. */
   project: z.string().min(1),
   /** The repository on the forge; the forge plugin contract validates its form. */
   repo: z.object({ host: z.string().min(1), path: z.string().min(1) }),

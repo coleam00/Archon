@@ -140,7 +140,7 @@ const suspendPoints = async (played: Awaited<ReturnType<typeof playLoop>>) =>
 const after = { id: 'after', depends_on: ['rounds'], bash: 'printf "got:%s" $rounds.output' };
 
 /** Four rounds of one agent node; the completion check notes each time it runs. */
-const group = (body: Record<string, unknown> = {}, control: Record<string, unknown> = {}) => ({
+const loop = (body: Record<string, unknown> = {}, control: Record<string, unknown> = {}) => ({
   id: 'rounds',
   loop: {
     max_iterations: 4,
@@ -153,12 +153,12 @@ const group = (body: Record<string, unknown> = {}, control: Record<string, unkno
 });
 
 for (const [name, nodes, firstTurns] of [
-  ['a loop that keeps its conversation', [group(), after], 1],
+  ['a loop that keeps its conversation', [loop(), after], 1],
   [
     'a loop whose node forks a named session',
     [
       { id: 'seed', prompt: 'seed' },
-      { ...group({ context: { resume: 'seed' } }), depends_on: ['seed'] },
+      { ...loop({ context: { resume: 'seed' } }), depends_on: ['seed'] },
       after,
     ],
     2,
@@ -217,7 +217,7 @@ test('a loop keeps its validated payload across a pause, and can be paused again
 });
 
 test('a request in the last round lets the loop complete, and the pause comes before the next node', async () => {
-  const played = await playLoop([group({}, { max_iterations: 2 }), after], 2);
+  const played = await playLoop([loop({}, { max_iterations: 2 }), after], 2);
   expect(await played.status()).toBe('paused');
   expect(await suspendPoints(played)).toEqual([]);
   await played.resume();
@@ -226,7 +226,7 @@ test('a request in the last round lets the loop complete, and the pause comes be
 });
 
 test('a loop beside a running node stops between rounds, and that node finishes', async () => {
-  const played = await playLoop([group(), { id: 'beside', bash: 'sleep 0.2; echo beside' }], 1);
+  const played = await playLoop([loop(), { id: 'beside', bash: 'sleep 0.2; echo beside' }], 1);
   expect(await played.status()).toBe('paused');
   expect(played.turns).toHaveLength(1);
   await played.resume();
@@ -265,8 +265,8 @@ test('a loop inside a round finishes with that round, and none of it runs again'
   expect(await played.status()).toBe('completed');
 });
 
-test('a group whose question was answered in an earlier round goes on after the paused round', async () => {
-  const asking = group({}, { max_iterations: 3 });
+test('a loop whose question was answered in an earlier round goes on after the paused round', async () => {
+  const asking = loop({}, { max_iterations: 3 });
   const nodes = [
     {
       ...asking,
@@ -296,14 +296,14 @@ test('a group whose question was answered in an earlier round goes on after the 
   expect(played.turns.map(turn => turn.resumed)).toEqual([undefined, 's1', 's2']);
 });
 
-test('a question another group asks while this one stops does not send it back to round one', async () => {
+test('a question another loop asks while this one stops does not send it back to round one', async () => {
   const asking = {
     id: 'other',
     loop: {
       max_iterations: 1,
       until_bash: 'exit 0',
       nodes: [
-        // Asks only once the group beside it has stopped.
+        // Asks only once the loop beside it has stopped.
         {
           id: 'slow',
           bash: 'for _ in $(seq 100); do [ -f checks ] && break; sleep 0.05; done; sleep 0.5; echo slow',
@@ -312,7 +312,7 @@ test('a question another group asks while this one stops does not send it back t
       ],
     },
   };
-  const played = await playLoop([group(), asking], 1);
+  const played = await playLoop([loop(), asking], 1);
   await answer(played);
   await played.resume();
   expect(await played.status()).toBe('completed');
@@ -320,7 +320,7 @@ test('a question another group asks while this one stops does not send it back t
 });
 
 test('a loop whose checkpoint cannot be read fails instead of starting over', async () => {
-  const played = await playLoop([group()], 1);
+  const played = await playLoop([loop()], 1);
   const log = join(played.root, 'runs', played.run.id, 'log.jsonl');
   await writeFile(
     log,
@@ -332,7 +332,7 @@ test('a loop whose checkpoint cannot be read fails instead of starting over', as
 });
 
 test('a run paused between rounds can be abandoned', async () => {
-  const played = await playLoop([group()], 1);
+  const played = await playLoop([loop()], 1);
   expect(await played.store().cancelWorkflowRun(played.run.id)).toMatchObject({ cancelled: true });
   expect(await played.status()).toBe('cancelled');
 });

@@ -154,7 +154,7 @@ describe('the item of a fire that has no install to read', () => {
       'on.runEnded.checkout',
       'issue: inputs.number in archon workflow get <ended-run-id> --json',
       'returned: result.value in archon workflow get <ended-run-id> --json',
-      'answers: the answers in archon workflow runs --item <key> --json',
+      'answers: the answers in archon item get --run <ended-run-id> --json',
       'repo_host: binding.launch.inputs',
     ])
       expect(message).toContain(part);

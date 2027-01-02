@@ -16,6 +16,7 @@ import {
   CREDENTIAL_COMMANDS,
   DID_YOU_MEAN,
   NO_JSON_REASONS,
+  REPLACED_FLAGS,
   UNADVERTISED_PATHS,
   WORD_HINTS,
   declaredCommand,
@@ -35,9 +36,8 @@ import {
 /**
  * Refuses the first flag, in argv order, that the mode argv selects does not read (`modeOf`).
  * A command mode names its path and the related flags it does read, or why it has no `--json`;
- * an operation shows its
- * usage, and says why the chat project scope does not apply to it. Words that name no command
- * are left to `rejectWords`.
+ * an operation names the command that replaced the flag, or shows its usage, and says why the
+ * chat project scope does not apply to it. Words that name no command are left to `rejectWords`.
  */
 export function rejectUndeclaredFlag(
   positionals: readonly string[],
@@ -55,6 +55,9 @@ export function rejectUndeclaredFlag(
     const usage = operationUsage(mode.cli);
     if (stray === CHAT_PROJECT_ID_ARG)
       return `--${stray} does not apply to ${noProjectScope ?? "this command: an operation's scope is its input."}\n${usage}`;
+    const replacement = REPLACED_FLAGS[mode.path]?.[stray as CliFlag];
+    if (replacement !== undefined)
+      return `--${stray} does not apply to archon ${mode.path} any more. Use: ${replacement}`;
     const goesWith = selectingFlagHint(stray, mode.path, declarations);
     return `--${stray} does not apply to this command.${goesWith === '' ? `\n${usage}` : goesWith}`;
   }

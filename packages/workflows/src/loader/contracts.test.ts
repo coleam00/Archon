@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, it, expect } from 'bun:test';
-import { isAgentNode, isLoopGroupNode, workflowDefinitionSchema, type DagNode } from '../schemas';
+import { isAgentNode, isLoopNode, workflowDefinitionSchema, type DagNode } from '../schemas';
 import { withEngineResultSchemas } from '../completed-asks';
 import { parseWorkflow, type ParseResult } from '../loader';
 import { resolveWorkflow } from '../graph-plan';
@@ -895,9 +895,9 @@ nodes:${nodes}
     expect(error).toBeNull();
     if (workflow === null) throw new Error('Expected the workflow to load');
     const resolved = resolveWorkflow(workflow);
-    const group = resolved.nodes.find(node => node.id === 'verdict');
-    if (group === undefined || !isLoopGroupNode(group)) throw new Error('Expected the group');
-    const body = group.loop_group.nodes.find(node => node.id === 'judge');
+    const loop = resolved.nodes.find(node => node.id === 'verdict');
+    if (loop === undefined || !isLoopNode(loop)) throw new Error('Expected the loop');
+    const body = loop.loop.nodes.find(node => node.id === 'judge');
     expect(body?.output_format?.properties).toHaveProperty(
       'asks',
       itemAsksJsonSchema(workflow.result)
@@ -1218,13 +1218,13 @@ nodes:
     expect(error?.error).toContain("Node 'b' declares an output_format that cannot be compiled");
   });
 
-  it('does not compile the inert output_format on a loop_group itself', () => {
-    // The group's own schema governs nothing (warned and ignored), so a dangling $ref
+  it('does not compile the inert output_format on a loop itself', () => {
+    // The loop's own schema governs nothing (warned and ignored), so a dangling $ref
     // there must not reject the file; only enforced schemas are compiled at load.
     const result = parseWorkflow(
       `
 name: inert-group-schema
-description: A loop_group whose own schema is inert
+description: A loop whose own schema is inert
 nodes:
   - id: group
     output_format:

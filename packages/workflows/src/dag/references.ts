@@ -344,9 +344,9 @@ export function resolveBindingDirective(
   }
   // A failed producer never falls back to `if_skipped` (#2696): that default exists for
   // a branch that legitimately didn't run, not for a run that ran and produced a result
-  // that can't be trusted (a loop_group's failure paths carry the last completed
+  // that can't be trusted (a loop's failure paths carry the last completed
   // iteration's real output text — non-empty, often valid JSON — which would otherwise
-  // resolve here as if the group had succeeded). Routes through `assertProducerNotFailed`
+  // resolve here as if the loop had succeeded). Routes through `assertProducerNotFailed`
   // in output-ref.ts (#2722, extending #2710's original guard to every whole-text reader
   // of nodeOutputs through one shared function).
   assertProducerNotFailed(
@@ -491,7 +491,7 @@ function wholeNodeOutputRef(
   }
   // A failed producer's stale output is never spliced into a consumer's own
   // prompt/bash/command body (#2713) — matches resolveBindingDirective's #2710
-  // guard for the same class of bug (a loop_group's failure paths leave real,
+  // guard for the same class of bug (a loop's failure paths leave real,
   // last-completed-iteration text behind). Routes through `assertProducerNotFailed`
   // in output-ref.ts (#2722), which every whole-text reader of nodeOutputs shares.
   assertProducerNotFailed(
@@ -549,13 +549,13 @@ function nodeOutputFieldRef(
 /** What a node's template resolves against besides its workflow variables. */
 export interface TemplateSources {
   nodeOutputs: Map<string, NodeOutput>;
-  /** One per enclosing loop_group iteration, outermost first; empty outside a body. */
+  /** One per enclosing loop iteration, outermost first; empty outside a body. */
   loopBodyScopes: readonly LoopBodyScope[];
 }
 
 /**
  * The reference grammars a node's own template resolves in the same pass as its workflow
- * variables (#4046): every enclosing loop_group scope, outermost first, then `$node.output`.
+ * variables (#4046): every enclosing loop scope, outermost first, then `$node.output`.
  * A shell template's `$INPUTS.<name>` comes first, as a read of the environment. Unsupported
  * output paths are rejected on the template itself, never on a value substituted into it.
  */
@@ -585,7 +585,7 @@ export function nodeTemplateReferences(
 
 /**
  * Substitute $node_id.output and $node_id.output.field references, and the enclosing
- * loop_group scopes' references, in text that carries no workflow variables (a gate
+ * loop scopes' references, in text that carries no workflow variables (a gate
  * message, a cancel reason, a wait timestamp). See {@link nodeOutputRefToken}.
  */
 export function substituteNodeOutputRefs(
@@ -756,7 +756,7 @@ export function resolveAttentionDeclaration(
 
 /**
  * Resolve a node's AI-configuration text (`systemPrompt:`, `agents.*`), which goes
- * straight to the provider, exactly as a `prompt:` resolves (#2476). Inside a loop_group
+ * straight to the provider, exactly as a `prompt:` resolves (#2476). Inside a loop
  * body this reads the body's scoped `nodeOutputs` and loop scopes, matching every other
  * surface. `listings` are the observations the node materialized before it resolves
  * its provider.

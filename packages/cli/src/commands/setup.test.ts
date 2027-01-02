@@ -11,7 +11,7 @@ import { registerInProcessProviders, registerPiProvider } from '@archon/provider
 import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
-import * as providerAuth from './setup-provider-auth';
+import * as claudeResolver from '@archon/providers/claude/binary-resolver';
 import * as doctorModule from './doctor';
 import * as prompts from '@clack/prompts';
 import * as platformRegistry from '@archon/core/platforms/registry';
@@ -295,7 +295,7 @@ describe('setup provider selection', () => {
       const confirm = spyOn(prompts, 'confirm').mockImplementation(
         async options => options.message === 'Run `archon doctor` now to verify your setup?'
       );
-      const detect = spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+      const detect = spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
       const info = spyOn(prompts.log, 'info').mockImplementation(() => undefined);
       const install = mock(async (_ids: readonly string[]) => undefined);
       const diagnose = mock(async (id: string) => [
@@ -390,7 +390,7 @@ describe('setup default assistant on a rerun', () => {
     spyOn(prompts, 'text').mockResolvedValue('');
     spyOn(prompts, 'note').mockImplementation(() => undefined);
     spyOn(prompts, 'cancel').mockImplementation(() => undefined);
-    spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
     spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
     const originalCollect = collectAIConfig;
     spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
@@ -546,7 +546,7 @@ describe('setup docs path target', () => {
     const confirm = spyOn(prompts, 'confirm').mockImplementation(
       async options => !options.message.startsWith('Run `archon doctor`')
     );
-    const detect = spyOn(providerAuth, 'detectClaudeExecutablePath').mockReturnValue(null);
+    const detect = spyOn(claudeResolver, 'findInstalledClaude').mockReturnValue(undefined);
     const info = spyOn(prompts.log, 'info').mockImplementation(() => undefined);
     const originalCollect = collectAIConfig;
     const collect = spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>

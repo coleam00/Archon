@@ -4,7 +4,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { createEscalationStore, seedPreviousLoopGroupPass } from '../../pause-test-utils';
+import { createEscalationStore, seedPreviousLoopPass } from '../../pause-test-utils';
 import {
   createMockDeps,
   dagOptions,
@@ -60,7 +60,7 @@ for (const change of ['none', 'message', 'options', 'form', 'body', 'nested'] as
     await Bun.write(source, JSON.stringify(original));
     const bodyProducer = change === 'body';
     const question = { id: 'question', bash: `cat '${source}'` };
-    const group = {
+    const loop = {
       id: 'grp',
       ...(bodyProducer ? {} : { depends_on: ['question'] }),
       loop: {
@@ -94,11 +94,11 @@ for (const change of ['none', 'message', 'options', 'form', 'body', 'nested'] as
                   loop: {
                     max_iterations: 2,
                     until_bash: 'true',
-                    nodes: [{ ...group, depends_on: [] }],
+                    nodes: [{ ...loop, depends_on: [] }],
                   },
                 },
               ]
-            : [group]),
+            : [loop]),
           {
             id: 'after',
             depends_on: [change === 'nested' ? 'outer' : 'grp'],
@@ -266,7 +266,7 @@ test('keeps prior-iteration question references without replaying body work', as
   expect(await Bun.file(counter).text()).toBe(`${literal}xx`);
 });
 
-test("a question in a loop group is filled with the run's id", async () => {
+test("a question in a loop is filled with the run's id", async () => {
   const store = createEscalationStore('run-7');
   await executeDagWorkflow(
     dagOptions({
@@ -324,7 +324,7 @@ for (const reference of [undefined, '$LOOP_PREV.work.output']) {
       })
     );
     const store = createEscalationStore('legacy');
-    seedPreviousLoopGroupPass(
+    seedPreviousLoopPass(
       store,
       'legacy',
       'grp',

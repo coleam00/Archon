@@ -70,9 +70,17 @@ nodes:
 
 The choice made at the start wins over the workflow, and the workflow over the config.
 
+## When the run fails
+
+A run that fails, also at a usage limit, stops its container and keeps it with every change so far. `archon workflow resume --run <run-id>` starts it again and goes on from the files of the completed nodes.
+
+- The kept container uses no memory or CPU, but its changes take disk space until the run is completed or you run `archon workflow abandon --run <run-id>`, which deletes both.
+- A `restart` is a new run in a new container. It does not delete the old one.
+- If the container and its volume were removed by hand, the first `resume` finds that out and says so. Only a `restart` or a new run goes on then.
+
 ## When applying fails
 
-If writing stops halfway, the live folder may hold **part** of the changes. Archon does not try again by itself. The run fails and keeps the container and its volume. Compare the live folder with the listed changes, make the missing ones by hand, then run `archon workflow abandon --run <run-id>`, which throws the kept changes away.
+If writing stops halfway, the live folder may hold **part** of the changes. Archon does not try again by itself. The run fails and keeps the stopped container and its volume. Compare the live folder with the listed changes, make the missing ones by hand, then run `archon workflow abandon --run <run-id>`, which throws the kept changes away.
 
 With `write_back: auto`, resuming the run applies them again.
 
@@ -98,4 +106,4 @@ Credentials are also visible for a moment in the host's process list. Read [`SEC
 - `container_unavailable`: Docker cannot be reached, or the image is missing. The run never falls back to the host.
 - A missing `/dev/fuse`, or an image from an older Archon, also stops the start. Build the image again.
 - `archon workflow attention` lists a `container_leaked` item when Archon could not remove a container. `archon workflow release-container --run <run-id>` tries again.
-- `archon isolation list` shows the containers, and `archon isolation cleanup --days <n>` removes old ones that no run can still use. A failed run keeps its container until you abandon it.
+- `archon isolation list` shows the containers, and `archon isolation cleanup --days <n>` removes old ones that no run can still use. The container of a [failed run](#when-the-run-fails) is not one of them.

@@ -23,6 +23,7 @@ pack or to none.
   single file. The rules then work as they are. To keep the single file instead, copy each rule
   file the check names, delete `pack` from the copy, and run `archon trigger add <copy>`.
 - **For two copies,** the check reads the copy the rule names, so if you start runs from another
-  one, compare the keys too: `archon workflow runs --item <key> --json` shows each run's `pack`.
+  one, compare the keys too: `archon item get --project <project> --item <key> --json` shows
+  each run's `pack`.
   Then register the rules from the copy you run, with the same `--workflow-source` or without
   one, and remove the old ones with `archon trigger remove <binding id>`.

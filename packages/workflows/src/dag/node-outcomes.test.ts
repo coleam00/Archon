@@ -198,7 +198,7 @@ describe('executeDagWorkflow -- node outcomes listing', () => {
     }
   });
 
-  it('records each loop_group iteration of a body node separately', async () => {
+  it('records each loop iteration of a body node separately', async () => {
     const counterFile = join(testDir, 'outcomes-counter').replace(/\\/g, '/');
     await executeDagWorkflow(
       dagOptions({
@@ -212,7 +212,7 @@ describe('executeDagWorkflow -- node outcomes listing', () => {
             {
               id: 'rounds',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 3,
                 fresh_context: false,

@@ -38,8 +38,8 @@ archon workflow run --workflow sdlc-triage --project my-app --item issue-42 --in
 Every run that a rule starts from there on stays on that item. Only one run of a workflow works on an item at a time.
 
 ```bash
-archon item list --project my-app       # where each open item stands
-archon workflow runs --item issue-42    # one item: runs, questions, answers, what it waits for
+archon item list --project my-app                    # where each open item stands
+archon item get --project my-app --item issue-42     # one item: runs, questions, answers, what it waits for
 ```
 
 | State | Meaning |
@@ -267,7 +267,7 @@ A rule with `wake` starts the next stage when that happens:
 - On a busy branch, add `since_commit`, the full id of the red commit: green at it or a newer one then counts.
 - Several waits are alternatives: the first one met closes the others.
 - Past `within_minutes` nothing starts. Attention shows `overdue_wait`, and the event can still arrive.
-- When a wait cannot end, such as when the required checks cannot be read, attention and `archon workflow runs --item <item>` show the reason until a read succeeds.
+- When a wait cannot end, such as when the required checks cannot be read, attention and `archon item get` show the reason until a read succeeds.
 - Someone has to read GitHub: the [source must poll](/guides/event-sources/#which-events-need-a-webhook).
 
 ## Read what earlier stages returned

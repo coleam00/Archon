@@ -109,6 +109,8 @@ export interface HomeReport {
      * storage root can be found for, and of projects whose root links elsewhere.
      */
     unattributedEvents: number;
+    /** Archived event rows of already-deleted runs, which `workflow cleanup --days <n> --yes` removes. */
+    orphanedArchivedEvents: number;
     /**
      * The event rows the next pass removes (its dry run's own count), or that the store keeps
      * every event (the file store's logs are append-only); null when retention is off.
@@ -152,6 +154,24 @@ function emptyCategories(): Record<HomeCategory, CategoryBytes> {
 
 function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function buildStoreSummary(
+  inspection: StoreInspection,
+  storage: StoreStorage,
+  inHome: boolean,
+  projects: readonly HomeProject[],
+  retention: RetentionReport | undefined
+): HomeReport['store'] {
+  return {
+    kind: inspection.kind,
+    bytes: storage.bytes,
+    events: storage.events,
+    inHome,
+    unattributedEvents: storage.events - projects.reduce((sum, project) => sum + project.events, 0),
+    orphanedArchivedEvents: storage.orphanedArchivedEvents ?? 0,
+    nextPass: retention?.events ?? null,
+  };
 }
 
 /** Measure the home. Reads only, through a store opened for inspection. */
@@ -213,15 +233,7 @@ export async function readHomeReport(
     home,
     total: other + projectBytes + globalWorktrees + (inHome ? storage.bytes : 0),
     days,
-    store: {
-      kind: inspection.kind,
-      bytes: storage.bytes,
-      events: storage.events,
-      inHome,
-      unattributedEvents:
-        storage.events - projects.reduce((sum, project) => sum + project.events, 0),
-      nextPass: retention?.events ?? null,
-    },
+    store: buildStoreSummary(inspection, storage, inHome, projects, retention),
     globalWorktrees,
     other,
     projects,

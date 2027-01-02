@@ -5,7 +5,7 @@ import { tmpdir } from 'os';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { providerRegistry, getProviderCapabilities } from '@archon/providers';
 import { removeTempTree } from '@archon/paths/test-utils';
-import type { AuthoredNode, DagNode, AgentNode, LoopGroupNode, ResolvedWorkflow } from '../schemas';
+import type { AuthoredNode, DagNode, AgentNode, LoopNode, ResolvedWorkflow } from '../schemas';
 import { dagNodeSchema } from '../schemas';
 import { makeTestResolvedWorkflow, runStart } from '../test-utils';
 import { parseWorkflow } from '../loader';
@@ -102,10 +102,10 @@ describe('container preflight provider equivalence with dispatch', () => {
     source: { kind: 'inline', prompt: 'Do the work' },
     ...extra,
   });
-  const group = (body: DagNode, extra: Partial<LoopGroupNode> = {}): LoopGroupNode => ({
+  const loop = (body: DagNode, extra: Partial<LoopNode> = {}): LoopNode => ({
     id: 'group',
     kind: 'loop_group',
-    loop_group: {
+    loop: {
       max_iterations: 1,
       until_bash: 'true',
       fresh_context: false,
@@ -166,19 +166,19 @@ describe('container preflight provider equivalence with dispatch', () => {
     },
     {
       name: 'group provider inheritance',
-      node: group(agent(), { provider: 'codex' }),
+      node: loop(agent(), { provider: 'codex' }),
       workflowProvider: 'claude',
       provider: 'codex',
     },
     {
       name: 'nested group tier inheritance',
-      node: group(group(agent(), { id: 'inner' }), { model: 'medium' }),
+      node: loop(loop(agent(), { id: 'inner' }), { model: 'medium' }),
       workflowProvider: 'claude',
       provider: 'codex',
     },
     {
       name: 'body provider override',
-      node: group(agent({ provider: 'codex' })),
+      node: loop(agent({ provider: 'codex' })),
       workflowProvider: 'claude',
       provider: 'codex',
     },
@@ -323,42 +323,42 @@ describe('collectStrictSchemaViolations', () => {
   });
 
   it('flags loop body agent under Codex', () => {
-    const group = {
+    const loop = {
       id: 'g',
       kind: 'loop_group',
-      loop_group: {
+      loop: {
         max_iterations: 1,
         nodes: [agentNode('inner', { output_format: looseSchema })],
       },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
+    const violations = collectStrictSchemaViolations(providerRegistry, [loop], runStart('codex'));
     expect(violations).toHaveLength(1);
     expect(violations[0].nodeId).toBe('inner');
   });
 
-  it("uses the loop_group's resolved provider as the body default", () => {
-    const group = {
+  it("uses the loop's resolved provider as the body default", () => {
+    const loop = {
       id: 'g',
       kind: 'loop_group',
       provider: 'codex',
-      loop_group: {
+      loop: {
         max_iterations: 1,
         nodes: [agentNode('inner', { output_format: looseSchema })],
       },
     } as unknown as DagNode;
 
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'));
+    const violations = collectStrictSchemaViolations(providerRegistry, [loop], runStart('claude'));
 
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatchObject({ provider: 'codex', nodeId: 'inner' });
   });
 
-  it('lets a body node override the inherited loop_group provider', () => {
-    const group = {
+  it('lets a body node override the inherited loop provider', () => {
+    const loop = {
       id: 'g',
       kind: 'loop_group',
       provider: 'codex',
-      loop_group: {
+      loop: {
         max_iterations: 1,
         nodes: [
           agentNode('inner', {
@@ -369,19 +369,17 @@ describe('collectStrictSchemaViolations', () => {
       },
     } as unknown as DagNode;
 
-    expect(collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'))).toEqual(
-      []
-    );
+    expect(collectStrictSchemaViolations(providerRegistry, [loop], runStart('claude'))).toEqual([]);
   });
 
-  it('skips loop_group inert output_format', () => {
-    const group = {
+  it('skips loop inert output_format', () => {
+    const loop = {
       id: 'g',
       kind: 'loop_group',
       output_format: looseSchema,
-      loop_group: { max_iterations: 1, nodes: [] },
+      loop: { max_iterations: 1, nodes: [] },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
+    const violations = collectStrictSchemaViolations(providerRegistry, [loop], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -715,7 +713,7 @@ nodes:
     ).not.toThrow();
   });
 
-  it('still refuses the same field on a body node that inherits the group provider', () => {
+  it('still refuses the same field on a body node that inherits the loop provider', () => {
     const parsed = parseWorkflow(
       `
 name: group-body-restriction
@@ -736,7 +734,7 @@ nodes:
     expect(parsed.error).toBeNull();
     if (parsed.workflow === null) throw new Error(parsed.error.error);
     expect(() =>
-      // Claude at run start, so the body's Codex provider comes from the group alone.
+      // Claude at run start, so the body's Codex provider comes from the loop alone.
       assertRunCapabilities(providerRegistry, ready(parsed.workflow), runStart('claude'), {
         kind: 'host',
       })
@@ -958,7 +956,7 @@ describe('providerInvocation', () => {
   };
   const expected: Record<Kind, ProviderInvocation['kind']> = {
     agent: 'invokes',
-    loop_group: 'group',
+    loop_group: 'loop',
     exec: 'none',
     halt: 'none',
     wait: 'none',
@@ -967,7 +965,7 @@ describe('providerInvocation', () => {
     include: 'none',
   };
 
-  it('selects exactly agent and loop_group', () => {
+  it('selects exactly agent and loop', () => {
     const classified = Object.fromEntries(
       Object.entries(authored).map(([kind, input]) => {
         const node = dagNodeSchema.parse(input);
@@ -1038,11 +1036,11 @@ describe('assertRunCapabilities — session capability on the resolved provider'
 
   it('does not give a loop body the workflow-level persist_sessions default', () => {
     const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
-    const group = {
+    const loop = {
       id: 'group',
       loop: { until_bash: 'true', max_iterations: 2, nodes: body },
     };
-    expect(assert([group], true)).not.toThrow();
+    expect(assert([loop], true)).not.toThrow();
     expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(
       "Node 'top' has persist_session: true"
     );

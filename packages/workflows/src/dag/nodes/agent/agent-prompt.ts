@@ -56,7 +56,7 @@ export function loadAgentPrompt(
     const nodeBindings =
       nodeWith !== undefined ? resolveNodeBindings(node.id, nodeWith, ctx) : undefined;
     // An inline prompt and a command file loaded only now resolve alike: variables,
-    // enclosing loop_group scopes and upstream outputs in one pass.
+    // enclosing loop scopes and upstream outputs in one pass.
     const prompt = substituteWorkflowVariables(
       rawPrompt,
       workflowRun.id,

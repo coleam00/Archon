@@ -663,7 +663,7 @@ nodes:
     expect(fileIssues.filter(i => i.field === 'mcp')).toEqual([]);
   });
 
-  test('a loop_group mcp file is not checked; the run never loads it', async () => {
+  test('a loop mcp file is not checked; the run never loads it', async () => {
     const mcpPath = join(tmpDir, 'bad.json');
     await writeFile(mcpPath, '{"tool": {"command": "npx", "env": {"PORT": 3000}}}');
     const workflow = makeWorkflow('test', [
@@ -1006,7 +1006,7 @@ describe('workflowTargetIssues: a child start that would be refused', () => {
 });
 
 describe('scriptRuntimesOf', () => {
-  test('collects each runtime once, through loop_group bodies, and skips bash', () => {
+  test('collects each runtime once, through loop bodies, and skips bash', () => {
     const workflow = makeTestResolvedWorkflow({
       name: 'test',
       nodes: [
@@ -1312,7 +1312,7 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
       {
         id: 'group-single',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: "status='$LOOP_PREV.probe.output.status'",
           max_iterations: 2,
           nodes: [{ id: 'probe', kind: 'exec', runtime: 'sh', script: 'echo pending' }],
@@ -1326,19 +1326,19 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     ]);
   });
 
-  test('warns on double-quoted output refs in top-level and nested loop_groups', async () => {
+  test('warns on double-quoted output refs in top-level and nested loops', async () => {
     const workflow = makeWorkflow('test', [
       {
         id: 'outer',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'test "$inner.output.state" = done',
           max_iterations: 2,
           nodes: [
             {
               id: 'inner',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'test "$LOOP_PREV.probe.output.state" != "pending"',
                 max_iterations: 2,
                 nodes: [{ id: 'probe', kind: 'exec', runtime: 'sh', script: 'echo pending' }],
@@ -1352,7 +1352,7 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     const warnings = issues.filter(i => i.level === 'warning');
     // Every warning is listed, not just the ones on the expected field: a body node is
     // reached once through the validator's own flattening, so the lint must not also
-    // walk into loop_group bodies and report `inner` a second time under a nested path.
+    // walk into loop bodies and report `inner` a second time under a nested path.
     expect(warnings.map(warning => [warning.nodeId, warning.field])).toEqual([
       ['outer', 'loop.until_bash'],
       ['inner', 'loop.until_bash'],
@@ -1429,7 +1429,7 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].hint).not.toContain('.agents');
   });
 
-  test('a loop_group skill is not checked; its body nodes skills still are', async () => {
+  test('a loop skill is not checked; its body nodes skills still are', async () => {
     await stageSkill(tmpDir, '.agents', 'my-skill');
     const workflow = makeWorkflow(
       'test',
@@ -1813,15 +1813,15 @@ describe('validateWorkflowResources — skills search roots', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — output_format compiles', () => {
-  test('no issue for the inert output_format on a loop_group itself', async () => {
-    // The loader and this pass must agree: a group's own schema governs nothing, so a
+  test('no issue for the inert output_format on a loop itself', async () => {
+    // The loader and this pass must agree: a loop's own schema governs nothing, so a
     // dangling $ref there is not a contract failure here either.
     const workflow = makeWorkflow('test', [
       {
         id: 'group',
         kind: 'loop_group',
         output_format: { type: 'object', properties: { done: { $ref: '#/$defs/missing' } } },
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [{ id: 'work', kind: 'exec', runtime: 'sh', script: 'echo done' }],
@@ -1926,13 +1926,13 @@ describe('validateWorkflowResources — strict-schema compatibility', () => {
     expect(errors[0].hint).toContain('["object","null"]');
   });
 
-  test('loop_group provider becomes the body provider during validation', async () => {
+  test('loop provider becomes the body provider during validation', async () => {
     const workflow = makeWorkflow('test', [
       {
         id: 'group',
         kind: 'loop_group',
         provider: 'codex',
-        loop_group: {
+        loop: {
           until_bash: 'exit 0',
           max_iterations: 1,
           nodes: [makeAgent('body', { output_format: looseSchema })],
@@ -2182,7 +2182,7 @@ describe('validateWorkflowResources — provider resolution', () => {
     }
   );
 
-  test('loop_group children use the group provider or report their own missing provider', async () => {
+  test('loop children use the loop provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {
       const workflow = makeWorkflow('test', [
         dagNodeSchema.parse({
@@ -2738,7 +2738,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     ).toEqual([{ level: 'warning', nodeId: 'step', field: 'context' }]);
   });
 
-  test('the workflow persist_sessions default reaches top-level nodes, not loop_group bodies', async () => {
+  test('the workflow persist_sessions default reaches top-level nodes, not loop bodies', async () => {
     const body = { id: 'body', prompt: 'Write.', model: '@stateless' };
     const issues = await validate(
       [
@@ -2802,7 +2802,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
   ])(
     'a fan-out block reused under %s and %s is checked once per occurrence',
     async (first, second) => {
-      const group = (id: string, provider: string) => [
+      const loop = (id: string, provider: string) => [
         `  - id: ${id}`,
         `    provider: ${provider}`,
         '    loop:',
@@ -2820,8 +2820,8 @@ describe('validateWorkflowResources — what the run decides about the resolved 
             'name: reuse',
             'description: d',
             'nodes:',
-            ...group('g1', first),
-            ...group('g2', second),
+            ...loop('g1', first),
+            ...loop('g2', second),
             '    depends_on: [g1]',
           ],
         },
@@ -2959,7 +2959,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       expect(runStart).toThrow(message);
     });
 
-    test('a body consumer of an enclosing source is judged on the provider its group gives it', async () => {
+    test('a body consumer of an enclosing source is judged on the provider its loop gives it', async () => {
       const { issues, runStart } = await validateAndStartWithTiers(
         [
           'nodes:',
@@ -2986,8 +2986,8 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       expect(runStart).toThrow(message);
     });
 
-    test('sibling loop_group bodies that reuse a source id pair within their own body', async () => {
-      const group = (id: string, model: string) => [
+    test('sibling loop bodies that reuse a source id pair within their own body', async () => {
+      const loop = (id: string, model: string) => [
         `  - id: ${id}`,
         '    loop:',
         '      until_bash: "true"',
@@ -3003,7 +3003,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         '          context: { resume: s }',
       ];
       const { issues, runStart } = await validateAndStartWithTiers(
-        ['nodes:', ...group('g1', 'large'), ...group('g2', "'@claude'"), '    depends_on: [g1]'],
+        ['nodes:', ...loop('g1', 'large'), ...loop('g2', "'@claude'"), '    depends_on: [g1]'],
         codexLarge
       );
 

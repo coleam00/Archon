@@ -1,6 +1,6 @@
 import { INPUTS_SCOPE } from '../reference-scopes';
 import type { AgentNode, DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
-import { isAgentNode, isLoopGroupNode } from '../schemas';
+import { isAgentNode, isLoopNode } from '../schemas';
 import {
   attachComposedBindings,
   isIncludeCommandReadError,
@@ -52,14 +52,14 @@ export function materializeBlockCommandPrompts(
     return materializeCommandAgent(node, node.source, scope);
   }
 
-  if (isLoopGroupNode(node)) {
-    const bodyNodes = node.loop_group.nodes;
+  if (isLoopNode(node)) {
+    const bodyNodes = node.loop.nodes;
     const bodyIds = new Set(bodyNodes.map(body => body.id));
     const bodyEnclosingIds = new Set([...enclosingIds, ...currentIds]);
     return {
       ...node,
-      loop_group: {
-        ...node.loop_group,
+      loop: {
+        ...node.loop,
         nodes: bodyNodes.map(body =>
           materializeBlockCommandPrompts(
             body,

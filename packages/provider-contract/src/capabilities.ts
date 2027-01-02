@@ -75,14 +75,16 @@ export const providerCapabilitiesSchema = z.object({
    */
   structuredOutput: z.union([z.literal('enforced'), z.literal('best-effort'), z.literal(false)]),
   /**
-   * Whether Archon asks again, up to 3×, when a node's structured output is missing or
-   * fails its schema, and in which session. Omitted: Archon does not ask again; either
-   * the provider corrects itself (Claude's SDK retries internally) or the first miss
-   * fails the node.
+   * Whether Archon asks again, up to 3×, when a node's structured output is missing, fails
+   * its schema or breaks a rule only Archon checks (asks, metric records), and in which
+   * session. Omitted: the first miss ends the attempt. A provider that already asked for a
+   * missing answer itself reports the failure class `schema_unmet` instead, and Archon does
+   * not correct that.
    *  - `'fresh-session'` — the correction runs in a throwaway session with the original
    *    prompt plus the errors; the invalid turn never enters the node's thread (Pi).
    *  - `'same-session'`  — the correction continues the session the failed answer ended
-   *    in with only the errors, so the agent's work in that session is kept (Codex).
+   *    in with only the errors, so the agent's work in that session is kept (Codex,
+   *    Claude).
    */
   structuredOutputCorrection: z.enum(['fresh-session', 'same-session']).optional(),
   /**

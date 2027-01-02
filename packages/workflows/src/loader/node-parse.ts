@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AuthoredNode } from '../schemas';
-import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
+import { isComposeFanOutNode, isIncludeDirective, isLoopNode } from '../schemas';
 import { NODE_ASKS_PROPERTY } from '../schemas/dag-node-base';
 import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
@@ -44,8 +44,8 @@ function composedCheckoutError(
  */
 function authoredAsksPropertyError(node: AuthoredNode): string | undefined {
   if (isIncludeDirective(node)) return undefined;
-  if (isLoopGroupNode(node)) {
-    for (const body of node.loop_group.nodes) {
+  if (isLoopNode(node)) {
+    for (const body of node.loop.nodes) {
       const error = authoredAsksPropertyError(body);
       if (error !== undefined) return error;
     }

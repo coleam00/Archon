@@ -57,6 +57,7 @@ const REFUSAL_STATUS = {
   unknown_scope: 404,
   unknown_project: 404,
   unknown_item: 404,
+  no_item: 404,
   unknown_ruling: 404,
   unknown_start_point: 400,
   create_failed: 500,

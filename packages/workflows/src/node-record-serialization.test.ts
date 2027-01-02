@@ -550,7 +550,7 @@ describe('node record serializers', () => {
       cause: { kind: 'upstream_failed', origin: 'peer' },
     },
     { status: 'suspended', point: 'interactive_loop' },
-  ] as const)('preserves unpriced group usage through $status finalization', lifecycle => {
+  ] as const)('preserves unpriced loop usage through $status finalization', lifecycle => {
     const started = startNodeExecution({
       runId: 'run',
       path: 'group',
@@ -558,7 +558,7 @@ describe('node record serializers', () => {
       node: {
         id: 'group',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 1,
           fresh_context: false,

@@ -20,7 +20,7 @@ import {
   type SchemaLiteral,
 } from './output-types/schema-to-ts';
 import type { AuthoredDagNode, AuthoredNode, WorkflowLoadError, WorkflowSource } from './schemas';
-import { isIncludeDirective, isLoopGroupNode, isOutputFormatEnforced, isWaitNode } from './schemas';
+import { isIncludeDirective, isLoopNode, isOutputFormatEnforced, isWaitNode } from './schemas';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { parseWorkflow } from './loader';
 import {
@@ -119,7 +119,7 @@ function declaresOutput(node: AuthoredDagNode): boolean {
 
 /**
  * Every node of `workflow` that declares an enforced `output_format`, in declaration
- * order, loop-group bodies included. An `include:` names nodes another workflow file
+ * order, loop bodies included. An `include:` names nodes another workflow file
  * declares, so it contributes none here.
  */
 function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
@@ -135,7 +135,7 @@ function declaredOutputs(workflow: WorkflowDefinition): NodeTypes[] {
         }
         found.push(nodeTypes(workflow.name, node.id, node.output_format));
       }
-      if (isLoopGroupNode(node)) visit(node.loop_group.nodes);
+      if (isLoopNode(node)) visit(node.loop.nodes);
     }
   };
   visit(workflow.nodes);

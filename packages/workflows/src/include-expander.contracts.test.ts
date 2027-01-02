@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
-import { wf, mapOf, nodeById, inlinePrompt, loopGroupNodes } from './include-expander.fixtures';
+import { wf, mapOf, nodeById, inlinePrompt, loopOf } from './include-expander.fixtures';
 import { itemAsksJsonSchema } from './schemas/item-ask';
 import { readEngineAsks } from './compiled-command';
 import { expandComposeInstance } from './dag/nodes/compose-fan-out/compose-fan-out-expansion';
@@ -292,7 +292,7 @@ describe('expandWorkflowIncludes — asks: true takes the including workflow opt
     const parent = wf('parent', [{ id: 'blk', include: 'loop' }]);
     const { workflows, errors } = expandWorkflowIncludes(mapOf(loop, parent));
     expect(errors).toHaveLength(0);
-    const [judge] = loopGroupNodes(nodeById(workflows.get('parent')!, 'blk__rounds')) ?? [];
+    const [judge] = loopOf(nodeById(workflows.get('parent')!, 'blk__rounds'))?.nodes ?? [];
     expect(readEngineAsks(judge!)).toEqual({ asks: {} });
   });
 });

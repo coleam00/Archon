@@ -226,11 +226,10 @@ async function resolveOrder(
 }
 
 /** The refusal of an order for an item that is in work. */
-function itemOpenRefusal({ binding, item, project }: Order, open: OpenItem): Refusal {
-  const { cwd } = binding.config.binding.launch;
+function itemOpenRefusal({ item, project }: Order, open: OpenItem): Refusal {
   return {
     code: 'item_open',
-    message: itemOpenMessage({ item, project, cwd }, open),
+    message: itemOpenMessage({ item, project }, open),
     item,
     standing: open.read?.standing ?? null,
     ...(open.waiting === undefined

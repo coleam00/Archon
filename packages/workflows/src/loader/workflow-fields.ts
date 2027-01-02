@@ -488,7 +488,7 @@ const returnsObjectSchema = workflowResultContractSchema.extend({
  * too; dropping it would fall back to positional sink selection.
  *
  * `returns` must name a top-level node id. Checked here (not in validateDagStructure,
- * which takes nodes and is reused for loop_group bodies / the expander with no
+ * which takes nodes and is reused for loop bodies / the expander with no
  * `returns` in scope) against the parsed top-level nodes. The outcome's schema is
  * checked on the assembled workflow, and again after include expansion when the node
  * is an include alias.

@@ -112,7 +112,7 @@ export async function hydrateResumableRun(
   const inspection = await inspectResumableRun(deps, candidate);
   const { priorCompletedNodes, priorFailedNodes, priorUsage } = inspection;
   // Every row is forwarded: `restoreRunState` keeps the ones whose node, or whose
-  // exporting loop group, completed, so a node that runs again starts its own.
+  // exporting loop, completed, so a node that runs again starts its own.
   const priorNodeSessions = await deps.store.listWorkflowRunNodeSessions(candidate.id);
   const preCreatedRun = await deps.store.resumeWorkflowRun(candidate.id, cursor, use, rerun);
   // The claim recorded that these results are not reused; the snapshot above is from before it.

@@ -3,7 +3,7 @@
  * the new form. Works on the raw node: `dagNodeSchema` refuses an old form before it parses.
  */
 import { stringify } from 'yaml';
-import { LOOP_GROUP_NODE_AI_FIELDS, LOOP_TURN_FIELDS } from './node-ignored-fields';
+import { LOOP_NODE_AI_FIELDS, LOOP_TURN_FIELDS } from './node-ignored-fields';
 
 type RawNode = Readonly<Record<string, unknown>>;
 
@@ -12,7 +12,7 @@ const NODE_OWNED_SETTINGS = ['prompt', 'command', 'until_field'] as const;
 
 /** The node fields that move from an old single-prompt loop to its body node. */
 const MOVED_FIELDS: ReadonlySet<string> = new Set([
-  ...LOOP_GROUP_NODE_AI_FIELDS,
+  ...LOOP_NODE_AI_FIELDS,
   ...LOOP_TURN_FIELDS,
   'asks',
 ]);

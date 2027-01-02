@@ -422,7 +422,9 @@ test('admission cannot reuse a deleted run ID', async () => {
   const deleted = await store.createWorkflowRun({ workflow_name: 'test', user_message: '' });
   await store.cancelWorkflowRun(deleted.id);
   await Bun.sleep(2);
-  expect((await store.deleteOldWorkflowRuns(0)).runs.map(run => run.id)).toEqual([deleted.id]);
+  expect((await store.deleteOldWorkflowRuns(0, { limit: 100 })).runs.map(run => run.id)).toEqual([
+    deleted.id,
+  ]);
   const start = intent();
   start.launch.run.id = deleted.id;
   await expect(store.admitResourceStart(start)).rejects.toThrow(
