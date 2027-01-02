@@ -74,6 +74,7 @@ async function preserveEventOrderHighWater(query: Query, maxOrder: string | null
       [maxOrder]
     );
     if (!check.rows[0]?.needs_repair) return;
+    // Key 3334 matches the PostgreSQL event-order trigger in migrations/000_combined.sql.
     await takeAdvisoryXactLock(query, 3334, 'exclusive');
   }
   await query(

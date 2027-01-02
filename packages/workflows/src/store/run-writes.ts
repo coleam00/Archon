@@ -98,12 +98,11 @@ export interface IRunRetentionStore {
     olderThanDays: number,
     options: { limit: number }
   ): Promise<{ runs: DeletedWorkflowRun[] }>;
-  /** The runs `deleteOldWorkflowRuns` would delete now, by its own rule. Reads only. */
+  /** All terminal workflow runs eligible for deletion now, by the retention guards. Reads only. */
   listOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /**
-   * Event rows `deleteOldWorkflowRuns(olderThanDays)` and `deleteOrphanedArchivedEvents` would
-   * remove for good: live and archived events of eligible old runs, plus archived copies left
-   * behind by earlier run deletions. Reads only.
+   * Preview of the complete cleanup: live and archived events of all eligible old runs, plus
+   * orphaned archived copies left behind by earlier run deletions. Reads only.
    */
   countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention>;
   /**

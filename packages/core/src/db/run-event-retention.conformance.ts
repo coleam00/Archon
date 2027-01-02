@@ -47,20 +47,19 @@ export function retentionPass(
   days: number,
   limit = 1000
 ): Promise<number[]> {
-  return retentionPassFrom(store, null, limit, days);
+  return retentionPassFrom(batch => store.deleteRunEventsPastRetention(days, batch), null, limit);
 }
 
-/** The batches of a pass from `start` on. */
+/** The batches of a purge pass from `start` on. */
 async function retentionPassFrom(
-  store: Pick<IWorkflowStore, 'deleteRunEventsPastRetention'>,
+  step: IWorkflowStore['deleteOrphanedArchivedEvents'],
   start: string | null,
-  limit: number,
-  days = 7
+  limit: number
 ): Promise<number[]> {
   const batches: number[] = [];
   let after = start;
   do {
-    const batch = await store.deleteRunEventsPastRetention(days, { after, limit });
+    const batch = await step({ after, limit });
     if (batch.kind !== 'events') throw new Error('Expected a SQL store');
     batches.push(batch.events);
     after = batch.next;
@@ -547,7 +546,11 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
       // The run whose chunk the pass already passed ends now. The rest of this pass does not
       // go back for it: a batch deletes only from the rows it examines, after its position.
       await endLongAgo(harness, late);
-      const rest = await retentionPassFrom(store, after, 2);
+      const rest = await retentionPassFrom(
+        batch => store.deleteRunEventsPastRetention(7, batch),
+        after,
+        2
+      );
       expect(sum(rest) + (batches.at(-1) ?? 0)).toBe(3);
       expect(await archived(db, chunks)).toBe(0);
       expect(await archived(db, [lateChunk])).toBe(1);
@@ -780,14 +783,9 @@ async function purgeOrphanedArchive(
   limit = 2000,
   startAfter: string | null = null
 ): Promise<number> {
-  let total = 0;
-  for (let after: string | null = startAfter; ; ) {
-    const batch = await store.deleteOrphanedArchivedEvents({ after, limit });
-    if (batch.kind !== 'events') throw new Error('expected sql store');
-    total += batch.events;
-    if (batch.next === null) return total;
-    after = batch.next;
-  }
+  return sum(
+    await retentionPassFrom(batch => store.deleteOrphanedArchivedEvents(batch), startAfter, limit)
+  );
 }
 
 async function rejection(promise: Promise<unknown>): Promise<unknown> {

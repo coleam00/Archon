@@ -454,11 +454,7 @@ function assertWindowDays(olderThanDays: number): void {
 
 export { deleteOrphanedArchivedEvents };
 
-/**
- * Count the event rows `deleteOldWorkflowRuns(olderThanDays)` would remove for good: live
- * and archived events of runs eligible for deletion, plus archived copies left behind by
- * earlier run deletions (whose run row is already gone). Reads only.
- */
+/** Reads only. */
 export async function countDeletedRunEvents(olderThanDays: number): Promise<RunEventRetention> {
   assertWindowDays(olderThanDays);
   try {
@@ -539,7 +535,7 @@ export async function deleteOldWorkflowRuns(
   }
 }
 
-/** The runs `deleteOldWorkflowRuns(olderThanDays)` would delete now; reads only. */
+/** Reads only. */
 export async function listOldWorkflowRuns(
   olderThanDays: number
 ): Promise<{ runs: DeletedWorkflowRun[] }> {
