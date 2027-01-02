@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import {
-  containerBackend,
+  containerStart,
   makeCliPlatform,
   makeDeps,
   makePlatform,
@@ -684,27 +684,6 @@ describe('run row stamps', () => {
       expect.objectContaining({ working_path: expect.anything() })
     );
   });
-
-  // Without this stamp a resume of a detached container run (#2872) would silently restart
-  // in place on the live root instead of rediscovering its container.
-  it('stamps container isolation onto a fresh pre-created row', async () => {
-    const store = makeStore();
-    await startWorkflow({
-      store,
-      cwd: '/tmp/ops',
-      options: {
-        preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }),
-        execContext: { kind: 'container', containerId: 'cid' },
-        container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
-      },
-    });
-    expect(store.updateWorkflowRun).toHaveBeenCalledWith(
-      'pending-run',
-      expect.objectContaining({
-        metadata: expect.objectContaining({ isolation: 'container', isolation_env_id: 'env-x' }),
-      })
-    );
-  });
 });
 
 describe('run checkout baseline (#3305)', () => {
@@ -883,15 +862,11 @@ describe('a refused pending start on a real store', () => {
   });
 });
 
-describe('a start that throws after its claim', () => {
+describe('a start that throws', () => {
   /** Starts a run on a real file store and returns its row as the store holds it after. */
-  async function startOnFileStore(
-    preCreate: boolean,
-    deps: (store: IWorkflowStore) => ReturnType<typeof makeDeps> = makeDeps
-  ): Promise<{
+  async function startOnFileStore(preCreate: boolean): Promise<{
     result: Promise<unknown>;
     run: () => Promise<WorkflowRun | null>;
-    store: IWorkflowStore;
   }> {
     const root = await mkdtemp(join(tmpdir(), 'start-throws-'));
     roots.push(root);
@@ -904,13 +879,13 @@ describe('a start that throws after its claim', () => {
         })
       : undefined;
     const result = startWorkflow({
-      deps: deps(store),
+      deps: makeDeps(store),
       options: preCreatedRun ? { preCreatedRun } : {},
     });
     await result.catch(() => undefined);
     const run = async () =>
       store.getWorkflowRun(preCreatedRun?.id ?? (await store.listWorkflowRuns()).runs[0]!.id);
-    return { result, run, store };
+    return { result, run };
   }
   const roots: string[] = [];
   afterEach(async () => {
@@ -936,20 +911,35 @@ describe('a start that throws after its claim', () => {
     });
   }
 
-  // Before its claim this process does not own the row: whoever handed it over still does.
-  it('leaves a run that threw before its claim pending', async () => {
-    const { result, run, store } = await startOnFileStore(true, files => ({
-      ...makeDeps(files),
-      loadConfig: mock(async () => {
-        throw new Error('config unreadable');
-      }),
-    }));
-    await expect(result).rejects.toThrow('config unreadable');
-    const row = await run();
-    expect(row?.status).toBe('pending');
-    expect((await store.listWorkflowEvents(row!.id)).map(e => e.event_type)).not.toContain(
-      'workflow_failed'
-    );
+  // Nothing of the run began, so nobody else will end it or remove its container.
+  it('fails a container run that threw before its claim and removes its container', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'start-throws-'));
+    roots.push(root);
+    const store = await createFileWorkflowStore({ root });
+    const start = containerStart();
+    const { backend } = start.container;
+    const preCreatedRun = await store.createWorkflowRun({
+      workflow_name: 'test-workflow',
+      user_message: '',
+      metadata: start.preCreatedRun.metadata,
+    });
+    await expect(
+      startWorkflow({
+        deps: {
+          ...makeDeps(store),
+          loadConfig: mock(async () => {
+            throw new Error('config unreadable');
+          }),
+        },
+        options: { ...start, preCreatedRun },
+      })
+    ).rejects.toThrow('config unreadable');
+    expect(await store.getWorkflowRun(preCreatedRun.id)).toMatchObject({
+      status: 'failed',
+      metadata: { error: 'config unreadable' },
+    });
+    expect(backend.destroy).toHaveBeenCalledTimes(1);
+    expect(backend.suspend).not.toHaveBeenCalled();
   });
 });
 

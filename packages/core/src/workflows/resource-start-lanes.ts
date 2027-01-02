@@ -36,6 +36,7 @@ import {
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
+import { assertContainerStartable } from '@archon/workflows/start-refusal';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { resolveRecordedRunSource, runProjectConfigRoot } from '@archon/workflows/workflow-source';
@@ -120,7 +121,7 @@ export async function bindingIsolation(
     conversation !== undefined
       ? ((await conversationWorktree(host, conversation, codebase)) ?? resolved)
       : resolved;
-  await assertLaneStartable(isolation, codebase, config);
+  await assertLaneStartable(isolation, workflow, codebase, config);
   return isolation;
 }
 
@@ -199,20 +200,23 @@ export function assertWorktreeStart(
 
 /**
  * Refuse, before admission, a lane that is already known to fail, so it never takes a slot
- * or records a run: a container this host cannot run (no reachable Docker daemon, or no
- * runner image), or a worktree whose start point names no commit, whether its branch is
- * reused or cut. The remote and the base are settled already: the definitions read, which
- * comes first, refused the start if either could not be used (`resolveDefinitionsBase`).
- * Left to the run is what can change while it waits, such as who holds its branch, and its
- * setup commands.
+ * or records a run: a workflow that cannot run in a container, a container this host cannot
+ * run (no reachable Docker daemon, or no runner image), or a worktree whose start point names
+ * no commit, whether its branch is reused or cut. The remote and the base are settled already:
+ * the definitions read, which comes first, refused the start if either could not be used
+ * (`resolveDefinitionsBase`). Left to the run is what can change while it waits, such as who
+ * holds its branch, and its setup commands.
  */
 export async function assertLaneStartable(
   lane: PreparedWorkflowLaunch['execution']['isolation'],
+  workflow: ResolvedWorkflow,
   codebase: Codebase,
   config: { container?: ContainerConfig } | undefined
 ): Promise<void> {
-  if (lane.kind === 'container')
+  if (lane.kind === 'container') {
+    assertContainerStartable(workflow);
     return dockerPreflight(resolveContainerBackendConfig(config?.container).image);
+  }
   if (lane.kind === 'worktree' && lane.fromBranch)
     await refuseMissingStartPoint(toRepoPath(codebase.default_cwd), lane.fromBranch);
 }

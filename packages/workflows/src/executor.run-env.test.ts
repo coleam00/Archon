@@ -1,16 +1,16 @@
 // @archon-test-isolated
 import {
   configWith,
-  containerBackend,
+  containerStart,
   cwdPath,
   dagCall,
   makeDeps,
   makeRun,
   makeStore,
   makeWorkflow,
+  mocked,
   mockExecuteDagWorkflow,
   mockLogFn,
-  mocked,
   recordedEvents,
   resetExecutorMocks,
   resumeOf,
@@ -873,20 +873,16 @@ describe('credential preflight lifecycle', () => {
   it('checks native authentication in the run checkout and container before DAG entry', async () => {
     const store = makeStore();
     const { checkCredential, getAgentProvider } = nativeAuth('not_connected');
-    const execContext = { kind: 'container', containerId: 'cid' } as const;
+    const options = containerStart();
     const result = await startWorkflow({
       deps: { ...makeDeps(store), getAgentProvider },
       cwd: '/tmp/run-checkout',
-      options: {
-        preCreatedRun: makeRun({ status: 'pending' }),
-        execContext,
-        container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
-      },
+      options,
     });
     if (result.success) throw new Error('Expected credential refusal');
     expect(result.error).toStartWith("Credential preflight failed for provider 'claude'");
     expect(checkCredential).toHaveBeenCalledWith(
-      expect.objectContaining({ cwd: '/tmp/run-checkout', execContext })
+      expect.objectContaining({ cwd: '/tmp/run-checkout', execContext: options.execContext })
     );
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
     expect(store.failWorkflowRun).toHaveBeenCalledWith('run-123', result.error, expect.anything());
@@ -1043,11 +1039,7 @@ describe("the run's repository for its exec nodes", () => {
     const store = registered();
     const value = await delivered({
       store,
-      options: {
-        preCreatedRun: makeRun({ status: 'pending' }),
-        execContext: { kind: 'container', containerId: 'cid' },
-        container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
-      },
+      options: containerStart(),
     });
     expect(value).toBe('');
     expect(store.getCodebase).not.toHaveBeenCalled();

@@ -159,7 +159,6 @@ describe('recorded launch AI configuration', () => {
       'Invalid recorded continuation metadata.'
     );
     expect(deps.store.getWorkflowRun).not.toHaveBeenCalledWith('ancestor');
-    expect(deps.store.failWorkflowRun).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
@@ -478,7 +477,7 @@ describe('run-scoped model bindings (#2481)', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
-  it('refuses a pre-created row without claiming it when a semantic binding error stops startup', async () => {
+  it('fails a pre-created row without claiming it when a semantic binding error stops startup', async () => {
     const store = makeStore();
     await expect(
       startWorkflow({
@@ -493,7 +492,13 @@ describe('run-scoped model bindings (#2481)', () => {
         },
       })
     ).rejects.toThrow(/'@missing' is not configured/);
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).toHaveBeenCalledWith(
+      'invalid-model-run',
+      expect.any(String),
+      // Attention shows a preflight refusal's own message.
+      { pendingOnly: true, exitReason: 'launch_failed', preflightRefusal: true }
+    );
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
