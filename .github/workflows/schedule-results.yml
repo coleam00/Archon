@@ -72,5 +72,10 @@ jobs:
           done
           exit 1
 
+      # Task Scheduler keeps local times, and a runner's zone is UTC, which would hide a wrong one.
+      - name: Leave UTC
+        if: runner.os == 'Windows'
+        run: tzutil /s "Tokyo Standard Time"
+
       - name: Read each job's last run from its status
         run: bun scripts/schedule-results.ts

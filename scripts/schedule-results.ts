@@ -4,7 +4,8 @@
  * JSON, how each last run ended:
  *   1. on a home whose database does not open: failed, with the reason;
  *   2. once the home is repaired: succeeded;
- *   3. once the job cannot start Archon: failed, with the scheduler's reason.
+ *   3. once the program its scheduler starts does not run: failed, with the scheduler's reason,
+ *      although the run before it succeeded.
  * `.github/workflows/schedule-results.yml` runs it on each system. The home is a new scratch
  * directory, whose jobs have ids of their own, and both jobs are removed at the end.
  *
@@ -18,6 +19,7 @@ import {
   mkdirSync,
   mkdtempSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -119,13 +121,13 @@ try {
   for (const job of jobs) startAgain(job);
   for (const job of jobs) await expectOutcome('the home is repaired', job, 'succeeded');
 
-  for (const job of jobs) {
-    const { path } = statusOf(job);
-    // Windows has no execute permission to take away: there the launcher loses its wrapper.
-    if (WINDOWS) rmSync(path.replace(/\.xml$/, '.cmd'));
-    else chmodSync(jobBun, 0o644);
-    startAgain(job);
-  }
+  if (WINDOWS) {
+    // Windows has no execute permission to take away, and does not let go of a program that
+    // runs, but it can be renamed: the file in its place is there and is no program.
+    renameSync(jobBun, `${jobBun}.was`);
+    writeFileSync(jobBun, 'not a program');
+  } else chmodSync(jobBun, 0o644);
+  for (const job of jobs) startAgain(job);
   for (const job of jobs)
     await expectOutcome('the job cannot start Archon', job, 'failed', 'refused');
 } finally {

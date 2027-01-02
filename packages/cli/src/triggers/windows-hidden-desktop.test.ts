@@ -1,12 +1,13 @@
 // @archon-test-windows
-import { afterEach, expect, it } from 'bun:test';
+import { afterEach, expect, it, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
-import { recordedLastStart, scheduleStartRecordPath } from './schedule-start-record';
+import { lastStartOf, scheduleStartRecordPath } from './schedule-start-record';
+import { runScheduleLaunch } from './windows-hidden-desktop';
 
 const CLI_ENTRY = join(import.meta.dir, '..', 'cli.ts');
 const RUN_JOB_ESCAPE = join(import.meta.dir, '..', 'utils', 'run-job-escape.ts');
@@ -35,7 +36,8 @@ it.skipIf(process.platform !== 'win32')(
         encoding: 'utf8',
         timeout: 60_000,
       });
-    const lastStart = () => recordedLastStart(scheduleStartRecordPath(wrapper));
+    const run = { startedAt: new Date().toISOString(), running: false };
+    const lastStart = () => lastStartOf(run, scheduleStartRecordPath(wrapper));
 
     expect(launch().status).toBe(3);
     expect((await readFile(ran, 'utf8')).trim()).toBe('ran');
@@ -49,6 +51,17 @@ it.skipIf(process.platform !== 'win32')(
     });
   }
 );
+
+test('a start that cannot be recorded leaves why it failed in the log', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'archon-schedule-launch-'));
+  tempRoots.push(directory);
+  const wrapper = join(directory, 'com.archon.trigger.launch.cmd');
+  // A directory in the record's place: no record can be written, and the wrapper is missing.
+  await mkdir(scheduleStartRecordPath(wrapper));
+  expect(runScheduleLaunch(wrapper)).toBe(1);
+  const log = await readFile(join(directory, 'com.archon.trigger.launch.log'), 'utf8');
+  expect(log).toContain(wrapper);
+});
 
 // The run a tick starts outlives the wrapper. A detached Archon process must still start
 // programs on the desktop after the launcher has exited (#6735: Git Bash and git exited 66 at

@@ -53,7 +53,13 @@ beforeEach(async () => {
   const runCommand = async (): Promise<string> => '';
   scheduler =
     process.platform === 'win32'
-      ? { platform: 'win32', windowsUserId: 'me', runCommand }
+      ? {
+          platform: 'win32',
+          windowsUserId: 'me',
+          // Task Scheduler says the task has never run, so the job's own record decides.
+          runCommand: async executable =>
+            executable === 'powershell.exe' ? '1999-11-30T00:00:00Z 3 267011' : '',
+        }
       : {
           platform: 'darwin',
           uid: 501,

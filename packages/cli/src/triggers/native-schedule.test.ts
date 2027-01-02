@@ -13,12 +13,13 @@ import {
   utimes,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { hostname, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { archonCliInvocation, stableExecutable } from '@archon/paths/cli-command';
 import { archonHomeIdentity } from '@archon/paths/home-identity';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { wakeLastPassPath, writeWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import {
   inspectNativeSchedule,
   installNativeSchedule,
@@ -41,7 +42,6 @@ import { readMacosLaunchAgent, renderMacosLaunchAgent } from './native-schedule-
 import { renderSystemdUnits } from './native-schedule-systemd';
 import { renderTaskDefinition, renderTaskWrapper } from './native-schedule-task-scheduler';
 import { recordScheduleStart, scheduleStartRecordPath } from './schedule-start-record';
-import { currentProcessOwner } from '@archon/paths/process-owner';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 
 const execFileAsync = promisify(execFile);
@@ -877,23 +877,39 @@ describe('Task Scheduler', () => {
     expect(await inspectNativeSchedule(job, win32)).toMatchObject({ path: xml, registered: true });
 
     await writeFile(join(schedules, `${LABEL}.log`), 'ran\n');
-    // The launcher's record of each start, which Task Scheduler itself cannot give.
     const startRecord = scheduleStartRecordPath(join(schedules, `${LABEL}.cmd`));
-    const lastStart = async () => (await inspectNativeSchedule(job, win32))?.lastStart;
-    expect(await lastStart()).toBeUndefined();
-    const end = recordScheduleStart(startRecord);
-    expect(await lastStart()).toMatchObject({ state: 'running' });
-    end({ exitCode: 3 });
-    expect(await lastStart()).toMatchObject({ state: 'exited', code: 3 });
-    recordScheduleStart(startRecord)({ error: 'CreateProcessW failed' });
-    expect(await lastStart()).toMatchObject({ state: 'refused', reason: 'CreateProcessW failed' });
-    const gone = {
-      startedAt: '2026-12-11T03:00:00.000Z',
-      pid: Bun.spawnSync([process.execPath, '--version']).pid,
-      host: currentProcessOwner.host,
-    };
-    await writeFile(startRecord, JSON.stringify(gone));
-    expect(await lastStart()).toMatchObject({ state: 'exited', code: null });
+    const at = (seconds: number) => `2026-12-11T03:00:${String(seconds).padStart(2, '0')}.000Z`;
+    const ended = { startedAt: at(10), pid: 1, endedAt: at(20) };
+    // What Task Scheduler prints of the task's last run, beside what the launcher recorded.
+    for (const [printed, record, lastStart] of [
+      // Never run.
+      ['1999-11-29T15:00:00.0000000Z 3 267011', undefined, undefined],
+      [`${at(10)} 4 267009`, { startedAt: at(10), pid: 1 }, { state: 'running' }],
+      [`${at(10)} 3 0`, { ...ended, exitCode: 3 }, { state: 'exited', code: 3 }],
+      [
+        `${at(10)} 3 0`,
+        { ...ended, error: 'no desktop' },
+        { state: 'refused', reason: 'no desktop' },
+      ],
+      [`${at(10)} 3 0`, { startedAt: at(10), pid: 1 }, { state: 'exited', code: null }],
+      // A tick ignored while the job ran is no run of its own.
+      [`${at(15)} 3 0`, { ...ended, exitCode: 0 }, { state: 'exited', code: 0 }],
+      // Started after the recorded run was over: the launcher never ran.
+      [`${at(21)} 3 0`, { ...ended, exitCode: 0 }, { state: 'refused', at: at(21) }],
+      [`${at(21)} 3 0`, { startedAt: at(10), pid: 1 }, { state: 'refused', at: at(21) }],
+      // A task that an earlier release's launcher started, which recorded nothing.
+      [`${at(21)} 3 0`, undefined, { state: 'unrecorded', at: at(21) }],
+      ['', { ...ended, exitCode: 0 }, { state: 'unrecorded' }],
+    ] as const) {
+      await rm(startRecord, { force: true });
+      if (record !== undefined) await writeFile(startRecord, JSON.stringify(record));
+      const status = await inspectNativeSchedule(job, {
+        ...win32,
+        runCommand: async executable => (executable === 'powershell.exe' ? printed : ''),
+      });
+      if (lastStart === undefined) expect(status?.lastStart).toBeUndefined();
+      else expect(status?.lastStart).toMatchObject(lastStart);
+    }
     const endAfterRemoval = recordScheduleStart(startRecord);
 
     commands.length = 0;
@@ -1175,6 +1191,48 @@ describe('a host with no supported scheduler', () => {
 });
 
 describe('workflow wake native schedule', () => {
+  it('on Windows, a wake job whose watcher ended to restart and could not is failed', async () => {
+    const { readWakeJob, wakeLastRun, workflowWakeScheduleConfig } = await import(
+      '../commands/wake-schedule'
+    );
+    const job = { ...workflowWakeScheduleConfig(60), archonHome: await scratchDirectory() };
+    const win32 = { platform: 'win32' as const, windowsUserId: 'me' };
+    await installNativeSchedule(job, { ...win32, runCommand: async () => '' });
+    const wrapper = join(job.archonHome, 'schedules', `${scheduleLabel(job.id)}.cmd`);
+    const passedAt = '2026-12-20T00:00:00.000Z';
+    await writeWakeLastPass(wakeLastPassPath(job), {
+      at: passedAt,
+      pid: Bun.spawnSync([process.execPath, '--version']).pid,
+      host: hostname(),
+      ok: true,
+      parts: {},
+      key: scheduledJob(job).key,
+    });
+    await writeFile(
+      scheduleStartRecordPath(wrapper),
+      // 75: the watcher ended so that the next one runs on the updated Archon.
+      JSON.stringify({
+        startedAt: passedAt,
+        pid: 1,
+        endedAt: '2026-12-20T00:00:05.000Z',
+        exitCode: 75,
+      })
+    );
+    const outcome = async (startedAt: string) => {
+      const read = await readWakeJob(job, {
+        ...win32,
+        runCommand: async executable => (executable === 'powershell.exe' ? `${startedAt} 3 0` : ''),
+      });
+      if (!read.installed) throw new Error('the job should be installed');
+      return wakeLastRun(read).lastRun;
+    };
+    expect(await outcome(passedAt)).toEqual({ outcome: 'succeeded', at: passedAt });
+    expect(await outcome('2027-01-02T00:00:00.000Z')).toMatchObject({
+      outcome: 'failed',
+      at: '2027-01-02T00:00:00.000Z',
+    });
+  });
+
   itOnPosixHost(
     'leaves a refused start out of the health `archon update` refuses over',
     async () => {

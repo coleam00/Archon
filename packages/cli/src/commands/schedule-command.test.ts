@@ -22,6 +22,21 @@ describe('how the last run of a job that ends is judged', () => {
     ['a start that never ran the job', refused, ok, 'failed', 'code signing'],
     // The record is of an earlier run: this one never ran.
     ['a start that never ran, over an earlier failure', refused, failed, 'failed', 'code signing'],
+    // Task Scheduler alone gives the time of a start, which says if the result is of that one.
+    [
+      'an unrecorded start after an earlier success',
+      { state: 'unrecorded', reason: 'not recorded', at: '2026-12-12T03:00:00.000Z' },
+      ok,
+      'unknown',
+      'not recorded',
+    ],
+    [
+      'an unrecorded start that the job recorded itself',
+      { state: 'unrecorded', reason: 'not recorded', at: '2026-12-11T02:59:59.000Z' },
+      ok,
+      'succeeded',
+    ],
+    ['a start nobody can date', { state: 'unrecorded', reason: 'no access' }, ok, 'unknown'],
     ['a job that runs now', { state: 'running' }, failed, 'running'],
     ['exit 0 and no record', exited(0), none, 'unknown', 'no record'],
     ['nothing known at all', undefined, none, 'unknown', 'no record'],

@@ -9,11 +9,12 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { scheduledCliProgramArguments } from '../utils/cli-program-arguments';
 import { SCHEDULE_LAUNCH_FLAG } from './schedule-launch-flag';
-import { recordedLastStart, scheduleStartRecordPath } from './schedule-start-record';
+import { lastStartOf, scheduleStartRecordPath, type TaskRun } from './schedule-start-record';
 import {
   installedLabels,
   readInstalled,
   type InstalledJob,
+  type LastStart,
   type LoadedJob,
   type NativeScheduleOptions,
   type RunCommand,
@@ -178,6 +179,35 @@ function defaultUserId(): string {
   return domain ? `${domain}\\${username}` : username;
 }
 
+/** `TASK_STATE_RUNNING`, and the last result of a task that has never run. */
+const TASK_RUNNING = '4';
+const TASK_HAS_NOT_RUN = '267011';
+
+/**
+ * Prints when the task last started, in UTC, its state and its last result. It asks the Task
+ * Scheduler COM API: what `schtasks` prints is in the language of Windows. It uses no cmdlet, as
+ * Windows PowerShell started below PowerShell 7 inherits a module path its own do not load from.
+ */
+function taskRunScript(label: string): string {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$service = [Activator]::CreateInstance([type]::GetTypeFromProgID('Schedule.Service'))",
+    '$service.Connect()',
+    `$task = $service.GetFolder('\\Archon').GetTask('${label}')`,
+    "[Console]::Out.Write(('{0:o} {1} {2}' -f $task.LastRunTime.ToUniversalTime(), [int]$task.State, $task.LastTaskResult))",
+  ].join('; ');
+}
+
+/** The run `taskRunScript` printed; undefined for a task that has never run. */
+function readTaskRun(printed: string): TaskRun | undefined {
+  const [startedAt = '', state, result] = printed.trim().split(' ');
+  if (state === undefined || Number.isNaN(Date.parse(startedAt)))
+    throw new Error(`Task Scheduler gave no last run time: ${printed}`);
+  const running = state === TASK_RUNNING;
+  if (!running && result === TASK_HAS_NOT_RUN) return undefined;
+  return { startedAt: new Date(startedAt).toISOString(), running };
+}
+
 export function taskSchedulerBackend(
   run: RunCommand,
   archonHome: string,
@@ -185,14 +215,32 @@ export function taskSchedulerBackend(
 ): ScheduleBackend {
   const startRecord = (label: string): string =>
     scheduleStartRecordPath(wrapperPath(archonHome, label));
-  const loaded = (label: string): Promise<LoadedJob | undefined> =>
+  const registered = (label: string): Promise<boolean> =>
     run(SCHTASKS, ['/Query', '/TN', taskName(label)]).then(
-      () => {
-        const started = recordedLastStart(startRecord(label));
-        return started === undefined ? {} : { lastStart: started };
-      },
-      () => undefined
+      () => true,
+      () => false
     );
+  const lastStart = async (label: string): Promise<LastStart | undefined> => {
+    try {
+      const printed = await run('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        taskRunScript(label),
+      ]);
+      const last = readTaskRun(printed);
+      return last && lastStartOf(last, startRecord(label));
+    } catch (error) {
+      // Without it, the launcher's record could be of any earlier start.
+      const why = error instanceof Error ? error.message : String(error);
+      return { state: 'unrecorded', reason: `Task Scheduler did not say when it last ran: ${why}` };
+    }
+  };
+  const loaded = async (label: string): Promise<LoadedJob | undefined> => {
+    if (!(await registered(label))) return undefined;
+    const started = await lastStart(label);
+    return started === undefined ? {} : { lastStart: started };
+  };
   const deleteTask = async (label: string): Promise<void> => {
     await run(SCHTASKS, ['/Delete', '/TN', taskName(label), '/F']);
   };
@@ -249,7 +297,7 @@ export function taskSchedulerBackend(
       }
     },
     unregister: async label => {
-      if (await loaded(label)) await deleteTask(label);
+      if (await registered(label)) await deleteTask(label);
       // A job installed again under this label has not started yet.
       await unlink(startRecord(label)).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;

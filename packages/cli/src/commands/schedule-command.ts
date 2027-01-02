@@ -101,7 +101,7 @@ export function describeScheduleHealth(
 export type LastRun =
   | { outcome: 'succeeded'; at: string }
   | { outcome: 'failed'; reason: string; at?: string }
-  | { outcome: 'running'; at?: string }
+  | { outcome: 'running' }
   | { outcome: 'unknown'; reason: string };
 
 /** What the job itself recorded of its last run, or why nothing it recorded says. */
@@ -115,7 +115,8 @@ type ScheduledStart = ScheduledExecutable & Pick<NativeScheduleStatus, 'register
  * that its last start failed. Undefined when its own result must say. `cleanExits` are the exit
  * codes that are no failure. `result` is the job's own: a job that exited with a code may have
  * recorded why, so its reason leads; the scheduler's word stays beside it, since the record can
- * be from an earlier run.
+ * be from an earlier run. A start that looks as if it never ran, or whose end nobody recorded,
+ * did run when the job recorded a result after it, and that result then says how.
  */
 export function schedulerVerdict(
   status: ScheduledStart,
@@ -129,12 +130,17 @@ export function schedulerVerdict(
   const start = status.lastStart;
   if (start === undefined || start.state === 'running') return undefined;
   const at = start.at === undefined ? {} : { at: start.at };
-  if (start.state === 'refused')
+  if (start.state === 'refused' || start.state === 'unrecorded') {
+    const ran =
+      result.recorded && start.at !== undefined && Date.parse(result.at) >= Date.parse(start.at);
+    if (ran) return undefined;
+    if (start.state === 'unrecorded') return { outcome: 'unknown', reason: start.reason };
     return {
       outcome: 'failed',
       reason: `the scheduler could not start it: ${start.reason}`,
       ...at,
     };
+  }
   if (start.code === null)
     return { outcome: 'failed', reason: start.reason ?? 'it was stopped', ...at };
   if (cleanExits.includes(start.code)) return undefined;
@@ -151,11 +157,7 @@ export function schedulerVerdict(
 export function lastRunOf(status: ScheduledStart, result: JobResult): LastRun {
   const verdict = schedulerVerdict(status, result);
   if (verdict !== undefined) return verdict;
-  if (status.lastStart?.state === 'running')
-    return {
-      outcome: 'running',
-      ...(status.lastStart.at === undefined ? {} : { at: status.lastStart.at }),
-    };
+  if (status.lastStart?.state === 'running') return { outcome: 'running' };
   if (!result.recorded) return { outcome: 'unknown', reason: result.reason };
   const { ok, at, text } = result;
   return ok ? { outcome: 'succeeded', at } : { outcome: 'failed', reason: text, at };
@@ -191,7 +193,7 @@ export function describeLastRun(
     case 'succeeded':
       return `Its last run, at ${lastRun.at}, succeeded${result.recorded ? `: ${sentence(result.text)}` : '.'}`;
     case 'running':
-      return `It is running now${lastRun.at === undefined ? '' : `, since ${lastRun.at}`}.${earlierResult(result)}`;
+      return `It is running now.${earlierResult(result)}`;
     case 'unknown':
       return `How its last run ended is unknown: ${sentence(lastRun.reason)}${earlierResult(result)}`;
     case 'failed': {

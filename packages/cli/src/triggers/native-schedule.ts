@@ -78,11 +78,12 @@ export type ScheduledExecutable =
 
 /**
  * What the scheduler knows of the job's last start: the job runs now, its command never ran
- * (`refused`), or it ran and ended (`exited`). It says nothing of what the job achieved: a job
+ * (`refused`), it ran and ended (`exited`), or it was started and nothing shows how it ended
+ * (`unrecorded`). It says nothing of what the job achieved: a job
  * that exits 0 can still have failed at its work, which only its own record tells.
  */
 export type LastStart =
-  | { state: 'running'; at?: string }
+  | { state: 'running' }
   | {
       state: 'refused';
       reason: string;
@@ -91,7 +92,8 @@ export type LastStart =
       at?: string;
     }
   /** `code` is null for a job that was killed or stopped; `reason` then says how. */
-  | { state: 'exited'; code: number | null; reason?: string; at?: string };
+  | { state: 'exited'; code: number | null; reason?: string; at?: string }
+  | { state: 'unrecorded'; reason: string; at?: string };
 
 /** What the scheduler says about a job it has loaded. */
 export interface LoadedJob {
