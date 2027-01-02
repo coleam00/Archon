@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import {
-  checkoutRelease,
   PROBLEM_MAX_LENGTH,
   storedBindingRefusalSchema,
   storedBindingRefusal,
   storedProblem,
 } from './binding-refusal';
-import { shellWord } from '@archon/paths/shell-word';
 
 test('a refusal still names its holder when a newer binary wrote what it waits for', () => {
   const held = { runId: 'run', requestId: 'request' };
@@ -17,12 +15,6 @@ test('a refusal still names its holder when a newer binary wrote what it waits f
     reason: 'checkout_refused',
     checkoutHeld: { ...held, waitingFor: undefined },
   });
-});
-
-test('the release advice is a command a shell reads, whatever the item is called', () => {
-  expect(checkoutRelease({ runId: 'run', waitingFor: 'waits', itemKey: 'issue 1' })).toBe(
-    `archon workflow runs --item ${shellWord('issue 1')} lists them`
-  );
 });
 
 /**

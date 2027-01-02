@@ -6997,7 +6997,7 @@ declare module 'archon:script' {
    */
   export function outcomes(): NodeOutcomesListing;
   /**
-   * The item this run belongs to (`archon workflow runs --item-of`): the item of the run's
+   * The item this run belongs to (`archon item get --run`): the item of the run's
    * root, since a `workflow:` child carries none of its own. It holds the item's runs, open
    * questions, and its answers and rulings in one list, oldest first; a withdrawn ruling
    * stays, with `withdrawn` set. `links` holds every link from or to the item, each with

@@ -152,7 +152,7 @@ async function receiptsFor(harness: Harness, runId: string) {
   return listed.filter(receipt => receipt.deliveryId === runId);
 }
 
-/** The item read of `issue-1`, as `runs --item --json` reads it. */
+/** The item read of `issue-1`, as `item get --json` reads it. */
 function readIssue(store: IWorkflowStore, projectKey: string) {
   const runs = { findLatestByCodebaseAndWorkingPath: async () => null, listActive: async () => [] };
   return readItem(attentionQueueSource(store, runs), projectKey, 'issue-1');
@@ -465,7 +465,7 @@ export function describeSqlItemAskStartConformance(makeHarness: () => Promise<Ha
         entries: Array.isArray(decided) ? decided : [],
       });
 
-      // The item read (`runs --item --json`) lists the same decisions in the same order. Each
+      // The item read (`item get --json`) lists the same decisions in the same order. Each
       // kind says what a binding makes of it, so a new kind fails here until it is decided.
       const read = await readIssue(store, on.projectKey);
       const asBinding: {

@@ -469,7 +469,7 @@ export function outcomes(): NodeOutcomesListing {
 }
 
 /**
- * The item this run belongs to (`archon workflow runs --item-of`): the item of the run's
+ * The item this run belongs to (`archon item get --run`): the item of the run's
  * root, since a `workflow:` child carries none of its own. It holds the item's runs, open
  * questions, and its answers and rulings in one list, oldest first; a withdrawn ruling
  * stays, with `withdrawn` set. `links` holds every link from or to the item, each with
@@ -479,10 +479,14 @@ export function outcomes(): NodeOutcomesListing {
  * A container run cannot call it, as it cannot call `state`.
  */
 export function item(): ItemRead | null {
-  const answer = archon('workflow runs', ['--item-of', runId(), '--json']);
-  if (answer.code === 0 && isRecord(answer.value)) return answer.value as ItemRead;
+  const answer = archon('item get', ['--run', runId(), '--json']);
+  if (answer.code === 0 && isRecord(answer.value)) {
+    // The table's envelope; the item is the rest.
+    const { ok: _, ...read } = answer.value;
+    return read as ItemRead;
+  }
   if (refusalOf(answer)?.code === 'no_item') return null;
-  throw failed('workflow runs --item-of', answer);
+  throw failed('item get', answer);
 }
 
 /**

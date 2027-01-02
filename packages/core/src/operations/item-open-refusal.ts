@@ -10,10 +10,10 @@ import { waitItemRef } from '@archon/workflows/attention-item-refs';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellRunCommand } from '@archon/workflows/deps';
 import { endItemCommand } from '@archon/workflows/item-end-command';
+import { getItemCommand } from '@archon/workflows/item-get-command';
 import type { WindowItem } from '@archon/workflows/item-read';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
 import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
-import { shellWord } from '@archon/paths/shell-word';
 import { inspectStartCommand, startText, withdrawCommand } from '@archon/workflows/start-commands';
 import { operatorDeclarations } from './operator-declarations';
 
@@ -28,11 +28,10 @@ export interface OpenItem {
   waiting: { startId: string | null; receiptId: string; bindingId: string } | undefined;
 }
 
-/** The item an order names, the project it is in and a checkout of that project. */
+/** The item an order names and the project it is in. */
 interface OrderedItem {
   item: { projectKey: string; key: string };
   project: { id: string; name: string };
-  cwd: string;
 }
 
 /** What is at work on an item, and what the operator does about it before the item can close. */
@@ -68,7 +67,7 @@ function listedHold(
   return questions.every(endCloses) ? { at } : { at, first: settle };
 }
 
-function holdOn({ read, waiting }: OpenItem, { item, project, cwd }: OrderedItem): Hold {
+function holdOn({ read, waiting }: OpenItem, { item, project }: OrderedItem): Hold {
   if (waiting !== undefined)
     return {
       at: onCli(`${startText(waiting)} waits to be prepared`, inspectStartCommand(waiting)),
@@ -99,10 +98,7 @@ function holdOn({ read, waiting }: OpenItem, { item, project, cwd }: OrderedItem
       ),
       first: `let that start run and finish, or withdraw it with ${onCli(operatorDeclarations.startWithdraw.name, withdrawCommand({ startId: queued.requestId }))}`,
     };
-  const shown =
-    runId === null
-      ? `archon workflow runs --item ${shellWord(item.key)} --cwd ${shellWord(cwd)}`
-      : `archon workflow runs --item-of ${runId}`;
+  const shown = getItemCommand({ item, project: { codebaseId: project.id } });
   const wait = read?.waits[0];
   if (wait)
     return {

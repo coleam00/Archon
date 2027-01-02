@@ -18,6 +18,7 @@ import { forgeSubcommands } from './help-table/forge-operations';
 import {
   type Declarations,
   isPathDefault,
+  operationCall,
   operationFlags,
   operationOf,
 } from './routes/operator-operations';
@@ -285,8 +286,7 @@ interface FlagMode {
  * (`--since`): the stream starts now. `run --internal-resume-run` is a resume's detached owner
  * (`cliContinueRun`), which continues the run its id names and reads only the rerun request besides.
  * `get --events` prints the run's event rows with `--json`, and without it what `get` prints.
- * `state get --raw` prints the text alone, so it has no JSON. `runs --item` and `--item-of` read
- * one item, where `workflow runs` lists runs (`runList`).
+ * `state get --raw` prints the text alone, so it has no JSON.
  */
 const FLAG_MODES: Readonly<Record<string, readonly FlagMode[]>> = {
   'workflow attention': [
@@ -307,10 +307,20 @@ const FLAG_MODES: Readonly<Record<string, readonly FlagMode[]>> = {
       words: 0,
     },
   ],
-  'workflow runs': [
-    { selectedBy: 'item', flags: ['item', 'json'], words: 0 },
-    { selectedBy: 'item-of', flags: ['item-of', 'json'], words: 0 },
-  ],
+};
+
+/**
+ * The command that took over from a flag its path no longer reads, by path and flag. The refusal
+ * of the flag names it (`rejectUndeclaredFlag`). Spelled from the declaration: CLI startup loads
+ * this file and may load no workflow code, so not through `getItemCommand`.
+ */
+export const REPLACED_FLAGS: Readonly<
+  Record<string, Readonly<Partial<Record<CliFlag, string>>> | undefined>
+> = {
+  'workflow runs': {
+    item: operationCall(operatorDeclarations.itemGet.cli, ['project', 'item']),
+    'item-of': operationCall(operatorDeclarations.itemGet.cli, ['run']),
+  },
 };
 
 /** The flags that select a command mode of its own within command path `path`. */
@@ -361,8 +371,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
   'workflow list',
   'workflow logs',
   'workflow result',
-  'workflow runs --item',
-  'workflow runs --item-of',
   'workflow status',
   'workflow wait',
   'workflow wake schedule status',
@@ -392,7 +400,6 @@ export const DRY_RUN_COMMANDS: readonly string[] = [
  * it, as the member. An entry covers every mode of its command.
  */
 export const MEMBER_OPEN_READS: readonly string[] = [
-  'workflow runs',
   'workflow get',
   'workflow status',
   'workflow logs',

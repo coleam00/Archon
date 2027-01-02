@@ -55,7 +55,7 @@ It prints `null` when no cost is known. A dry run cannot test this node, because
 
 ## What many runs cost
 
-- **One item:** `archon workflow runs --item <key>` prints the total of its runs.
+- **One item:** `archon item get --project <project> --item <key>` prints the total of its runs.
 - **A project's items over a week:** `archon workflow items --since 7d --json` has the spend of each run that has ended.
 - **By workflow:** no command adds it up. Do it yourself from the newest runs, without the child runs, which their parents already include:
 

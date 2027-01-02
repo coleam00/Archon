@@ -140,7 +140,7 @@ archon plugin add coleam00/Archon/plugins/forge-github
 ```bash
 archon project add --path .
 archon workflow run --workflow sdlc-triage --project <project> --item issue-<n> --input issue=<n>
-archon workflow runs --item issue-<n>
+archon item get --project <project> --item issue-<n>
 ```
 
 Start each next stage the same way. Review and land work on the build's branch: add `--adopt <build run id>`. When land ends `waiting`, run it again once the checks have finished. A stage started by hand gets no earlier answers or returned report: pass them with `--input answers=...` and, to the build, `--input returned=...`, or register the bindings, which do. See and answer what a stage asks:
