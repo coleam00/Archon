@@ -1,14 +1,16 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, jest, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act, Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { AttentionAnswerForm, AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { RunActionBar } from './RunActionBar';
-import { type Run, toAttentionRun } from '../primitives/run';
+import { type Run, type RunsAttention, toAttentionRun } from '../primitives/run';
 import { attentionRun } from '../primitives/run.test-fixtures';
+import { invalidate, set } from '../store/cache';
+import { K } from '../store/keys';
 
-// A DOM for the one test that types into the panel; restored after this file.
+// A DOM for the tests that mount the panel; restored after this file.
 const dom = new Window({ url: 'http://localhost' });
 const globals = { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true };
 const descriptors = new Map(
@@ -65,6 +67,21 @@ const run = toAttentionRun(
     attention,
   })
 );
+
+/** The install's attention list as the console caches it, refusing what `answerRefusals` names. */
+function attentionList(answerRefusals: RunsAttention['answerRefusals']): RunsAttention {
+  return {
+    askedAt: 0,
+    runs: [run],
+    stuck: [],
+    asks: [],
+    entries: [],
+    answerRefusals,
+    itemIds: new Set(),
+    refs: new Set([attention.ref]),
+    degraded: [],
+  };
+}
 
 test('a select wait is answered with the chosen option by its ref, never resumed', async () => {
   let click: (() => void) | undefined;
@@ -150,6 +167,7 @@ test('a message wait can be answered only while its text has a non-blank charact
       box.dispatchEvent(new window.Event('input', { bubbles: true }));
     });
   };
+  set(K.attention, attentionList({}));
   try {
     await act(async () => root.render(<AttentionAnswerPanel run={run} attention={message} />));
     expect(answerButton()?.disabled).toBe(true);
@@ -162,6 +180,40 @@ test('a message wait can be answered only while its text has a non-blank charact
   } finally {
     await act(async () => root.unmount());
     container.remove();
+    invalidate(K.attention);
+  }
+});
+
+test('a wait another operator claimed shows why and no controls, until the claim is gone', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () => Response.json({ runs: [], items: [], answerRefusals: {}, lines: {} }),
+    { preconnect: originalFetch.preconnect }
+  );
+  const reason = 'Held by night-agent until 12:00.';
+  set(K.attention, attentionList({ [attention.ref]: reason }));
+  jest.useFakeTimers();
+  try {
+    await act(async () => root.render(<AttentionAnswerPanel run={run} attention={attention} />));
+    expect(container.textContent).toContain(reason);
+    expect(container.querySelector('button, textarea')).toBeNull();
+
+    await act(async () => {
+      jest.advanceTimersByTime(30_000);
+      jest.useRealTimers();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(container.textContent).not.toContain(reason);
+    expect(container.querySelectorAll('button')).toHaveLength(2);
+  } finally {
+    jest.useRealTimers();
+    globalThis.fetch = originalFetch;
+    await act(async () => root.unmount());
+    container.remove();
+    invalidate(K.attention);
   }
 });
 

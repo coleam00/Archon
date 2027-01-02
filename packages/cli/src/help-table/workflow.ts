@@ -301,11 +301,11 @@ total counts them, next is not null, and the rest, with the same project or --al
     ),
     operationEntry(
       'attentionClaim',
-      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it; --as names who holds it"
+      "Claim an attention item by its ref before working it: another operator's answer is refused\n(claim_held) until the lease ends (--minutes, default 15, at most 120) or you release it.\nClaiming again renews it. --as names who holds it: answer and release with the same --as,\nor your own claim refuses you"
     ),
     operationEntry(
       'attentionRelease',
-      'Release your claim on an attention item by its ref, so another operator can claim it'
+      'Release your claim on an attention item by its ref, so another operator can claim it; use the\n--as you claimed with'
     ),
     operationEntry(
       'attentionLabel',

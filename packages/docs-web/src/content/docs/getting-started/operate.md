@@ -162,10 +162,11 @@ Claim an entry before you work on it, so nobody else does the same:
 
 ```bash
 archon workflow claim --ref <ref> --as night-agent
-archon workflow release --ref <ref> --as night-agent
+archon workflow answer --ref <ref> --choose <option> --text "Because ..." --as night-agent
+archon workflow release --ref <ref> --as night-agent     # instead of an answer, to give it back
 ```
 
-While you hold it, an answer under another name is refused. A claim lasts 15 minutes unless you ask for up to 120 with `--minutes`. Claim again to renew it.
+While you hold it, an answer under another name is refused. That includes your own: answer and release with the same `--as` you claimed with. A claim lasts 15 minutes unless you ask for up to 120 with `--minutes`. Claim again to renew it.
 
 `--as` records who acts. Archon does not check the name and no permission depends on it. Without it, your name is `ARCHON_USER_ID`, or else your login name.
 

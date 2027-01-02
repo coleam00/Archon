@@ -1,8 +1,11 @@
-import { useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
+import { useEffect, useState, type MouseEvent, type KeyboardEvent, type ReactElement } from 'react';
 import * as skill from '../skills';
 import { keepAnsweredRun } from '../lib/answered-runs';
 import { runChanged } from '../lib/changes';
+import { useInstallAttention } from '../lib/pending-input';
 import type { ItemAsk, Run } from '../primitives/run';
+import { invalidate } from '../store/cache';
+import { K } from '../store/keys';
 import { ArtifactViewer } from './ArtifactViewer';
 
 type Attention = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
@@ -32,7 +35,8 @@ function textPlaceholder(fields: AnswerFields): string {
 
 /**
  * Answer a paused attention wait in its declared form, by the ref it was read with, so
- * the server refuses it if the run has moved on.
+ * the server refuses it if the run has moved on. Whether the caller may answer is the server's
+ * call, read from the attention list's `answerRefusals`.
  */
 export function AttentionAnswerPanel({
   run,
@@ -41,13 +45,19 @@ export function AttentionAnswerPanel({
   run: Run;
   attention: Attention;
 }): ReactElement {
+  const { data, error } = useInstallAttention();
+  // A list whose last read failed may name a claim that has ended. The controls show then, and
+  // the server still refuses an answer it must refuse.
+  const refusal = error === undefined ? data?.answerRefusals[attention.ref] : undefined;
   const submit = async (choose: string[], text: string | undefined): Promise<void> => {
     const reply = await skill.answerAttentionItem(attention.ref, choose, text);
     if (reply.answered === 'run') keepAnsweredRun(run, attention.occurrence, reply.continuation);
     runChanged(run.id);
   };
   // Keyed: a draft, choice or error belongs to one question and must not show on the next.
-  return <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} />;
+  return (
+    <AttentionAnswerForm key={attention.ref} fields={attention} submit={submit} refusal={refusal} />
+  );
 }
 
 /**
@@ -68,6 +78,19 @@ export function AttentionAnswerForm({
   const [chosen, setChosen] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // A claim's release or lease end sends no event, so a shown refusal is read again until it
+  // is gone; otherwise the form would keep refusing after the claim ended.
+  const refused = refusal !== undefined;
+  useEffect(() => {
+    if (!refused) return;
+    const id = setInterval(() => {
+      invalidate(K.attention);
+    }, 30000);
+    return (): void => {
+      clearInterval(id);
+    };
+  }, [refused]);
 
   const answer = async (choose: string[]): Promise<void> => {
     setBusy(true);
