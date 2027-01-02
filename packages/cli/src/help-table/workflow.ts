@@ -222,9 +222,9 @@ total counts them, next is not null, and the rest, with the same project or --al
       command: 'workflow',
       subcommand: 'wake',
       spec: 'workflow wake [--watch] [--json]',
-      description: 'Wake due continuations across this install',
+      description: 'Wake due continuations and expire due questions across this install',
       prints:
-        'per pass, the continuations it accepted, the runs it started and what it observed;\nwith --json, one JSON document for each. schedule prints what it did or found',
+        'per pass, the continuations it accepted, the questions it expired, the runs it started and what it observed;\nwith --json, one JSON document for each. schedule prints what it did or found',
       deletes:
         'with --watch, at the start and then on the cleanup interval, the files and streamed provider\nevents of runs that ended more than retention.days ago; their rows stay. A single pass deletes\nno run files. With schedule remove, the job and its last-pass record',
       scopedFlags: [
