@@ -40,6 +40,7 @@ One event can make several starts, one for each rule it matched. They share a re
 | Queued | The resource is full, another run of the workflow is on the item, or another run has the checkout | Wait, answer or end the blocker, or raise the capacity |
 | Pending, left for the installed engine | Archon was updated, and the server that still runs the old version cannot prepare it. The reason names what failed. A queued start goes back to pending for this once its resource has room | [Restart `archon serve`](/getting-started/updating/#update-the-install), or run `archon workflow wake` |
 | Pending, prepared again at a time | Its preparation failed without a known reason. The start says what failed, and when it is prepared again | Nothing: [Archon tries it again](#a-start-whose-preparation-failed) |
+| Queued for the items limit | As many items are in work on its resource as it allows | It starts when one ends or rests. `archon capacity list` [names them](/reference/capacity/#limit-the-items-in-work) |
 | Queued for a usage limit | A run is paused on the same provider credential's limit | Wait for the reset, or switch the default with `archon credential use` |
 | Skipped | The rule says `overlap: skip` and something was in its way | It is gone. Fire the rule again, or use `queue` |
 | Refused | Its workflow, inputs, checkout, credential or start limit did not allow it | Fix the cause, then retry it. If nobody wants it any more, [withdraw it](#withdraw-a-start) |

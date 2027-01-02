@@ -178,22 +178,30 @@ const capacityList = operation(operatorDeclarations.capacityList, {
   },
 });
 
-export const setCapacityInputSchema = z
-  .strictObject({
-    resource: resourceNameSchema,
+const namedResource = { resource: resourceNameSchema };
+
+export const setCapacityInputSchema = z.union(
+  [
     /** How many runs it admits at once. */
-    limit: declaredCapacitySchema.optional(),
+    z.strictObject({
+      ...namedResource,
+      limit: declaredCapacitySchema,
+      items: declaredCapacitySchema.optional(),
+    }),
     /** How many items may be in work on it at the same time. */
-    items: declaredCapacitySchema.optional(),
+    z.strictObject({ ...namedResource, items: declaredCapacitySchema }),
     /** Remove that number, so any number of items may be in work. */
-    clearItems: z.literal(true).optional(),
-  })
-  .refine(input => input.limit !== undefined || input.items !== undefined || input.clearItems, {
-    message: 'Name what to set: limit, items or clearItems.',
-  })
-  .refine(input => input.items === undefined || input.clearItems === undefined, {
-    message: 'Set the items limit with items, or remove it with clearItems: one of the two.',
-  });
+    z.strictObject({
+      ...namedResource,
+      clearItems: z.literal(true),
+      limit: declaredCapacitySchema.optional(),
+    }),
+  ],
+  {
+    error:
+      'Set how many runs it admits with limit, how many items may be in work with items, or remove that number with clearItems: true. items and clearItems do not go together. Each number is a positive whole number.',
+  }
+);
 
 /**
  * A set's result: `limit`, the number of runs now in the install config, and `previous`, the one it
@@ -224,8 +232,10 @@ const capacitySet = operation(operatorDeclarations.capacitySet, {
   input: setCapacityInputSchema,
   result: setCapacityResultSchema,
   refusals: { set: capacityRefusals, codes: ['config_refused'] },
-  run: async (deps, { resource, limit, items, clearItems }) => {
-    const itemsLimit = clearItems ? null : items;
+  run: async (deps, input) => {
+    const { resource } = input;
+    const limit = 'limit' in input ? input.limit : undefined;
+    const itemsLimit = 'clearItems' in input ? null : input.items;
     // Refused before the write: the file store does not start with the key in its config.
     if (itemsLimit !== undefined && (await loadStoreSelection()) === 'files')
       throw new FileStoreUnsupportedError(ITEMS_LIMIT_FEATURE);

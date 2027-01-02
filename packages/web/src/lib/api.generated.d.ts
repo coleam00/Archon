@@ -24509,13 +24509,22 @@ export interface components {
       } | null;
       undrainedHosts: string[];
     };
-    CapacitySetInput: {
-      resource: string;
-      limit?: number;
-      items?: number;
-      /** @enum {boolean} */
-      clearItems?: true;
-    };
+    CapacitySetInput:
+      | {
+          resource: string;
+          limit: number;
+          items?: number;
+        }
+      | {
+          resource: string;
+          items: number;
+        }
+      | {
+          resource: string;
+          /** @enum {boolean} */
+          clearItems: true;
+          limit?: number;
+        };
     CapacityReleaseResult: {
       attempt: string;
     };
