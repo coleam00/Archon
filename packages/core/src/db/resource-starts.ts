@@ -82,7 +82,7 @@ import {
   queueRankCtes,
   queuedAheadSql,
   queueOrderSql,
-  queueRankSql,
+  queuePlacesCte,
   readStartRank,
 } from './item-priorities';
 import { insertWorkflowRun } from './workflows';
@@ -541,15 +541,14 @@ async function keptByHold(cover: HoldCover, row: unknown, resource: string): Pro
 }
 
 /** The read behind `listQueuedItemStarts`, named so a test can explain it. */
-export const queuedItemStartsSql = (): string => `WITH RECURSIVE ${queueRankCtes()}
+export const queuedItemStartsSql =
+  (): string => `WITH RECURSIVE ${queueRankCtes()}, ${queuePlacesCte()}
      SELECT r.id, r.resource_key, r.host_id, r.launch, r.created_at, r.queue_position,
-       ${queueRankSql('r')} AS queue_rank,
-       (SELECT COUNT(*) FROM remote_agent_resource_start_requests q
-         WHERE q.resource_key = r.resource_key AND q.host_id = r.host_id
-           AND q.status = 'queued' AND ${queuedAheadSql('q', 'r')}) AS ahead
-       FROM remote_agent_resource_start_requests r
-      WHERE r.item_id = $1 AND r.status = 'queued'
-      ORDER BY ${queueOrderSql('r')}`;
+       own.queue_rank,
+       (SELECT COUNT(*) FROM queue_places q WHERE ${queuedAheadSql('q', 'own')}) AS ahead
+       FROM remote_agent_resource_start_requests r CROSS JOIN queue_places own
+      WHERE r.item_id = $1 AND r.status = 'queued' AND own.id = r.id
+      ORDER BY own.queue_rank, own.queue_position`;
 export async function listQueuedItemStarts(itemId: string): Promise<QueuedItemStart[]> {
   const result = await getDatabase().query<{
     id: string;

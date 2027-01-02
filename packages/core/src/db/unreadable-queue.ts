@@ -8,13 +8,7 @@ import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-
 import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource-start';
 import { getDatabase } from './connection';
 import { toIsoTimestamp } from './timestamps';
-import {
-  queueRankCtes,
-  queuedAheadSql,
-  queueOrderSql,
-  queueRankSql,
-  type QueuePlace,
-} from './item-priorities';
+import { queueRankCtes, queuedAheadSql, queuePlacesCte, type QueuePlace } from './item-priorities';
 
 /** A stored launch, or null when it does not read: a request can be withdrawn either way. */
 export function readableLaunch(stored: unknown): PreparedWorkflowLaunch | null {
@@ -56,15 +50,13 @@ export async function unreadableQueued(
     queue_rank: number | string;
     behind: number | string;
   }>(
-    `WITH RECURSIVE ${queueRankCtes()}
+    `WITH RECURSIVE ${queueRankCtes()}, ${queuePlacesCte()}
      SELECT r.id, r.resource_key, r.host_id, r.item_id, r.launch, r.created_at, r.queue_position,
-            ${queueRankSql('r')} AS queue_rank,
-            (SELECT COUNT(*) FROM remote_agent_resource_start_requests q
-              WHERE q.resource_key = r.resource_key AND q.host_id = r.host_id
-                AND q.status = 'queued' AND ${queuedAheadSql('r', 'q')}) AS behind
-       FROM remote_agent_resource_start_requests r
-      WHERE r.status = 'queued'${itemId === undefined ? '' : ' AND r.item_id = $1'}
-      ORDER BY ${queueOrderSql('r')}`,
+            own.queue_rank,
+            (SELECT COUNT(*) FROM queue_places q WHERE ${queuedAheadSql('own', 'q')}) AS behind
+       FROM queue_places own JOIN remote_agent_resource_start_requests r ON r.id = own.id
+      ${itemId === undefined ? '' : 'WHERE r.item_id = $1'}
+      ORDER BY own.queue_rank, own.queue_position`,
     itemId === undefined ? [] : [itemId]
   );
   return result.rows

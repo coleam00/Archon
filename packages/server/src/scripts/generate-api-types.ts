@@ -18,7 +18,14 @@ export function formatApiTypes(output: string): string {
       'format',
       `--stdin-file-path=${OUTPUT_PATH}`,
     ],
-    { input: output, encoding: 'utf8', timeout: FORMATTER_TIMEOUT_MS, windowsHide: true }
+    {
+      input: output,
+      encoding: 'utf8',
+      timeout: FORMATTER_TIMEOUT_MS,
+      windowsHide: true,
+      // The types are larger than the default of 1 MiB.
+      maxBuffer: Infinity,
+    }
   );
   if (formatted.error) throw formatted.error;
   if (formatted.status !== 0) {

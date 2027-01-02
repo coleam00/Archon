@@ -241,6 +241,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_item_priority_place_column_failed',
+    apply: addItemPriorityPlaceColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_files_retired_at_column_failed',
     apply: addFilesRetiredAtColumn,
   },
@@ -1003,6 +1009,12 @@ function addItemChangeColumns(db: Database): void {
     db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN number_of TEXT');
   if (!columns.has('merged_change'))
     db.run('ALTER TABLE remote_agent_item_changes ADD COLUMN merged_change TEXT');
+}
+
+// An item's place in the priority list; see migrations/000_combined.sql.
+function addItemPriorityPlaceColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_item_priorities').has('place'))
+    db.run('ALTER TABLE remote_agent_item_priorities ADD COLUMN place INTEGER');
 }
 
 // The archive trigger copies an event row by position, and CREATE TABLE AS ran

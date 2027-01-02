@@ -29,7 +29,11 @@ import type {
 } from './schemas';
 import type { IStateDocumentStore } from './state-document-store';
 import type { ItemAct } from './schemas/item-act';
-import type { ItemPriority, ItemPriorityTarget } from './schemas/item-priority';
+import type {
+  ItemPriority,
+  ItemPriorityPlacement,
+  ItemPriorityTarget,
+} from './schemas/item-priority';
 import type { ItemPullRequest } from './schemas/item-pull-request';
 import type {
   ItemMerge,
@@ -358,8 +362,13 @@ export interface IWorkflowStore
   getItemPriority(itemId: string): Promise<ItemPriority | null>;
   /** `getItemPriority` of many items in one read, by item id; an item with none is absent. */
   listItemPriorities(itemIds: readonly string[]): Promise<ReadonlyMap<string, ItemPriority>>;
-  /** Give the item `key` names its own priority, writing the item on first use. */
-  setItemPriority(input: ItemPriorityTarget): Promise<ItemPriority>;
+  /** Every item with its own priority, in the order of the list. */
+  listPriorityItems(): Promise<import('./schemas/workflow-run').WorkflowItem[]>;
+  /**
+   * Give the item `key` names its own priority, writing the item on first use. Throws
+   * `ItemPriorityRefusedError` when it cannot go in front of `before`.
+   */
+  setItemPriority(input: ItemPriorityPlacement): Promise<ItemPriority>;
   /**
    * Remove the item's own priority and return what it still has through items it is
    * `part_of`. Null when the project has no item under the key; withdrawing never creates one.

@@ -71,9 +71,10 @@ around.
 
 ## Finding items and runs
 
-Five reads answer different questions, the first four through `operate_read`:
+Six reads answer different questions, the first five through `operate_read`:
 
 - `itemList`: the work in flight on items. A run on no item is not in it.
+- `itemPriorityList`: the items whose starts go first, in order; `itemPrioritySet` changes it.
 - `itemGet`: one item whole, by its `project` and `item` key, or by a `run` on it. It gives the
   ids of its links and, in `answers`, of its rulings, which `linkWithdraw` and `rulingWithdraw`
   take. An answered question stands in `answers` too, with its `ref` and the `chosen` option,

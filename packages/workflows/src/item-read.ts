@@ -577,8 +577,7 @@ async function readLanding(source: ItemReadSource, item: WorkflowItem) {
 type EndRead = Awaited<ReturnType<ItemReadSource['store']['getHoldingItemEnd']>>;
 
 /**
- * The facts on the item itself: rulings, links, merge, landing, priority, end, work
- * order, dependsOn.
+ * The facts on the item itself: rulings, links, merge, landing, priority, work order, dependsOn.
  * The merge, the links, the end and what it depends on are read by `placeItem`, which needs
  * them to place the item, and passed in so each is read once.
  */
@@ -610,7 +609,6 @@ async function readItemFacts(
     landing: landing.landing,
     runConfig: runConfig !== null && !('type' in runConfig) ? itemRunConfigView(runConfig) : null,
     priority: await source.store.getItemPriority(itemId),
-    ended: end !== null && !('type' in end) ? end : null,
     workOrder: workOrder.workOrder,
     dependsOn,
     degraded: [
@@ -628,7 +626,7 @@ async function readItemFacts(
 /** What is open on a placed item, as `WindowItem` lists each part, with no further read. */
 type PlacedFacts = Pick<
   WindowItem,
-  'item' | 'questions' | 'waits' | 'dependsOn' | 'held' | 'preparing' | 'holds'
+  'item' | 'questions' | 'waits' | 'dependsOn' | 'held' | 'preparing' | 'holds' | 'ended'
 > & { queued: QueuedItemStart[]; degraded: AttentionDegraded[] };
 
 /**
@@ -713,6 +711,8 @@ export async function placeItem(
   // there could only multiply the reads (#286).
   const dependsOn =
     visiting === null ? await readDependsOn(source.store, found.item.id, linkReads) : [];
+  // An end row that does not read does not hold: the item stands as it would without it.
+  const ended = end !== null && !('type' in end) ? end : null;
   const standing = itemStanding({
     runs: own.values,
     queued: queuedStarts,
@@ -722,13 +722,7 @@ export async function placeItem(
     questions,
     // A merge row that does not read still says the change merged.
     merged: merge !== null,
-    // An end row that does not read does not hold: the item stands as it would without it.
-    ended:
-      end === null || 'type' in end
-        ? null
-        : end.via === ENGINE_RECORD_SURFACE
-          ? 'outcome'
-          : 'operator',
+    ended: ended && (ended.via === ENGINE_RECORD_SURFACE ? 'outcome' : 'operator'),
     parts,
     dependsOn,
   });
@@ -741,6 +735,7 @@ export async function placeItem(
     held,
     preparing,
     holds: holdsOnItem,
+    ended,
     degraded: distinctByRun([
       ...own.degraded,
       ...degraded.filter(report => tree.has(report.runId)),

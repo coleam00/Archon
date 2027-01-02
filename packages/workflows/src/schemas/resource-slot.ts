@@ -13,19 +13,29 @@ export type ResourceCapacitySource = z.infer<typeof resourceCapacitySourceSchema
 /**
  * Where a queued start stands in its resource's queue, in queue order: on an item with
  * `priority`, its own or inherited; on an item already `underway` on the resource; or `new`.
- * Within one rank the oldest goes first. Which rank a start has is the store's to read.
+ * Priority starts go in the order of the priority list; starts of one place in it, and those
+ * underway or new, go oldest first. Which rank a start has is the store's to read.
  */
 export const queueRankSchema = z.enum(['priority', 'underway', 'new']);
 export type QueueRank = z.infer<typeof queueRankSchema>;
 
-/** A rank as the number SQL orders by and admission compares: its place above, lower first. */
-export function queueRankNumber(rank: QueueRank): number {
-  return queueRankSchema.options.indexOf(rank);
+const QUEUE_RANK_NUMBERS = {
+  underway: Number.MAX_SAFE_INTEGER - 1,
+  new: Number.MAX_SAFE_INTEGER,
+} as const satisfies Record<Exclude<QueueRank, 'priority'>, number>;
+
+/**
+ * A rank as the number SQL orders by and admission compares, lower first. A start on an item with
+ * priority has its item's position in the priority list instead, from 1: below both of these.
+ */
+export function queueRankNumber(rank: keyof typeof QUEUE_RANK_NUMBERS): number {
+  return QUEUE_RANK_NUMBERS[rank];
 }
 
-/** The rank `queueRankNumber` gives `number`. */
+/** The rank `number` stands for: a position in the priority list, or `queueRankNumber`'s. */
 export function queueRankAt(number: number): QueueRank {
-  return queueRankSchema.parse(queueRankSchema.options[number]);
+  if (number < QUEUE_RANK_NUMBERS.underway) return 'priority';
+  return number === QUEUE_RANK_NUMBERS.underway ? 'underway' : 'new';
 }
 
 /**

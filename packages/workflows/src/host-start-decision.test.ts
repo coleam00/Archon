@@ -9,7 +9,7 @@ import {
 import type { QueuedStart, ResourceSlotOccupancy } from './resource-start-store';
 import { type PreparedWorkflowLaunch } from './schemas/resource-start';
 import { START_PROVIDERS_METADATA_KEY } from './schemas/prepared-launch';
-import { queueRankNumber, type QueueRank } from './schemas/resource-slot';
+import { queueRankNumber } from './schemas/resource-slot';
 
 const NO_USAGE_LIMITS: UsageLimits = { limits: [], choices: NO_STORED_CREDENTIALS };
 
@@ -192,13 +192,13 @@ test('a start the run limit holds names every run tree and earlier admit that fi
 });
 
 test('the walk counts the items it admits against the items limit, each item once', () => {
-  const on = (id: string, itemId: string, workflow: string, rank: QueueRank = 'new') => {
-    const queued = { ...start(id, {}, itemId), rank: queueRankNumber(rank) };
+  const on = (id: string, itemId: string, workflow: string, rank = queueRankNumber('new')) => {
+    const queued = { ...start(id, {}, itemId), rank };
     queued.launch.run.workflow_name = workflow;
     return queued;
   };
   const queue = [
-    on('urgent', 'u', 'build', 'priority'),
+    on('urgent', 'u', 'build', 1),
     on('a-build', 'a', 'build'),
     on('a-docs', 'a', 'docs'),
     on('b-build', 'b', 'build'),

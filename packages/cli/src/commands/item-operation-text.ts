@@ -1,6 +1,6 @@
 /**
- * How `item order`, `item title-set`, `item priority-set`, `item priority-withdraw`, `item get`
- * and `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
+ * How `item order`, `item title-set`, `item priority-set`, `item priority-list`,
+ * `item priority-withdraw`, `item get` and `item list` read as CLI text. The commands themselves are the operator table's (`./operator-operations`).
  *
  * `item list` prints the states read, each listed item as its state, key and title over its
  * priority, the run it stands at, its pull request and what it waits on, then how many items of
@@ -13,6 +13,7 @@ import { drainedHosts } from '@archon/core/workflows/trigger-host';
 import type { ItemListEntry, ItemWaitsOn } from '@archon/workflows/item-list';
 import { describeHoldScope } from '@archon/workflows/schemas/hold';
 import { waitAboutText } from '@archon/workflows/schemas/item-wait';
+import { projectLabel } from '@archon/workflows/schemas/registered-project';
 import { inspectStartCommand, startText } from '@archon/workflows/start-commands';
 import type { OperationText } from './operator-operations';
 import { attentionItemLines } from './workflow-attention-text';
@@ -85,11 +86,13 @@ function awaitedText(wait: Exclude<ItemWaitsOn, { on: 'attention' }>): string {
   }
 }
 
+const itemText = ({ key, title }: ItemListEntry['item']): string =>
+  title == null ? key : `${key}: ${title}`;
+
 /** An item in the list: its state, then its priority, run, pull request and what it waits on. */
 function entryLines(entry: ItemListEntry): string[] {
   const { item, priority, standing, run, pullRequest, waitsOn, degraded } = entry;
-  const title = item.title == null ? '' : `: ${item.title}`;
-  const lines = [`${standing.state.padEnd(7)}  ${item.key}${title}`];
+  const lines = [`${standing.state.padEnd(7)}  ${itemText(item)}`];
   if (priority !== null) lines.push(`  priority (${prioritySourceText(priority)})`);
   if (run !== null) {
     const outcome = run.outcome === null ? '' : ` (${run.outcome})`;
@@ -161,5 +164,16 @@ export const ITEM_OPERATION_TEXT: {
       lines.push('', `In the project: ${counts.length === 0 ? 'no items' : counts.join(', ')}`);
       return lines.join('\n');
     },
+  },
+  itemPriorityList: {
+    text: async ({ items }) =>
+      items.length === 0
+        ? 'No open item has its own priority.'
+        : items
+            .map(
+              ({ item, project, standing }, index) =>
+                `${String(index + 1)}. ${itemText(item)}  (${projectLabel(item.projectKey, project)}, ${standing.state})`
+            )
+            .join('\n'),
   },
 };

@@ -74,6 +74,8 @@ const REFUSAL_STATUS = {
   no_order_binding: 409,
   several_order_bindings: 409,
   item_open: 409,
+  no_priority: 409,
+  shares_place: 409,
   binding_unusable: 409,
   project_ambiguous: 400,
   item_unreadable: 409,
