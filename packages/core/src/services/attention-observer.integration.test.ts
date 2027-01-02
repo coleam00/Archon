@@ -6,7 +6,7 @@
  * probe: a process an ended run left moves it when a search finds it and when it is gone, a
  * start's preparer moves it once when it dies, and so does a host this install stops draining.
  */
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
@@ -250,10 +250,13 @@ test("a start's preparer moves the sequence once when it dies, and never while i
   });
   const identity = { receiptId, bindingId: 'build', ownerId: crypto.randomUUID() };
   expect(await store.claimStartBindingPreparation(identity)).toBe(true);
-  const preparer = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
-    stdio: 'ignore',
-  });
-  const exited = once(preparer, 'exit');
+  // No process ever has this pid. The pid of a real one that ended can be given to another
+  // process, and the observer then sees the preparer alive again, here or in a later test.
+  const preparerPid = 2147483646;
+  const kill = process.kill.bind(process);
+  const alive = spyOn(process, 'kill').mockImplementation((pid, signal) =>
+    pid === preparerPid && signal === 0 ? true : kill(pid, signal)
+  );
   /** An age in the observation would differ a minute later, and wake every waiter again. */
   const sameAMinuteLater = async (): Promise<void> => {
     const now = Date.now();
@@ -263,18 +266,17 @@ test("a start's preparer moves the sequence once when it dies, and never while i
   try {
     await getDatabase().query(
       'UPDATE remote_agent_start_receipt_bindings SET preparation_process = $2 WHERE receipt_id = $1',
-      [receiptId, JSON.stringify({ host: hostname(), pid: preparer.pid, instance: 'x' })]
+      [receiptId, JSON.stringify({ host: hostname(), pid: preparerPid, instance: 'x' })]
     );
     await movesOnceWhen(store, 'host-preparing', async () => {
       expect(await listed(store, 'preparation_lost')).toEqual([]);
       await sameAMinuteLater();
-      preparer.kill('SIGKILL');
-      await exited;
+      alive.mockRestore();
     });
     expect(await listed(store, 'preparation_lost')).toMatchObject([{ start: { receiptId } }]);
     await sameAMinuteLater();
   } finally {
-    preparer.kill('SIGKILL');
+    alive.mockRestore();
   }
 });
 
