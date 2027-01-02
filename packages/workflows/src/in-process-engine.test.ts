@@ -265,13 +265,15 @@ describe('InProcessWorkflowEngine', () => {
         expect(read).not.toHaveBeenCalledWith(callerId);
         expect(executed).toBe(false);
         read.mockRestore();
-        expect(await store.getWorkflowRun(pending.id)).toEqual(before);
+        const after = await store.getWorkflowRun(pending.id);
+        if (state === 'claimed') expect(after).toEqual(before);
+        else expect(after?.status).toBe('failed');
       }
     );
   });
 
   it.each(['pending', 'claimed'] as const)(
-    'configuration refusal preserves an unowned %s row',
+    'configuration refusal ends a %s row only while nobody claimed it',
     async state => {
       const { engine, store } = await makeEngine();
       const pending = await store.createWorkflowRun({
@@ -294,7 +296,9 @@ describe('InProcessWorkflowEngine', () => {
       ).rejects.toThrow('Invalid recorded run AI configuration');
       expect(execute).not.toHaveBeenCalled();
       execute.mockRestore();
-      expect(await store.getWorkflowRun(pending.id)).toEqual(before);
+      const after = await store.getWorkflowRun(pending.id);
+      if (state === 'claimed') expect(after).toEqual(before);
+      else expect(after?.status).toBe('failed');
     }
   );
 

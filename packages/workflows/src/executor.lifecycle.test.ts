@@ -1,16 +1,17 @@
 // @archon-test-isolated
 import {
-  dagCall,
   containerBackend,
+  containerStart,
+  dagCall,
   makeDeps,
   makeRun,
   makeStore,
   makeWorkflow,
   mockCaptureWorkflowTerminal,
+  mocked,
   mockEmitter,
   mockExecuteDagWorkflow,
   mockLogger,
-  mocked,
   recordedEvents,
   resetExecutorMocks,
   resumeOf,
@@ -488,7 +489,7 @@ describe('terminal status writes in executor setup', () => {
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
-  it('preserves a pending run when config preparation fails before claiming it', async () => {
+  it('fails a pending run whose config preparation fails before claiming it', async () => {
     const store = makeStore();
     await expect(
       startWorkflow({
@@ -496,7 +497,7 @@ describe('terminal status writes in executor setup', () => {
         options: { ...pending(), runConfig: { layer: {}, source: { kind: 'cli', label: 'x' } } },
       })
     ).rejects.toThrow('This Archon build cannot persist workflow run config.');
-    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).toHaveBeenCalledTimes(1);
     expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
@@ -943,15 +944,7 @@ it('forwards backend image release only after executor writer shutdown', async (
   });
   await startWorkflow({
     deps: { ...makeDeps(store), releaseRunResources },
-    options: {
-      preCreatedRun: makeRun({ status: 'pending' }),
-      execContext: { kind: 'container', containerId: 'owned-container' },
-      container: {
-        envId: 'env-owned',
-        writeBack: 'auto',
-        backend,
-      },
-    },
+    options: containerStart('env-owned', backend),
   });
   expect(releaseRunResources).toHaveBeenCalledTimes(1);
   expect(releaseVerificationImages).toHaveBeenCalledWith(run.id, 'env-owned');

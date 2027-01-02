@@ -74,7 +74,7 @@ import { assertStartRequirements } from '@archon/workflows/utils/workflow-requir
 import { startConfiguration, startLaunchFields } from './start-configuration';
 import { tellOfFiles } from './start-files';
 import { releaseRunContainer } from '@archon/workflows/container-gate';
-import { releaseContainerOnSignal } from './run-container';
+import { recordRunContainer, releaseContainerOnSignal } from './run-container';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
 import { registerRepository } from '../handlers/clone';
@@ -738,8 +738,8 @@ export interface StartAdmittedResourceStartInput extends OwnedRunHooks {
  * Start one admitted pending run through the engine port. It is read again under its owner
  * lock, which cancel holds for a pending run; the engine's pending claim fences execution.
  *
- * Owned preparation errors fail only a still-pending run. Submission belongs to the
- * engine: a rejection there does not establish that execution never started.
+ * Preparation errors are recorded here and fail only a still-pending run. A submission that
+ * throws is the engine's to record: only it sees whether it claimed the run (`recordStartFailure`).
  */
 export async function startAdmittedResourceStart(
   input: StartAdmittedResourceStartInput
@@ -837,7 +837,7 @@ async function prepareAdmittedResourceSubmission(
     userMessage: run.user_message ?? '',
     origin: run.origin ?? undefined,
     options: {
-      preCreatedRun: run,
+      preCreatedRun: await recordRunContainer(host.deps, run, execution.container),
       source: frozen.source,
       parseWarnings: frozen.parseWarnings,
       onExecutionClaimed: hooks.onExecutionClaimed,

@@ -24,7 +24,7 @@ const track = trackTempRoots();
 const HANDOFF = { runId: 'build-run', branch: 'archon/task-build', commit: 'c'.repeat(40) };
 const REPO = { kind: 'repo', name: 'acme/widgets', storage_key: null } as Codebase;
 const workflow = (fields: Partial<ResolvedWorkflow>) =>
-  ({ name: 'stage', ...fields }) as ResolvedWorkflow;
+  ({ name: 'stage', nodes: [], ...fields }) as ResolvedWorkflow;
 
 describe('the lane of a start on a handed-off checkout', () => {
   test('a read-only stage is cut at the commit, on a branch of its own', () => {
@@ -295,9 +295,26 @@ describe('the lane a binding start is prepared with', () => {
     );
     try {
       await expect(
-        assertLaneStartable({ kind: 'container' }, FOLDER, { container: { image: 'mine:1' } })
+        assertLaneStartable({ kind: 'container' }, workflow({}), FOLDER, {
+          container: { image: 'mine:1' },
+        })
       ).rejects.toThrow('Cannot connect to the Docker daemon.');
       expect(preflight).toHaveBeenCalledWith('mine:1');
+    } finally {
+      preflight.mockRestore();
+    }
+  });
+
+  test('a container lane of a workflow with a wait is refused before Docker is asked', async () => {
+    const preflight = spyOn(isolation, 'dockerPreflight').mockResolvedValue(undefined);
+    try {
+      const waits = workflow({
+        nodes: [{ id: 'delay', kind: 'wait', wait: { duration_ms: 1000 } }],
+      });
+      await expect(
+        assertLaneStartable({ kind: 'container' }, waits, FOLDER, undefined)
+      ).rejects.toThrow('`wait:` node');
+      expect(preflight).not.toHaveBeenCalled();
     } finally {
       preflight.mockRestore();
     }
@@ -336,7 +353,9 @@ describe('the start point of a worktree lane', () => {
     );
     const codebase = { ...REPO, default_cwd: repo } as Codebase;
     const lane = { kind: 'worktree' as const, ...named, fromBranch: 'missing' };
-    await expect(assertLaneStartable(lane, codebase, undefined)).rejects.toMatchObject({
+    await expect(
+      assertLaneStartable(lane, workflow({}), codebase, undefined)
+    ).rejects.toMatchObject({
       kind: 'start_commit_missing',
     });
   });

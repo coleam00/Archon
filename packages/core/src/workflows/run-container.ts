@@ -17,7 +17,10 @@ import { releaseRunContainer } from '@archon/workflows/container-gate';
 import type { WorkflowDeps } from '@archon/workflows/deps';
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import { resolveProjectPaths } from '@archon/workflows/run-paths';
-import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import {
+  CONTAINER_ISOLATION_MARKER,
+  ISOLATION_ENV_ID_METADATA_KEY,
+} from '@archon/workflows/schemas/run-metadata';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { ContainerConfig } from '../config/config-types';
@@ -168,6 +171,28 @@ export async function prepareRunContainer(
     getLog().error({ err: error as Error, runId: run.runId }, 'workflow.container_prepare_failed');
     throw new Error(classifyIsolationError(error as Error), { cause: error });
   }
+}
+
+/**
+ * Record on a still-pending run the container created for it, before the engine gets either: a
+ * run that fails before its claim is then known as a container run, so no resume continues it
+ * on the host, and a later process can find the container. Resolves with the run as recorded,
+ * or unchanged when it has no container. Throws when the run is no longer pending, so call it
+ * once whoever releases the container on a failed start knows about it.
+ */
+export async function recordRunContainer(
+  { store }: Pick<WorkflowDeps, 'store'>,
+  run: WorkflowRun,
+  container: Pick<RunContainer, 'envId'> | undefined
+): Promise<WorkflowRun> {
+  if (!container) return run;
+  const recorded = {
+    [CONTAINER_ISOLATION_MARKER.key]: CONTAINER_ISOLATION_MARKER.value,
+    [ISOLATION_ENV_ID_METADATA_KEY]: container.envId,
+  };
+  if (!(await store.updateWorkflowRunMetadataIfPending(run.id, recorded)))
+    throw new Error(`Run '${run.id}' stopped being pending while its container was created.`);
+  return { ...run, metadata: { ...run.metadata, ...recorded } };
 }
 
 /**

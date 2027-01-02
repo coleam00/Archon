@@ -779,6 +779,12 @@ test('a container-configured folder start runs in a container the engine is hand
     expect(submitted[0]?.options?.worktreeEnvId).toBeUndefined();
     // Once submitted, teardown is the engine's: the drain does not destroy it.
     expect(backend.destroy).not.toHaveBeenCalled();
+    // Recorded before the engine's claim, so this run, which failed before one, is never
+    // resumed on the host.
+    expect((await host.deps.store.getWorkflowRun(id))?.metadata).toMatchObject({
+      isolation: 'container',
+      isolation_env_id: 'env-boxed',
+    });
   } finally {
     restore();
   }

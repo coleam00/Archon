@@ -76,6 +76,7 @@ A run that fails, also at a usage limit, stops its container and keeps it with e
 
 - The kept container uses no memory or CPU, but its changes take disk space until the run is completed or you run `archon workflow abandon --run <run-id>`, which deletes both.
 - A `restart` is a new run in a new container. It does not delete the old one.
+- A run that failed to launch did no work, so its container is removed and there is nothing to resume. Correct the cause and `restart` it.
 - If the container and its volume were removed by hand, the first `resume` finds that out and says so. Only a `restart` or a new run goes on then.
 
 ## When applying fails
@@ -87,7 +88,7 @@ With `write_back: auto`, resuming the run applies them again.
 ## What works differently inside
 
 - Write reports to `$ARTIFACTS_DIR`. It is a real folder on the host and survives the container. What goes to `$STATE_DIR` is lost.
-- A `wait:` node is refused. `archon workflow pause` works.
+- A workflow with a `wait:` node is refused before a container is made. `archon workflow pause` works.
 - A script cannot call Archon: the forge, state, items and notices are not there. `input()` and `emit()` work.
 - The container gets the project's variables and the credentials Archon manages, not the rest of your environment.
 - Each container has its own network, so servers in two runs do not collide on a port.

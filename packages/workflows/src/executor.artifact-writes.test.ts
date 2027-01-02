@@ -1,8 +1,7 @@
 // @archon-test-isolated
 import {
-  containerBackend,
+  containerStart,
   cwdPath,
-  makeRun,
   mockExecuteDagWorkflow,
   resetExecutorMocks,
   startWorkflow,
@@ -47,14 +46,7 @@ describe('artifact writes under executor isolation', () => {
       try {
         await startWorkflow({
           cwd: '/tmp/ops',
-          options:
-            isolation === 'container'
-              ? {
-                  preCreatedRun: makeRun({ status: 'pending' }),
-                  execContext: { kind: 'container', containerId: 'cid' },
-                  container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
-                }
-              : {},
+          options: isolation === 'container' ? containerStart() : {},
         });
         if (isolation === 'container') {
           expect(await write).toBeInstanceOf(ArtifactWriteError);
@@ -100,11 +92,7 @@ describe('artifact writes under executor isolation', () => {
     try {
       const result = await startWorkflow({
         cwd,
-        options: {
-          preCreatedRun: makeRun({ status: 'pending' }),
-          execContext: { kind: 'container', containerId: 'cid' },
-          container: { envId: 'env-x', writeBack: 'approve', backend: containerBackend() },
-        },
+        options: containerStart(),
       });
       expect(result.success).toBe(false);
       expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
