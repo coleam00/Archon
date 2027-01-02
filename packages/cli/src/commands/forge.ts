@@ -3,7 +3,7 @@ import {
   InvalidConfigError,
   readForgeBlock,
 } from '@archon/core/config/config-file';
-import { AppPrivateKeyError } from '@archon/core/github-auth/errors';
+import { EnvSettingError } from '@archon/paths/env-setting-error';
 import { carriesRunGitHubIdentity } from '@archon/paths/github-token-env';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -588,12 +588,12 @@ function failureMessage(error: unknown, dispatched: boolean): string {
   if (error instanceof UnknownForgeSubcommandError || error instanceof UsageError)
     return error.message;
   // Config refusals name the file and key path with what was expected, never the value.
-  // A bad GitHub App key is named the same way, without the configured value.
+  // A bad environment setting, such as the GitHub App's key, is named the same way.
   if (
     error instanceof ForgeConfigError ||
     error instanceof InvalidConfigError ||
     error instanceof ConfigParseError ||
-    error instanceof AppPrivateKeyError
+    error instanceof EnvSettingError
   )
     return error.message;
   if (error instanceof SyntaxError) return 'Invalid JSON input or configuration';
