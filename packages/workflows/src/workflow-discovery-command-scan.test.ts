@@ -8,7 +8,7 @@ import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from './workflow-source';
-import { isLoopGroupNode } from './schemas';
+import { isLoopNode } from './schemas';
 import type { DagNode } from './schemas';
 
 const tempDirectories: string[] = [];
@@ -124,7 +124,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
     ).toMatchObject({ source: { kind: 'inline', prompt: 'Hello from tools' } });
   });
 
-  test('pre-resolves a command block included below nested loop_group bodies', async () => {
+  test('pre-resolves a command block included below nested loop bodies', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
     tempDirectories.push(cwd);
     const workflowDir = join(cwd, '.archon', 'workflows');
@@ -183,13 +183,13 @@ describe('discoverWorkflows — nested included command compilation', () => {
 
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(item => item.workflow.name === 'parent')?.workflow;
-    const group = parent?.nodes.find(node => node.id === 'group') as DagNode | undefined;
-    expect(group && isLoopGroupNode(group)).toBe(true);
-    if (!group || !isLoopGroupNode(group)) throw new Error('expected loop_group');
-    const inner = group.loop_group.nodes.find(node => node.id === 'inner') as DagNode | undefined;
-    expect(inner && isLoopGroupNode(inner)).toBe(true);
-    if (!inner || !isLoopGroupNode(inner)) throw new Error('expected nested loop_group');
-    expect(inner.loop_group.nodes).toEqual([
+    const loop = parent?.nodes.find(node => node.id === 'group') as DagNode | undefined;
+    expect(loop && isLoopNode(loop)).toBe(true);
+    if (!loop || !isLoopNode(loop)) throw new Error('expected loop');
+    const inner = loop.loop.nodes.find(node => node.id === 'inner') as DagNode | undefined;
+    expect(inner && isLoopNode(inner)).toBe(true);
+    if (!inner || !isLoopNode(inner)) throw new Error('expected nested loop');
+    expect(inner.loop.nodes).toEqual([
       expect.objectContaining({
         id: 'block__review',
         kind: 'agent',
@@ -198,7 +198,7 @@ describe('discoverWorkflows — nested included command compilation', () => {
     ]);
   });
 
-  test('pre-resolves and compiles loop_group command files before include expansion', async () => {
+  test('pre-resolves and compiles loop command files before include expansion', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'archon-workflow-discovery-'));
     tempDirectories.push(cwd);
     const workflowDir = join(cwd, '.archon', 'workflows');
@@ -248,8 +248,8 @@ describe('discoverWorkflows — nested included command compilation', () => {
 
     expect(result.errors.filter(error => error.filename === 'parent.yaml')).toHaveLength(0);
     const parent = result.workflows.find(item => item.workflow.name === 'parent')?.workflow;
-    const group = parent?.nodes.find(node => node.id === 'inc__group') as DagNode | undefined;
-    const repeat = group && isLoopGroupNode(group) ? group.loop_group.nodes[0] : undefined;
+    const loop = parent?.nodes.find(node => node.id === 'inc__group') as DagNode | undefined;
+    const repeat = loop && isLoopNode(loop) ? loop.loop.nodes[0] : undefined;
     expect(repeat).toMatchObject({
       source: { kind: 'inline', prompt: 'Read $inc__seed.output and continue.' },
     });
@@ -520,7 +520,7 @@ describe('INTEG-8 packaged command resolution', () => {
         }
         const loop = get('loop-caller').workflow.nodes[0];
         expect(loop).toMatchObject({
-          loop_group: { nodes: [{ source: { kind: 'inline', prompt: 'shared prompt' } }] },
+          loop: { nodes: [{ source: { kind: 'inline', prompt: 'shared prompt' } }] },
         });
       };
       await check('shared prompt');

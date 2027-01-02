@@ -5,7 +5,7 @@
  */
 import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import type { AgentNode } from './agent-node';
-import type { AuthoredNode, DagNodeFields, AuthoredLoopGroupNode, NodeMode } from './dag-node';
+import type { AuthoredNode, DagNodeFields, AuthoredLoopNode, NodeMode } from './dag-node';
 import {
   bashExecAuthoringSchema,
   type ExecNode,
@@ -234,14 +234,14 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
     }) as WorkflowNode,
   // The one place the authored word `loop` becomes `STORED_LOOP_KIND`. Provider fields ride
   // along so loop-level model/provider survive parsing: the executor forwards them to body AI nodes
-  // unless overridden per-node. The rest are the ones LOOP_GROUP_NODE_AI_FIELDS declares
+  // unless overridden per-node. The rest are the ones LOOP_NODE_AI_FIELDS declares
   // unsupported: the loader warns about them and the run ignores them.
   loop: data =>
     ({
       ...executableFields(data),
       ...providerFields(data),
       kind: STORED_LOOP_KIND,
-      loop_group: selectedField(data.loop, 'loop'),
+      loop: selectedField(data.loop, 'loop'),
       ...definedFields(data, ['timeout']),
-    }) as AuthoredLoopGroupNode,
+    }) as AuthoredLoopNode,
 };

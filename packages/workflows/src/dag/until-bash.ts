@@ -3,7 +3,7 @@ import type { ExecutionContext } from '@archon/provider-contract';
 import { bashInvocation } from '../bash-invocation';
 import { formatSubprocessFailure } from '../executor-shared';
 import { writeInvocationListings } from '../invocation-listings';
-import type { LoopGroupNode } from '../schemas';
+import type { LoopNode } from '../schemas';
 import type { NodeExecutionRecord } from '../schemas/node-execution';
 import { hostSpawnFailure, isSubprocessTimeout, type RawSubprocessRejection } from '../subprocess';
 import { substituteWorkflowVariables } from '../workflow-variables';
@@ -28,7 +28,7 @@ export type UntilBashOutcome =
  */
 export async function settleUntilBash(
   check: {
-    node: LoopGroupNode;
+    node: LoopNode;
     iteration: number;
     bashPath: string;
     execContext: ExecutionContext;
@@ -46,7 +46,7 @@ export async function settleUntilBash(
     const logContext = { err, nodeId: node.id, iteration };
     const label = `Loop node '${node.id}' until_bash`;
     if (hostSpawnFailure(execContext, err) !== undefined) {
-      getLog().error(logContext, 'loop_group.until_bash_failed');
+      getLog().error(logContext, 'loop.until_bash_failed');
       throw new Error(
         `${label} failed: ` +
           `cannot execute bash at '${bashPath}' (${err.code}). Set ARCHON_BASH_PATH if Git ` +
@@ -55,7 +55,7 @@ export async function settleUntilBash(
     }
     const { code } = err;
     if (typeof code !== 'number') {
-      getLog().error(logContext, 'loop_group.until_bash_unexpected_error');
+      getLog().error(logContext, 'loop.until_bash_unexpected_error');
       throw checkFailure(err, label, execContext.kind === 'host' ? bashPath : undefined);
     }
     return { kind: 'not_completed', rejection: Object.assign(err, { code }) };
@@ -65,7 +65,7 @@ export async function settleUntilBash(
 /** Run a loop's `until_bash` for one iteration of a run. */
 export async function runUntilBash(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   check: {
     script: string;
     iteration: number;

@@ -224,7 +224,7 @@ describe('workflow_invoked telemetry', () => {
           id: 'iterate',
           depends_on: ['gen'],
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 2,
             fresh_context: true,

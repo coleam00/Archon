@@ -4,7 +4,7 @@
 import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { executeWaitNode } from './nodes/wait/wait';
 import { executeHaltNode } from './nodes/halt/halt';
-import { executeLoopGroupNode } from './nodes/loop/loop';
+import { executeLoopNode } from './nodes/loop/loop';
 import { executeWorkflowNode } from './nodes/workflow/workflow';
 import { executeComposeFanOutNode } from './nodes/compose-fan-out/compose-fan-out';
 import { runExecNode } from './nodes/exec/exec';
@@ -35,47 +35,47 @@ export async function dispatchNode(
     }
 
     case STORED_LOOP_KIND: {
-      // Materialized before provider resolution for the group's AI-configuration
+      // Materialized before provider resolution for the loop's AI-configuration
       // text. Body nodes re-enter runLayers and establish their own observation.
       const listings = await writeInvocationListings(ctx, node);
-      // Loop-group node dispatch — manages its own subgraph iteration
+      // Loop node dispatch — manages its own subgraph iteration
       // (body is a sealed sub-DAG re-executed per iteration; the loop is
       // encapsulated inside this one node, keeping the outer DAG acyclic).
-      // Resolve provider and model for the group: both are forwarded to body
-      // AI nodes as their defaults. The group itself never calls sendQuery, so
+      // Resolve provider and model for the loop: both are forwarded to body
+      // AI nodes as their defaults. The loop itself never calls sendQuery, so
       // the resolved SendQueryOptions are not needed here.
       const start = runModelStart(ctx);
-      const groupScope = resolveNodeModelScope(
+      const loopScope = resolveNodeModelScope(
         node,
         start.scope,
         start.assistantModels,
         start.aiProfile
       );
       const {
-        provider: loopGroupProvider,
-        model: loopGroupModel,
-        tier: loopGroupTier,
-        preset: loopGroupPreset,
-      } = groupScope.provider === undefined
-        ? groupScope
+        provider: loopProvider,
+        model: loopModel,
+        tier: loopTier,
+        preset: loopPreset,
+      } = loopScope.provider === undefined
+        ? loopScope
         : await resolveNodeProviderAndModel(ctx, node, {
             resolveAiText: aiConfigTextResolver(ctx, listings),
             warnedProviderConflicts: ctx.warnedProviderConflicts,
           });
 
-      const output = await executeLoopGroupNode(
+      const output = await executeLoopNode(
         ctx,
         node,
-        loopGroupProvider,
-        loopGroupModel,
-        loopGroupTier,
-        loopGroupPreset
+        loopProvider,
+        loopModel,
+        loopTier,
+        loopPreset
       );
       return { nodeId: node.id, output };
     }
 
     case 'wait': {
-      const loopFrame = ctx.loopGroupPath.at(-1);
+      const loopFrame = ctx.loopPath.at(-1);
       const output = await executeWaitNode(
         ctx,
         node,

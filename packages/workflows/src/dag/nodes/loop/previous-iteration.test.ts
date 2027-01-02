@@ -27,7 +27,7 @@ import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-
 import { createRunToolCallAttention } from '../../../tool-call-attention';
 import { DEFAULT_WORKFLOW_SOURCE_CONFIG, liveSourceRoots } from '../../../workflow-source';
 import { runWithNodeScratch } from '../../../workflow-variables';
-import type { LoopGroupRun } from './loop-state';
+import type { LoopRun } from './loop-state';
 import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
@@ -48,7 +48,7 @@ const node = (() => {
       nodes: [{ id: 'work', bash: 'echo work' }],
     },
   });
-  if (parsed.kind !== 'loop_group') throw new Error('Expected loop group');
+  if (parsed.kind !== 'loop_group') throw new Error('Expected loop');
   return parsed;
 })();
 const outer = [{ groupId: 'outer', iteration: 2 }];
@@ -86,7 +86,7 @@ function fixture(rows: WorkflowEventRow[], iteration = 2) {
       bodyStepNamePrefix: 'outer.grp.',
       ctx: {
         workflowRun: makeWorkflowRun('run'),
-        loopGroupPath: outer,
+        loopPath: outer,
         deps: { store: { listEventsForRuns } },
       },
       resume: { resumeIteration: iteration },
@@ -166,20 +166,20 @@ for (const lifecycle of [
 }
 
 test('a body node waiting for its retry leaves its iteration interrupted and unfinished', async () => {
-  const group = event(outer, { status: 'started' }, undefined, 'outer.grp');
-  const groupInvocation = (group.data as { invocation: { id: string } }).invocation.id;
+  const loop = event(outer, { status: 'started' }, undefined, 'outer.grp');
+  const loopInvocation = (loop.data as { invocation: { id: string } }).invocation.id;
   const retry: WorkflowEventRow = {
     ...event(lineage, { status: 'failed', error: 'transient' }),
     event_type: 'node_retry_scheduled',
     data: { nodeId: 'work', retry_class: 'transient', retry_attempt: 1, delay_ms: 0 },
   };
   const rows = [
-    group,
+    loop,
     event(lineage, { status: 'started' }),
     event(lineage, { status: 'failed', error: 'transient' }),
     retry,
   ];
-  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toMatchObject({
+  expect(await findInterruptedIteration(fixture(rows).run, loopInvocation)).toMatchObject({
     iteration: 1,
     finished: false,
   });
@@ -266,7 +266,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       wait: { attention: 'Continue?', form: 'approval' },
     });
     if (check.kind !== 'wait') throw new Error('Expected wait');
-    const group = makeTestResolvedNode({
+    const loop = makeTestResolvedNode({
       id: 'grp',
       loop: {
         max_iterations: 2,
@@ -278,7 +278,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         ],
       },
     });
-    if (group.kind !== 'loop_group') throw new Error('Expected group');
+    if (loop.kind !== 'loop_group') throw new Error('Expected loop');
     const historicalWait = event(
       lineage,
       { status: 'skipped', reason: 'when_condition', cause: { kind: 'condition', expr: 'false' } },
@@ -292,17 +292,17 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
       deps: createMockDeps(store),
       cwd: root,
       workflowRun: makeWorkflowRun('run'),
-      workflow: { name: 'scope', nodes: [group] },
+      workflow: { name: 'scope', nodes: [loop] },
     });
     const execution = startNodeExecution({
       runId: 'run',
       path: 'outer.grp',
-      node: group,
+      node: loop,
       invocation: newNodeInvocation(outer),
     });
-    const run: LoopGroupRun = {
+    const run: LoopRun = {
       ...history,
-      node: group,
+      node: loop,
       bodyNodes: [body, check],
       ctx: {
         ...options,
@@ -329,7 +329,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         totalCostUsd: undefined,
         totalTokens: undefined,
         stepNamePrefix: 'outer.',
-        loopGroupPath: outer,
+        loopPath: outer,
         fanOutPath: [],
         loopBodyScopes: [
           {

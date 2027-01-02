@@ -103,17 +103,14 @@ describe('parseWorkflow', () => {
         ['signal_completes', 'true'],
       ].map(([field, value]) => [owner, field, body, value] as const)
     )
-  )(
-    'refuses %s.%s, naming a loop_group that ends in an attention wait',
-    (_, field, body, value) => {
-      expectRejected(withNodes(`  - id: iterate\n${body}      ${field}: ${value}\n`), [
-        "Node 'iterate'",
-        field,
-        'was removed in 0.20',
-        "'wait: { attention: <message>, form: approval }'",
-      ]);
-    }
-  );
+  )('refuses %s.%s, naming a loop that ends in an attention wait', (_, field, body, value) => {
+    expectRejected(withNodes(`  - id: iterate\n${body}      ${field}: ${value}\n`), [
+      "Node 'iterate'",
+      field,
+      'was removed in 0.20',
+      "'wait: { attention: <message>, form: approval }'",
+    ]);
+  });
 
   it('names every removed loop field once and states the replacement once', () => {
     const error = parseError(
@@ -621,7 +618,7 @@ describe('loop node parsing', () => {
 
   it('should reject unknown loop until_bash refs with body-scope guidance', () => {
     const error = parseError(`
-name: loop-group-unknown-completion-ref
+name: loop-unknown-completion-ref
 description: Group completion references a node outside its visible scopes
 nodes:
   - id: group
@@ -655,8 +652,8 @@ nodes:
       // misclassified as terminal.
       const result = await discoverFiles(root(), {
         'block.yaml': block,
-        'loop-group-gate-include-dependent.yaml': `
-name: loop-group-gate-include-dependent
+        'loop-gate-include-dependent.yaml': `
+name: loop-gate-include-dependent
 description: A downstream include node depends on the wait
 nodes:
   - id: grp
@@ -672,7 +669,7 @@ nodes:
           depends_on: [check]
 `,
       });
-      const err = result.errors.find(e => e.filename === 'loop-group-gate-include-dependent.yaml');
+      const err = result.errors.find(e => e.filename === 'loop-gate-include-dependent.yaml');
       expect(err?.error).toContain("wait node 'check' must be the body's sole terminal sink");
     });
 
@@ -683,8 +680,8 @@ nodes:
       // was invisible and 'check' was wrongly treated as the sole terminal node.
       const result = await discoverFiles(root(), {
         'block.yaml': block,
-        'loop-group-gate-include-co-terminal.yaml': `
-name: loop-group-gate-include-co-terminal
+        'loop-gate-include-co-terminal.yaml': `
+name: loop-gate-include-co-terminal
 description: An independent include node is a second terminal sink
 nodes:
   - id: grp
@@ -699,9 +696,7 @@ nodes:
           include: block
 `,
       });
-      const err = result.errors.find(
-        e => e.filename === 'loop-group-gate-include-co-terminal.yaml'
-      );
+      const err = result.errors.find(e => e.filename === 'loop-gate-include-co-terminal.yaml');
       expect(err?.error).toContain("wait node 'check' must be the body's sole terminal sink");
     });
   });

@@ -91,7 +91,7 @@ beforeEach(async () => {
 afterEach(() => removeTempTree(root));
 
 describe('where a run finds its commands', () => {
-  it('uses the configured folder at the top level and inside a loop_group without a prepared source', async () => {
+  it('uses the configured folder at the top level and inside a loop without a prepared source', async () => {
     const outcomes = await run(
       [
         command('top'),
@@ -99,7 +99,7 @@ describe('where a run finds its commands', () => {
           id: 'group',
           kind: 'loop_group',
           depends_on: ['top'],
-          loop_group: {
+          loop: {
             until_bash: 'true',
             max_iterations: 1,
             fresh_context: true,
@@ -110,7 +110,7 @@ describe('where a run finds its commands', () => {
       configured
     );
 
-    expect(outcomes).toEqual({ top: null, 'group.body': null, group: null });
+    expect(outcomes).toEqual({ top: null, 'group.body': null, loop: null });
     expect(prompts).toEqual([
       expect.stringContaining('Hello from tools'),
       expect.stringContaining('Hello from tools'),

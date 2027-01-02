@@ -2,7 +2,7 @@ import { INPUTS_SCOPE } from '../reference-scopes';
 import type { AuthoredDagNode, AuthoredNode } from '../schemas';
 import {
   isAgentNode,
-  isLoopGroupNode,
+  isLoopNode,
   definedOutputPaths,
   isWaitNode,
   isIncludeDirective,
@@ -219,7 +219,7 @@ export interface DagScope {
   readonly sessionInputs: ReadonlySet<string> | undefined;
   readonly loopBodyIds: ReadonlySet<string> | undefined;
   readonly commandContents: ReadonlyMap<string, IncludeCommandContent> | undefined;
-  /** The loop_group whose body this scope is, and the scope that holds the group. */
+  /** The loop whose body this scope is, and the scope that holds the loop. */
   readonly within: LoopBodyPosition | undefined;
   /** See `ParseContext.admittedRun`. */
   readonly admittedRun: boolean;
@@ -244,8 +244,8 @@ export function describeNode(node: AuthoredNode): string {
 /**
  * Why `readerId` may not read what `producerId` recorded, or null when it may. A read is
  * sound only when the producer is upstream: otherwise nothing makes the reader wait, and what
- * it finds, usually an empty text, depends on timing. An outer producer is upstream of a loop_group
- * body through the group, so the dependency that is missing there is the group's.
+ * it finds, usually an empty text, depends on timing. An outer producer is upstream of a loop
+ * body through the loop, so the dependency that is missing there is the loop's.
  *
  * An id no scope holds is not judged here; the checks for unknown nodes report it.
  */
@@ -400,8 +400,8 @@ function templateReferenceSources(node: AuthoredNode, scope: DagScope): Template
           field: slot.path,
           text: slot.value,
           surface: slot.surface,
-          ...(slot.path === 'loop.until_bash' && isLoopGroupNode(node)
-            ? { bodyNodes: node.loop_group.nodes }
+          ...(slot.path === 'loop.until_bash' && isLoopNode(node)
+            ? { bodyNodes: node.loop.nodes }
             : {}),
         });
       },
@@ -479,14 +479,12 @@ export function priorRefIds(
 }
 
 function holdsInclude(body: readonly AuthoredNode[]): boolean {
-  return body.some(
-    n => isIncludeDirective(n) || (isLoopGroupNode(n) && holdsInclude(n.loop_group.nodes))
-  );
+  return body.some(n => isIncludeDirective(n) || (isLoopNode(n) && holdsInclude(n.loop.nodes)));
 }
 
 /**
- * Inside a loop_group body, a `$LOOP_PREV.<id>` ref must name a node of an enclosing body
- * (or, in `until_bash`, of the group's own body). The runtime reads any other id as empty,
+ * Inside a loop body, a `$LOOP_PREV.<id>` ref must name a node of an enclosing body
+ * (or, in `until_bash`, of the loop's own body). The runtime reads any other id as empty,
  * so a `when:` gated on it is silently false every round. Expansion rebinds an include id
  * to the node its workflow returns; a ref it could not rebind reaches this check unchanged.
  *
@@ -622,7 +620,7 @@ function unknownTemplateNodeError(
     if (refNodeId === INPUTS_SCOPE) continue;
     if (refNodeId === 'LOOP_PREV' && enclosingNodes !== undefined) continue;
     // Output refs (unlike depends_on) may also reach ENCLOSING-scope nodes: the
-    // executor seeds a loop_group iteration's scoped output map with the outer
+    // executor seeds a loop iteration's scoped output map with the outer
     // DAG's outputs, so `$outerNode.output` inside a body prompt is valid.
     if (
       refNodeId !== undefined &&

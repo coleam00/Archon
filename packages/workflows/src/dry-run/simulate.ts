@@ -10,13 +10,7 @@ import {
 } from '../dag/trigger-rule';
 import { assertIncludeSettings } from '../dag/include-settings';
 import { evaluateCondition } from '../condition-evaluator';
-import {
-  canSuspend,
-  isLoopGroupNode,
-  type DagNode,
-  type GraphPlan,
-  type NodeOutput,
-} from '../schemas';
+import { canSuspend, isLoopNode, type DagNode, type GraphPlan, type NodeOutput } from '../schemas';
 import {
   bindingShellContext,
   DRY_RUN_ID,
@@ -33,7 +27,7 @@ import { readsGeneratedOutput } from './output-provenance';
 import { simulatedExecution, type SimulatedExecution } from './execution';
 import { simulateAgentOrExec } from './nodes/agent-exec';
 import { simulateHalt } from './nodes/halt';
-import { simulateLoopGroup } from './nodes/loop';
+import { simulateLoop } from './nodes/loop';
 import { simulateWait } from './nodes/wait';
 import { simulateChildRunNode } from './nodes/workflow';
 import { nodePackDir } from '../pack-dir';
@@ -122,7 +116,7 @@ function simulateNodeKind(
 ): Promise<void> | void {
   switch (node.kind) {
     case STORED_LOOP_KIND:
-      return simulateLoopGroup(node, outputs, ctx, iteration);
+      return simulateLoop(node, outputs, ctx, iteration);
     case 'wait':
       return simulateWait(node, outputs, ctx, iteration);
     case 'halt':
@@ -148,7 +142,7 @@ async function simulateNode(
     await ctx.interactionAdmission?.beforeInteraction();
   }
   const origin = ctx.interactionAdmission?.failure();
-  if (origin !== undefined && !isLoopGroupNode(node) && canSuspend(node)) {
+  if (origin !== undefined && !isLoopNode(node) && canSuspend(node)) {
     recordSkipped(
       node,
       outputs,
@@ -220,8 +214,8 @@ export async function simulateNodes(
 
 /**
  * Gives every node of a layer its place in the listing, in file order, before any of them runs.
- * In a loop group, peers that run in parallel also reserve places for their own entries, so a
- * nested group is listed with its peers, ahead of the steps in their bodies.
+ * In a loop, peers that run in parallel also reserve places for their own entries, so a
+ * nested loop is listed with its peers, ahead of the steps in their bodies.
  */
 function placeLayer(
   layer: readonly DagNode[],
@@ -230,7 +224,7 @@ function placeLayer(
 ): PlacedNode[] {
   const placed = layer.map((node): PlacedNode => ({ node, outcomeList: [] }));
   const parallel =
-    parallelCode && ctx.loopGroupPath.length > 0
+    parallelCode && ctx.loopPath.length > 0
       ? phaseSegments(placed.filter(({ node }) => !canSuspend(node))).filter(segment =>
           runsInParallel(segment, ctx)
         )
@@ -279,7 +273,7 @@ function shouldStopDryRun(ctx: DryRunContext): boolean {
 
 /** Peers run at once only when more than one of them executes code. */
 function runsInParallel(segment: readonly PlacedNode[], ctx: DryRunContext): boolean {
-  return segment.filter(({ node }) => isLoopGroupNode(node) || executesCode(node, ctx)).length > 1;
+  return segment.filter(({ node }) => isLoopNode(node) || executesCode(node, ctx)).length > 1;
 }
 
 async function simulateInteractivePhase(
@@ -323,12 +317,12 @@ async function simulateParallelSegment(
   iteration?: number
 ): Promise<void> {
   const guardedLayerSnapshots = new Set<string>();
-  // Each peer runs on its own context copy so loop groups swap scope fields without racing;
-  // loop groups omit `guardedLayerSnapshots` so the enclosing layer's snapshot set does not
+  // Each peer runs on its own context copy so loops swap scope fields without racing;
+  // loops omit `guardedLayerSnapshots` so the enclosing layer's snapshot set does not
   // leak into their body. `phaseSegments` already isolates any node that can set `halted`.
   const results = await Promise.allSettled(
     segment.map(async peer => {
-      const peerCtx: DryRunContext = isLoopGroupNode(peer.node)
+      const peerCtx: DryRunContext = isLoopNode(peer.node)
         ? { ...ctx }
         : { ...ctx, guardedLayerSnapshots };
       try {
@@ -341,10 +335,10 @@ async function simulateParallelSegment(
   settledValuesOrThrow(results, DRY_RUN_ID);
 }
 
-/** A wait, a halt, or a loop group containing one can set `ctx.halted` during a dry run. */
+/** A wait, a halt, or a loop containing one can set `ctx.halted` during a dry run. */
 function canStopDryRun(node: DagNode): boolean {
   if (node.kind === 'wait' || node.kind === 'halt') return true;
-  return isLoopGroupNode(node) && node.loop_group.nodes.some(canStopDryRun);
+  return isLoopNode(node) && node.loop.nodes.some(canStopDryRun);
 }
 
 /** Split a phase only at nodes that can halt the dry-run walk; other peers share a segment. */
@@ -370,7 +364,7 @@ async function simulateLayerNode(
   ctx: DryRunContext,
   iteration?: number
 ): Promise<void> {
-  // Swapped, not copied, for the reason `simulateLoopGroup` gives: `halted` is written back.
+  // Swapped, not copied, for the reason `simulateLoop` gives: `halted` is written back.
   const layerOutcomeList = ctx.outcomeList;
   ctx.outcomeList = outcomeList;
   try {
@@ -416,7 +410,7 @@ async function publishTypedOutput(
   const recorded = {
     nodeId: node.id,
     outputType: node.output_type,
-    ...(ctx.loopGroupPath.length > 0 ? { loopGroupPath: [...ctx.loopGroupPath] } : {}),
+    ...(ctx.loopPath.length > 0 ? { loopGroupPath: [...ctx.loopPath] } : {}),
     producedAt: new Date().toISOString(),
     source: `the simulated output of node '${node.id}'`,
     text: result.output,

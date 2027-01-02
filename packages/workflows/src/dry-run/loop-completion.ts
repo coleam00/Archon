@@ -1,5 +1,5 @@
 import { exhaustionVerdict, loopCompletedNotice } from '../dag/nodes/loop/completion';
-import type { LoopGroupNode } from '../schemas';
+import type { LoopNode } from '../schemas';
 import type { LoopCheck } from './schemas';
 
 /** What the dry run can conclude about one simulated iteration. */
@@ -11,10 +11,10 @@ export type SimulatedCompletion =
  * executed check exited.
  */
 export function exhaustedLoop(
-  node: LoopGroupNode,
+  node: LoopNode,
   lastCheck: LoopCheck | undefined
 ): { completes: boolean; reason: string } {
-  const { max_iterations: limit } = node.loop_group;
+  const { max_iterations: limit } = node.loop;
   const verdict = exhaustionVerdict(node, { startIteration: 1, iterationLimit: limit });
   const completes = verdict.kind === 'complete';
   const said = completes

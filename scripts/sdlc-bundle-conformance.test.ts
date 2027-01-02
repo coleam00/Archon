@@ -17,7 +17,7 @@ import {
   type WorkflowDefinition,
   type WorkflowModelRef,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
 } from '../packages/workflows/src/schemas';
 
 registerBuiltinProviders();
@@ -38,9 +38,9 @@ const bundled = discovered.workflows
 function declaredNodes(nodes: readonly AuthoredNode[]): DagNode[] {
   return nodes.flatMap((node): DagNode[] => {
     if (isIncludeDirective(node)) return [];
-    if (!isLoopGroupNode(node)) return [node];
-    const body = declaredNodes(node.loop_group.nodes);
-    return [{ ...node, loop_group: { ...node.loop_group, nodes: body } }];
+    if (!isLoopNode(node)) return [node];
+    const body = declaredNodes(node.loop.nodes);
+    return [{ ...node, loop: { ...node.loop, nodes: body } }];
   });
 }
 
@@ -92,8 +92,8 @@ describe('bundled workflows', () => {
         ) {
           offenders.push(`${workflow}:${String(node.id)}`);
         }
-        const group = node.loop_group as { nodes?: unknown[] } | undefined;
-        if (group?.nodes) visit(workflow, group.nodes);
+        const loop = node.loop as { nodes?: unknown[] } | undefined;
+        if (loop?.nodes) visit(workflow, loop.nodes);
       }
     };
     for (const workflow of bundled) visit(workflow.name, workflow.nodes);
@@ -102,26 +102,26 @@ describe('bundled workflows', () => {
 
   it.each([
     [
-      'Codex group under Claude',
+      'Codex loop under Claude',
       'claude',
       'codex',
       ['fixture:inner output_format missing required keys note'],
     ],
-    ['Claude group under Codex', 'codex', 'claude', []],
+    ['Claude loop under Codex', 'codex', 'claude', []],
     [
       'Codex install default',
       undefined,
       undefined,
       ['fixture:inner output_format missing required keys note'],
     ],
-  ])('%s', (_name, workflowProvider, groupProvider, expected) => {
+  ])('%s', (_name, workflowProvider, loopProvider, expected) => {
     const source = `
 name: fixture
 description: Strict schema provider inheritance
 ${workflowProvider === undefined ? '' : `provider: ${workflowProvider}`}
 nodes:
-  - id: group
-    ${groupProvider === undefined ? '' : `provider: ${groupProvider}`}
+  - id: rounds
+    ${loopProvider === undefined ? '' : `provider: ${loopProvider}`}
     loop:
       max_iterations: 1
       until_bash: "true"
@@ -181,7 +181,7 @@ nodes:
 // Node types are derived from the workflow definition rather than restated: a hand-written
 // copy of the node union would drift the moment a node kind is added.
 type PackNode = WorkflowDefinition['nodes'][number];
-type LoopGroupBodyNode = Extract<PackNode, { kind: 'loop_group' }>['loop_group']['nodes'][number];
+type LoopBodyNode = Extract<PackNode, { kind: 'loop_group' }>['loop']['nodes'][number];
 
 describe('bundled tier coverage', () => {
   it('resolves a tier for every AI node', () => {
@@ -193,7 +193,7 @@ describe('bundled tier coverage', () => {
       //  - an inherited model reaches a node only when the node resolves to the scope's
       //    own provider (include-expander's `workflowModelTravelsTo`), so a node naming
       //    a different provider inherits nothing;
-      //  - a `loop_group` becomes the scope for its body, carrying whichever model it
+      //  - a loop becomes the scope for its body, carrying whichever model it
       //    resolved, because the executor forwards its provider, model, tier and preset
       //    into the per-iteration context.
       interface Scope {
@@ -202,7 +202,7 @@ describe('bundled tier coverage', () => {
       }
 
       const visit = (
-        nodes: readonly (PackNode | LoopGroupBodyNode)[],
+        nodes: readonly (PackNode | LoopBodyNode)[],
         trail: string,
         scope: Scope
       ): void => {
@@ -218,7 +218,7 @@ describe('bundled tier coverage', () => {
             uncovered.push(`${workflow.name}:${id}`);
           }
           if (node.kind === 'loop_group') {
-            visit(node.loop_group.nodes, `${id}/`, { provider, model });
+            visit(node.loop.nodes, `${id}/`, { provider, model });
           }
         }
       };

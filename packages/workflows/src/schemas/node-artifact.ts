@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** One enclosing loop_group execution frame for a typed body artifact. */
+/** One enclosing loop execution frame for a typed body artifact. */
 export const nodeArtifactLoopFrameSchema = z.object({
   groupId: z.string().min(1),
   iteration: z.number().int().positive(),
@@ -11,7 +11,7 @@ export type NodeArtifactLoopFrame = z.infer<typeof nodeArtifactLoopFrameSchema>;
 /**
  * Metadata for a node's typed output artifact, written when a node declares
  * `output_type`. Top-level nodes persist as `nodes/<id>.meta.json` alongside
- * `nodes/<id>.md`; loop_group body executions qualify both names with their
+ * `nodes/<id>.md`; loop body executions qualify both names with their
  * ordered loop frames. Other nodes and later runs can locate prior output by
  * type instead of guessing filenames.
  *
@@ -21,7 +21,7 @@ export type NodeArtifactLoopFrame = z.infer<typeof nodeArtifactLoopFrameSchema>;
 export const nodeArtifactSchema = z.object({
   nodeId: z.string(),
   outputType: z.string().min(1),
-  /** Ordered outermost-to-innermost lineage for a loop_group body execution. */
+  /** Ordered outermost-to-innermost lineage for a loop body execution. */
   loopGroupPath: z.array(nodeArtifactLoopFrameSchema).min(1).optional(),
   /** Path to the output file, relative to the artifacts dir (e.g. `nodes/plan.md`). */
   path: z.string(),

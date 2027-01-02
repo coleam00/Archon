@@ -359,7 +359,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
     }
   });
 
-  // The loop_group predicate call site (groupBashPath). The body node is AI-only (prompt),
+  // The loop predicate call site (loopBashPath). The body node is AI-only (prompt),
   // not bash, so the ONLY node command here is the until_bash invocation itself.
   it('applies the node timeout to a loop until_bash subprocess', async () => {
     const node = dagNodeSchema.parse({
@@ -396,7 +396,7 @@ describe('executeDagWorkflow -- subprocess calls honor the node timeout', () => 
   });
 
   // A node that declares no timeout reaches runSubprocess with no deadline. The loop until_bash site is covered
-  // above and the resumed loop_group probe in the '#2707 step 3' escalation block.
+  // above and the resumed loop probe in the '#2707 step 3' escalation block.
   it.each([
     ['bash node', { id: 'b', bash: 'echo UNDECLARED' }],
     ['script node', { id: 's', script: 'console.log("UNDECLARED")', runtime: 'bun' }],
@@ -1050,10 +1050,10 @@ describe('retained exec output', () => {
     );
   });
 
-  it("retains a loop_group's until_bash probe under the group's own iteration key", async () => {
-    // loop_group resolves its own probe at a different call site than `loop:`, with its
+  it("retains a loop's until_bash probe under the loop's own iteration key", async () => {
+    // loop resolves its own probe at a different call site than `loop:`, with its
     // own iteration variable — a site that writes no per-iteration transcript row of any
-    // other kind, so this row is the only per-iteration evidence the group produces.
+    // other kind, so this row is the only per-iteration evidence the loop produces.
     const logDir = join(testDir, 'group-probe-logs');
     const counterPath = join(testDir, 'group-iterations');
     const workflowRun = makeWorkflowRun('retain-group-probe');
@@ -1069,7 +1069,7 @@ describe('retained exec output', () => {
             {
               id: 'group',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 max_iterations: 2,
                 fresh_context: false,
                 until_bash: `printf 'x' >> ${JSON.stringify(counterPath)}; printf 'probe spoke\\n'; test "$(wc -c < ${JSON.stringify(counterPath)} | tr -d ' ')" -ge 2`,
@@ -1102,7 +1102,7 @@ describe('retained exec output', () => {
     expect(probeRows.map(row => row.exit_code)).toEqual([1, 0]);
     for (const row of probeRows) expect(row.stdout_tail).toBe('probe spoke');
 
-    // The group's body node is retained too, under its own bare id.
+    // The loop's body node is retained too, under its own bare id.
     expect(
       rows.filter(candidate => candidate.type === 'exec_output' && candidate.step === 'body')
     ).toHaveLength(2);

@@ -22,21 +22,21 @@ type FileStore = Awaited<ReturnType<typeof createFileWorkflowStore>>;
 
 // `count` numbers every body run in a counter file; `check` fails once, when the counter
 // reads 2, if `failOnce` is set. Resume must continue in the round it stopped in.
-function roundsGroup(group: Record<string, unknown>, failOnce: boolean): unknown {
-  return withCheck(group, {
+function roundsLoop(loop: Record<string, unknown>, failOnce: boolean): unknown {
+  return withCheck(loop, {
     bash: failOnce
       ? 'n=$(cat counter); if [ "$n" = 2 ] && [ ! -f failed ]; then touch failed; exit 1; fi; echo "checked-$n"'
       : 'echo "checked-$(cat counter)"',
   });
 }
 
-function withCheck(group: Record<string, unknown>, check: Record<string, unknown>): unknown {
+function withCheck(loop: Record<string, unknown>, check: Record<string, unknown>): unknown {
   return {
     id: 'rounds',
     loop: {
       max_iterations: 3,
       until_bash: 'exit 1',
-      ...group,
+      ...loop,
       nodes: [
         {
           id: 'count',
@@ -53,9 +53,9 @@ function withCheck(group: Record<string, unknown>, check: Record<string, unknown
 }
 
 interface Scenario {
-  group: Record<string, unknown>;
+  loop: Record<string, unknown>;
   failOnce: boolean;
-  /** Replaces the group and adds nodes after it. */
+  /** Replaces the loop and adds nodes after it. */
   nodes?: unknown[];
   /** Wraps the first run's store, to stop it at a chosen record. */
   interrupt?: (store: FileStore) => void;
@@ -71,7 +71,7 @@ async function stopThenResume(root: string, scenario: Scenario) {
   if (!run) throw new Error('Claim failed');
   const workflow = {
     name: 'rounds',
-    nodes: (scenario.nodes ?? [roundsGroup(scenario.group, scenario.failOnce)]).map(node =>
+    nodes: (scenario.nodes ?? [roundsLoop(scenario.loop, scenario.failOnce)]).map(node =>
       dagNodeSchema.parse(node)
     ),
   };
@@ -94,7 +94,7 @@ async function stopThenResume(root: string, scenario: Scenario) {
     workflowRun: resumed.preCreatedRun,
   });
   const events = await resumeStore.listWorkflowEvents(run.id);
-  const groupRecords = events
+  const loopRecords = events
     .filter(e => e.step_name === 'rounds' && e.event_type !== 'loop_iteration_started')
     .map(e => readNodeRecordEvent(e))
     .filter(r => r !== undefined);
@@ -108,7 +108,7 @@ async function stopThenResume(root: string, scenario: Scenario) {
     countOutputs: events
       .filter(e => e.step_name === 'rounds.count' && e.event_type === 'node_completed')
       .map(e => readNodeRecordEvent(e)?.data.node_output?.trim()),
-    lastGroupRecord: groupRecords.at(-1),
+    lastLoopRecord: loopRecords.at(-1),
     readerOutput: events
       .filter(e => e.step_name === 'reader' && e.event_type === 'node_completed')
       .map(e => readNodeRecordEvent(e)?.data.node_output?.trim()),
@@ -128,8 +128,8 @@ async function inTempRoot<T>(fn: (root: string) => Promise<T>): Promise<T> {
 // Completes in the third round: the fourth body run, counting round two's re-run.
 const completesInRoundThree = { until_bash: 'test "$(cat counter)" = 4' };
 
-/** Drops the group's node_failed record, leaving it started, as a killed process would. */
-async function dropGroupFailure(_: FileStore, storeRoot: string, runId: string): Promise<void> {
+/** Drops the loop's node_failed record, leaving it started, as a killed process would. */
+async function dropLoopFailure(_: FileStore, storeRoot: string, runId: string): Promise<void> {
   const log = join(storeRoot, 'runs', runId, 'log.jsonl');
   const lines = (await readFile(log, 'utf8')).trim().split('\n');
   let dropped = 0;
@@ -147,12 +147,12 @@ async function dropGroupFailure(_: FileStore, storeRoot: string, runId: string):
 
 for (const [name, afterFirstRun] of [
   ['failed', undefined],
-  ['killed', dropGroupFailure],
+  ['killed', dropLoopFailure],
 ] as const) {
   test(`a group ${name} in round two resumes in round two and keeps its earlier rounds`, () =>
     inTempRoot(async root => {
       const result = await stopThenResume(root, {
-        group: completesInRoundThree,
+        loop: completesInRoundThree,
         failOnce: true,
         afterFirstRun,
       });
@@ -167,8 +167,8 @@ for (const [name, afterFirstRun] of [
         "run=4 prev=['checked-3']",
       ]);
       expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
-      expect(result.lastGroupRecord?.metadata?.lifecycle.status).toBe('completed');
-      expect(result.lastGroupRecord?.data.node_output).toBe('checked-4');
+      expect(result.lastLoopRecord?.metadata?.lifecycle.status).toBe('completed');
+      expect(result.lastLoopRecord?.data.node_output).toBe('checked-4');
     }));
 }
 
@@ -198,10 +198,10 @@ function stopAtRecord(
   };
 }
 
-test('a group stopped between rounds resumes in the next round without replaying the last', () =>
+test('a loop stopped between rounds resumes in the next round without replaying the last', () =>
   inTempRoot(async root => {
     const result = await stopThenResume(root, {
-      group: { until_bash: 'test "$(cat counter)" = 3' },
+      loop: { until_bash: 'test "$(cat counter)" = 3' },
       failOnce: false,
       // Round one finished; round two's first body record never reaches the store.
       ...stopAtRecord(
@@ -222,12 +222,12 @@ test('a group stopped between rounds resumes in the next round without replaying
     expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
   }));
 
-test('a group stopped after its last round finished completes on resume without re-running it', () =>
+test('a loop stopped after its last round finished completes on resume without re-running it', () =>
   inTempRoot(async root => {
     const result = await stopThenResume(root, {
-      group: { until_bash: 'test "$(cat counter)" = 2' },
+      loop: { until_bash: 'test "$(cat counter)" = 2' },
       failOnce: false,
-      // Round two met the condition; the group's own completion never reaches the store.
+      // Round two met the condition; the loop's own completion never reaches the store.
       ...stopAtRecord(
         event => event.step_name === 'rounds' && event.event_type === 'node_completed'
       ),
@@ -237,13 +237,13 @@ test('a group stopped after its last round finished completes on resume without 
     expect(result.counter).toBe('2');
     expect(result.iterations).toEqual([1, 2]);
     expect(result.messages).toContain("Loop node 'rounds' completed after 2 iterations");
-    expect(result.lastGroupRecord?.data.node_output).toBe('checked-2');
+    expect(result.lastLoopRecord?.data.node_output).toBe('checked-2');
   }));
 
-test('a group stopped after it ran out of rounds keeps its last structured output on resume', () =>
+test('a loop stopped after it ran out of rounds keeps its last structured output on resume', () =>
   inTempRoot(async root => {
     const result = await stopThenResume(root, {
-      group: {},
+      loop: {},
       failOnce: false,
       nodes: [
         withCheck(
@@ -255,7 +255,7 @@ test('a group stopped after it ran out of rounds keeps its last structured outpu
         ),
         { id: 'reader', depends_on: ['rounds'], bash: 'echo "result=$rounds.output.outcome"' },
       ],
-      // The group exhausted and completed; that completion never reaches the store.
+      // The loop exhausted and completed; that completion never reaches the store.
       ...stopAtRecord(
         event => event.step_name === 'rounds' && event.event_type === 'node_completed'
       ),
@@ -264,7 +264,7 @@ test('a group stopped after it ran out of rounds keeps its last structured outpu
     expect(result.status).toBe('completed');
     expect(result.counter).toBe('2');
     expect(result.iterations).toEqual([1, 2]);
-    expect(result.lastGroupRecord?.data.structured_output).toEqual({ outcome: 'checked-2' });
+    expect(result.lastLoopRecord?.data.structured_output).toEqual({ outcome: 'checked-2' });
     expect(result.readerOutput).toEqual(["result='checked-2'"]);
   }));
 
@@ -281,28 +281,28 @@ function refusalAfterFirstRun() {
   return { read, afterFirstRun };
 }
 
-test('a group that ran out of rounds fails again on resume without a new round, so attention offers none', () =>
+test('a loop that ran out of rounds fails again on resume without a new round, so attention offers none', () =>
   inTempRoot(async root => {
     const { read, afterFirstRun } = refusalAfterFirstRun();
-    const result = await stopThenResume(root, { group: {}, failOnce: false, afterFirstRun });
+    const result = await stopThenResume(root, { loop: {}, failOnce: false, afterFirstRun });
     expect(read.refusal).toBe('max_iterations');
     expect(result.counterAfterFirstRun).toBe('3');
     expect(result.status).toBe('failed');
     expect(result.counter).toBe('3');
     expect(result.iterations).toEqual([1, 2, 3]);
-    const lifecycle = result.lastGroupRecord?.metadata?.lifecycle;
+    const lifecycle = result.lastLoopRecord?.metadata?.lifecycle;
     expect(lifecycle?.status === 'failed' ? lifecycle.failureKind : undefined).toBe(
       'max_iterations'
     );
   }));
 
-test('a group inside another that ran out of rounds is refused too: the outer round stops at it again', () =>
+test('a loop inside another that ran out of rounds is refused too: the outer round stops at it again', () =>
   inTempRoot(async root => {
     const { read, afterFirstRun } = refusalAfterFirstRun();
-    const inner = roundsGroup({}, false);
+    const inner = roundsLoop({}, false);
     const outer = { id: 'outer', loop: { max_iterations: 2, until_bash: 'exit 1' } };
     const result = await stopThenResume(root, {
-      group: {},
+      loop: {},
       failOnce: false,
       nodes: [{ ...outer, loop: { ...outer.loop, nodes: [inner] } }],
       afterFirstRun,
@@ -332,18 +332,18 @@ test.each([
   ['an inner list that took the failure', 'all_success', 'all_done', null],
   ['an outer list that took the failure', 'all_done', 'all_success', null],
 ] as const)(
-  'a group out of rounds in %s: attention offers the resume only when it can get past the group',
+  'a loop out of rounds in %s: attention offers the resume only when it can get past the loop',
   (_name, outer, inner, refusal) =>
     inTempRoot(async root => {
       const { read, afterFirstRun } = refusalAfterFirstRun();
       const fixed = { id: 'fixed', bash: 'test -f fixed' };
-      await writeBlock(root, 'rounds-block', [roundsGroup({}, false)]);
+      await writeBlock(root, 'rounds-block', [roundsLoop({}, false)]);
       await writeBlock(root, 'inner-list', [
         listOf('rounds-block', inner),
         { ...fixed, depends_on: ['each-rounds-block'] },
       ]);
       const result = await stopThenResume(root, {
-        group: {},
+        loop: {},
         failOnce: false,
         nodes: [
           listOf('inner-list', outer),
@@ -356,15 +356,15 @@ test.each([
       });
       expect(read.refusal).toBe(refusal);
       expect(result.status).toBe(refusal === null ? 'completed' : 'failed');
-      // No resume gives the group another round.
+      // No resume gives the loop another round.
       expect([result.counterAfterFirstRun, result.counter]).toEqual(['3', '3']);
     })
 );
 
-test('a group that failed mid-round runs out of rounds at max_iterations across the resume', () =>
+test('a loop that failed mid-round runs out of rounds at max_iterations across the resume', () =>
   inTempRoot(async root => {
     const { read, afterFirstRun } = refusalAfterFirstRun();
-    const result = await stopThenResume(root, { group: {}, failOnce: true, afterFirstRun });
+    const result = await stopThenResume(root, { loop: {}, failOnce: true, afterFirstRun });
     // Its resume has rounds left, so attention offers it.
     expect(read.refusal).toBeNull();
     expect(result.counterAfterFirstRun).toBe('2');
@@ -372,16 +372,16 @@ test('a group that failed mid-round runs out of rounds at max_iterations across 
     // Rounds 2 and 3 only: round one's use still counts against max_iterations: 3.
     expect(result.counter).toBe('4');
     expect(result.iterations).toEqual([1, 2, 2, 3]);
-    const lifecycle = result.lastGroupRecord?.metadata?.lifecycle;
+    const lifecycle = result.lastLoopRecord?.metadata?.lifecycle;
     expect(lifecycle?.status === 'failed' ? lifecycle.failureKind : undefined).toBe(
       'max_iterations'
     );
   }));
 
-test('a group stopped after its first body node resumes in that round', () =>
+test('a loop stopped after its first body node resumes in that round', () =>
   inTempRoot(async root => {
     const result = await stopThenResume(root, {
-      group: completesInRoundThree,
+      loop: completesInRoundThree,
       failOnce: false,
       // Round two's count finished; its check never starts.
       ...stopAtRecord(
@@ -403,7 +403,7 @@ test('a group stopped after its first body node resumes in that round', () =>
     expect(result.messages).toContain("Loop node 'rounds' completed after 3 iterations");
   }));
 
-test('a repeated resume continues the group execution that failed, not an earlier one', () =>
+test('a repeated resume continues the loop execution that failed, not an earlier one', () =>
   inTempRoot(async root => {
     const storeRoot = join(root, 'store');
     const store = await createFileWorkflowStore({ root: storeRoot });
@@ -417,7 +417,7 @@ test('a repeated resume continues the group execution that failed, not an earlie
           ...(withCheck(
             { on_exhausted: 'complete' },
             {
-              // The re-executed group fails once, in its first round.
+              // The re-executed loop fails once, in its first round.
               bash: 'n=$(cat counter); if [ "$n" = 4 ] && [ ! -f failed ]; then touch failed; exit 1; fi; echo "checked-$n"',
             }
           ) as Record<string, unknown>),
@@ -460,7 +460,7 @@ test('a body node killed mid-round gets its scratch back on the re-run, which re
   inTempRoot(async root => {
     let killedScratch = '';
     const result = await stopThenResume(root, {
-      group: completesInRoundThree,
+      loop: completesInRoundThree,
       failOnce: false,
       nodes: [
         withCheck(completesInRoundThree, {
@@ -493,20 +493,20 @@ test('a body node killed mid-round gets its scratch back on the re-run, which re
     expect(result.iterations).toEqual([1, 2, 2, 3]);
     const dirs = (await readFile(join(root, 'scratch-dirs'), 'utf8')).trim().split('\n');
     // Round two's re-run reuses the killed invocation, so its scratch is released when the
-    // re-run ends rather than held to the end of the group.
+    // re-run ends rather than held to the end of the loop.
     expect(dirs).toHaveLength(4);
     expect(dirs[2]).toBe(killedScratch);
     expect(existsSync(killedScratch)).toBe(false);
   }));
 
 /**
- * Runs a max_iterations: 1 group to its terminal attention wait in round one and answers it,
+ * Runs a max_iterations: 1 loop to its terminal attention wait in round one and answers it,
  * which authorizes round two. The wait is skipped in round two, so a round two that runs
  * to the end meets the exhausted limit instead of pausing.
  */
 async function answeredPastLimit(
   root: string,
-  group: Record<string, unknown>,
+  loop: Record<string, unknown>,
   failOnce: boolean,
   close: 'answer' | 'expire' = 'answer'
 ) {
@@ -514,7 +514,7 @@ async function answeredPastLimit(
   const created = await store.createWorkflowRun({ workflow_name: 'rounds', user_message: '' });
   const run = await store.claimPendingWorkflowRun(created.id, root);
   if (!run) throw new Error('Claim failed');
-  const rounds = roundsGroup({ max_iterations: 1, ...group }, failOnce) as {
+  const rounds = roundsLoop({ max_iterations: 1, ...loop }, failOnce) as {
     loop: { nodes: unknown[] };
   };
   rounds.loop.nodes.push({
@@ -583,7 +583,7 @@ test('a round an attention answer authorized past max_iterations re-runs when it
     expect((await t.store.getWorkflowRun(t.run.id))?.status).toBe('failed');
 
     // Resuming the failure re-runs round two, which stays authorized, rather than exhausting
-    // the group at max_iterations with round one's output.
+    // the loop at max_iterations with round one's output.
     await t.resume();
     expect(await t.counter()).toBe('3');
     expect(await t.iterations()).toEqual([1, 2, 2]);
@@ -601,7 +601,7 @@ test('an expiry authorizes no round past max_iterations', () =>
 test('a finished answered round does not authorize another, and the limit reported is its round', () =>
   inTempRoot(async root => {
     const t = await answeredPastLimit(root, {}, false);
-    // Round two runs to the end and exhausts the group; that failure never reaches the store.
+    // Round two runs to the end and exhausts the loop; that failure never reaches the store.
     const persist = t.store.persistWorkflowEvent.bind(t.store);
     t.store.persistWorkflowEvent = async event => {
       if (event.step_name === 'rounds' && event.event_type === 'node_failed') {

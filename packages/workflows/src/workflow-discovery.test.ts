@@ -68,7 +68,7 @@ registerBuiltinProviders();
 
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { findWorkflowLoadError } from './schemas/workflow';
-import { isAgentNode, isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isAgentNode, isIncludeDirective, isLoopNode } from './schemas';
 import type { AuthoredNode } from './schemas';
 import { readHomeMcpDirectory } from './compiled-command';
 import * as bundledDefaults from './defaults/bundled-defaults';
@@ -216,16 +216,16 @@ nodes:
       if (!parent) throw new Error('Missing parent');
       const group = parent.nodes.find(n => n.id === 'outer__home__group');
       const project = parent.nodes.find(n => n.id === 'outer__project__check');
-      if (!group || isIncludeDirective(group) || !isLoopGroupNode(group) || !project)
+      if (!group || isIncludeDirective(group) || !isLoopNode(group) || !project)
         throw new Error('Missing composed nodes');
       expect(readHomeMcpDirectory(project)).toBeUndefined();
-      expect(readHomeMcpDirectory(group.loop_group.nodes[0])).toBe(homeDir);
+      expect(readHomeMcpDirectory(group.loop.nodes[0])).toBe(homeDir);
       for (const clone of [
         mapNodeTemplateSlots(group, slot => slot.value),
         mapNodeTemplateValueSlots(group, slot => slot.value),
       ]) {
-        if (!isLoopGroupNode(clone)) throw new Error('Lost group');
-        expect(readHomeMcpDirectory(clone.loop_group.nodes[0])).toBe(homeDir);
+        if (!isLoopNode(clone)) throw new Error('Lost group');
+        expect(readHomeMcpDirectory(clone.loop.nodes[0])).toBe(homeDir);
       }
       const issues = (await validateWorkflowResources(parent, testDir, providerRegistry)).filter(
         i => i.field === 'mcp'
@@ -476,13 +476,13 @@ nodes:
     it.each([
       ['directly', [fanOut], [ask], ['a__fan/fan__ask', 'b__fan/fan__ask']],
       [
-        'through a loop group around the fan-out',
+        'through a loop around the fan-out',
         [group('g', [fanOut])],
         [ask],
         ['a__g/fan/fan__ask', 'b__g/fan/fan__ask'],
       ],
       [
-        'through a loop group inside the block',
+        'through a loop inside the block',
         [fanOut],
         [group('inner', [ask])],
         ['a__fan/fan__inner/ask', 'b__fan/fan__inner/ask'],

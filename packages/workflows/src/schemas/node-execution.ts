@@ -9,7 +9,7 @@ import {
 } from '@archon/provider-contract';
 import { agentNodeSchema } from './agent-node';
 import { execNodeSchema } from './exec-node';
-import { loopGroupNodeSchema } from './dag-node';
+import { loopNodeSchema } from './dag-node';
 import { haltNodeSchema } from './halt-node';
 import { waitNodeSchema } from './wait-node';
 import { workflowNodeSchema } from './workflow-node';
@@ -97,7 +97,7 @@ export const nodeDescriptorSchema = z.discriminatedUnion('kind', [
   z
     .object({ id: z.string(), kind: z.literal('loop'), command: z.string().optional() })
     .extend(composedField),
-  loopGroupNodeSchema.pick({ id: true, kind: true }).extend(composedField),
+  loopNodeSchema.pick({ id: true, kind: true }).extend(composedField),
   // An approval gate an older version ran; its records stay readable.
   z.object({ id: z.string(), kind: z.literal('gate') }).extend(composedField),
   haltNodeSchema.pick({ id: true, kind: true }).extend(composedField),
@@ -214,7 +214,7 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
     /**
-     * The provider that reported `providerFailure`, recorded by a loop group, a composed fan-out
+     * The provider that reported `providerFailure`, recorded by a loop, a composed fan-out
      * and each of its items, which forward another node's failure and are bound to no provider
      * themselves. A node bound to a provider names it in its binding instead.
      */
@@ -400,7 +400,7 @@ export const nodeExecutionRecordSchema = nodeExecutionMetadataSchema.extend({
    */
   sessionRecord: namedSessionRecordSchema.optional(),
   /**
-   * For a completed loop group inside another group's body that can export a session: the
+   * For a completed loop inside another loop's body that can export a session: the
    * exports it added to that body's owner cursors, possibly none. Durable row only.
    */
   sessionExports: bodySessionCursorsSchema.optional(),

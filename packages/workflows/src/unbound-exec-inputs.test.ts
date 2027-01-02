@@ -270,10 +270,10 @@ nodes:
     expect(result.warnings).toEqual([]);
   });
 
-  test('walks loop-group exec bodies once', () => {
+  test('walks loop exec bodies once', () => {
     const result = parseWorkflow(
       `name: nested-body
-description: Validate an exec node nested in a loop group
+description: Validate an exec node nested in a loop
 inputs:
   declared: {}
 nodes:

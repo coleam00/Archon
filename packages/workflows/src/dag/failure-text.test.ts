@@ -120,7 +120,7 @@ describe('the text of a failure', () => {
         {
           id: 'rounds',
           kind: 'loop_group',
-          loop_group: { max_iterations: 1, until_bash: 'true', nodes: [say, quote] },
+          loop: { max_iterations: 1, until_bash: 'true', nodes: [say, quote] },
         },
       ],
     ],
@@ -183,7 +183,7 @@ describe('the text of a failure', () => {
         {
           id: 'work',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             fresh_context: false,
             until_bash: 'false',
             max_iterations: 1,

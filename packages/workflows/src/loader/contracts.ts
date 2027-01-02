@@ -5,7 +5,7 @@ import type { AuthoredDagNode, AuthoredNode, WorkflowDefinition, DagNode } from 
 import {
   isComposeFanOutNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   isWaitNode,
   isWorkflowNode,
   outputContractNode,
@@ -199,7 +199,7 @@ function selectedNodeShapeError(
 function asksNodes(nodes: readonly AuthoredNode[]): AuthoredDagNode[] {
   return nodes.flatMap(node => {
     if (isIncludeDirective(node)) return [];
-    const body = isLoopGroupNode(node) ? asksNodes(node.loop_group.nodes) : [];
+    const body = isLoopNode(node) ? asksNodes(node.loop.nodes) : [];
     return node.asks === true ? [...body, node] : body;
   });
 }
@@ -219,7 +219,7 @@ function asksNodeError(
   // A wait's output is the engine's own contract; it writes no asks.
   if (isWaitNode(node))
     return `${subject} is not supported on a wait node: its output is fixed by the engine`;
-  if (isLoopGroupNode(node))
+  if (isLoopNode(node))
     return `${subject} is not supported on a loop: it writes no output of its own; put it on the node inside 'loop.nodes' that judges`;
   // A workflow: node may declare no output_format, so it is refused here.
   const error = objectOutputError(subject, node.id, NODE_ASKS_PROPERTY, node);
@@ -402,8 +402,8 @@ export function workflowNodeOutputFormatError(node: AuthoredDagNode): string | n
  * keywords, unknown formats) still compiles and still loads — only a schema ajv
  * genuinely rejects, such as a dangling `$ref`, is an error here.
  *
- * Loop_group bodies are walked too: a body node runs its own provider turn with
- * its own schema, while the group's own `output_format` stays inert and is skipped.
+ * Loop bodies are walked too: a body node runs its own provider turn with
+ * its own schema, while the loop's own `output_format` stays inert and is skipped.
  * Returns the first failure message, or `null`.
  */
 export function validateNodeOutputFormats(nodes: readonly AuthoredNode[]): string | null {
@@ -415,8 +415,8 @@ export function validateNodeOutputFormats(nodes: readonly AuthoredNode[]): strin
     if (ownershipError !== null) return ownershipError;
     const schemaError = nodeOutputFormatCompileError(node);
     if (schemaError !== null) return schemaError;
-    if (isLoopGroupNode(node)) {
-      const bodyError = validateNodeOutputFormats(node.loop_group.nodes);
+    if (isLoopNode(node)) {
+      const bodyError = validateNodeOutputFormats(node.loop.nodes);
       if (bodyError) return bodyError;
     }
   }

@@ -5,7 +5,7 @@ import { isIncludeDirective } from './node-guards';
 
 /**
  * True for node types that invoke a provider and therefore participate in cross-run
- * session persistence (`persist_session`). exec, gate, halt, loop, and loop_group
+ * session persistence (`persist_session`). exec, gate, halt, loop, and loop
  * nodes are excluded — they either make no provider call or manage their own
  * per-iteration sessions. Every caller that reasons about persistence eligibility
  * reads this, so the exclusion list lives in one place.

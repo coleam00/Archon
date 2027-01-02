@@ -133,7 +133,7 @@ export interface WorkflowInvokedProperties {
   provider?: string;
   model?: string;
   nodeCount?: number;
-  usesLoopGroup?: boolean;
+  usesLoop?: boolean;
   usesApproval?: boolean;
   usesScript?: boolean;
   usesBash?: boolean;
@@ -156,15 +156,15 @@ export type PromptCharsBucket = 'none' | 'lt_1k' | '1k_5k' | '5k_20k' | 'gte_20k
 
 /**
  * Categorical shape of a workflow: counts and buckets only, never ids, names or text.
- * Two scopes on purpose: the counts measure everything the workflow contains, loop_group
+ * Two scopes on purpose: the counts measure everything the workflow contains, loop
  * bodies included; depth and fan-out measure the run-level graph the engine schedules.
  */
 export interface WorkflowShapeProperties {
-  /** Nodes of each type, loop_group bodies included; a type with no nodes is absent. */
+  /** Nodes of each type, loop bodies included; a type with no nodes is absent. */
   nodeCounts: Partial<Record<WorkflowNodeType, number>>;
-  /** Number of dependency layers in the top-level graph (loop_group bodies excluded). */
+  /** Number of dependency layers in the top-level graph (loop bodies excluded). */
   graphDepth: number;
-  /** Most direct dependents of any one top-level node (loop_group bodies excluded). */
+  /** Most direct dependents of any one top-level node (loop bodies excluded). */
   maxFanOut: number;
   /** Distinct command names referenced by agent and loop nodes. */
   commandRefs: number;
@@ -414,7 +414,7 @@ export function workflowInvokedEventProperties(props: WorkflowInvokedProperties)
     ...(props.provider ? { provider: props.provider } : {}),
     ...(model ? { model } : {}),
     ...(props.nodeCount !== undefined ? { node_count: props.nodeCount } : {}),
-    uses_loop_group: Boolean(props.usesLoopGroup),
+    uses_loop_group: Boolean(props.usesLoop),
     uses_approval: Boolean(props.usesApproval),
     uses_script: Boolean(props.usesScript),
     uses_bash: Boolean(props.usesBash),

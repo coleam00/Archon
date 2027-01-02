@@ -6,7 +6,7 @@ import { STORED_LOOP_KIND } from '@archon/paths/stored-loop-kind';
 import { indexDependencies, loopBodyStepNamePrefix } from './graph-plan';
 import { describeExecutionNode } from './node-execution';
 import type { DagNode, ResolvedWorkflow } from './schemas';
-import { isLoopGroupNode } from './schemas';
+import { isLoopNode } from './schemas';
 import type { NodeDescriptor } from './schemas/node-execution';
 import type { RerunRequest } from './schemas/run-rerun';
 
@@ -73,10 +73,10 @@ function reachableFrom(id: string, dependents: ReadonlyMap<string, readonly stri
 function namedRefusal({ name, nodes }: ResolvedWorkflow, id: string): string | undefined {
   const node = nodes.find(each => each.id === id);
   if (node === undefined) {
-    const group = enclosingGroup(nodes, id);
-    return group === undefined
+    const loop = enclosingLoop(nodes, id);
+    return loop === undefined
       ? `workflow '${name}' has no such step. Its steps are ${nodes.map(each => each.id).join(', ')}`
-      : `it runs inside the loop '${group}', which decides its rounds`;
+      : `it runs inside the loop '${loop}', which decides its rounds`;
   }
   switch (node.kind) {
     case 'agent':
@@ -96,15 +96,14 @@ function namedRefusal({ name, nodes }: ResolvedWorkflow, id: string): string | u
   }
 }
 
-/** The step name of the loop group whose body holds `id`, given as its own id or its step name. */
-function enclosingGroup(nodes: readonly DagNode[], id: string, prefix = ''): string | undefined {
+/** The step name of the loop whose body holds `id`, given as its own id or its step name. */
+function enclosingLoop(nodes: readonly DagNode[], id: string, prefix = ''): string | undefined {
   for (const node of nodes) {
-    if (!isLoopGroupNode(node)) continue;
-    const group = prefix + node.id;
-    const bodyPrefix = loopBodyStepNamePrefix(group);
-    if (node.loop_group.nodes.some(body => body.id === id || bodyPrefix + body.id === id))
-      return group;
-    const nested = enclosingGroup(node.loop_group.nodes, id, bodyPrefix);
+    if (!isLoopNode(node)) continue;
+    const loop = prefix + node.id;
+    const bodyPrefix = loopBodyStepNamePrefix(loop);
+    if (node.loop.nodes.some(body => body.id === id || bodyPrefix + body.id === id)) return loop;
+    const nested = enclosingLoop(node.loop.nodes, id, bodyPrefix);
     if (nested !== undefined) return nested;
   }
   return undefined;
@@ -115,8 +114,7 @@ function enclosingGroup(nodes: readonly DagNode[], id: string, prefix = ''): str
  * and why: a resume matches sub-runs and items to the ones the run already has.
  */
 function keptWork(node: DagNode): { step: string; why: string } | undefined {
-  if (isLoopGroupNode(node))
-    return node.loop_group.nodes.map(keptWork).find(kept => kept !== undefined);
+  if (isLoopNode(node)) return node.loop.nodes.map(keptWork).find(kept => kept !== undefined);
   if (node.kind === 'compose_fan_out' || (node.kind === 'workflow' && node.fan_out !== undefined))
     return { step: node.id, why: 'is a fan-out, and a resume keeps the items it already finished' };
   if (node.kind === 'workflow')

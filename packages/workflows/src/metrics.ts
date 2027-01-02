@@ -91,7 +91,7 @@ interface ReportContext {
 
 /**
  * Nodes whose completion restates another node's structured output: a child workflow's
- * `returns:` value, a loop group's last body node, a fan-out instance's `returns:` node.
+ * `returns:` value, a loop's last body node, a fan-out instance's `returns:` node.
  * That node's own completion already carries the records.
  */
 const RELAYING_NODE_TYPES: ReadonlySet<string> = new Set([

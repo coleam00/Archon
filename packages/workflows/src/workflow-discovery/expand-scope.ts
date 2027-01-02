@@ -8,10 +8,10 @@ import type {
   WorkflowLoadError,
   WorkflowWithSource,
 } from '../schemas';
-import { isIncludeDirective, isLoopGroupNode } from '../schemas';
+import { isIncludeDirective, isLoopNode } from '../schemas';
 import { undeclaredCommandInputProblems } from '../loader/input-references';
 import { nodeProblemsText } from '../loader/node-problems';
-import { collectLoopGroupSinkWarnings } from '../loader/parse-warnings';
+import { collectLoopSinkWarnings } from '../loader/parse-warnings';
 import { withoutDisplayProblems } from '../loader/display-contract';
 import { expandWorkflowIncludes } from '../include-expander';
 import { droppedByIncludes } from '../include/workflow-scope';
@@ -166,8 +166,7 @@ function attachGlobalMcpDirectories(files: ReadonlyMap<string, ScopeFile>): void
       for (const node of nodes) {
         if ('mcp' in node && node.mcp !== undefined)
           attachHomeMcpDirectory(node, dirname(filePath));
-        if (!isIncludeDirective(node) && isLoopGroupNode(node))
-          attachDirectory(node.loop_group.nodes);
+        if (!isIncludeDirective(node) && isLoopNode(node)) attachDirectory(node.loop.nodes);
       }
     };
     attachDirectory(workflow.nodes);
@@ -187,13 +186,13 @@ function expandedWorkflow(
     ...(workflow.model !== undefined ? { model: workflow.model } : {}),
     ...(workflow.effort !== undefined ? { effort: workflow.effort } : {}),
   };
-  // The loop_group sink-shape verdicts belong to the EXPANDED graph (#2756): a body
+  // The loop sink-shape verdicts belong to the EXPANDED graph (#2756): a body
   // whose terminal sink arrives through `include:` is an opaque target name until
   // here, so judging it at parse time silently cleared shapes it could not see.
   // This is the check's only pass — a directly-authored sink keeps its id through
   // expansion, so it is reported here exactly once too.
   const warnings = [...parseWarnings];
-  collectLoopGroupSinkWarnings(expanded.nodes, warnings);
+  collectLoopSinkWarnings(expanded.nodes, warnings);
   // The steps `display:` names are only known once includes are flattened (`display-contract.ts`).
   const words = withoutDisplayProblems(expanded);
   for (const warning of words.warnings) if (!warnings.includes(warning)) warnings.push(warning);

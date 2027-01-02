@@ -1,15 +1,15 @@
 import type { TemplateSources } from '../../references';
 import { runUntilBash } from '../../until-bash';
-import type { LoopGroupBodyResult, LoopGroupRun } from './loop-state';
+import type { LoopResult, LoopRun } from './loop-state';
 
-/** The group's until_bash for one iteration; a cancelled run fails the group. */
-export async function groupUntilBash(
-  run: LoopGroupRun,
+/** The loop's until_bash for one iteration; a cancelled run fails the loop. */
+export async function loopUntilBash(
+  run: LoopRun,
   iteration: number,
   check: { references: TemplateSources; loopPrevOutput: string }
-): Promise<boolean | { failed: LoopGroupBodyResult }> {
+): Promise<boolean | { failed: LoopResult }> {
   const outcome = await runUntilBash(run.ctx, run.node, {
-    script: run.node.loop_group.until_bash,
+    script: run.node.loop.until_bash,
     iteration,
     ...check,
     execution: run.execution,

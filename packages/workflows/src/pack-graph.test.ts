@@ -587,7 +587,7 @@ describe('a pack graph', () => {
     ]);
   });
 
-  test('a loop group lists its body, nested groups and included blocks under their step names', () => {
+  test('a loop lists its body, nested groups and included blocks under their step names', () => {
     const pr = wf('pr', [
       { id: 'open', bash: 'true' },
       { id: 'publish', bash: 'true', depends_on: ['open'] },

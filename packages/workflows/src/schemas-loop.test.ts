@@ -2,12 +2,7 @@
 import { describe, test, expect } from 'bun:test';
 import { parse as parseYaml } from 'yaml';
 import { execFileAsync } from '@archon/git';
-import {
-  isLoopGroupNode,
-  loopGroupOutputNodes,
-  LOOP_GROUP_NODE_AI_FIELDS,
-  dagNodeSchema,
-} from './schemas';
+import { isLoopNode, loopRoundOutputNodes, LOOP_NODE_AI_FIELDS, dagNodeSchema } from './schemas';
 import type { DagNode } from './schemas';
 import { nodeDescriptorSchema } from './schemas/node-execution';
 import { validationError } from './schema-test-utils';
@@ -45,9 +40,9 @@ describe('dagNodeSchema — loop', () => {
         ],
       },
     });
-    expect(isLoopGroupNode(result as DagNode)).toBe(true);
-    const grp = result as { loop_group?: { nodes: unknown[] } };
-    expect(grp.loop_group?.nodes).toHaveLength(2);
+    expect(isLoopNode(result as DagNode)).toBe(true);
+    const grp = result as { loop?: { nodes: unknown[] } };
+    expect(grp.loop?.nodes).toHaveLength(2);
   });
 
   test('loop + prompt are mutually exclusive', () => {
@@ -107,7 +102,7 @@ describe('dagNodeSchema — loop', () => {
       id: 'grp',
       loop: { max_iterations: 3, until_bash, nodes: [{ id: 'x', bash: 'echo hi' }] },
     });
-    expect(node).toMatchObject({ loop_group: { until_bash } });
+    expect(node).toMatchObject({ loop: { until_bash } });
   });
 
   test('nested loop body parses (loop inside loop)', () => {
@@ -129,22 +124,22 @@ describe('dagNodeSchema — loop', () => {
         ],
       },
     });
-    if (result.kind !== 'loop_group') throw new Error('Expected outer loop group');
-    const inner = result.loop_group.nodes[0];
-    if (inner?.kind !== 'loop_group') throw new Error('Expected inner loop group');
-    expect(isLoopGroupNode(inner)).toBe(true);
-    expect(inner.loop_group.nodes).toHaveLength(1);
+    if (result.kind !== 'loop_group') throw new Error('Expected the outer loop');
+    const inner = result.loop.nodes[0];
+    if (inner?.kind !== 'loop_group') throw new Error('Expected the inner loop');
+    expect(isLoopNode(inner)).toBe(true);
+    expect(inner.loop.nodes).toHaveLength(1);
   });
 });
 
-describe('loopGroupOutputNodes', () => {
+describe('loopRoundOutputNodes', () => {
   const body = (sink: Record<string, unknown>): DagNode[] =>
     [
       { id: 'work', bash: 'echo work' },
       { ...sink, id: 'end', depends_on: ['work'] },
     ].map(n => dagNodeSchema.parse(n) as DagNode);
   const outputIds = (sink: Record<string, unknown>): string[] =>
-    loopGroupOutputNodes(body(sink)).map(n => n.id);
+    loopRoundOutputNodes(body(sink)).map(n => n.id);
 
   test('reads past a sink that asks a human to the work it depends on', () => {
     expect(outputIds({ wait: { attention: 'Check it.' } })).toEqual(['work']);
@@ -187,7 +182,7 @@ describe('the loop forms that were removed', () => {
       {
         kind: 'loop_group',
         model: 'sonnet',
-        loop_group: { max_iterations: 2, until_bash, nodes: [{ id: 'work' }] },
+        loop: { max_iterations: 2, until_bash, nodes: [{ id: 'work' }] },
       },
     ],
     [
@@ -199,7 +194,7 @@ describe('the loop forms that were removed', () => {
           nodes: [body, { id: 'inner', loop: { prompt: 'again', until_bash, max_iterations: 3 } }],
         },
       },
-      { loop_group: { nodes: [{ id: 'work' }, { loop_group: { nodes: [{ id: 'step' }] } }] } },
+      { loop: { nodes: [{ id: 'work' }, { loop: { nodes: [{ id: 'step' }] } }] } },
     ],
     [
       'loop.prompt',
@@ -215,7 +210,7 @@ describe('the loop forms that were removed', () => {
       {
         depends_on: ['plan'],
         provider: 'claude',
-        loop_group: {
+        loop: {
           nodes: [
             {
               id: 'step',
@@ -231,12 +226,12 @@ describe('the loop forms that were removed', () => {
     [
       'loop.command',
       { id: 'step', loop: { command: 'go', until_bash, max_iterations: 2 } },
-      { loop_group: { nodes: [{ id: 'turn', source: { kind: 'command', name: 'go' } }] } },
+      { loop: { nodes: [{ id: 'turn', source: { kind: 'command', name: 'go' } }] } },
     ],
     [
       'loop.until_field',
       { output_format, loop: { prompt: 'p', until_field: 'done', max_iterations: 2 } },
-      { loop_group: { nodes: [{ id: 'step', output_format }] } },
+      { loop: { nodes: [{ id: 'step', output_format }] } },
     ],
   ])('%s does not load, and the node its error prints does', (_form, fields, loaded) => {
     const error = validationError(dagNodeSchema.safeParse({ id: 'rounds', ...fields }));
@@ -245,7 +240,7 @@ describe('the loop forms that were removed', () => {
     expect(node).toMatchObject(loaded);
     // A scalar `context` did nothing on the old loop; on the turn it would change its session.
     if (node.kind === 'loop_group')
-      expect(node.loop_group.nodes.every(inner => !('context' in inner))).toBe(true);
+      expect(node.loop.nodes.every(inner => !('context' in inner))).toBe(true);
   });
 
   test('until_field joined with until_bash stops on the field alone, or on the old check', async () => {
@@ -264,7 +259,7 @@ describe('the loop forms that were removed', () => {
     );
     const node = dagNodeSchema.parse(printedNode(error.issues[0]?.message ?? '', []));
     if (node.kind !== 'loop_group') throw new Error('expected a loop');
-    const check = node.loop_group.until_bash.replace('$step.output.done', '$DONE');
+    const check = node.loop.until_bash.replace('$step.output.done', '$DONE');
     const exits = async (DONE: string, CHECK: string): Promise<boolean> =>
       execFileAsync('bash', ['-c', check], { env: { ...process.env, DONE, CHECK } }).then(
         () => true,
@@ -301,10 +296,10 @@ describe('the loop forms that were removed', () => {
   });
 });
 
-describe('LOOP_GROUP_NODE_AI_FIELDS', () => {
+describe('LOOP_NODE_AI_FIELDS', () => {
   test('excludes model/provider (forwarded to body AI nodes)', () => {
-    expect(LOOP_GROUP_NODE_AI_FIELDS).not.toContain('model');
-    expect(LOOP_GROUP_NODE_AI_FIELDS).not.toContain('provider');
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('model');
+    expect(LOOP_NODE_AI_FIELDS).not.toContain('provider');
   });
 });
 

@@ -4,29 +4,29 @@ import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState, recordedNodeError } from '../../../node-event-write';
-import type { DagNode, LoopGroupNode, NodeOutput } from '../../../schemas';
+import type { DagNode, LoopNode, NodeOutput } from '../../../schemas';
 import { nodeInvocationKey } from '../../../node-record-reader';
 import { loopBodyStepNamePrefix } from '../../../graph-plan';
 import { type ModelAliasPreset, type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { publishGroupExports, publishLoopSession } from './sessions';
+import { publishLoopExports, publishLoopSession } from './sessions';
 import {
   leftToRecovery,
   type InterruptedIteration,
-  type LoopGroupBodyResult,
-  type LoopGroupRun,
-  type LoopGroupProgress,
+  type LoopResult,
+  type LoopRun,
+  type LoopProgress,
 } from './loop-state';
 import {
   completeEscalatedResume,
   completeInterruptedRound,
-  initialLoopGroupState,
-  readLoopGroupResume,
+  initialLoopState,
+  readLoopResume,
   restoreLoopPrevOutputs,
   resumeTerminalWait,
 } from './resume';
-import { completeLoopGroup, runLoopGroupIteration } from './iteration';
+import { completeLoop, runLoopIteration } from './iteration';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { releasePausedIterationScratch } from '../../node-scratch';
 import { exhaustLoop } from './completion';
@@ -41,24 +41,24 @@ import { readLoopCheckpoint } from './checkpoint';
  * body is a sealed sub-DAG. Every persisted body event — both runLayers' own control
  * events (skip/trigger_rule/when) AND the node executors' lifecycle events
  * (node_started/node_completed/node_failed, and tool/task/hook activity) — is namespaced
- * `{groupId}.{nodeId}` via `stepNamePrefix`, composing across nested groups; body node
+ * `{groupId}.{nodeId}` via `stepNamePrefix`, composing across nested loops; body node
  * lifecycle rows also carry the current `iteration` in their `data` (#2090). The in-process
  * emitter payloads stay raw (unprefixed nodeId) so live SSE/CLI consumers are unaffected.
  * `$LOOP_PREV.<id>.output` refs in body prompts resolve against a snapshot of the
  * *previous* iteration's body outputs (empty on iteration 1).
  *
  * `$groupId.output` (visible to the outer DAG) = the final iteration's output, chosen by
- * `loopGroupIterationOutput`.
+ * `loopIterationOutput`.
  *
  * Key behaviors:
  * - Returns NodeExecutionResult (not void) — the outer DAG executor owns run lifecycle
  * - Loop is encapsulated inside this one node; the outer DAG stays acyclic
  * - Usage (cost/tokens) is summed across iterations and returned on the final result,
- *   so the outer `runLayers` aggregates the group as one node's worth of usage
+ *   so the outer `runLayers` aggregates the loop as one node's worth of usage
  */
-export async function executeLoopGroupNode(
+export async function executeLoopNode(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   workflowProvider: string | undefined,
   workflowModel: string | undefined,
   workflowTier: TierName | undefined,
@@ -72,10 +72,10 @@ export async function executeLoopGroupNode(
       lifecycle: { status: 'started' },
     }
   );
-  const progress: LoopGroupProgress = { usage: {}, lastStartedIteration: 0 };
-  let result: LoopGroupBodyResult;
+  const progress: LoopProgress = { usage: {}, lastStartedIteration: 0 };
+  let result: LoopResult;
   try {
-    result = await executeLoopGroupBody(
+    result = await executeLoopBody(
       ctx,
       node,
       execution,
@@ -88,7 +88,7 @@ export async function executeLoopGroupNode(
   } catch (error) {
     if (leftToRecovery(error)) throw error;
     const err = error instanceof Error ? error : new Error(String(error));
-    getLog().error({ err, nodeId: node.id }, 'loop_group_node.execution_failed');
+    getLog().error({ err, nodeId: node.id }, 'loop.execution_failed');
     result = {
       state: 'failed',
       output: '',
@@ -97,7 +97,7 @@ export async function executeLoopGroupNode(
       ...progress.usage,
       loopIterations: progress.lastStartedIteration,
     };
-    const failed = await recordGroupResult(ctx, execution, result);
+    const failed = await recordLoopResult(ctx, execution, result);
     await safeSendMessage(
       ctx.platform,
       ctx.conversationId,
@@ -106,13 +106,13 @@ export async function executeLoopGroupNode(
     );
     return failed;
   }
-  return recordGroupResult(ctx, execution, result);
+  return recordLoopResult(ctx, execution, result);
 }
 
-async function recordGroupResult(
+async function recordLoopResult(
   ctx: RunLayersContext,
   execution: NodeExecutionRecord,
-  result: LoopGroupBodyResult
+  result: LoopResult
 ): Promise<NodeExecutionResult> {
   if (result.execution?.lifecycle.status === 'suspended') return result;
   let lifecycle: Parameters<typeof finishNodeExecution>[1];
@@ -138,8 +138,8 @@ async function recordGroupResult(
       break;
     case 'running': {
       const suspensionPoint = result.suspensionPoint;
-      // A deferred terminal wait leaves the group running with its usage.
-      if (suspensionPoint === undefined) return runningGroupOutput(execution, result);
+      // A deferred terminal wait leaves the loop running with its usage.
+      if (suspensionPoint === undefined) return runningLoopOutput(execution, result);
       lifecycle = { status: 'suspended', point: suspensionPoint };
       break;
     }
@@ -150,7 +150,7 @@ async function recordGroupResult(
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
     finishNodeExecution(execution, lifecycle, {
-      output: groupOutput(result),
+      output: loopOutput(result),
       costUsd: result.costUsd,
       costPartial: result.costPartial,
       tokens: result.tokens,
@@ -168,7 +168,7 @@ async function recordGroupResult(
   );
 }
 
-function groupOutput(result: LoopGroupBodyResult): NonNullable<NodeExecutionRecord['output']> {
+function loopOutput(result: LoopResult): NonNullable<NodeExecutionRecord['output']> {
   return {
     text: result.output,
     ...('structuredOutput' in result ? { structured: result.structuredOutput } : {}),
@@ -176,9 +176,9 @@ function groupOutput(result: LoopGroupBodyResult): NonNullable<NodeExecutionReco
   };
 }
 
-function runningGroupOutput(
+function runningLoopOutput(
   execution: NodeExecutionRecord,
-  result: LoopGroupBodyResult
+  result: LoopResult
 ): NodeExecutionResult {
   return {
     ...serializeNodeOutput(execution),
@@ -189,25 +189,25 @@ function runningGroupOutput(
   };
 }
 
-function releasePausedIteration({ ctx, node, resume }: LoopGroupRun): Promise<void> {
+function releasePausedIteration({ ctx, node, resume }: LoopRun): Promise<void> {
   return releasePausedIterationScratch(ctx, node, resume.resumeIteration);
 }
 
-async function executeLoopGroupBody(
+async function executeLoopBody(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   execution: NodeExecutionRecord,
-  progress: LoopGroupProgress,
+  progress: LoopProgress,
   workflowProvider: string | undefined,
   workflowModel: string | undefined,
   workflowTier: TierName | undefined,
   workflowPreset: ModelAliasPreset | undefined
-): Promise<LoopGroupBodyResult> {
+): Promise<LoopResult> {
   const { workflowRun } = ctx;
-  const bodyNodes = node.loop_group.nodes;
+  const bodyNodes = node.loop.nodes;
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
-  const run: LoopGroupRun = {
+  const run: LoopRun = {
     ctx,
     node,
     bodyNodes,
@@ -221,7 +221,7 @@ async function executeLoopGroupBody(
     workflowModel,
     workflowTier,
     workflowPreset,
-    resume: readLoopGroupResume(
+    resume: readLoopResume(
       ctx,
       node,
       bodyNodes,
@@ -230,10 +230,10 @@ async function executeLoopGroupBody(
       await readInterruptedIteration(ctx, node, bodyNodes, stepName)
     ),
   };
-  const result = await runGroupBody(run);
+  const result = await runLoopBody(run);
   if (result.state !== 'completed') return result;
   await publishLoopSession(run);
-  const { dropped, carried } = await publishGroupExports(
+  const { dropped, carried } = await publishLoopExports(
     run.ctx,
     run.node,
     run.resume.bodySessionCursors,
@@ -246,7 +246,7 @@ async function executeLoopGroupBody(
   };
 }
 
-async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
+async function runLoopBody(run: LoopRun): Promise<LoopResult> {
   const { ctx, node, resume, progress } = run;
 
   if (resume.isEscalatedWaitResume) {
@@ -266,9 +266,9 @@ async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
       : undefined);
   if (resumedCompletion !== undefined) return resumedCompletion;
 
-  const state = initialLoopGroupState(run, loopPrevOutputs);
+  const state = initialLoopState(run, loopPrevOutputs);
   for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
-    // Asked between rounds only, so a resumed group always makes progress.
+    // Asked between rounds only, so a resumed loop always makes progress.
     if (i > resume.startIteration && (await ctx.operatorPause?.stopsHere())) {
       return {
         state: 'running',
@@ -279,13 +279,13 @@ async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
         loopCheckpoint: { nextIteration: i, session: state.lastSequentialSession },
       };
     }
-    const result = await runLoopGroupIteration(run, state, i);
+    const result = await runLoopIteration(run, state, i);
     if (result !== undefined) return result;
   }
 
   const verdict = await exhaustLoop(ctx, node, resume);
   if (verdict.kind === 'complete') {
-    return completeLoopGroup(run, state, verdict.iterations, verdict.exhaustedAt);
+    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
   }
   return {
     state: 'failed',
@@ -302,9 +302,7 @@ async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
  * `$LOOP_PREV` for the round that starts after a failure, a kill or an operator's pause: the
  * interrupted round when it is done, else the round before it. Undefined for every other shape.
  */
-async function restoreInterruptedPrev(
-  run: LoopGroupRun
-): Promise<Map<string, NodeOutput> | undefined> {
+async function restoreInterruptedPrev(run: LoopRun): Promise<Map<string, NodeOutput> | undefined> {
   const round = run.resume.interruptedRound;
   if (round === undefined) return undefined;
   // restorePreviousIteration reads the iteration before `resumeIteration`.
@@ -313,17 +311,17 @@ async function restoreInterruptedPrev(
 }
 
 /**
- * The round this group invocation stopped in when the run resumes after it failed or was
- * killed inside the group, or an operator paused it between rounds. Undefined on a fresh run
- * (no unfinished invocations), and when the group never got as far as a body row.
+ * The round this loop invocation stopped in when the run resumes after it failed or was
+ * killed inside the loop, or an operator paused it between rounds. Undefined on a fresh run
+ * (no unfinished invocations), and when the loop never got as far as a body row.
  */
 async function readInterruptedIteration(
   ctx: RunLayersContext,
-  node: LoopGroupNode,
+  node: LoopNode,
   bodyNodes: readonly DagNode[],
   stepName: string
 ): Promise<InterruptedIteration | undefined> {
-  const unfinished = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopGroupPath));
+  const unfinished = ctx.unfinishedInvocations?.get(nodeInvocationKey(stepName, ctx.loopPath));
   // Only a run from before source capture gets here: any other is refused when its captured
   // workflow does not load.
   if (unfinished?.node.kind === 'loop')

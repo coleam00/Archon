@@ -78,7 +78,7 @@ describe('artifacts-index writes', () => {
     expect(JSON.stringify(artifactsByType)).not.toContain('legacy-session-id');
   });
 
-  test('loop_group lineages produce distinct stable artifact identities', async () => {
+  test('loop lineages produce distinct stable artifact identities', async () => {
     const dir = await makeDir();
     const first = await writeNodeArtifact(
       dir,
@@ -272,7 +272,7 @@ describe('artifacts-index writes', () => {
     expect(await readAll(dir)).toHaveLength(4);
   });
 
-  test('writeNodeArtifact rejects invalid loop_group frames before creating sidecars', async () => {
+  test('writeNodeArtifact rejects invalid loop frames before creating sidecars', async () => {
     const dir = await makeDir();
     await expect(
       writeNodeArtifact(
@@ -492,7 +492,7 @@ describe('artifacts-index read', () => {
     ]);
   });
 
-  test('rejects invalid loop_group frame metadata as an error, not a silent omission', async () => {
+  test('rejects invalid loop frame metadata as an error, not a silent omission', async () => {
     const dir = await makeDir();
     await writeNodeArtifact(
       dir,

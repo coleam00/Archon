@@ -16,7 +16,7 @@ import { readComposedBindings, readComposedMeta } from './compiled-command';
 import { inputEnvVars } from './dag/references';
 import { commandBodies, makeInputScope } from './test-utils';
 import { createDryRunStubScaffold } from './dry-run-test-utils';
-import { isIncludeDirective, isLoopGroupNode } from './schemas';
+import { isIncludeDirective, isLoopNode } from './schemas';
 import type { DagNode } from './schemas';
 
 registerBuiltinProviders();
@@ -252,8 +252,8 @@ function shape(nodes: readonly DagNode[]): unknown {
     id: node.id,
     edges: node.depends_on ?? [],
     context: node.context,
-    nested: isLoopGroupNode(node)
-      ? shape(node.loop_group.nodes.filter(node => !isIncludeDirective(node)))
+    nested: isLoopNode(node)
+      ? shape(node.loop.nodes.filter(node => !isIncludeDirective(node)))
       : undefined,
   }));
 }
@@ -351,8 +351,8 @@ test('CHECK-6 CHECK-14 INTEG-1 discovers the same graph as its hand-inlined twin
         loopBodyScopes: [],
       });
       expect(env.env.INPUTS_IMPLEMENTOR).toBeUndefined();
-      if (isLoopGroupNode(node))
-        noSessionValues(node.loop_group.nodes.filter(node => !isIncludeDirective(node)));
+      if (isLoopNode(node))
+        noSessionValues(node.loop.nodes.filter(node => !isIncludeDirective(node)));
     }
   };
   noSessionValues(caller.nodes);

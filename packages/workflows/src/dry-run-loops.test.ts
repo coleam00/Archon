@@ -98,7 +98,7 @@ describe('dry-run loops', () => {
     expect(result.unusedStubs).toEqual(['unused']);
   });
 
-  test('nested groups restart inner sequences on every outer iteration', async () => {
+  test('nested loops restart inner sequences on every outer iteration', async () => {
     const workflow = makeTestWorkflow({
       name: 'nested-sequence',
       nodes: [
@@ -173,7 +173,7 @@ describe('dry-run loops', () => {
   });
 
   test('completes an exhausted loop under on_exhausted: complete', async () => {
-    const group = await dryRunWorkflow({
+    const loop = await dryRunWorkflow({
       workflow: makeTestWorkflow({
         name: 'group-exhausted',
         nodes: [
@@ -192,8 +192,8 @@ describe('dry-run loops', () => {
       execCode: true,
       stubs: { draft: 'not yet' },
     });
-    expect(group.outcome).toBe('completed');
-    expect(group.trace.at(-1)).toMatchObject({
+    expect(loop.outcome).toBe('completed');
+    expect(loop.trace.at(-1)).toMatchObject({
       nodeId: 'group',
       state: 'completed',
       output: 'not yet',
@@ -201,9 +201,9 @@ describe('dry-run loops', () => {
   });
 
   test.each(['true', 'false'])(
-    "a later step reads every field of a group's result, until_bash: %s",
+    "a later step reads every field of a loop's result, until_bash: %s",
     async until_bash => {
-      const group = (id: string, value: string, output_format: object) => ({
+      const loop = (id: string, value: string, output_format: object) => ({
         id,
         loop: {
           until_bash,
@@ -216,12 +216,12 @@ describe('dry-run loops', () => {
         workflow: makeTestWorkflow({
           name: 'group-result',
           nodes: [
-            group('g', '{"a":1}', {
+            loop('g', '{"a":1}', {
               type: 'object',
               properties: { a: { type: 'number' }, note: { type: 'string' } },
               required: ['a'],
             }),
-            group('none', 'null', { type: 'null' }),
+            loop('none', 'null', { type: 'null' }),
             {
               id: 'read',
               depends_on: ['g', 'none'],
@@ -246,9 +246,9 @@ describe('dry-run loops', () => {
     }
   );
 
-  test('simulates loop-group body outputs without leaking iteration state', async () => {
+  test('simulates loop body outputs without leaking iteration state', async () => {
     const workflow = makeTestWorkflow({
-      name: 'loop-group',
+      name: 'loop',
       nodes: [
         {
           id: 'group',
@@ -276,9 +276,9 @@ describe('dry-run loops', () => {
   {
     const pause = { wait: { attention: 'Review the work' } };
     for (const skipped of [true, false]) {
-      test(`loop-group output reads past a ${skipped ? 'skipped' : 'completed'} attention wait`, async () => {
+      test(`loop output reads past a ${skipped ? 'skipped' : 'completed'} attention wait`, async () => {
         const workflow = makeTestWorkflow({
-          name: 'loop-group-human-sink',
+          name: 'loop-human-sink',
           nodes: [
             {
               id: 'group',
@@ -487,8 +487,8 @@ describe('dry-run loops', () => {
       stubs: { a: 'A-OUT', polish: 'DONE' },
     });
 
-    // The inner group ends on its first iteration, so its own ref is empty; the outer
-    // group's check never passes and it runs both iterations.
+    // The inner loop ends on its first iteration, so its own ref is empty; the outer
+    // loop's check never passes and it runs both iterations.
     expect(
       result.trace.filter(entry => entry.nodeId === 'polish').map(entry => entry.resolvedText)
     ).toEqual(['outer: [] inner: []', 'outer: [A-OUT] inner: []']);

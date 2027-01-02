@@ -184,7 +184,7 @@ function maskedFailure(
   const masked = { ...failed, error: maskFailureText(failed.error) };
   if (providerFailure === undefined) return masked;
   const evidence = maskFailureText(providerFailure.evidence);
-  // A group forwards the failure of one of its nodes as the same object, and its sampled
+  // A loop forwards the failure of one of its nodes as the same object, and its sampled
   // resume deadline is found by that object, so only a changed text makes a new one.
   return evidence === providerFailure.evidence
     ? masked

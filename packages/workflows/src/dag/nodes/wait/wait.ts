@@ -58,7 +58,7 @@ interface DiscardedAnswer {
 
 /**
  * The persisted wait context this invocation resumes: the run's stored wait when it
- * belongs to this node (or this loop-group iteration's body wait), unless it holds an
+ * belongs to this node (or this loop iteration's body wait), unless it holds an
  * answer to a question this pass no longer asks. Then the wait starts fresh and
  * `discarded` says why.
  */
@@ -182,9 +182,8 @@ async function beginWaitExecution(
   persisted: WorkflowNodeWaitContext | undefined
 ): Promise<NodeExecutionRecord | undefined> {
   const execution =
-    ctx.unfinishedInvocations?.get(
-      nodeInvocationKey(ctx.stepNamePrefix + node.id, ctx.loopGroupPath)
-    ) ?? (persisted === undefined ? beginExecution(ctx, node) : undefined);
+    ctx.unfinishedInvocations?.get(nodeInvocationKey(ctx.stepNamePrefix + node.id, ctx.loopPath)) ??
+    (persisted === undefined ? beginExecution(ctx, node) : undefined);
   if (execution !== undefined && persisted === undefined) {
     await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
   }

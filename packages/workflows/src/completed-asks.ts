@@ -9,7 +9,7 @@ import type { AuthoredDagNode, AuthoredNode, NodeOutput, WorkflowRun } from './s
 import { isRecord } from '@archon/paths/record';
 import { attachEngineAsks, readEngineAsks } from './compiled-command';
 import { withOutputContractNode } from './schemas/loop-body';
-import { isIncludeDirective, isLoopGroupNode } from './schemas/node-guards';
+import { isIncludeDirective, isLoopNode } from './schemas/node-guards';
 import type { WorkflowDefinition } from './schemas/workflow';
 import { itemAsksJsonSchema, parseItemAsks, type ItemAsk } from './schemas/item-ask';
 import { NODE_ASKS_PROPERTY } from './schemas/dag-node-base';
@@ -97,10 +97,10 @@ function withAsksNodeSchemas<N extends AuthoredNode>(
   return nodes.map(node => {
     if (isIncludeDirective(node)) return node;
     let next: AuthoredDagNode = node;
-    if (isLoopGroupNode(node)) {
-      const body = withAsksNodeSchemas(node.loop_group.nodes, declaration);
-      if (body.some((child, index) => child !== node.loop_group.nodes[index]))
-        next = { ...node, loop_group: { ...node.loop_group, nodes: body } };
+    if (isLoopNode(node)) {
+      const body = withAsksNodeSchemas(node.loop.nodes, declaration);
+      if (body.some((child, index) => child !== node.loop.nodes[index]))
+        next = { ...node, loop: { ...node.loop, nodes: body } };
     }
     if (next.asks === true) next = withEngineAsks(next, NODE_ASKS_PROPERTY, declaration);
     return next as N;

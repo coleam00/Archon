@@ -36,7 +36,7 @@ export function validateShellOutputRefs(validation: ResourceValidation, node: Da
         hint: 'Assign, then quote the variable: `var=$node.output.field; printf "%s" "$var"` or `var=$LOOP_PREV.node.output.field; printf "%s" "$var"`. Numeric/boolean fields are injected raw, but the rule is uniform.',
       });
     },
-    // Body nodes of a loop_group are validated on their own; recursing would double-report.
+    // Body nodes of a loop are validated on their own; recursing would double-report.
     { recursive: false }
   );
 }

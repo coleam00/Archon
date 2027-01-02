@@ -465,7 +465,7 @@ export function buildNodeOutcomes(
 }
 
 /**
- * Each round of each `loop_group` the run has entered, in the order each round first
+ * Each round of each loop the run has entered, in the order each round first
  * appeared, with the body node invocations it recorded. A running round lists the nodes
  * it has reached; one it has not reached yet is absent. Empty when the run ran no loop.
  */

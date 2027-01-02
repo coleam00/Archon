@@ -30,7 +30,7 @@ import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration'
 import type { NodeCredential } from './schemas/node-execution';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { RunCredentialSelection, WorkflowConfig, WorkflowDeps } from './deps';
-import { isLoopGroupNode, type DagNode, type ResolvedWorkflow, type WorkflowRun } from './schemas';
+import { isLoopNode, type DagNode, type ResolvedWorkflow, type WorkflowRun } from './schemas';
 import {
   buildBaseAiProfile,
   readUserAiPrefs,
@@ -311,7 +311,7 @@ function incompleteProfileError(profile: ResolvedAiProfile): UserAiPrefsError | 
 function childRunNodes(nodes: readonly DagNode[]): DagNode[] {
   return nodes.flatMap(node => {
     if (node.kind === 'workflow') return [node];
-    if (isLoopGroupNode(node)) return childRunNodes(node.loop_group.nodes);
+    if (isLoopNode(node)) return childRunNodes(node.loop.nodes);
     return childRunNodes(readComposedFanOutBody(node) ?? []);
   });
 }

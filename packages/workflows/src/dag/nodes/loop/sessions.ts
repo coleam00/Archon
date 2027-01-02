@@ -1,26 +1,26 @@
 /**
- * How a loop group takes part in named-resume lineage (#6470): the lineage its body is
- * entered with, the sessions a body may fork, and the sessions a completed group exports.
+ * How a loop takes part in named-resume lineage (#6470): the lineage its body is
+ * entered with, the sessions a body may fork, and the sessions a completed loop exports.
  * The rules themselves live in `../../resume-lineage`; this module applies them to a run.
  */
 import type { ReadExecutionEvent } from '../../../node-record-reader';
 import {
-  isLoopGroupNode,
+  isLoopNode,
   isNodeContextResume,
   loopSessionNode,
   type DagNode,
-  type LoopGroupNode,
+  type LoopNode,
   type SessionCursor,
 } from '../../../schemas';
 import { getLog } from '../../log';
-import type { BodyRounds, LoopGroupResume, LoopGroupRun } from './loop-state';
+import type { BodyRounds, LoopResume, LoopRun } from './loop-state';
 import { findInterruptedIteration } from './previous-iteration';
 import { forkableHandle, sessionCheckpoint, type RunLayersContext } from '../../run-context';
 import {
-  clearGroupExports,
+  clearLoopExports,
   exportableSources,
   exportCheckpointKey,
-  groupExports,
+  loopExports,
   isExportedSessionKey,
   lineageAt,
   ownsBodySessionCursor,
@@ -32,8 +32,8 @@ import {
 /** The session fields of a body iteration's context, from its enclosing one. */
 export function bodySessionContext(
   ctx: RunLayersContext,
-  group: LoopGroupNode,
-  resume: Pick<LoopGroupResume, 'bodySessionCursors' | 'bodySessionCursorAncestry'>
+  loop: LoopNode,
+  resume: Pick<LoopResume, 'bodySessionCursors' | 'bodySessionCursorAncestry'>
 ): Pick<
   RunLayersContext,
   | 'nodeSessionHandles'
@@ -45,27 +45,24 @@ export function bodySessionContext(
   return {
     nodeSessionHandles: bodySessionHandles(ctx),
     forkableSessionNodeIds: ctx.forkableSessionNodeIds,
-    resumeEntryLineages: groupEntryLineages(ctx, group),
+    resumeEntryLineages: loopEntryLineages(ctx, loop),
     bodySessionCursors: resume.bodySessionCursors,
     bodySessionCursorAncestry: resume.bodySessionCursorAncestry,
   };
 }
 
 /**
- * For each source a node inside the group resumes, the lineage the group itself is reached
+ * For each source a node inside the loop resumes, the lineage the loop itself is reached
  * with in the enclosing scope: a body owner's first turn continues it.
  */
-function groupEntryLineages(
-  ctx: RunLayersContext,
-  group: LoopGroupNode
-): Map<string, ResumeLineage> {
+function loopEntryLineages(ctx: RunLayersContext, loop: LoopNode): Map<string, ResumeLineage> {
   const lineages = new Map<string, ResumeLineage>();
-  for (const sourceId of sourcesResumedWithin(group)) {
+  for (const sourceId of sourcesResumedWithin(loop)) {
     lineages.set(
       sourceId,
       lineageAt(
         ctx.layers.flat(),
-        group.id,
+        loop.id,
         sourceId,
         key => forkableHandle(ctx, key) !== undefined,
         ctx.resumeEntryLineages?.get(sourceId)
@@ -77,7 +74,7 @@ function groupEntryLineages(
 
 /**
  * The sessions a body may fork: everything its enclosing scope may, the enclosing body's
- * group exports included, so a nested body can continue a sibling group's export.
+ * loop exports included, so a nested body can continue a sibling loop's export.
  */
 function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
   const handles = new Map(ctx.nodeSessionHandles);
@@ -88,44 +85,44 @@ function bodySessionHandles(ctx: RunLayersContext): Map<string, SessionCursor> {
 }
 
 /**
- * A completed group counts as a resumer for the nodes after it: for each outside source it
- * publishes the session `groupExports` resolves from what its owners forked, and replaces
- * whatever an earlier invocation of the group exported, so an invocation that exports
+ * A completed loop counts as a resumer for the nodes after it: for each outside source it
+ * publishes the session `loopExports` resolves from what its owners forked, and replaces
+ * whatever an earlier invocation of the loop exported, so an invocation that exports
  * nothing for a source leaves nothing behind. At top level the export becomes a handle and
  * a checkpoint row keyed by this invocation (`exportCheckpointKey`), which run resume
  * restores only for the invocation whose completion it restores. Inside an
  * enclosing body it is a handle of the current iteration, and for a source outside that
- * body it also joins the body's owner cursors, which every pause of the enclosing group
- * persists, so it survives an approval there. A failed or suspended group exports nothing.
- * Returns the branches the exports gave up, and for a nested group that can export a session
- * what it added to the enclosing body's owner cursors. The group's record keeps the latter, so
+ * body it also joins the body's owner cursors, which every pause of the enclosing loop
+ * persists, so it survives an approval there. A failed or suspended loop exports nothing.
+ * Returns the branches the exports gave up, and for a nested loop that can export a session
+ * what it added to the enclosing body's owner cursors. The loop's record keeps the latter, so
  * a failure resume can put it back ({@link ownerCursorsFromRounds}).
  */
-export async function publishGroupExports(
+export async function publishLoopExports(
   ctx: RunLayersContext,
-  group: LoopGroupNode,
+  loop: LoopNode,
   bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
   invocationId: string
 ): Promise<{ dropped: string[]; carried: Record<string, SessionCursor> | undefined }> {
   const scopeNodes = ctx.layers.flat();
-  const { exports, dropped } = groupExports(group, bodyCursors, sourceId => {
+  const { exports, dropped } = loopExports(loop, bodyCursors, sourceId => {
     const { forkKey } = resolveResumeLineage(
       scopeNodes,
-      group.id,
+      loop.id,
       sourceId,
       key => forkableHandle(ctx, key) !== undefined,
       ctx.resumeEntryLineages?.get(sourceId)
     );
     return forkableHandle(ctx, forkKey);
   });
-  clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
-  const inBody = ctx.loopGroupPath.length > 0;
+  clearLoopExports(loop, ctx.nodeSessionHandles, ctx.bodySessionCursors);
+  const inBody = ctx.loopPath.length > 0;
   const carried: Record<string, SessionCursor> = {};
   for (const { key, sourceId, cursor } of exports) {
     if (!inBody) {
       await ctx.deps.store.upsertWorkflowRunNodeSession({
         workflow_run_id: ctx.workflowRun.id,
-        node_id: ctx.stepNamePrefix + exportCheckpointKey(group.id, sourceId, invocationId),
+        node_id: ctx.stepNamePrefix + exportCheckpointKey(loop.id, sourceId, invocationId),
         provider: cursor.provider,
         provider_session_id: cursor.sessionId,
       });
@@ -139,11 +136,11 @@ export async function publishGroupExports(
     ctx.nodeSessionHandles?.set(key, cursor);
   }
   if (dropped.length > 0) {
-    getLog().info({ nodeId: group.id, dropped }, 'dag.session_branches_dropped');
+    getLog().info({ nodeId: loop.id, dropped }, 'dag.session_branches_dropped');
   }
   return {
     dropped: [...dropped],
-    carried: inBody && exportableSources(group).length > 0 ? carried : undefined,
+    carried: inBody && exportableSources(loop).length > 0 ? carried : undefined,
   };
 }
 
@@ -155,7 +152,7 @@ export async function publishGroupExports(
  * provider reported no session.
  */
 export async function publishLoopSession(
-  run: Pick<LoopGroupRun, 'ctx' | 'node' | 'bodyNodes' | 'bodyStepNamePrefix' | 'execution'>
+  run: Pick<LoopRun, 'ctx' | 'node' | 'bodyNodes' | 'bodyStepNamePrefix' | 'execution'>
 ): Promise<void> {
   const { ctx, node } = run;
   const source = loopSessionNode(node);
@@ -184,29 +181,27 @@ export async function publishLoopSession(
 }
 
 /**
- * The owner cursors a group held when round `nextRound` was about to start, from its body
- * nodes' durable records: what `recordSessionCursors` and {@link publishGroupExports} left
+ * The owner cursors a loop held when round `nextRound` was about to start, from its body
+ * nodes' durable records: what `recordSessionCursors` and {@link publishLoopExports} left
  * there live. Only completed turns count, and a skipped owner keeps its earlier cursor. A
  * record that should hold a cursor and does not fails, rather than letting the owner start over.
  */
 export function ownerCursorsFromRounds(
-  group: LoopGroupNode,
+  loop: LoopNode,
   bodyNodes: readonly DagNode[],
   rounds: BodyRounds,
   nextRound: number
 ): Map<string, SessionCursor> {
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
   const owners = bodyNodes.filter(n =>
-    isLoopGroupNode(n) ? exportableSources(n).length > 0 : ownsBodySessionCursor(n, bodyNodeIds)
+    isLoopNode(n) ? exportableSources(n).length > 0 : ownsBodySessionCursor(n, bodyNodeIds)
   );
   const cursors = new Map<string, SessionCursor>();
   for (let round = 1; round < nextRound; round++) {
     for (const owner of owners) {
       applyOwnerRecord(cursors, owner, rounds.get(round)?.get(owner.id), reason => {
         const at = `iteration ${String(round)} node '${owner.id}'`;
-        return new Error(
-          `Loop '${group.id}' cannot restore named owner sessions: ${at} ${reason}.`
-        );
+        return new Error(`Loop '${loop.id}' cannot restore named owner sessions: ${at} ${reason}.`);
       });
     }
   }
@@ -225,8 +220,8 @@ function applyOwnerRecord(
   if (record?.eventType !== 'node_completed' && record?.eventType !== 'node_skipped')
     throw fail('has no finished record');
   const completed = record.eventType === 'node_completed';
-  if (isLoopGroupNode(owner)) {
-    clearGroupExports(owner, undefined, cursors);
+  if (isLoopNode(owner)) {
+    clearLoopExports(owner, undefined, cursors);
     if (!completed) return;
     const exports = record.data.session_exports;
     if (exports === undefined) throw fail(`completed without its exported sessions${OLDER}`);

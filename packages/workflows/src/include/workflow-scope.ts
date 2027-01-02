@@ -5,12 +5,7 @@ import type {
   ResolvedWorkflow,
   WorkflowDefinition,
 } from '../schemas';
-import {
-  isComposeFanOutNode,
-  isIncludeDirective,
-  isLoopGroupNode,
-  isPersistableNode,
-} from '../schemas';
+import { isComposeFanOutNode, isIncludeDirective, isLoopNode, isPersistableNode } from '../schemas';
 import {
   WORKFLOW_SCOPED_FIELDS,
   type WorkflowScopedField,
@@ -54,7 +49,7 @@ function workflowModelTravelsTo(scope: Record<string, unknown>, node: AuthoredDa
 /**
  * Write a workflow's own node-affecting config onto its own nodes, where absent.
  *
- * `insideLoopGroup` marks the recursion into a `loop_group` body. A body is NOT simply a
+ * `insideLoop` marks the recursion into a loop body. A body is NOT simply a
  * nested node list: the executor builds it its own context with `workflowPersistSessions:
  * false` (dag-executor.ts), so a workflow-level `persist_sessions: true` has never reached
  * a body node. Pushing it there would make the collapse *grant* cross-run session
@@ -64,15 +59,15 @@ function workflowModelTravelsTo(scope: Record<string, unknown>, node: AuthoredDa
 function pushWorkflowScopeOntoNodes(
   scope: Record<string, unknown>,
   nodes: readonly AuthoredNode[],
-  insideLoopGroup = false
+  insideLoop = false
 ): void {
   for (const node of nodes) {
     // An include directive carries no execution surface of its own — its target's
     // nodes are collapsed against THEIR file, and inlining happens after this pass.
     if (isIncludeDirective(node)) continue;
-    pushWorkflowScopeOntoNode(scope, node, insideLoopGroup);
-    if (isLoopGroupNode(node)) {
-      pushWorkflowScopeOntoNodes(scope, node.loop_group.nodes, true);
+    pushWorkflowScopeOntoNode(scope, node, insideLoop);
+    if (isLoopNode(node)) {
+      pushWorkflowScopeOntoNodes(scope, node.loop.nodes, true);
     }
   }
 }
@@ -80,7 +75,7 @@ function pushWorkflowScopeOntoNodes(
 function pushWorkflowScopeOntoNode(
   scope: Record<string, unknown>,
   node: AuthoredDagNode,
-  insideLoopGroup: boolean
+  insideLoop: boolean
 ): void {
   // Workflow-level AI config means something only on a node that reaches a provider;
   // anywhere else it would be inert, and a report would read it as the node's own.
@@ -91,7 +86,7 @@ function pushWorkflowScopeOntoNode(
     const value = scope[wfKey];
     if (value === undefined) continue;
     if (target[nodeKey] !== undefined) continue; // the node's own value always wins
-    if (!workflowFieldTravelsTo(scope, nodeKey, node, insideLoopGroup)) continue;
+    if (!workflowFieldTravelsTo(scope, nodeKey, node, insideLoop)) continue;
     target[nodeKey] = value;
     pushed.push(nodeKey);
   }
@@ -104,14 +99,14 @@ function workflowFieldTravelsTo(
   scope: Record<string, unknown>,
   nodeKey: WorkflowScopedField,
   node: AuthoredDagNode,
-  insideLoopGroup: boolean
+  insideLoop: boolean
 ): boolean {
   if (nodeKey === 'model') return workflowModelTravelsTo(scope, node);
   // `persist_session` only means something on a node that takes an AI turn and can
-  // resume one, and never inside a loop_group body (see pushWorkflowScopeOntoNodes).
+  // resume one, and never inside a loop body (see pushWorkflowScopeOntoNodes).
   // A `context: same` node carries its own cross-run continuity and refuses both.
   if (nodeKey === 'persist_session')
-    return !insideLoopGroup && isPersistableNode(node) && node.context !== 'same';
+    return !insideLoop && isPersistableNode(node) && node.context !== 'same';
   return true;
 }
 
@@ -235,12 +230,12 @@ export function droppedByIncludes(
   });
 }
 
-/** The workflows a node list includes, `loop_group` bodies and fan-out includes too. */
+/** The workflows a node list includes, loop bodies and fan-out includes too. */
 function includedNames(nodes: readonly AuthoredNode[]): Set<string> {
   return new Set(
     nodes.flatMap(node => {
       if (isIncludeDirective(node) || isComposeFanOutNode(node)) return [node.include];
-      return isLoopGroupNode(node) ? [...includedNames(node.loop_group.nodes)] : [];
+      return isLoopNode(node) ? [...includedNames(node.loop.nodes)] : [];
     })
   );
 }

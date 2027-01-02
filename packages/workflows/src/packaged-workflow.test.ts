@@ -20,7 +20,7 @@ describe('packaged workflow resource qualification (#2527)', () => {
         {
           id: 'group',
           kind: 'loop_group',
-          loop_group: {
+          loop: {
             control: { max_iterations: 2 },
             nodes: [
               { id: 'child-command', kind: 'agent', source: { kind: 'command', name: 'child' } },
@@ -35,7 +35,7 @@ describe('packaged workflow resource qualification (#2527)', () => {
     const command = workflow.nodes[0] as { source: { name: string } };
     const group = workflow.nodes[1];
     if (group?.kind !== 'loop_group') throw new Error('Expected the group');
-    const [childCommand, childScript] = group.loop_group.nodes;
+    const [childCommand, childScript] = group.loop.nodes;
     if (childCommand?.kind !== 'agent' || childCommand.source.kind !== 'command')
       throw new Error('Expected the command node');
     if (childScript?.kind !== 'exec') throw new Error('Expected the script node');

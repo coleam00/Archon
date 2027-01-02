@@ -177,11 +177,11 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
       expect(expanded.errors).toEqual([]);
       const workflow = expanded.workflows.get('nested-parent')!;
       const outer = workflow.nodes[0];
-      if (outer?.kind !== 'loop_group') throw new Error('expected outer loop group');
-      const outerBody = outer.loop_group.nodes;
+      if (outer?.kind !== 'loop_group') throw new Error('expected outer loop');
+      const outerBody = outer.loop.nodes;
       const inner = outerBody.find(node => node.id === 'inc__inner');
-      if (inner?.kind !== 'loop_group') throw new Error('expected inner loop group');
-      const innerBody = inner.loop_group.nodes;
+      if (inner?.kind !== 'loop_group') throw new Error('expected inner loop');
+      const innerBody = inner.loop.nodes;
       const outerPrevious = new Map<string, NodeOutput>([
         ['work', { state: 'completed', output: value }],
       ]);
@@ -255,9 +255,9 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
     'checks cached include entries against their owning previous output %j',
     previous => {
       const when = "$LOOP_PREV.work.output == 'go'";
-      const group = fixture.loopGatedWorkflow(when).nodes[0];
-      if (group?.kind !== 'loop_group') throw new Error('expected loop group');
-      const body = group.loop_group.nodes;
+      const loop = fixture.loopGatedWorkflow(when).nodes[0];
+      if (loop?.kind !== 'loop_group') throw new Error('expected loop');
+      const body = loop.loop.nodes;
       const previousOutputs = new Map<string, NodeOutput>(
         previous ? [['work', { state: 'completed', output: previous }]] : []
       );
@@ -292,9 +292,9 @@ export function registerIncludeGateTests(fixture: ReturnType<typeof setupInclude
   it('rejects a loop reference in an include boundary without loop context', () => {
     const when = "$LOOP_PREV.work.output == 'go'";
     const workflow = fixture.loopGatedWorkflow(when);
-    const group = workflow.nodes[0];
-    if (group?.kind !== 'loop_group') throw new Error('expected loop group');
-    const entry = group.loop_group.nodes.find(node => node.id === 'inc__entry');
+    const loop = workflow.nodes[0];
+    if (loop?.kind !== 'loop_group') throw new Error('expected loop');
+    const entry = loop.loop.nodes.find(node => node.id === 'inc__entry');
     if (!entry) throw new Error('expected expanded entry');
     const outputs = new Map([['work', { state: 'completed' as const, output: 'current' }]]);
     expect(checkComposedBlockBoundaries(entry, outputs, undefined, {})).toEqual({

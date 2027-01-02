@@ -8,7 +8,7 @@ import { readComposedMeta } from '../compiled-command';
 import { executionMetadata, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { substituteTemplate, templateToken } from '../output-ref';
 import { formatSubprocessFailure } from '../executor-shared';
-import type { LoopGroupNode, NodeOutput } from '../schemas';
+import type { LoopNode, NodeOutput } from '../schemas';
 import { configCredentialValues } from '../config-credentials';
 import {
   execOwnedProcessGroup,
@@ -55,7 +55,7 @@ export interface SimulatedRound {
  * host when the dry run executes code.
  */
 export async function evaluateLoopCompletion(
-  node: LoopGroupNode,
+  node: LoopNode,
   round: SimulatedRound,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
@@ -67,13 +67,13 @@ export async function evaluateLoopCompletion(
 
 /** Executes the check; returns how it exited when it did not complete the loop. */
 async function runProbe(
-  node: LoopGroupNode,
+  node: LoopNode,
   round: SimulatedRound,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext
 ): Promise<LoopCheck | undefined> {
   const { output, previous, loopBodyScopes = ctx.loopBodyScopes } = round;
-  const script = node.loop_group.until_bash;
+  const script = node.loop.until_bash;
   let credentialValues = configCredentialValues(ctx);
   try {
     const inputEnv = inputEnvVars(node, { ...bindingShellContext(ctx, outputs), loopBodyScopes });
@@ -134,7 +134,7 @@ async function runProbe(
 }
 
 async function prepareProbeData(
-  node: LoopGroupNode,
+  node: LoopNode,
   hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
   ctx: DryRunContext,
@@ -160,17 +160,14 @@ async function prepareProbeData(
  * The invocation a real run would hand this probe through `ARCHON_NODE_EXECUTION`: the
  * loop node taking the probe is running, at the enclosing loop frames the simulation holds.
  */
-function probeExecution(
-  node: LoopGroupNode,
-  ctx: DryRunContext
-): ReturnType<typeof executionMetadata> {
+function probeExecution(node: LoopNode, ctx: DryRunContext): ReturnType<typeof executionMetadata> {
   return executionMetadata(
     startNodeExecution({
       runId: DRY_RUN_ID,
       path: simulatedNodePath(node.id, ctx),
       node,
       invocation: newNodeInvocation(
-        ctx.loopGroupPath.map(frame => ({
+        ctx.loopPath.map(frame => ({
           groupId: frame.groupId,
           iteration: frame.iteration,
         }))
@@ -180,7 +177,7 @@ function probeExecution(
 }
 
 function assertProbeOutputs(
-  node: LoopGroupNode,
+  node: LoopNode,
   code: string,
   hydrated: NodeOutput,
   outputs: Map<string, NodeOutput>,
@@ -208,7 +205,7 @@ function assertProbeOutputs(
 
 /** @throws the check's masked rejection, or an error without an exit code when nothing may follow it. */
 async function spawnProbe(
-  node: LoopGroupNode,
+  node: LoopNode,
   command: string,
   invocation: ReturnType<typeof bashInvocation>,
   ctx: DryRunContext,

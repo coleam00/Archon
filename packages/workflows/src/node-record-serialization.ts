@@ -249,7 +249,7 @@ export function persistedOutputContract(
 
 /**
  * Whether a node row's spend is its own, or a restatement of spend rows the same run
- * already carries. `accounting` is the seam: a `loop_group` roll-up sums its body rows, a
+ * already carries. `accounting` is the seam: a loop's roll-up sums its body rows, a
  * composed fan-out wrapper sums its instances, an instance terminal sums its own leaves,
  * and an amendment re-states the attempt it amends. `serializeNodeStateRecord` marks every
  * of them `aggregate: true`, and the resume fold skips a marked row because its scope's

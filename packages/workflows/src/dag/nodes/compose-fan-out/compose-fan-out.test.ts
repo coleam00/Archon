@@ -940,11 +940,11 @@ ${
     fan_out: { items: JSON.stringify(items), as: 'item', max_parallel: 1, join: 'all_success' },
   });
 
-  const loopGroup = (nodes: DagNode[]): DagNode =>
+  const loop = (nodes: DagNode[]): DagNode =>
     ({
       id: 'group',
       kind: 'loop_group',
-      loop_group: { until_bash: 'false', max_iterations: 2, fresh_context: false, nodes },
+      loop: { until_bash: 'false', max_iterations: 2, fresh_context: false, nodes },
     }) as DagNode;
 
   /** Run `nodes` with every provider turn ending in a usage limit that resets at `resetAt(prompt)`. */
@@ -1001,10 +1001,10 @@ ${
     });
   }
 
-  it('names the provider of a limit hit in a fan-out inside a loop group', async () => {
+  it('names the provider of a limit hit in a fan-out inside a loop', async () => {
     await writeBlock(twoProviderBlock);
     const resetAt = new Date(Date.now() + 10 * 60_000).toISOString();
-    const store = await runLimited('fan-in-group', [loopGroup([fanOver(['b'])])], () => resetAt);
+    const store = await runLimited('fan-in-group', [loop([fanOver(['b'])])], () => resetAt);
     expect(store.pauseWorkflowRunForWait).toHaveBeenCalledWith(
       'fan-in-group',
       expect.objectContaining({ kind: 'quota', nodeId: 'group', resumeAt: resetAt }),
@@ -1017,7 +1017,7 @@ ${
     expect(limitedOn(store, 'fan-in-group', 'group')).toEqual(onTeam);
   });
 
-  it('names the provider of a limit hit in a loop group inside a fan-out item', async () => {
+  it('names the provider of a limit hit in a loop inside a fan-out item', async () => {
     await writeBlock(
       [
         'name: compose-blk',

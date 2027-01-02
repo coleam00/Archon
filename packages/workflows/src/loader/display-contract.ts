@@ -11,7 +11,7 @@ import type { WorkflowDisplay } from '../schemas/display';
 import {
   isComposeFanOutNode,
   isIncludeDirective,
-  isLoopGroupNode,
+  isLoopNode,
   outputContractNode,
 } from '../schemas';
 import { declaredOutcome, outcomeValues } from '../completed-outcome';
@@ -25,7 +25,7 @@ type DisplayWorkflow = Pick<
 };
 
 /**
- * The step ids the engine records a workflow's nodes under: a loop group's body nodes under
+ * The step ids the engine records a workflow's nodes under: a loop's body nodes under
  * `loopBodyStepNamePrefix`, as the pack graph serves them (`pack-graph-nodes.ts`). Undefined
  * while an include is still a directive (a fan-out include stays one node, so it counts).
  */
@@ -35,8 +35,8 @@ export function recordedStepIds(nodes: readonly AuthoredNode[], prefix = ''): st
     if (isIncludeDirective(node) && !isComposeFanOutNode(node)) return undefined;
     const id = prefix + node.id;
     ids.push(id);
-    if (!isIncludeDirective(node) && isLoopGroupNode(node)) {
-      const body = recordedStepIds(node.loop_group.nodes, loopBodyStepNamePrefix(id));
+    if (!isIncludeDirective(node) && isLoopNode(node)) {
+      const body = recordedStepIds(node.loop.nodes, loopBodyStepNamePrefix(id));
       if (body === undefined) return undefined;
       ids.push(...body);
     }

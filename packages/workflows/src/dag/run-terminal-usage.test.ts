@@ -145,11 +145,11 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
   });
 
   it('a node that fails mid-stream reports its spend in the transcript, not just the DB', async () => {
-    // #2609's worked example. Node A completes at $0.01; a `loop_group` body burns
+    // #2609's worked example. Node A completes at $0.01; a loop body burns
     // $0.02 and then the provider throws. The DB row has carried that $0.02 since #2654
     // — the JSONL failure row did not, because logNodeError had no usage parameter. The
     // two sinks disagreeing about what a node cost is the bug. The body sits under a
-    // group so the failure path also has a restatement row above it to keep honest.
+    // loop so the failure path also has a restatement row above it to keep honest.
     let call = 0;
     mockSendQueryDag.mockImplementation(async function* () {
       call++;
@@ -189,7 +189,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
             {
               id: 'grp',
               kind: 'loop_group',
-              loop_group: {
+              loop: {
                 until_bash: 'false',
                 max_iterations: 2,
                 fresh_context: false,
@@ -222,7 +222,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     const completeRow = rows.find(row => row.type === 'node_complete' && row.step === 'a');
     expect(completeRow?.cost_usd).toBe(0.01);
 
-    // The group's own failure row restates the body's $0.02, which that body already
+    // The loop's own failure row restates the body's $0.02, which that body already
     // reported, so it reports none of its own (#3508). A failed restatement is the one
     // a run that spent money and then died cannot afford to re-report.
     const rollUp = rows.find(row => row.type === 'node_error' && row.step === 'grp');
@@ -250,7 +250,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       'number'
     );
 
-    // And the run total is the money burned across both nodes — the group restating the
+    // And the run total is the money burned across both nodes — the loop restating the
     // body's spend in its own result does not add to it.
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.03, total_tokens_in: 30, total_tokens_out: 3 },
@@ -283,7 +283,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       const node: DagNode = {
         id: 'work',
         kind: 'loop_group',
-        loop_group: {
+        loop: {
           until_bash: 'true',
           max_iterations: 3,
           fresh_context: false,
@@ -368,7 +368,7 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     'between-iteration cancel',
     'until-bash cancel',
     'completion error',
-  ] as const)('loop_group retains paid usage on %s', async exit => {
+  ] as const)('loop retains paid usage on %s', async exit => {
     const store = createMockStore();
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
@@ -412,12 +412,12 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
             logDir: join(testDir, 'logs'),
             workflowRun,
             workflow: {
-              name: 'loop-group-early-exit-usage',
+              name: 'loop-early-exit-usage',
               nodes: [
                 {
                   id: 'grp',
                   kind: 'loop_group',
-                  loop_group: {
+                  loop: {
                     until_bash:
                       exit === 'completion error'
                         ? 'test -n "$skipped.output"'
@@ -452,19 +452,19 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     }
     expect(calls).toBe(exit === 'completion error' || exit === 'until-bash cancel' ? 1 : 2);
     expect(iterations).toBe(calls);
-    const groupFailure = persistedEvents(store).find(
+    const loopFailure = persistedEvents(store).find(
       event => event.event_type === 'node_failed' && event.step_name === 'grp'
     );
-    expect(groupFailure?.data?.failure_kind).toBe(
+    expect(loopFailure?.data?.failure_kind).toBe(
       exit === 'completion error' ? 'unknown' : 'cancelled'
     );
     if (exit === 'completion error')
-      expect(groupFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
+      expect(loopFailure?.data?.error).toContain("cannot resolve '$skipped.output'");
     // A stop before or after the body keeps the last accepted iteration's output.
     if (exit === 'post-body cancel' || exit === 'between-iteration cancel')
-      expect(groupFailure?.data?.node_output).toBe('Paid work.');
-    expect(groupFailure?.data?.cost_usd).toBe(0.05 * calls);
-    expect(groupFailure?.data?.spend).toMatchObject({
+      expect(loopFailure?.data?.node_output).toBe('Paid work.');
+    expect(loopFailure?.data?.cost_usd).toBe(0.05 * calls);
+    expect(loopFailure?.data?.spend).toMatchObject({
       costUsd: { source: 'provider', value: 0.05 * calls },
       tokens: {
         source: 'provider',
@@ -494,10 +494,10 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
       cacheWrite: 5 * calls,
     });
     const rows = await readTranscript(join(testDir, 'logs'), workflowRun.id);
-    const groupRow = rows.find(row => row.type === 'node_error' && row.step === 'grp');
-    expect(groupRow).toBeDefined();
-    expect(groupRow).not.toHaveProperty('cost_usd');
-    expect(groupRow).not.toHaveProperty('tokens');
+    const loopRow = rows.find(row => row.type === 'node_error' && row.step === 'grp');
+    expect(loopRow).toBeDefined();
+    expect(loopRow).not.toHaveProperty('cost_usd');
+    expect(loopRow).not.toHaveProperty('tokens');
     expect(
       rows
         .filter(row => row.type === 'node_complete' || row.type === 'node_error')

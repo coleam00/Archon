@@ -19,7 +19,7 @@ import {
   type TestWorkflowDefinition,
 } from '../test-utils';
 import { executeDagWorkflow } from '../../dag-executor';
-import type { DagNode, LoopGroupNode, WorkflowDefinition } from '../../schemas';
+import type { DagNode, LoopNode, WorkflowDefinition } from '../../schemas';
 import { dagNodeSchema } from '../../schemas';
 import { expandWorkflowIncludes } from '../../include-expander';
 import type { WorkflowConfig, WorkflowDeps } from '../../deps';
@@ -318,7 +318,7 @@ export function registerAuthoredConfigTests() {
       expect(standalone.get('work')!.effort).toBe('xhigh');
     });
 
-    it('AC1 — the collapse reaches loop_group bodies and depth-2 nesting', async () => {
+    it('AC1 — the collapse reaches loop bodies and depth-2 nesting', async () => {
       const inner = wfDef(
         'inner',
         [
@@ -344,12 +344,10 @@ export function registerAuthoredConfigTests() {
         ])
       );
       expect(errors).toEqual([]);
-      const group = workflows
-        .get('top')!
-        .nodes.find(n => n.id === 'm__in__group')! as LoopGroupNode;
-      expect(group.provider).toBe('codex');
+      const loop = workflows.get('top')!.nodes.find(n => n.id === 'm__in__group')! as LoopNode;
+      expect(loop.provider).toBe('codex');
       // The body node carries the INNER file's provider, not mid's or top's.
-      const body = group.loop_group?.nodes[0] as DagNode | undefined;
+      const body = loop.loop?.nodes[0] as DagNode | undefined;
       expect(body?.provider).toBe('codex');
       expect(body?.model).toBe('gpt-5.6-sol');
     });

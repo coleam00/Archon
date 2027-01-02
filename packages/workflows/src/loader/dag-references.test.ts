@@ -142,7 +142,7 @@ nodes:
 `,
     ],
     [
-      'nested prior-iteration output paths in loop-group conditions',
+      'nested prior-iteration output paths in loop conditions',
       `name: nested-loop-prev-output
 description: Nested structured output from a prior iteration
 nodes:
@@ -641,7 +641,7 @@ ${body}`;
     }
   });
 
-  it('refuses an unknown id in until_bash and accepts the group body there', () => {
+  it('refuses an unknown id in until_bash and accepts the loop body there', () => {
     expectRejected(loop('', 'test "$LOOP_PREV.nope.output" = x'), [
       "field 'loop.until_bash' references '$LOOP_PREV.nope.output'",
     ]);
@@ -701,7 +701,7 @@ ${verdictInBody ? `${verdict('        ')}          depends_on: [fix]\n          
       expect(result.errors).toEqual([]);
       const fix = result.workflows
         .find(w => w.workflow.name === 'outer')
-        ?.workflow.nodes.flatMap(n => ('loop_group' in n ? n.loop_group.nodes : []))
+        ?.workflow.nodes.flatMap(n => ('loop' in n ? n.loop.nodes : []))
         .find(n => n.id === 'fix');
       expect(fix?.when).toBe("$LOOP_PREV.verdict__say.output.outcome == 'return'");
     });
@@ -907,13 +907,13 @@ describe('a reference reads only an upstream node (#8605)', () => {
   const yaml = (nodes: unknown[], extra: Record<string, unknown> = {}): string =>
     JSON.stringify({ name: 'order', description: 'Reference order', nodes, ...extra });
   const a = { id: 'a', bash: 'echo hello' };
-  const loopGroup = (id: string, nodes: unknown[], extra: Record<string, unknown> = {}) => ({
+  const loop = (id: string, nodes: unknown[], extra: Record<string, unknown> = {}) => ({
     id,
     ...extra,
     loop: { until_bash: 'true', max_iterations: 1, nodes },
   });
-  const missing = (reader: string, field: string, group = reader): string =>
-    `Node '${reader}' field '${field}' references '$a.output', which is not an upstream dependency — add 'a' to '${group}'.depends_on so its output is produced first`;
+  const missing = (reader: string, field: string, loop = reader): string =>
+    `Node '${reader}' field '${field}' references '$a.output', which is not an upstream dependency — add 'a' to '${loop}'.depends_on so its output is produced first`;
 
   const fanOut = { items: '["x"]', as: 'item' };
   // Node 'b' reading 'a' in each slot an author can write, with the field its error names.
@@ -1041,7 +1041,7 @@ describe('a reference reads only an upstream node (#8605)', () => {
     expectRejected(yaml([{ id: 'b', bash: 'echo $b.output' }]), [
       "references '$b.output', which is the node itself; a node cannot read its own output",
     ]);
-    expectRejected(yaml([loopGroup('g', [{ id: 'work', bash: 'echo $g.output' }])]), [
+    expectRejected(yaml([loop('g', [{ id: 'work', bash: 'echo $g.output' }])]), [
       "references '$g.output', which encloses it, so its output is recorded only after 'work' has run",
     ]);
     const later = { id: 'later', bash: 'true', depends_on: ['b'] };
@@ -1061,25 +1061,22 @@ describe('a reference reads only an upstream node (#8605)', () => {
         'fan_out.items',
       ],
     ];
-    it.each(readers)(
-      '%s reads an outer node only when the group waits for it',
-      (_, node, field) => {
-        const body = [{ id: 'work', ...node }];
-        expect(parseError(yaml([a, loopGroup('g', body)]))).toBe(
-          `loop 'g' body: ${missing('work', field, 'g')}`
-        );
-        parseWorkflowYaml(yaml([a, loopGroup('g', body, { depends_on: ['a'] })]));
-      }
-    );
+    it.each(readers)('%s reads an outer node only when the loop waits for it', (_, node, field) => {
+      const body = [{ id: 'work', ...node }];
+      expect(parseError(yaml([a, loop('g', body)]))).toBe(
+        `loop 'g' body: ${missing('work', field, 'g')}`
+      );
+      parseWorkflowYaml(yaml([a, loop('g', body, { depends_on: ['a'] })]));
+    });
 
-    it('names the outermost group that has to wait, through nested groups', () => {
-      const nested = [loopGroup('inner', [{ id: 'work', bash: 'echo $a.output' }])];
-      expect(parseError(yaml([a, loopGroup('outer', nested)]))).toBe(
+    it('names the outermost loop that has to wait, through nested loops', () => {
+      const nested = [loop('inner', [{ id: 'work', bash: 'echo $a.output' }])];
+      expect(parseError(yaml([a, loop('outer', nested)]))).toBe(
         `loop 'outer' body: loop 'inner' body: ${missing('work', 'bash', 'outer')}`
       );
-      parseWorkflowYaml(yaml([a, loopGroup('outer', nested, { depends_on: ['a'] })]));
-      // A sibling of the inner group is that group's to wait for.
-      expectRejected(yaml([loopGroup('outer', [a, ...nested])]), ["add 'a' to 'inner'.depends_on"]);
+      parseWorkflowYaml(yaml([a, loop('outer', nested, { depends_on: ['a'] })]));
+      // A sibling of the inner loop is that loop's to wait for.
+      expectRejected(yaml([loop('outer', [a, ...nested])]), ["add 'a' to 'inner'.depends_on"]);
     });
   });
 

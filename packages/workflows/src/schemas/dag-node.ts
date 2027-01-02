@@ -11,7 +11,7 @@
  * z.union() is NOT used here — YAML nodes lack an explicit `type` discriminant,
  * so a flat schema with superRefine is cleaner than a z.union() with implicit discriminants.
  *
- * The loop_group kind stays in this module: its body is a list of `dagNodeSchema`
+ * The loop kind stays in this module: its body is a list of `dagNodeSchema`
  * nodes, and a module that imported `dagNodeSchema` back from here would make the
  * import order decide whether the mode table below can read it.
  */
@@ -77,15 +77,15 @@ export {
  * iteration. The body nodes are themselves `dagNodeSchema` instances, so a loop's body may
  * contain any node type — including another loop.
  *
- * The body is recursive (`loopGroupNodeConfigSchema` ← `dagNodeSchema` ←
- * `loopGroupNodeConfigSchema`). zod v4 infers recursive types cleanly via getter
+ * The body is recursive (`loopNodeConfigSchema` ← `dagNodeSchema` ←
+ * `loopNodeConfigSchema`). zod v4 infers recursive types cleanly via getter
  * properties plus an explicit `z.ZodType<T>` annotation on the recursive schema
  * (https://zod.dev/v4?id=refinements-live-inside-schemas) — the annotation breaks the
  * type-inference cycle (TS7022) that a plain `z.lazy(() => dagNodeSchema)` trips over.
  * At runtime the getter returns a full `z.array(dagNodeSchema)`, so the body is validated
  * as real nodes — including nested loops.
  */
-export type AuthoredLoopGroupNodeConfig = LoopControl & {
+export type AuthoredLoopNodeConfig = LoopControl & {
   /**
    * Sub-DAG body re-executed in full each iteration. At least one node required.
    * Admits an `include:` directive, as `dagNodeSchema` (below) parses it; the same
@@ -94,15 +94,14 @@ export type AuthoredLoopGroupNodeConfig = LoopControl & {
   readonly nodes: readonly AuthoredNode[];
 };
 
-/** Loop-group node config after include expansion: the body holds only `DagNode`s, at any depth. */
-export type LoopGroupNodeConfig = LoopControl & { readonly nodes: readonly DagNode[] };
-export const loopGroupNodeConfigSchema: z.ZodType<AuthoredLoopGroupNodeConfig> =
-  loopControlSchema.extend({
-    /** Sub-DAG body re-executed in full each iteration. At least one node required. */
-    get nodes(): z.ZodArray<typeof dagNodeSchema> {
-      return z.array(dagNodeSchema).min(1, "'loop.nodes' must have at least one node");
-    },
-  });
+/** Loop node config after include expansion: the body holds only `DagNode`s, at any depth. */
+export type LoopNodeConfig = LoopControl & { readonly nodes: readonly DagNode[] };
+export const loopNodeConfigSchema: z.ZodType<AuthoredLoopNodeConfig> = loopControlSchema.extend({
+  /** Sub-DAG body re-executed in full each iteration. At least one node required. */
+  get nodes(): z.ZodArray<typeof dagNodeSchema> {
+    return z.array(dagNodeSchema).min(1, "'loop.nodes' must have at least one node");
+  },
+});
 
 /**
  * A `loop:` node — extends base with its config (iteration control + body). Fields that set
@@ -113,18 +112,18 @@ export const loopGroupNodeConfigSchema: z.ZodType<AuthoredLoopGroupNodeConfig> =
  * Its kind is the stored word: see {@link STORED_LOOP_KIND}. `NODE_BUILDERS.loop`
  * (node-normalize.ts) is the one place the word changes.
  */
-export const loopGroupNodeSchema = dagNodeBaseSchema.extend({
+export const loopNodeSchema = dagNodeBaseSchema.extend({
   kind: z.literal(STORED_LOOP_KIND),
-  loop_group: loopGroupNodeConfigSchema,
+  loop: loopNodeConfigSchema,
   timeout: execNodeSchema.shape.timeout,
 });
 
-/** A loop_group node as parsed: its body may still hold an `include:`. */
-export type AuthoredLoopGroupNode = z.infer<typeof loopGroupNodeSchema>;
+/** A loop node as parsed: its body may still hold an `include:`. */
+export type AuthoredLoopNode = z.infer<typeof loopNodeSchema>;
 
 /** DAG node that runs a multi-node sub-DAG in a loop until a completion condition is met */
-export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
-  loop_group: LoopGroupNodeConfig;
+export type LoopNode = Omit<AuthoredLoopNode, 'loop'> & {
+  loop: LoopNodeConfig;
 };
 
 /**
@@ -132,8 +131,7 @@ export type LoopGroupNode = Omit<AuthoredLoopGroupNode, 'loop_group'> & {
  * level or in any loop body. Every `DagNode` is one too, so code that serves both stages
  * takes this type. `resolveWorkflow` (graph-plan.ts) is where it becomes `DagNode`.
  */
-export type AuthoredNode =
-  Exclude<DagNode, LoopGroupNode> | AuthoredLoopGroupNode | IncludeDirective;
+export type AuthoredNode = Exclude<DagNode, LoopNode> | AuthoredLoopNode | IncludeDirective;
 
 /** An authored entry that is not itself an include, though its loop body may hold one. */
 export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;
@@ -146,7 +144,7 @@ export type AuthoredDagNode = Exclude<AuthoredNode, IncludeDirective>;
  * executor (see `IncludeDirective`).
  */
 export type DagNode =
-  AgentNode | ExecNode | HaltNode | WaitNode | LoopGroupNode | WorkflowNode | ComposeFanOutNode;
+  AgentNode | ExecNode | HaltNode | WaitNode | LoopNode | WorkflowNode | ComposeFanOutNode;
 
 /**
  * The keys each node mode owns: its selector key plus the keys only that mode
@@ -164,7 +162,7 @@ const NODE_MODE_SHAPES = {
   command: { command: z.string(), with: z.unknown() },
   prompt: { prompt: z.string() },
   bash: bashExecFlatSchema.shape,
-  loop: { loop: loopGroupNodeConfigSchema, timeout: execTimeoutInputSchema },
+  loop: { loop: loopNodeConfigSchema, timeout: execTimeoutInputSchema },
   wait: { wait: waitConfigSchema },
   cancel: { cancel: z.string() },
   script: scriptExecFlatSchema.shape,
@@ -413,11 +411,11 @@ export function definedOutputPaths(node: AuthoredDagNode): DeclaredOutputPaths |
 // Nested known-key registry — declared AFTER dagNodeSchema on purpose
 // ---------------------------------------------------------------------------
 //
-// Reading `loopGroupNodeConfigSchema.shape` fires its `nodes` getter, which
+// Reading `loopNodeConfigSchema.shape` fires its `nodes` getter, which
 // builds `z.array(dagNodeSchema)`. Placed above `dagNodeSchema` this throws
 // `ReferenceError: Cannot access 'dagNodeSchema' before initialization` at
 // import time — a temporal dead zone tsc does not catch. Keep this block below
-// `dagNodeSchema`; see the note on `loopGroupShape` for the full mechanism.
+// `dagNodeSchema`; see the note on `loopNodeShape` for the full mechanism.
 /**
  * Known-key description for a nested config object, one level at a time.
  *
@@ -437,7 +435,7 @@ export type NestedKeySpec =
   | { readonly kind: 'array'; readonly entry: NestedKeySpec };
 
 /**
- * `loopGroupNodeConfigSchema` carries a `z.ZodType<…>` annotation to break the
+ * `loopNodeConfigSchema` carries a `z.ZodType<…>` annotation to break the
  * recursion cycle, which hides `.shape` at the TYPE level only — the runtime
  * value is still the `ZodObject` that `loopControlSchema.extend()` produced.
  * Casting back recovers the real shape, so the key set stays derived instead of
@@ -459,7 +457,7 @@ export type NestedKeySpec =
  * `dagNodeSchema`. They sit at the end of the file only because nothing else
  * needs to follow them — new code may be appended below without moving them.
  */
-const loopGroupShape = (loopGroupNodeConfigSchema as unknown as z.ZodObject<z.ZodRawShape>).shape;
+const loopNodeShape = (loopNodeConfigSchema as unknown as z.ZodObject<z.ZodRawShape>).shape;
 
 /**
  * Known keys for the nested config objects a node can carry, keyed by the node
@@ -488,7 +486,7 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
 >([
   ['retry', { kind: 'object', keys: new Set(Object.keys(stepRetryConfigSchema.shape)) }],
   ['context', { kind: 'object', keys: new Set(Object.keys(nodeContextResumeSchema.shape)) }],
-  ['loop', { kind: 'object', keys: new Set(Object.keys(loopGroupShape)) }],
+  ['loop', { kind: 'object', keys: new Set(Object.keys(loopNodeShape)) }],
   ['wait', { kind: 'object', keys: waitConfigKeys }],
   ['pi', { kind: 'object', keys: new Set(Object.keys(piNodeConfigSchema.shape)) }],
   ['fan_out', { kind: 'object', keys: new Set(Object.keys(fanOutConfigSchema.shape)) }],
@@ -505,10 +503,10 @@ export const KNOWN_NODE_NESTED_KEYS: ReadonlyMap<string, NestedKeySpec> = new Ma
 
 /**
  * The settings (`until_bash`, `max_iterations`, …) only a loop's config reads. Derived from
- * the loop schema. Read only at parse time, so it may sit here with `loopGroupShape` (see
+ * the loop schema. Read only at parse time, so it may sit here with `loopNodeShape` (see
  * the ordering note there).
  */
-const LOOP_SETTINGS: ReadonlySet<string> = new Set(Object.keys(loopGroupShape));
+const LOOP_SETTINGS: ReadonlySet<string> = new Set(Object.keys(loopNodeShape));
 
 /**
  * A key owned by another mode asserts something this node will not do — run a

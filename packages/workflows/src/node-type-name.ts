@@ -9,7 +9,7 @@ import type { NodeDescriptor } from './schemas/node-execution';
  */
 export const workflowNodeKindSchema = z.enum(WORKFLOW_NODE_TYPES).meta({ id: 'WorkflowNodeKind' });
 
-/** The word an author writes for a stored node type: a `loop_group` is a `loop:` in the YAML. */
+/** The word an author writes for a stored node type: {@link STORED_LOOP_KIND} is a `loop:` in the YAML. */
 export const authoredNodeWord = (type: string): string =>
   type === STORED_LOOP_KIND ? 'loop' : type;
 

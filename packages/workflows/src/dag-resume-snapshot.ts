@@ -193,8 +193,8 @@ function foldExecutedInvocation(
 }
 
 /**
- * A replay row settles what an earlier pass left unfinished of its node. For a loop group that
- * includes its body: a group that runs fresh must not pick up an inner loop's old checkpoint.
+ * A replay row settles what an earlier pass left unfinished of its node. For a loop that
+ * includes its body: a loop that runs fresh must not pick up an inner loop's old checkpoint.
  */
 function forgetReplayedInvocations(fold: ResumeFold, record: NodeRecord): void {
   if (!isReplayEvent(record.eventType)) return;
@@ -390,11 +390,11 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<NodeRowRead> {
  * - `node_skipped_prior_success` rows replay a node an earlier pass already counted, so
  *   counting them would multiply that node's usage by the number of resume passes.
  * - `total`-scope rows are derived from other rows already in this log — a
- *   `loop_group`'s roll-up restates the `cost_usd` its own `<groupId>.<nodeId>` body rows
- *   carry, so summing both counts that group twice (#2469).
+ *   loop's roll-up restates the `cost_usd` its own `<groupId>.<nodeId>` body rows
+ *   carry, so summing both counts that loop twice (#2469).
  *
  * Rows written before the `aggregate` marker existed carry no flag, so a run that
- * completed a loop_group under an older build and is resumed under this one can still
+ * completed a loop under an older build and is resumed under this one can still
  * double-count its cost. Bounded and self-clearing: only cost is affected (the roll-up
  * never carried `tokens`), and only until those runs reach a terminal state.
  *
