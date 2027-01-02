@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -154,6 +154,32 @@ describe('an explicit source pack folder', () => {
       "Named script 'look' was not found in demo/node/scripts/ or demo/.shared/scripts/. A script Git ignores counts as missing: a run leaves it out.",
     ]);
   });
+
+  // A link to itself: the run copy leaves it out, and reading it fails with ELOOP.
+  test.skipIf(process.platform === 'win32')(
+    'another failure to read an ignored script is reported as it is, not as missing',
+    async () => {
+      registerBuiltinProviders();
+      const dir = await packFolder(
+        {
+          '.gitignore': 'look.ts\n',
+          'node/node.yaml': workflow('node', 'script: look\n    runtime: bun'),
+          'tool/tool.yaml': workflow('tool', toolNode('look')),
+        },
+        { node: 'node/node.yaml', tool: 'tool/tool.yaml' }
+      );
+      for (const folder of ['node', 'tool']) {
+        await mkdir(join(dir, folder, 'scripts'), { recursive: true });
+        await symlink('look.ts', join(dir, folder, 'scripts', 'look.ts'));
+      }
+
+      const { roots, workflows, errors } = await check(dir);
+      expect(errors.map(error => [error.errorType, error.error])).toEqual([
+        ['read_error', expect.stringMatching(/^Script discovery failed: ELOOP/)],
+      ]);
+      await expect(toolIssues(dir, roots, workflows)).rejects.toThrow('ELOOP');
+    }
+  );
 
   test('a script that is not in the pack is reported alike for a node and a tool', async () => {
     registerBuiltinProviders();

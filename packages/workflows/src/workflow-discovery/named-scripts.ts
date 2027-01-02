@@ -2,7 +2,11 @@ import { readFile } from 'fs/promises';
 import * as archonPaths from '@archon/paths';
 import type { ParsedWorkflowLoadError, WorkflowDefinition } from '../schemas';
 import { PACK_SHARED_SCRIPTS_PATH, parsePackagedResourceReference } from '../packaged-workflow';
-import { discoverScriptsForCwd, resolveNamedScript } from '../script-discovery';
+import {
+  discoverScriptsForCwd,
+  DuplicateScriptNameError,
+  resolveNamedScript,
+} from '../script-discovery';
 import {
   collectExecInputValidationTargets,
   inlineExecInputSource,
@@ -118,14 +122,7 @@ async function validateFileScripts(
       new Set(targets.map(target => target.slot.value))
     );
   } catch (error) {
-    return {
-      error: {
-        error: `Script discovery failed: ${error instanceof Error ? error.message : String(error)}`,
-        workflowName: workflow.name,
-        errorType: 'read_error',
-        cause: error,
-      },
-    };
+    return discoveryFailed(workflow, error);
   }
   const sources = await readTargetSources(
     context,
@@ -155,6 +152,17 @@ async function validateFileScripts(
   return { warnings: validation.warnings, sources };
 }
 
+function discoveryFailed(workflow: WorkflowDefinition, error: unknown): ScriptsError {
+  return {
+    error: {
+      error: `Script discovery failed: ${error instanceof Error ? error.message : String(error)}`,
+      workflowName: workflow.name,
+      errorType: 'read_error',
+      cause: error,
+    },
+  };
+}
+
 async function readTargetSources(
   { roots }: DiscoveryContext,
   discoveryRoot: string,
@@ -179,7 +187,12 @@ async function readTargetSources(
       };
     }
     if (!resolved.ok) {
-      const error = await packagedScriptNotFound(target.slot.value, discoveryRoot, roots);
+      let error: string | undefined;
+      try {
+        error = await packagedScriptNotFound(target.slot.value, discoveryRoot, roots);
+      } catch (lookupError) {
+        return discoveryFailed(workflow, lookupError);
+      }
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
       return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };
@@ -240,7 +253,8 @@ async function ignoredScriptPath(
     );
     return live.get(reference)?.path;
   } catch (err) {
-    // Ignored files the folder could not resolve either, such as two of one name.
+    // Two ignored files of one name: the folder cannot resolve it either.
+    if (!(err instanceof DuplicateScriptNameError)) throw err;
     getLog().debug({ err, reference }, 'ignored_script_lookup_failed');
     return undefined;
   }
