@@ -237,6 +237,24 @@ export function requestedStartPoint(request: IsolationRequest): string | undefin
 }
 
 /**
+ * Refuse a start whose explicit start point names no commit, before it is admitted. It is
+ * read in the registered checkout `repoPath`, where the cut reads it: in the linked worktree
+ * a start was launched from, `HEAD~1` can name another commit.
+ */
+export async function refuseMissingStartPoint(
+  repoPath: RepoPath,
+  startPoint: string
+): Promise<void> {
+  if (await commitOf(repoPath, startPoint)) return;
+  throw new IsolationFailure(
+    'start_commit_missing',
+    `Start point '${startPoint}' does not exist in ${repoPath}. Create or fetch it there ` +
+      '(a branch fetched from a remote is named `<remote>/<branch>`), or ' +
+      'start from an existing commit or branch (on the CLI: `--from <ref>`).'
+  );
+}
+
+/**
  * Create a worktree for a named branch. A branch that exists nowhere yet is cut from
  * the start point: the request's `fromBranch`, else its `startCommit`, else the base on
  * the remote, or the local base when the repository has no remote. A branch that already exists, locally
