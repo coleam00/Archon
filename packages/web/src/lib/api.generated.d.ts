@@ -5264,7 +5264,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** List the runs that ended since a time: those that failed, by status or by the boolean outcome they completed with, each with why, or those that completed with one named outcome */
+    /** List the runs that ended in a time: those that failed, by status or by the boolean outcome they completed with, each with why, and the starts refused then, or those that completed with one named outcome */
     post: {
       parameters: {
         query?: never;
@@ -14371,6 +14371,7 @@ export interface components {
       restartable?: true;
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
+      facts?: components['schemas']['AttentionStopFacts'];
     };
     AttentionQueueRefusedStart: {
       /** @description The start's id, which its run has too; null for one an older version recorded */
@@ -14479,6 +14480,67 @@ export interface components {
       withdrawable?: boolean;
       retryable: boolean;
     };
+    /** @description What is recorded beside a stop: `around`, what else failed or was refused in the project within a few minutes of it, and `causedBy`, the run that caused it, and each refused start it shows, with its outcome, summary and the inputs it handed over. It says what stopped at the time, never that the stops have one cause. Errors, the summary and inputs are masked, and long ones shortened. The attention stream and feed do not send an item again when only this changed: read the item by its ref to see it as it is now. */
+    AttentionStopFacts: {
+      around: {
+        /** Format: date-time */
+        from: string;
+        /** Format: date-time */
+        to: string;
+        total: number;
+        stops: (
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
+              runId: string;
+              workflow: string | null;
+              item: string | null;
+              /** Format: date-time */
+              at: string;
+              error: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'refused_start';
+              startId: string | null;
+              receiptId: string;
+              bindingId: string;
+              workflow: string | null;
+              item: string | null;
+              /** Format: date-time */
+              at: string;
+              error: string | null;
+            }
+        )[];
+      } | null;
+      causedBy:
+        | {
+            start: {
+              startId: string | null;
+              receiptId: string;
+              bindingId: string;
+              workflow: string | null;
+            } | null;
+            /** @enum {string} */
+            how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+            node?: string;
+            runId: string;
+            workflow: string | null;
+            /** @enum {string|null} */
+            status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused' | null;
+            outcome: string | null;
+            error: string | null;
+            summary: string | null;
+            inputs:
+              | {
+                  name: string;
+                  value: string;
+                }[]
+              | null;
+          }[]
+        | null;
+      unread: ('around' | 'causedBy')[];
+    };
     /** @description A failed top-level run that no stop shows: one that observes its item, one that failed at launch, or one on no item. Its restart (`runRestart`), its resume (`runResume`) or a run that supersedes it closes it once that completes, and it is not listed while one of them waits or runs; its abandon (`runAbandon`) closes it too. On an item, so does a later step that completes, and the item's end or merge closes one that did not fail at launch. On no item, no other run of its workflow does, but the failures of one timer (`timer`) are one entry: the timer's next run that completes, or abandoning the run the entry names, closes all of them. */
     AttentionQueueRunFailedItem: {
       /** @enum {string} */
@@ -14541,6 +14603,7 @@ export interface components {
       };
       /** @enum {string} */
       restart?: 'record' | 'binding' | 'operator';
+      facts?: components['schemas']['AttentionStopFacts'];
     };
     /** @description A start that was refused, with why and the fix, that nothing has answered since. `cause` says in words what was refused and why; match on `start`, never on that text. A later run of its workflow on the item closes it, unless an event made it (`standsAlone`), and so does the next start of its rule on the item when a run or a timer (`timer`) made it; other work on the item does not. An end of the item that an operator recorded after it hides it until work opens the item. `startWithdraw` closes it when it is `withdrawable`. `startRetry` starts it again when it is retryable. Any other start that names no item is shown by itself until it is retried, a hand start (`runStart`) only when its caller was answered before it was refused. `startWithdraw` also closes one that names no item, without starting it. With `messages`, the item stands for every message that did not fit the same event binding for the same `fault`: a later message that fits does not close it; `startRetry` with `sameFault` starts the `kept` ones, each once, and `startWithdraw` with `sameFault` closes it. */
     AttentionQueueRefusedStartItem: {
@@ -14576,6 +14639,7 @@ export interface components {
         lastReceivedAt: string;
       };
       cause?: string;
+      facts?: components['schemas']['AttentionStopFacts'];
     };
     /** @description A binding start whose preparer is provably gone, so nothing prepares it again. `startRecoverPreparation` returns it to pending. */
     AttentionQueuePreparationLostItem: {
@@ -20176,6 +20240,74 @@ export interface components {
         lines: string[];
         restartable: boolean;
       } | null;
+      /** @description What is beside a failed run, as attention shows it on the stop: what else stopped in its project around then, and the run that caused it. Null for a run whose status is not failed */
+      stopFacts: {
+        around: {
+          /** Format: date-time */
+          from: string;
+          /** Format: date-time */
+          to: string;
+          total: number;
+          stops: (
+            | {
+                /** @enum {string} */
+                kind: 'run_failed';
+                runId: string;
+                workflow: string | null;
+                item: string | null;
+                /** Format: date-time */
+                at: string;
+                error: string | null;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'refused_start';
+                startId: string | null;
+                receiptId: string;
+                bindingId: string;
+                workflow: string | null;
+                item: string | null;
+                /** Format: date-time */
+                at: string;
+                error: string | null;
+              }
+          )[];
+        } | null;
+        causedBy:
+          | {
+              start: {
+                startId: string | null;
+                receiptId: string;
+                bindingId: string;
+                workflow: string | null;
+              } | null;
+              /** @enum {string} */
+              how: 'run_ended' | 'run_failed' | 'asks_settled' | 'run_fired' | 'restart';
+              node?: string;
+              runId: string;
+              workflow: string | null;
+              /** @enum {string|null} */
+              status:
+                | 'pending'
+                | 'running'
+                | 'completed'
+                | 'failed'
+                | 'cancelled'
+                | 'paused'
+                | null;
+              outcome: string | null;
+              error: string | null;
+              summary: string | null;
+              inputs:
+                | {
+                    name: string;
+                    value: string;
+                  }[]
+                | null;
+            }[]
+          | null;
+        unread: ('around' | 'causedBy')[];
+      } | null;
       result:
         | {
             /** @enum {string} */
@@ -22189,6 +22321,8 @@ export interface components {
     RunListEndedResult: {
       /** Format: date-time */
       since: string;
+      /** Format: date-time */
+      until?: string;
       ending:
         | {
             /** @enum {string} */
@@ -22201,6 +22335,19 @@ export interface components {
           };
       runs: components['schemas']['EndedRun'][];
       total: number;
+      refusedStarts?: {
+        /** @enum {string} */
+        kind: 'refused_start';
+        startId: string | null;
+        receiptId: string;
+        bindingId: string;
+        workflow: string | null;
+        item: string | null;
+        /** Format: date-time */
+        at: string;
+        error: string | null;
+      }[];
+      refusedTotal?: number;
       namedOutcomes: {
         outcome: string;
         runs: number;
@@ -22278,6 +22425,8 @@ export interface components {
       | {
           /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
           since: string;
+          /** @description Only those that ended at or before this ISO date or time; a duration in since then counts back from it */
+          until?: string;
           /** @description One project, by id, name or key; without it, the whole install */
           project?: string;
           /**
@@ -22288,7 +22437,7 @@ export interface components {
           /** @description How many runs to list, newest end first (default 20); total counts every match */
           limit?: number;
           /**
-           * @description The runs that failed: status failed, or completed with the boolean outcome failed
+           * @description The runs that failed: status failed, or completed with the boolean outcome failed; refusedStarts lists the starts refused in the same time beside them
            * @enum {boolean}
            */
           failed: true;
@@ -22296,6 +22445,8 @@ export interface components {
       | {
           /** @description The runs that ended at or after this time, whenever they started: a duration back from now such as 40m, 24h, 7d or 2w, or an ISO date or time */
           since: string;
+          /** @description Only those that ended at or before this ISO date or time; a duration in since then counts back from it */
+          until?: string;
           /** @description One project, by id, name or key; without it, the whole install */
           project?: string;
           /**
@@ -30865,6 +31016,8 @@ export interface components {
         } | null;
         /** @description The sentence that nothing is left to do for a failed run, by the rule that keeps its failure out of attention, for an operator to read; a resume would do finished work again. Null while something is left to do, and for a run that is not failed. The `lines` of `refused_resume` hold it too. */
         failure_closed: string | null;
+        /** @description What is beside a failed run, in the words attention uses, for an operator to read: what else failed or was refused in its project around then, the run that caused it with what it handed over, and what of this could not be read. `runGet` gives the same facts as data (`stopFacts`). Empty when nothing is beside it, and for a run that is not failed. */
+        stop_facts_lines: string[];
         usage: {
           totals: {
             usd: number | null;

@@ -62,7 +62,7 @@ Every line also has `needs`: `answer`, `look` or `nothing`.
 ### Keep a correct copy
 
 1. **Key by `item.ref`.** On each `attention` line, replace what you hold under that ref. On `resolved` and `unmatched`, remove the ref they name. A ref is opaque: do not take it apart.
-2. **Expect repeats.** Delivery is at least once. Never skip an `attention` line because you know its ref and `revision`. `revision` counts label changes only, and other fields can change while it stays the same.
+2. **Expect repeats.** Delivery is at least once. Never skip an `attention` line because you know its ref and `revision`. `revision` counts label changes only, and other fields can change while it stays the same. One field changes without a new line: `item.facts`, [what is beside a stop](/guides/failure-and-resume/#what-is-beside-a-stop). A failure that joins later sends its own line, not the earlier ones again. Read the entry by its ref to see it as it is now.
 3. **Do not act twice.** Remember which questions you worked by `ref` and `revision`. For `terminal` and `resumed`, remember `runId` and `cursor`.
 4. **Treat the entries before `ready` as the full set**, unless a `degraded` line with the reason `run_unreadable` came with them. An entry you held that is not among them is closed.
 

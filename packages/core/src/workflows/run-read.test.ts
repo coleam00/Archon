@@ -71,7 +71,7 @@ test('a fact that does not read is null and named, and the rest of the run is th
   expect((await read()).unread).toEqual([]);
 
   Object.assign(store, {
-    getStartReceipt: fails,
+    readStartRecords: fails,
     findAdoptingRuns: fails,
     findChildRuns: fails,
     getResourceStartRequest: fails,

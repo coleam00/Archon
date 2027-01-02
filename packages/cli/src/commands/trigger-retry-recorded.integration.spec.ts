@@ -297,7 +297,12 @@ describe('a fire that names no item, refused before launch', () => {
       .map(({ id }) => startIdOf(fixture, id));
     expect(ids).toHaveLength(3);
     const text = await fixture.cli(route.attention, ['workflow', 'attention', '--all']);
-    expect(ids.filter(id => text.includes(id))).toEqual([ids[2]]);
+    const listed = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
+    ) as { items: { kind: string; start?: { startId: string } }[] };
+    expect(
+      listed.items.flatMap(({ kind, start }) => (kind === 'refused_start' ? start?.startId : []))
+    ).toEqual([ids[2]]);
     expect(text).toContain("this is binding plan-tick's newest start");
     const inspected = JSON.parse(
       await fixture.cli(route.start, ['start', 'inspect', ids[0] ?? ''])

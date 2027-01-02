@@ -647,6 +647,10 @@ describe('executeDagWorkflow -- node scratch', () => {
     const bodyScratch = getNodeScratchDir(artifactsDir, body.invocation.id);
     git(repo, 'worktree', 'add', '-q', '--detach', join(bodyScratch, 'wt'), 'HEAD');
     await writeFile(join(bodyScratch, 'wt', 'bulk'), Buffer.alloc(4 * 1024 * 1024));
+    const loop = unfinished.get(nodeInvocationKey('grp', []));
+    if (!loop) throw new Error('grp did not suspend');
+    const loopFile = join(getNodeScratchDir(artifactsDir, loop.invocation.id), 'before-pause');
+    await writeFile(loopFile, 'kept');
 
     store = createEscalationStore(runId);
     store.getDagResumeSnapshot.mockImplementation(async () => ({
@@ -670,11 +674,9 @@ describe('executeDagWorkflow -- node scratch', () => {
     // Iteration 2 ran, and found the paused iteration's scratch and worktree gone.
     expect((await readFile(seen, 'utf8')).trim().split('\n')).toEqual(['gone', '1']);
     expect(worktreePaths(repo)).toHaveLength(1);
-    // The loop and its iteration 2 terminal node are suspended again and keep theirs.
+    // The loop continued the invocation it was suspended in, with what its scratch held.
     expect(store.getState().status).toBe('paused');
-    const loop = unfinished.get(nodeInvocationKey('grp', []));
-    if (!loop) throw new Error('grp did not suspend');
-    expect(existsSync(getNodeScratchDir(artifactsDir, loop.invocation.id))).toBe(true);
+    expect(await readFile(loopFile, 'utf8')).toBe('kept');
   });
 
   it('releases body invocations left unfinished in an iteration the resumed loop never reaches, when the loop ends', async () => {

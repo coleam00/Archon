@@ -18,6 +18,15 @@ archon workflow resume --run <run-id>
 
 This page is about what a workflow does by itself on a failure, and what you can set. [Stop and resume](/guides/stop-and-resume/) covers runs that are stuck, cancelled or no longer wanted.
 
+## What is beside a stop
+
+An error can point the wrong way. So the [attention entries](/getting-started/operate/#what-an-entry-means) `stopped`, `run_failed` and `refused_start` also say what Archon recorded around them (in JSON, `facts`), and so do `workflow get` and the console's run page for a failed run:
+
+- **What else stopped.** The failed runs and refused starts of the same project from five minutes before to five minutes after. A start refused then counts also when it was retried, withdrawn or replaced since; a failed run that was resumed no longer counts. The entry counts them, shows the nearest five with their errors, and prints the command that lists them all.
+- **What came before.** The run that caused this one or its refused start: how it ended, its summary, and the inputs it handed over. An input that was handed over empty reads `(empty)`.
+
+These are facts, not a verdict. Two stops at the same time can have two causes.
+
 ## Which failures are retried
 
 Agent nodes retry by themselves, also inside a loop. `bash` and `script` nodes run once, because running a deploy twice can do harm.
@@ -58,7 +67,7 @@ The chat message about an agent's retry names the provider, the model and a shor
 - Set `retry:` on such a node only when running it twice is safe.
 - `loop` and `workflow` nodes take no `retry:`. Put it on the nodes inside.
 - An agent retry starts the node again from the beginning: it reads and does everything a second time.
-- A retried `bash` or `script` node keeps the files of the try before it, and so does a resume. For an agent, see the next section.
+- A retried `bash` or `script` node keeps the files of the try before it, also those in `$NODE_SCRATCH_DIR`. After [a resume](#what-a-resume-runs-again) that directory is empty. For an agent, see the next section.
 
 **On Pi**, a dropped connection arrives as an unknown error, so a node that should survive one needs `on_error: all`. Pi also retries each model call itself, 3 times by default, and the two multiply. Turn Pi's own retry off with `"retry": { "enabled": false }` in `~/.pi/agent/settings.json`.
 
@@ -123,7 +132,7 @@ For one Claude node, use `maxBudgetUsd` on the node.
 - Nodes that completed are skipped, and their output is used again. One whose input changed runs again, and so does one you [name](#run-a-completed-node-again).
 - The failed node starts over. An agent node gets a new session and repeats its reading. What must not be lost, it should write to `$ARTIFACTS_DIR` early. A node that continued the session before it by default also starts new; `context: { resume: <node> }` is [kept](/guides/sessions/).
 - A `loop` goes on in the round it stopped in. If that round did not finish, all of it runs again, also the nodes that completed in it. Used rounds still count, so a loop that ran out of them [fails again](/guides/loop-nodes/#resume-a-failed-loop), unless you [run a node before it again](#run-a-completed-node-again).
-- Files that nodes changed in the worktree are still there.
+- Files that nodes changed in the worktree or wrote to `$ARTIFACTS_DIR` are still there. An agent, `bash` or `script` node that runs again starts with an empty `$NODE_SCRATCH_DIR`.
 - A run whose worktree git does not link to the project's repository is not resumed, and stays as it was. After the project folder moved, run `archon project move`, which [reconnects its worktrees](/reference/troubleshooting/#the-checkout-was-moved-or-deleted). If the project points at another clone, move it back to the one that owns the worktree with `archon project move`. Then resume the run, or let the next wake continue a due wait.
 - A run whose AI login is missing, or whose AI configuration cannot be used, is not resumed either, and stays as it was. The refusal says what is wrong. Log in or fix it, then resume the run, or let the next wake continue a due wait.
 - A run whose directory does not exist on this machine is not resumed either, and stays as it was. It may be on another machine, or on a disk that is not mounted. If a wake pass found a paused run like that, `archon workflow attention` lists it with the path. Put the directory back, and a later wake continues the run. If it is gone for good, end the run with `archon workflow abandon --run <run-id>` and start it again with `archon workflow restart --run <run-id>`.

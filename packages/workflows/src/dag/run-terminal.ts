@@ -11,7 +11,13 @@ import type {
   WorkflowUsageLimitWaitContext,
 } from '../schemas';
 import { SUBRUN_METADATA_KEYS, subrunSummaryMetadata } from '../schemas';
-import { itemCompletion, keptAsksResult, type ItemCompletion } from './item-completion';
+import {
+  completionMetadata,
+  declaredSummary,
+  itemCompletion,
+  keptAsksResult,
+  type ItemCompletion,
+} from './item-completion';
 import { CHANGE_SIZE_METADATA_KEY } from '../schemas/change-size';
 import {
   RESULT_COMMIT_METADATA_KEY,
@@ -154,7 +160,8 @@ export async function finishRun(
   const { starts, asksCheckout, result } = handOffs;
 
   const terminal = selectTerminalOutput(workflow, workflowRun, nodeOutputs);
-  const item = itemCompletion(ctx, returned, result, starts.unread);
+  const summary = declaredSummary(workflow, result);
+  const item = itemCompletion(ctx, returned, summary, starts.unread);
   const written = await completeRun(
     ctx,
     nodeCounts,
@@ -163,7 +170,7 @@ export async function finishRun(
     completionResult(returned, starts, item),
     asksCheckout,
     result,
-    item !== undefined && 'stop' in item ? item.stop : undefined
+    completionMetadata(item, summary)
   );
   await reportNoOutcome(ctx, outcome);
   // The receipts the write wrote, which include those it resolved for linked starts.

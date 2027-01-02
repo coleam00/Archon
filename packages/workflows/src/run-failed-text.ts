@@ -11,6 +11,7 @@ import { getItemCommand } from './item-get-command';
 import { oneLine } from './one-line';
 import type { ChildLimit, FailedResumeRefusal } from './schemas/workflow-run';
 import { inspectStartCommand, startText } from './start-commands';
+import { stopFactsLines } from './stop-facts-text';
 import { projectFlag } from './schemas/registered-project';
 import {
   restartValueOf,
@@ -417,6 +418,7 @@ export function runFailedLines(item: RunFailedQueueItem): string[] {
     several
       ? `${workflow} failed ${String(timer.count)} times since ${timer.firstFailedAt}, last${said}`
       : `${workflow} failed${said}`,
+    ...stopFactsLines(item.facts, item),
     whereListed(item),
     ...failedRunAdvice(
       runId,

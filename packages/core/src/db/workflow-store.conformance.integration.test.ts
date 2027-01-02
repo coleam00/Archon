@@ -54,6 +54,7 @@ import {
 } from './workflow-run-reads.conformance';
 import { describeSqlItemAttentionScopeConformance } from './item-attention-scope.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
+import { describeSqlStopFactsConformance } from './stop-facts.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlGuardedStartConformance } from './guarded-starts.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
@@ -140,6 +141,7 @@ describeSqlDerivedItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlOtherHomeRunConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
+describeSqlStopFactsConformance(makeHarness);
 describeSqlItemAttentionScopeConformance(makeHarness);
 describeSqlItemFailureConformance(makeHarness);
 describeSqlRunFailureConformance(makeHarness);

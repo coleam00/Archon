@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import type { IWorkflowStore } from '../store';
+import type { StopSpan } from '../store/stop-marks';
 import { RunFilesRetiredError, type WorkflowRun } from '../schemas/workflow-run';
 import type { EndedRunsQuery } from '../run-ended-list';
 import type { RunCompletedOutcome } from '../schemas/run-status';
@@ -508,6 +509,17 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         namedOutcomes,
       });
       expect(await list({ since: at(1) })).toMatchObject({ total: 3 });
+      // Both ends of a window are in it, and an end inside two windows is marked once.
+      expect(await list({ until: at(10) })).toMatchObject({ runs: [saidFailed, atBoundary] });
+      const marks = async (...spans: StopSpan[]) =>
+        (await store.listFailedRunMarks(spans)).map(({ runId }) => runId).sort();
+      const window = { from: boundary, to: at(10) };
+      expect(await marks(window, { from: at(10), to: at(20) })).toEqual(
+        [atBoundary, saidFailed, noEnd].sort()
+      );
+      expect(
+        await marks({ from: boundary, to: at(90), codebaseId: CONFORMANCE_CODEBASE_ID })
+      ).toEqual([inProject]);
       expect(await list({ codebaseId: CONFORMANCE_CODEBASE_ID })).toEqual({
         runs: [inProject],
         total: 1,

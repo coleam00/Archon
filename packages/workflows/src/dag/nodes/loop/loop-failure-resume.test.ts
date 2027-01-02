@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { expect, test } from 'bun:test';
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,26 +129,34 @@ async function inTempRoot<T>(fn: (root: string) => Promise<T>): Promise<T> {
 // Completes in the third round: the fourth body run, counting round two's re-run.
 const completesInRoundThree = { until_bash: 'test "$(cat counter)" = 4' };
 
-/** Drops the loop's node_failed record, leaving it started, as a killed process would. */
-async function dropLoopFailure(_: FileStore, storeRoot: string, runId: string): Promise<void> {
+/** Drops the node_failed record of each step, leaving it started, as a killed process would. */
+async function dropFailures(
+  storeRoot: string,
+  runId: string,
+  steps: readonly string[]
+): Promise<void> {
   const log = join(storeRoot, 'runs', runId, 'log.jsonl');
   const lines = (await readFile(log, 'utf8')).trim().split('\n');
-  let dropped = 0;
+  const dropped: string[] = [];
   const kept = lines.map(line => {
     const entry = JSON.parse(line) as { events: { step_name?: string; event_type: string }[] };
-    const events = entry.events.filter(
-      e => !(e.step_name === 'rounds' && e.event_type === 'node_failed')
-    );
-    dropped += entry.events.length - events.length;
+    const events = entry.events.filter(({ step_name: step, event_type: type }) => {
+      if (type !== 'node_failed' || step === undefined || !steps.includes(step)) return true;
+      dropped.push(step);
+      return false;
+    });
     return JSON.stringify({ ...entry, events });
   });
-  expect(dropped).toBe(1);
+  expect(dropped.sort()).toEqual([...steps].sort());
   await writeFile(log, `${kept.join('\n')}\n`);
 }
 
 for (const [name, afterFirstRun] of [
   ['failed', undefined],
-  ['killed', dropLoopFailure],
+  [
+    'killed',
+    (_: FileStore, storeRoot: string, runId: string) => dropFailures(storeRoot, runId, ['rounds']),
+  ],
 ] as const) {
   test(`a group ${name} in round two resumes in round two and keeps its earlier rounds`, () =>
     inTempRoot(async root => {
@@ -456,48 +465,58 @@ test('a repeated resume continues the loop execution that failed, not an earlier
     expect(iterations).toEqual([1, 2, 3, 1, 1, 2, 3]);
   }));
 
-test('a body node killed mid-round gets its scratch back on the re-run, which releases it', () =>
+// Refuses to start beside a killed attempt's file, and adds its worktree at a fixed path.
+const scratchWorktree = [
+  'echo "$NODE_SCRATCH_DIR" >> scratch-dirs',
+  '[ ! -e "$NODE_SCRATCH_DIR/left-by-kill" ] || exit 1',
+  'git worktree add -q --detach "$NODE_SCRATCH_DIR/wt" HEAD || exit 1',
+].join('\n');
+
+test.each([
+  {
+    name: 'in a loop',
+    killed: ['rounds', 'rounds.check'],
+    node: withCheck(completesInRoundThree, {
+      bash: `${scratchWorktree}\nif [ "$(cat counter)" = 2 ] && [ ! -f failed ]; then touch failed; exit 1; fi`,
+    }),
+  },
+  {
+    name: 'outside a loop',
+    killed: ['only'],
+    node: {
+      id: 'only',
+      bash: `${scratchWorktree}\necho 1 > counter; if [ ! -f failed ]; then touch failed; exit 1; fi`,
+    },
+  },
+])('a killed node $name starts again with empty scratch on resume', ({ killed, node }) =>
   inTempRoot(async root => {
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args]);
+    git('init', '-q');
+    const identity = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
+    git(...identity, 'commit', '-q', '--allow-empty', '-m', 'init');
+    const scratchDirs = async () =>
+      (await readFile(join(root, 'scratch-dirs'), 'utf8')).trim().split('\n');
     let killedScratch = '';
     const result = await stopThenResume(root, {
-      loop: completesInRoundThree,
+      loop: {},
       failOnce: false,
-      nodes: [
-        withCheck(completesInRoundThree, {
-          bash: 'echo "$NODE_SCRATCH_DIR" >> scratch-dirs; n=$(cat counter); if [ "$n" = 2 ] && [ ! -f failed ]; then touch failed; exit 1; fi; echo "checked-$n"',
-        }),
-      ],
+      nodes: [node],
       afterFirstRun: async (_store, storeRoot, runId) => {
         // A kill writes no failure and releases nothing: drop the failures the first run
         // recorded and put back the scratch its in-process release removed.
-        const log = join(storeRoot, 'runs', runId, 'log.jsonl');
-        const lines = (await readFile(log, 'utf8')).trim().split('\n');
-        const kept = lines.map(line => {
-          const entry = JSON.parse(line) as {
-            events: { step_name?: string; event_type: string }[];
-          };
-          const events = entry.events.filter(
-            e =>
-              e.event_type !== 'node_failed' ||
-              (e.step_name !== 'rounds' && e.step_name !== 'rounds.check')
-          );
-          return JSON.stringify({ ...entry, events });
-        });
-        await writeFile(log, `${kept.join('\n')}\n`);
-        killedScratch = (await readFile(join(root, 'scratch-dirs'), 'utf8')).trim().split('\n')[1];
+        await dropFailures(storeRoot, runId, killed);
+        killedScratch = (await scratchDirs()).at(-1) ?? '';
         await mkdir(killedScratch, { recursive: true });
         await writeFile(join(killedScratch, 'left-by-kill'), 'x');
+        git('worktree', 'add', '-q', '--detach', join(killedScratch, 'wt'), 'HEAD');
       },
     });
     expect(result.status).toBe('completed');
-    expect(result.iterations).toEqual([1, 2, 2, 3]);
-    const dirs = (await readFile(join(root, 'scratch-dirs'), 'utf8')).trim().split('\n');
-    // Round two's re-run reuses the killed invocation, so its scratch is released when the
-    // re-run ends rather than held to the end of the loop.
-    expect(dirs).toHaveLength(4);
-    expect(dirs[2]).toBe(killedScratch);
+    // The re-run reuses the killed invocation, and so its directory.
+    expect((await scratchDirs()).filter(dir => dir === killedScratch)).toHaveLength(2);
     expect(existsSync(killedScratch)).toBe(false);
-  }));
+  })
+);
 
 /**
  * Runs a max_iterations: 1 loop to its terminal attention wait in round one and answers it,

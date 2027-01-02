@@ -4,12 +4,14 @@
  */
 import type { WorkflowDeps } from '../deps';
 import { itemFate } from '../completed-outcome';
+import { maskFailureText } from '../failure-text';
 import type { JsonValue } from '../output-ref';
 import {
   asksResultMetadata,
   itemStoppedMetadata,
   type TriggerFileReport,
 } from '../schemas/run-metadata';
+import { returnedSummaryMetadata } from '../schemas/returned-summary';
 import type { ReturnedResult, RunTerminalContext } from './run-terminal';
 
 /** The asking run's result, kept on its row for the bindings its settled asks start. */
@@ -18,6 +20,22 @@ export function keptAsksResult(
   value: JsonValue | undefined
 ): Record<string, string> {
   return completion?.asks === undefined || value === undefined ? {} : asksResultMetadata(value);
+}
+
+/**
+ * The summary a run's `returns:` result gives in the field its workflow declares for one
+ * (`returns.summary`), its secrets masked; null without one.
+ */
+export function declaredSummary(
+  { result: declared }: RunTerminalContext['workflow'],
+  result: JsonValue | undefined
+): string | null {
+  const field = declared?.summary;
+  const value =
+    field !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)
+      ? result[field]
+      : undefined;
+  return typeof value === 'string' && value.trim() !== '' ? maskFailureText(value.trim()) : null;
 }
 
 /** What the completing write records about the run's item: a stop, an end, or nothing. */
@@ -30,8 +48,8 @@ export type ItemCompletion =
  * ask or wait and its outcome does not end the item, so the attention queue lists the item
  * until a newer step starts on it (a stage its end started is such a step once its run
  * exists); the end when its outcome finishes the item (`returns.ends`); undefined when the
- * run left an ask or a wait, observes the item, or is not a top-level run on an item. A
- * declared `returns.summary` is read from the result, which is read for it.
+ * run left an ask or a wait, observes the item, or is not a top-level run on an item. Either
+ * carries the run's `declaredSummary`.
  *
  * `unread` are the trigger files that did not read and may bind this end (`RunEndedStarts`):
  * a start may be missing, so unless the run ends its item, it records a stop naming them
@@ -41,7 +59,7 @@ export type ItemCompletion =
 export function itemCompletion(
   { workflow, workflowRun }: Pick<RunTerminalContext, 'workflow' | 'workflowRun'>,
   { outcome, asks, waits }: ReturnedResult,
-  result: JsonValue | undefined,
+  summary: string | null,
   unread: readonly TriggerFileReport[]
 ): ItemCompletion | undefined {
   if (workflowRun.parent_run_id !== null || workflowRun.item_id === null) return undefined;
@@ -49,12 +67,6 @@ export function itemCompletion(
     asks: (asks?.length ?? 0) > 0,
     waits: (waits?.length ?? 0) > 0,
   });
-  const field = workflow.result?.summary;
-  const value =
-    field !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)
-      ? result[field]
-      : undefined;
-  const summary = typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
   const handOff = unread.length > 0 ? { handOffIncomplete: [...unread] } : {};
   // An outcome is read only from a completed returns node, so both are set for an end.
   if (fate !== 'ends' || outcome === undefined || workflow.returns === undefined)
@@ -65,4 +77,13 @@ export function itemCompletion(
   return {
     end: { reason: summary === null ? reason : `${reason}: ${summary}`, node: workflow.returns },
   };
+}
+
+/** The metadata of a completion: the stop it records, or else the summary its run declared. */
+export function completionMetadata(
+  item: ItemCompletion | undefined,
+  summary: string | null
+): Record<string, unknown> | undefined {
+  if (item !== undefined && 'stop' in item) return item.stop;
+  return summary === null ? undefined : returnedSummaryMetadata(summary);
 }

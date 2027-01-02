@@ -10,10 +10,9 @@ import type { RequestingRun } from '@archon/workflows/run-document';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import type { RefusedStartQueueItem } from '@archon/workflows/attention-queue';
 import { readRunNeeds, type RunNeeds } from '@archon/workflows/run-needs';
-import {
-  readResourceStartReceiptId,
-  requestingRun,
-} from '@archon/workflows/schemas/resource-start';
+import { readResourceStartOrigin } from '@archon/workflows/schemas/resource-start';
+import type { StopFacts } from '@archon/workflows/schemas/stop-facts';
+import { readStopFactsOf, refusalsShown, type StopFactsStore } from '@archon/workflows/stop-facts';
 import { type ItemStopped, readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { RunOwnerObservation } from '@archon/workflows/schemas/workflow-run-listing';
@@ -63,12 +62,31 @@ export async function readRunBranch(
 
 /** The run and node that asked for `run`'s start, from the receipt that started it; else null. */
 export async function readRequestingRun(
-  store: Pick<IWorkflowStore, 'getStartReceipt'>,
+  store: Pick<IWorkflowStore, 'readStartRecords'>,
   run: Pick<WorkflowRun, 'metadata'>
 ): Promise<RequestingRun | null> {
-  const receiptId = readResourceStartReceiptId(run.metadata);
-  if (receiptId === undefined) return null;
-  return requestingRun((await store.getStartReceipt(receiptId))?.sourceActor ?? null);
+  const start = readResourceStartOrigin(run.metadata);
+  if (start === undefined) return null;
+  const cause = (await store.readStartRecords([start]))[0]?.cause;
+  return cause?.kind === 'run_fired' ? { runId: cause.runId, nodePath: cause.node } : null;
+}
+
+/**
+ * What is beside failed run `run` (`StopFacts`), as attention shows it; null for any other run.
+ * Unlike the facts above it never throws: `unread` names what failed.
+ */
+export async function readRunStopFacts(
+  store: StopFactsStore & Parameters<typeof readRefusalsOf>[0],
+  run: Parameters<typeof readRefusalsOf>[1] & Pick<WorkflowRun, 'codebase_id'>
+): Promise<StopFacts | null> {
+  if (run.status !== 'failed') return null;
+  return readStopFactsOf(store, async () => ({
+    runId: run.id,
+    failed: true,
+    codebaseId: run.codebase_id,
+    at: null,
+    refused: refusalsShown(await readRefusalsOf(store, run)),
+  }));
 }
 
 /**

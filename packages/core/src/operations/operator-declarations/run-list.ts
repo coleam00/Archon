@@ -3,9 +3,13 @@
  * and how many. Help shows one row per flag for the whole command, so both spread these.
  * `runListLimitWaits` takes the same scope and the same numbers.
  */
+import type { RUN_LIST_LIMIT as ListLimit } from '@archon/workflows/run-list';
 
-/** How many rows each of the three lists gives: without `limit`, and at most. */
-export const RUN_LIST_LIMIT = { default: 20, max: 500 } as const;
+/**
+ * How many rows each of the three lists gives. The type holds it to the numbers the engine prints
+ * in a command: a declaration imports no code, so it cannot take them from there.
+ */
+export const RUN_LIST_LIMIT: typeof ListLimit = { default: 20, max: 500 };
 
 /** Why `--chat-project-id` does not apply to a run list. */
 export const RUN_LIST_SCOPE =

@@ -37,6 +37,7 @@ import {
 } from './schemas/binding-refusal';
 import { projectRefSchema } from './project-ref';
 import { attentionClaimSchema } from './schemas/attention-claim';
+import { stopFactsField } from './schemas/stop-facts';
 import { overdueClockRuleSchema } from './schemas/clock-trigger';
 import { nodeCredentialSchema, type NodeCredential } from './schemas/node-execution';
 import { CREDENTIAL_SWITCH_OPERATION } from './credential-switch';
@@ -409,6 +410,7 @@ const stoppedItemSchema = z
     restartable: z.literal(true).optional(),
     /** As on `run_failed`. Absent for a sub-run too, which is listed when its outcome is unknown. */
     restart: restartFromSchema.optional(),
+    ...stopFactsField,
   })
   .meta({
     id: 'AttentionQueueStoppedItem',
@@ -437,6 +439,7 @@ const runFailedItemSchema = z
       .optional(),
     /** Where the run is started again (`startAgainOf`); absent when its source record is unreadable. */
     restart: restartFromSchema.optional(),
+    ...stopFactsField,
   })
   .meta({
     id: 'AttentionQueueRunFailedItem',
@@ -463,6 +466,7 @@ const refusedStartItemSchema = z
     messages: refusedMessagesSchema.optional(),
     /** Why it needs someone, in words (`refusedStartCause`); an older version left it out. */
     cause: z.string().optional(),
+    ...stopFactsField,
   })
   .meta({
     id: 'AttentionQueueRefusedStartItem',

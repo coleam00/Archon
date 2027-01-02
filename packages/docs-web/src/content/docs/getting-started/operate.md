@@ -190,16 +190,16 @@ Files of ended runs are removed after 14 days: artifacts, transcripts and the co
 
 ## Find what failed
 
-Attention lists the failures that are still open. These commands also list the ones that a later run or a person has closed:
+Attention lists the failures still open. These commands also list those a later run or a person closed:
 
 ```bash
-archon workflow runs --all --since 7d --failed            # what failed in that time, and why
+archon workflow runs --all --since 7d --failed            # what failed or was refused, and why
 archon workflow runs --all --since 7d --outcome rejected  # what completed with that outcome
 ```
 
-`--failed` lists runs with the status `failed` and runs whose yes-or-no outcome is `failed`. A workflow can also name its own outcomes, such as `rejected`. Archon cannot know which of those are bad, so the list ends with how often each occurred. Ask for one with `--outcome`.
+`--failed` lists runs with the status `failed` and runs whose yes-or-no outcome is `failed`, then refused starts. A workflow can also name its own outcomes, such as `rejected`. Archon cannot know which are bad, so the list ends with how often each occurred. Ask for one with `--outcome`.
 
-`--since` takes `40m`, `24h`, `7d`, `2w` or a date, and counts from when a run ended.
+`--since` takes `40m`, `24h`, `7d`, `2w` or a date, and counts from when a run ended. `--until` ends the window.
 
 ## Let a workflow answer a class of questions
 

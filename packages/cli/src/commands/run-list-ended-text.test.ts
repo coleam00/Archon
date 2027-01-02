@@ -43,6 +43,7 @@ test('the failed list says why each run failed, what it does not show and what i
       ],
       degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'run-3' }],
       total: 40,
+      refusedTotal: 2,
       namedOutcomes: [
         { outcome: 'approve', runs: 3 },
         { outcome: 'replan', runs: 2 },
@@ -62,8 +63,10 @@ run-2  build  failed
   sub-run of run-1
   no reason recorded
 
+Starts refused in this time: 0 of 2
+
 Could not be read: run-3
-37 more not shown: raise --limit, or give --since a later time.
+Not shown: 37 run(s) and 2 refused start(s). Raise --limit, or narrow the time with --since and --until.
 Not judged: 5 run(s) completed with a named outcome (approve 3, replan 2). List one with --outcome <name> in place of --failed.`);
 });
 

@@ -19,6 +19,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import { ITEM_ASKS_DESCRIPTION, itemAsksJsonSchema } from '../schemas/item-ask';
 import { offeredAskOptions } from '../schemas/ask-option';
 import { readCompletedAsks } from '../completed-asks';
+import { readRunSummary } from '../schemas/returned-summary';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
 import { tmpdir } from 'os';
@@ -2344,6 +2345,15 @@ describe('executeDagWorkflow -- what a run on an item records about it as it com
     expect(completedResult(store)?.end?.reason).toBe(
       "Workflow 'deliver' ended the item with outcome 'landed': merged"
     );
+  });
+
+  it('keeps the summary of a run that left an ask and stopped nothing', async () => {
+    const store = createMockStore();
+    await run(store, { stage: 'replan', why: 'Asked which.', asks: [anAsk] }, { asks: true });
+
+    const metadata = completedMetadata(store) ?? {};
+    expect(metadata).not.toHaveProperty('item_stopped');
+    expect(readRunSummary(metadata)).toBe('Asked which.');
   });
 
   it('records the stop for a run on an item that completes with no outcome', async () => {

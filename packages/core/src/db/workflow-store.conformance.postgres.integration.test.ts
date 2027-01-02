@@ -69,6 +69,7 @@ import {
 } from './workflow-run-reads.conformance';
 import { describeSqlItemAttentionScopeConformance } from './item-attention-scope.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
+import { describeSqlStopFactsConformance } from './stop-facts.conformance';
 import { itemScopedReads } from './item-scoped-reads.test-fixture';
 import { runFailuresSql, stoppedItemRunsSql } from './item-stops';
 import { refusedStartBindingsSql } from './refused-starts';
@@ -698,6 +699,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlOtherHomeRunConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlStopFactsConformance(makeHarness);
   describeSqlItemAttentionScopeConformance(makeHarness);
   describeSqlItemFailureConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);

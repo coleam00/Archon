@@ -18,6 +18,7 @@ import {
   type AttentionList,
   type AttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import { withoutStopFacts } from '@archon/workflows/schemas/stop-facts';
 import type { AttentionSignal } from '@archon/workflows/store';
 import { z } from 'zod';
 import { getEncryptionKey } from '../utils/token-crypto';
@@ -79,11 +80,12 @@ export function cursorInPlaceOf(text: string): FeedCursor {
 
 /**
  * `item` as a cursor remembers it. The digest is over the item as it is delivered (the
- * schema's output, in its key order), so any change a caller can see changes it, without
- * relying on a revision counter.
+ * schema's output, in its key order), so any change to the item changes it, without relying on a
+ * revision counter. What is only beside it does not (`withoutStopFacts`): one more failure in a
+ * burst would hand over every other stop of it again.
  */
 export function feedEntry(item: AttentionQueueItem): FeedEntry {
-  const digest = digestOf(JSON.stringify(attentionQueueItemSchema.parse(item)));
+  const digest = digestOf(JSON.stringify(withoutStopFacts(attentionQueueItemSchema.parse(item))));
   return { ref: item.ref, digest, ...readFromRun(item) };
 }
 

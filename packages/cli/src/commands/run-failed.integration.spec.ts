@@ -226,7 +226,9 @@ nodes:
   const runs = fixture.rows<RunRow>(RUNS_SQL);
   const firstCommands = [`stopped:${runs[0]?.id}`, `run-failed:${runs[1]?.id}`].map(ref => {
     expect(text).toContain(ref);
-    return /archon (workflow .*)$/m.exec(text.slice(text.indexOf(ref)))?.[1];
+    // What stopped around it, each with the command that shows it, is before the ways to clear it.
+    const ways = text.slice(text.indexOf('to clear this', text.indexOf(ref)));
+    return /archon (workflow .*)$/m.exec(ways)?.[1];
   });
   expect(firstCommands).toEqual(runs.map(({ id }) => `workflow resume --run ${id}`));
 

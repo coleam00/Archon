@@ -6,6 +6,7 @@ import { launchFailureReason } from './schemas/run-terminal-reason';
 import type { TerminalRecord } from './schemas/terminal-record';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { shortError } from './short-error';
+import type { IWorkflowStore } from './store';
 import { getTerminalRecord, terminalReason, type TerminalRecordEvent } from './terminal-record';
 
 /**
@@ -63,4 +64,17 @@ export function runFailureReason(
   return failed && typeof error === 'string' && error.trim() !== ''
     ? [shortError(error, run.id)]
     : [];
+}
+
+/** Why each of `runs` failed (`runFailureReason`), by its id, from one read of their events. */
+export async function readFailureReasons(
+  store: Pick<IWorkflowStore, 'listEventsForRuns'>,
+  runs: readonly Pick<WorkflowRun, 'id' | 'status' | 'metadata'>[]
+): Promise<Map<string, string[]>> {
+  if (runs.length === 0) return new Map();
+  const events = await store.listEventsForRuns(
+    runs.map(run => run.id),
+    ['workflow_failed', 'workflow_completed']
+  );
+  return new Map(runs.map(run => [run.id, runFailureReason(run, events.get(run.id) ?? [])]));
 }
