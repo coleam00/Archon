@@ -1,6 +1,7 @@
 import {
   cascadeFailureWarning,
   type ChatContext,
+  type ChatRunActionResponse,
   type ChatRunEvent,
   type RunActionResult,
 } from '@archon/chat-contract';
@@ -15,7 +16,7 @@ import {
   type NodeState,
   type RunSnapshot,
 } from './blocks';
-import { SlackAdapter, splitConversationId, type SlackMessageRef } from './adapter';
+import { SlackAdapter, controlOrigin, splitConversationId, type SlackMessageRef } from './adapter';
 import { logFailure } from './log';
 
 interface RunState {
@@ -238,13 +239,6 @@ export class SlackWorkflowBridge {
     });
   }
 
-  private async postForbiddenAction(body: BlockButtonAction, text: string): Promise<void> {
-    if (!body.channel?.id) return;
-    await this.adapter
-      .getApp()
-      .client.chat.postEphemeral({ channel: body.channel.id, user: body.user.id, text });
-  }
-
   private async handleCancelClick(body: BlockButtonAction, action: ButtonAction): Promise<void> {
     const runId = action.action_id.slice('cancel:'.length);
     if (!runId) return;
@@ -255,17 +249,8 @@ export class SlackWorkflowBridge {
         sender: { platformUserId: body.user.id },
       });
       if (response.status === 'rejected') return;
-      if (response.status === 'forbidden') {
-        await this.postForbiddenAction(body, response.message);
-        return;
-      }
-      if (response.status === 'refused') {
-        await this.postActionNote(
-          body,
-          runId,
-          `:warning: ${response.message}` +
-            (response.abandonHint ? `\n${response.abandonHint}` : '')
-        );
+      if (response.status !== 'done') {
+        await this.adapter.tellMember(controlOrigin(body), refusalText(response));
         return;
       }
       const result = response.result;
@@ -372,4 +357,12 @@ export function resolutionNote(result: RunActionResult): string | undefined {
     case 'stopped':
       return undefined;
   }
+}
+
+/** What the member who used a control reads when the host did not do what they asked. */
+export function refusalText(
+  response: Extract<ChatRunActionResponse, { status: 'forbidden' | 'refused' }>
+): string {
+  const hint = response.status === 'refused' ? response.abandonHint : undefined;
+  return `:warning: ${response.message}${hint ? `\n${hint}` : ''}`;
 }
