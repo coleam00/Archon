@@ -26,6 +26,7 @@ const runEnvKeys = Object.keys(
     logDir: '',
     workflowId: '',
     baseBranch: '',
+    docsDir: '',
     userMessage: '',
     loopPrevOutput: '',
     typedArtifactsFile: '',
